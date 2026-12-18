@@ -30,6 +30,7 @@ import {
 import { AgGridColumnHeader } from "@/components/tables/ag-grid-column-header"
 import { AgGridContextMenu } from "@/components/tables/ag-grid-context-menu"
 import { AgGridPagination } from "@/components/tables/ag-grid-pagination"
+import { GRID_ROW_ACTIONS_COLUMN } from "@/components/tables/ag-grid-row-actions"
 import { tracecatTheme } from "@/components/tables/ag-grid-theme"
 import {
   type TableRowQuery,
@@ -239,10 +240,10 @@ export function AgGridTable({
     [setSavedWidths]
   )
 
-  const columnDefs: ColDef[] = useMemo(
-    () =>
-      columns.map(
-        (column): ColDef => ({
+  const columnDefs: ColDef<TableRowRead>[] = useMemo(
+    () => [
+      ...columns.map(
+        (column): ColDef<TableRowRead> => ({
           ...buildEditableColumnDef(column, savedWidths),
           headerComponent: AgGridColumnHeader,
           headerComponentParams: {
@@ -250,6 +251,8 @@ export function AgGridTable({
           },
         })
       ),
+      GRID_ROW_ACTIONS_COLUMN,
+    ],
     [columns, savedWidths]
   )
 

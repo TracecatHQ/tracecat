@@ -18,13 +18,13 @@ import {
 } from "@/components/data-table"
 import { matchesTableMultiFilter } from "@/components/filters/multi-filter"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   useAdminOrganizations,
   useAdminOrgTiers,
@@ -253,15 +253,15 @@ export function AdminOrganizationsTable({
             enableHiding: false,
             cell: ({ row }) => {
               return (
-                <DropdownMenu>
+                <RowMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" className="size-8 p-0">
                       <span className="sr-only">Open menu</span>
                       <DotsHorizontalIcon className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
+                  <RowMenuContent align="end">
+                    <RowMenuItem
                       onSelect={() => {
                         Cookies.set("tracecat:active-org-id", row.original.id, {
                           sameSite: "lax",
@@ -273,53 +273,49 @@ export function AdminOrganizationsTable({
                       }}
                     >
                       Enter organization
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuSeparator />
+                    <RowMenuItem
                       onClick={() =>
                         navigator.clipboard.writeText(row.original.id)
                       }
                     >
                       Copy ID
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => setEditOrgId(row.original.id)}
-                    >
+                    </RowMenuItem>
+                    <RowMenuItem onSelect={() => setEditOrgId(row.original.id)}>
                       Edit organization
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => setTierOrgId(row.original.id)}
-                    >
+                    </RowMenuItem>
+                    <RowMenuItem onSelect={() => setTierOrgId(row.original.id)}>
                       Manage tier
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       onSelect={() => setDomainsOrgId(row.original.id)}
                     >
                       Manage domains
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       onSelect={() => setInvitationsOrgId(row.original.id)}
                     >
                       Manage invitations
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       onSelect={() => setRegistryOrgId(row.original.id)}
                     >
                       Manage registry
-                    </DropdownMenuItem>
+                    </RowMenuItem>
                     {multiTenantEnabled && (
                       <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
+                        <RowMenuSeparator />
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           onSelect={() => setDeleteOrg(row.original)}
                         >
                           Delete organization
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </>
                     )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  </RowMenuContent>
+                </RowMenu>
               )
             },
           },

@@ -26,12 +26,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Form,
   FormControl,
@@ -41,6 +36,7 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 
 const updateTagSchema = z.object({
@@ -220,25 +216,25 @@ export function TagCatalogTable({
             enableHiding: false,
             cell: ({ row }) => (
               <div className="flex justify-end">
-                <DropdownMenu>
+                <RowMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" className="size-8 p-0">
                       <span className="sr-only">Open menu</span>
                       <DotsHorizontalIcon className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
+                  <RowMenuContent align="end">
+                    <RowMenuItem
                       onClick={() =>
                         navigator.clipboard.writeText(row.original.ref)
                       }
                     >
                       <CopyIcon className="mr-2 size-3" />
                       Copy reference
-                    </DropdownMenuItem>
+                    </RowMenuItem>
                     {canUpdateTag && !isLocked(row.original.id) ? (
                       <AlertDialogTrigger asChild>
-                        <DropdownMenuItem
+                        <RowMenuItem
                           onClick={() => {
                             setSelectedTag(row.original)
                             setAction(TagItemAction.Edit)
@@ -246,12 +242,12 @@ export function TagCatalogTable({
                         >
                           <PencilIcon className="mr-2 size-3" />
                           Edit tag
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </AlertDialogTrigger>
                     ) : null}
                     {canDeleteTag && !isLocked(row.original.id) ? (
                       <AlertDialogTrigger asChild>
-                        <DropdownMenuItem
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           onClick={() => {
                             setSelectedTag(row.original)
@@ -260,11 +256,11 @@ export function TagCatalogTable({
                         >
                           <Trash2Icon className="mr-2 size-3" />
                           Delete
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </AlertDialogTrigger>
                     ) : null}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  </RowMenuContent>
+                </RowMenu>
               </div>
             ),
           },

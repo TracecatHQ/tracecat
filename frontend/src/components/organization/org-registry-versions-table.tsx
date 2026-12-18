@@ -42,13 +42,14 @@ import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { shortCommitSha, shortVersion } from "@/components/registry/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Table,
   TableBody,
@@ -339,114 +340,116 @@ function VersionTableRow({
   const label = sha ? shortCommitSha(sha) : shortVersion(version?.version ?? "")
 
   return (
-    <TableRow>
-      <TableCell className="px-3 align-top">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-xs">{label}</span>
-          {row.isHead && row.showCommitDetails && (
-            <Badge variant="secondary" className="text-xs">
-              HEAD
-            </Badge>
-          )}
-          {row.showCommitDetails &&
-            commit?.tags?.map((tag) => (
-              <Badge
-                key={tag}
-                variant="outline"
-                className="flex items-center gap-1 text-xs font-normal text-muted-foreground"
-              >
-                <TagIcon className="size-2.5" />
-                {tag}
+    <RowMenuTarget>
+      <TableRow>
+        <TableCell className="px-3 align-top">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-xs">{label}</span>
+            {row.isHead && row.showCommitDetails && (
+              <Badge variant="secondary" className="text-xs">
+                HEAD
               </Badge>
-            ))}
-          {suffix && (
-            <span className="font-mono text-xs text-muted-foreground">
-              {suffix}
-            </span>
-          )}
-        </div>
-      </TableCell>
-      <TableCell className="px-3 align-top">
-        {commit && row.showCommitDetails ? (
-          <div className="space-y-0.5">
-            <p className="line-clamp-1 text-sm">
-              {commit.message.split("\n")[0]}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {commit.author || "Unknown"} ·{" "}
-              {getRelativeTime(new Date(commit.date))}
-            </p>
+            )}
+            {row.showCommitDetails &&
+              commit?.tags?.map((tag) => (
+                <Badge
+                  key={tag}
+                  variant="outline"
+                  className="flex items-center gap-1 text-xs font-normal text-muted-foreground"
+                >
+                  <TagIcon className="size-2.5" />
+                  {tag}
+                </Badge>
+              ))}
+            {suffix && (
+              <span className="font-mono text-xs text-muted-foreground">
+                {suffix}
+              </span>
+            )}
           </div>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        )}
-      </TableCell>
-      <TableCell className="px-3 align-top">
-        <VersionStatus row={row} />
-      </TableCell>
-      <TableCell className="px-3 align-top text-sm text-muted-foreground">
-        {version ? getRelativeTime(new Date(version.created_at)) : "—"}
-      </TableCell>
-      <TableCell className="px-3 text-right align-top">
-        {hasMenu && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                aria-label="Version actions"
-              >
-                {isPending ? (
-                  <Spinner className="size-3.5" />
-                ) : (
-                  <MoreHorizontalIcon className="size-4" />
-                )}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {showSync && commit && (
-                <DropdownMenuItem
-                  disabled={mutationInFlight}
-                  onSelect={() => onSyncCommit(commit)}
+        </TableCell>
+        <TableCell className="px-3 align-top">
+          {commit && row.showCommitDetails ? (
+            <div className="space-y-0.5">
+              <p className="line-clamp-1 text-sm">
+                {commit.message.split("\n")[0]}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {commit.author || "Unknown"} ·{" "}
+                {getRelativeTime(new Date(commit.date))}
+              </p>
+            </div>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
+        </TableCell>
+        <TableCell className="px-3 align-top">
+          <VersionStatus row={row} />
+        </TableCell>
+        <TableCell className="px-3 align-top text-sm text-muted-foreground">
+          {version ? getRelativeTime(new Date(version.created_at)) : "—"}
+        </TableCell>
+        <TableCell className="px-3 text-right align-top">
+          {hasMenu && (
+            <RowMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7"
+                  aria-label="Version actions"
                 >
-                  <RefreshCcw className="mr-2 size-4" />
-                  Sync this commit
-                </DropdownMenuItem>
-              )}
-              {showPromote && version && (
-                <DropdownMenuItem
-                  disabled={mutationInFlight}
-                  onSelect={() => onPromote(version)}
-                >
-                  <ArrowUpIcon className="mr-2 size-4" />
-                  Promote
-                </DropdownMenuItem>
-              )}
-              {showCompare && version && (
-                <DropdownMenuItem onSelect={() => onCompare(version)}>
-                  <DiffIcon className="mr-2 size-4" />
-                  Compare…
-                </DropdownMenuItem>
-              )}
-              {showDelete && version && (
-                <>
-                  {(showPromote || showCompare) && <DropdownMenuSeparator />}
-                  <DropdownMenuItem
+                  {isPending ? (
+                    <Spinner className="size-3.5" />
+                  ) : (
+                    <MoreHorizontalIcon className="size-4" />
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <RowMenuContent align="end">
+                {showSync && commit && (
+                  <RowMenuItem
                     disabled={mutationInFlight}
-                    onSelect={() => onDelete(version)}
-                    className="text-destructive focus:text-destructive"
+                    onSelect={() => onSyncCommit(commit)}
                   >
-                    <Trash2Icon className="mr-2 size-4" />
-                    Delete
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </TableCell>
-    </TableRow>
+                    <RefreshCcw className="mr-2 size-4" />
+                    Sync this commit
+                  </RowMenuItem>
+                )}
+                {showPromote && version && (
+                  <RowMenuItem
+                    disabled={mutationInFlight}
+                    onSelect={() => onPromote(version)}
+                  >
+                    <ArrowUpIcon className="mr-2 size-4" />
+                    Promote
+                  </RowMenuItem>
+                )}
+                {showCompare && version && (
+                  <RowMenuItem onSelect={() => onCompare(version)}>
+                    <DiffIcon className="mr-2 size-4" />
+                    Compare…
+                  </RowMenuItem>
+                )}
+                {showDelete && version && (
+                  <>
+                    {(showPromote || showCompare) && <RowMenuSeparator />}
+                    <RowMenuItem
+                      disabled={mutationInFlight}
+                      onSelect={() => onDelete(version)}
+                      className="text-destructive focus:text-destructive"
+                    >
+                      <Trash2Icon className="mr-2 size-4" />
+                      Delete
+                    </RowMenuItem>
+                  </>
+                )}
+              </RowMenuContent>
+            </RowMenu>
+          )}
+        </TableCell>
+      </TableRow>
+    </RowMenuTarget>
   )
 }
 

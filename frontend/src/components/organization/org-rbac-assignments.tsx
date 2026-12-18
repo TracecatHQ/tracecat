@@ -41,14 +41,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   Select,
   SelectContent,
@@ -266,7 +266,7 @@ export function OrgRbacAssignments({ viewSwitcher }: OrgRbacAssignmentsProps) {
                     setExpandedAssignmentId(expanded ? assignment.id : null)
                   }
                   actions={
-                    <DropdownMenu>
+                    <RowMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           variant="ghost"
@@ -276,35 +276,35 @@ export function OrgRbacAssignments({ viewSwitcher }: OrgRbacAssignmentsProps) {
                           <DotsHorizontalIcon className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
+                      <RowMenuContent align="end">
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(assignment.id)
                           }
                         >
                           Copy assignment ID
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
+                        </RowMenuItem>
+                        <RowMenuSeparator />
                         <DialogTrigger asChild>
-                          <DropdownMenuItem
+                          <RowMenuItem
                             onClick={() => {
                               setSelectedAssignment(assignment)
                               setIsEditOpen(true)
                             }}
                           >
                             Change role
-                          </DropdownMenuItem>
+                          </RowMenuItem>
                         </DialogTrigger>
                         <AlertDialogTrigger asChild>
-                          <DropdownMenuItem
+                          <RowMenuItem
                             className="text-rose-500 focus:text-rose-600"
                             onClick={() => setSelectedAssignment(assignment)}
                           >
                             Delete
-                          </DropdownMenuItem>
+                          </RowMenuItem>
                         </AlertDialogTrigger>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </RowMenuContent>
+                    </RowMenu>
                   }
                 >
                   <div className="space-y-3">

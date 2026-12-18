@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ContentPackRead, WorkflowDirectoryItem } from "@/client"
 import { WorkflowsDashboard } from "@/components/dashboard/workflows-dashboard"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
@@ -160,6 +161,22 @@ describe("WorkflowsDashboard built-in readiness", () => {
     mockCanReadAgents = true
     mockBuiltinFlagOn = true
     mockUseContentPack.mockReset().mockReturnValue({ contentPack: PACK })
+  })
+
+  it("offers the same workflow actions from the overflow and context menus", async () => {
+    const user = userEvent.setup()
+    renderDashboard()
+
+    await user.click(screen.getByRole("button", { name: "Open menu" }))
+    expect(
+      screen.getByRole("menuitem", { name: "Rename workflow" })
+    ).toBeVisible()
+    await user.keyboard("{Escape}")
+
+    fireEvent.contextMenu(screen.getByText("Okta inventory"))
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename workflow" })
+    ).toBeVisible()
   })
 
   it.each([

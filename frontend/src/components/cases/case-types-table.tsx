@@ -10,12 +10,8 @@ import {
   type DataTableToolbarProps,
 } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { shortTimeAgo } from "@/lib/utils"
 
 interface CaseTypesTableProps {
@@ -171,7 +167,7 @@ export function CaseTypesTable({
                 onClick={(event) => event.stopPropagation()}
                 onKeyDown={(event) => event.stopPropagation()}
               >
-                <DropdownMenu>
+                <RowMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
@@ -181,32 +177,32 @@ export function CaseTypesTable({
                       <DotsHorizontalIcon className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
+                  <RowMenuContent align="end">
+                    <RowMenuItem
                       onClick={() =>
                         navigator.clipboard.writeText(caseType.ref)
                       }
                     >
                       <CopyIcon className="mr-2 size-3" />
                       Copy reference
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onEdit(caseType)}>
+                    </RowMenuItem>
+                    <RowMenuItem onClick={() => onEdit(caseType)}>
                       <PencilIcon className="mr-2 size-3" />
                       Edit case type
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onDuplicate(caseType)}>
+                    </RowMenuItem>
+                    <RowMenuItem onClick={() => onDuplicate(caseType)}>
                       <CopyPlusIcon className="mr-2 size-3" />
                       Duplicate case type
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       className="text-rose-500 focus:text-rose-600"
                       onClick={() => onDelete(caseType)}
                     >
                       <Trash2Icon className="mr-2 size-3" />
                       Delete case type
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                    </RowMenuItem>
+                  </RowMenuContent>
+                </RowMenu>
               </div>
             )
           },

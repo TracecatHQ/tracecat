@@ -26,18 +26,19 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Table,
   TableBody,
@@ -374,116 +375,118 @@ export function AdminTiersTable({
                     : 0
 
                   return (
-                    <TableRow key={tier.id}>
-                      <TableCell className="whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            className={cn(
-                              "text-xs font-medium hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring rounded-sm",
-                              !tier.is_active && "text-muted-foreground"
-                            )}
-                            onClick={() => setEditTierId(tier.id)}
-                          >
-                            {tier.display_name}
-                          </button>
-                          {tier.is_default ? (
-                            <Badge
-                              variant="outline"
-                              className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+                    <RowMenuTarget key={tier.id}>
+                      <TableRow>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              className={cn(
+                                "text-xs font-medium hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring rounded-sm",
+                                !tier.is_active && "text-muted-foreground"
+                              )}
+                              onClick={() => setEditTierId(tier.id)}
                             >
-                              Default
-                            </Badge>
-                          ) : null}
-                          {!tier.is_active ? (
-                            <Badge
-                              variant="secondary"
-                              className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
-                            >
-                              Inactive
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                        {orgCount === null ? (
-                          <span className="text-muted-foreground">—</span>
-                        ) : (
-                          <span>
-                            {orgCount}
-                            {overrideOrgCount > 0 ? (
-                              <span className="text-muted-foreground">
-                                {" "}
-                                · {overrideOrgCount}{" "}
-                                {overrideOrgCount === 1
-                                  ? "override"
-                                  : "overrides"}
-                              </span>
+                              {tier.display_name}
+                            </button>
+                            {tier.is_default ? (
+                              <Badge
+                                variant="outline"
+                                className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+                              >
+                                Default
+                              </Badge>
                             ) : null}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <LimitCell value={tier.max_concurrent_actions} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <LimitCell value={tier.max_concurrent_tool_calls} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <LimitCell value={tier.max_concurrent_agent_turns} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <LimitCell
-                          value={tier.max_action_executions_per_workflow}
-                        />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <LimitCell value={tier.api_rate_limit} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <TierFeaturesPopover tier={tier} />
-                      </TableCell>
-                      <TableCell className="p-2 text-right">
-                        <div className="flex justify-end">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" className="size-7 p-0">
-                                <span className="sr-only">
-                                  Open menu for {tier.display_name}
+                            {!tier.is_active ? (
+                              <Badge
+                                variant="secondary"
+                                className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+                              >
+                                Inactive
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                          {orgCount === null ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
+                            <span>
+                              {orgCount}
+                              {overrideOrgCount > 0 ? (
+                                <span className="text-muted-foreground">
+                                  {" "}
+                                  · {overrideOrgCount}{" "}
+                                  {overrideOrgCount === 1
+                                    ? "override"
+                                    : "overrides"}
                                 </span>
-                                <DotsHorizontalIcon className="size-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  navigator.clipboard.writeText(tier.id)
-                                }
-                              >
-                                Copy ID
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => setEditTierId(tier.id)}
-                              >
-                                Edit tier
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <AlertDialogTrigger asChild>
-                                <DropdownMenuItem
-                                  className="text-rose-500 focus:text-rose-600"
-                                  disabled={tier.is_default}
-                                  onClick={() => setSelectedTier(tier)}
+                              ) : null}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.max_concurrent_actions} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.max_concurrent_tool_calls} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.max_concurrent_agent_turns} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell
+                            value={tier.max_action_executions_per_workflow}
+                          />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.api_rate_limit} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <TierFeaturesPopover tier={tier} />
+                        </TableCell>
+                        <TableCell className="p-2 text-right">
+                          <div className="flex justify-end">
+                            <RowMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button variant="ghost" className="size-7 p-0">
+                                  <span className="sr-only">
+                                    Open menu for {tier.display_name}
+                                  </span>
+                                  <DotsHorizontalIcon className="size-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <RowMenuContent align="end">
+                                <RowMenuItem
+                                  onClick={() =>
+                                    navigator.clipboard.writeText(tier.id)
+                                  }
                                 >
-                                  {tier.is_default
-                                    ? "Cannot delete default tier"
-                                    : "Delete"}
-                                </DropdownMenuItem>
-                              </AlertDialogTrigger>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </TableCell>
-                    </TableRow>
+                                  Copy ID
+                                </RowMenuItem>
+                                <RowMenuItem
+                                  onSelect={() => setEditTierId(tier.id)}
+                                >
+                                  Edit tier
+                                </RowMenuItem>
+                                <RowMenuSeparator />
+                                <AlertDialogTrigger asChild>
+                                  <RowMenuItem
+                                    className="text-rose-500 focus:text-rose-600"
+                                    disabled={tier.is_default}
+                                    onClick={() => setSelectedTier(tier)}
+                                  >
+                                    {tier.is_default
+                                      ? "Cannot delete default tier"
+                                      : "Delete"}
+                                  </RowMenuItem>
+                                </AlertDialogTrigger>
+                              </RowMenuContent>
+                            </RowMenu>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    </RowMenuTarget>
                   )
                 })
               )}

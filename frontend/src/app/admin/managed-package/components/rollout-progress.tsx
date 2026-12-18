@@ -3,6 +3,13 @@
 import type { ManagedRolloutRead, ManagedTargetRead } from "@/client"
 import { Button } from "@/components/ui/button"
 import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import {
   Table,
   TableBody,
   TableCell,
@@ -111,53 +118,58 @@ export function RolloutProgress({
                 ? targetsById.get(rollout.target_id)
                 : undefined
               return (
-                <TableRow key={rollout.id}>
-                  <TableCell className="text-xs">
-                    {target ? (
-                      <>
-                        <span className="text-muted-foreground">
-                          {target.organization_name} /{" "}
+                <RowMenuTarget key={rollout.id}>
+                  <TableRow>
+                    <TableCell className="text-xs">
+                      {target ? (
+                        <>
+                          <span className="text-muted-foreground">
+                            {target.organization_name} /{" "}
+                          </span>
+                          {target.workspace_name}
+                        </>
+                      ) : (
+                        <span className="font-mono">
+                          {rollout.workspace_id}
                         </span>
-                        {target.workspace_name}
-                      </>
-                    ) : (
-                      <span className="font-mono">{rollout.workspace_id}</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {rollout.tag ?? "-"}
-                  </TableCell>
-                  <TableCell>
-                    <RolloutStatusBadge status={rollout.status} />
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {rollout.error ? (
-                      <span className="text-destructive">{rollout.error}</span>
-                    ) : (
-                      summarize(rollout)
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      {rollout.status === "needs_references" && target && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => onMatchReferences(target)}
-                        >
-                          References
-                        </Button>
                       )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onShowDetails(rollout.id)}
-                      >
-                        Details
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {rollout.tag ?? "-"}
+                    </TableCell>
+                    <TableCell>
+                      <RolloutStatusBadge status={rollout.status} />
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {rollout.error ? (
+                        <span className="text-destructive">
+                          {rollout.error}
+                        </span>
+                      ) : (
+                        summarize(rollout)
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <RowMenu>
+                        <RowMenuButton />
+                        <RowMenuContent>
+                          {rollout.status === "needs_references" && target && (
+                            <RowMenuItem
+                              onClick={() => onMatchReferences(target)}
+                            >
+                              References
+                            </RowMenuItem>
+                          )}
+                          <RowMenuItem
+                            onClick={() => onShowDetails(rollout.id)}
+                          >
+                            Details
+                          </RowMenuItem>
+                        </RowMenuContent>
+                      </RowMenu>
+                    </TableCell>
+                  </TableRow>
+                </RowMenuTarget>
               )
             })}
           </TableBody>

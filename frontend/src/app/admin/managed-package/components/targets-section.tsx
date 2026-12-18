@@ -9,13 +9,14 @@ import type {
 } from "@/client"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Table,
   TableBody,
@@ -248,74 +249,75 @@ export function TargetsSection({
             </TableHeader>
             <TableBody>
               {targets.map((target) => (
-                <TableRow
-                  key={target.id}
-                  data-state={
-                    selectedIds.has(target.id) ? "selected" : undefined
-                  }
-                >
-                  <TableCell>
-                    <Checkbox
-                      aria-label={`Select ${target.workspace_name}`}
-                      checked={selectedIds.has(target.id)}
-                      onCheckedChange={(value) =>
-                        toggleTarget(target.id, value === true)
-                      }
-                    />
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {target.organization_name}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {target.workspace_name}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {target.pinned_tag}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {target.last_applied_tag ?? "-"}
-                  </TableCell>
-                  <TableCell>
-                    <TargetStatusBadge status={target.last_rollout_status} />
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {target.last_rollout_at
-                      ? getRelativeTime(new Date(target.last_rollout_at))
-                      : "-"}
-                  </TableCell>
-                  <TableCell>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8"
-                          aria-label={`Actions for ${target.workspace_name}`}
-                        >
-                          <MoreHorizontalIcon className="size-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => setPinTarget(target)}>
-                          Change pin
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={() => setReferencesTarget(target)}
-                        >
-                          References
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className="text-destructive focus:text-destructive"
-                          disabled={unassignTarget.isPending}
-                          onSelect={() => handleUnassign(target)}
-                        >
-                          Unassign
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
+                <RowMenuTarget key={target.id}>
+                  <TableRow
+                    data-state={
+                      selectedIds.has(target.id) ? "selected" : undefined
+                    }
+                  >
+                    <TableCell>
+                      <Checkbox
+                        aria-label={`Select ${target.workspace_name}`}
+                        checked={selectedIds.has(target.id)}
+                        onCheckedChange={(value) =>
+                          toggleTarget(target.id, value === true)
+                        }
+                      />
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {target.organization_name}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {target.workspace_name}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {target.pinned_tag}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {target.last_applied_tag ?? "-"}
+                    </TableCell>
+                    <TableCell>
+                      <TargetStatusBadge status={target.last_rollout_status} />
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {target.last_rollout_at
+                        ? getRelativeTime(new Date(target.last_rollout_at))
+                        : "-"}
+                    </TableCell>
+                    <TableCell>
+                      <RowMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8"
+                            aria-label={`Actions for ${target.workspace_name}`}
+                          >
+                            <MoreHorizontalIcon className="size-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <RowMenuContent align="end">
+                          <RowMenuItem onSelect={() => setPinTarget(target)}>
+                            Change pin
+                          </RowMenuItem>
+                          <RowMenuItem
+                            onSelect={() => setReferencesTarget(target)}
+                          >
+                            References
+                          </RowMenuItem>
+                          <RowMenuSeparator />
+                          <RowMenuItem
+                            className="text-destructive focus:text-destructive"
+                            disabled={unassignTarget.isPending}
+                            onSelect={() => handleUnassign(target)}
+                          >
+                            Unassign
+                          </RowMenuItem>
+                        </RowMenuContent>
+                      </RowMenu>
+                    </TableCell>
+                  </TableRow>
+                </RowMenuTarget>
               ))}
             </TableBody>
           </Table>

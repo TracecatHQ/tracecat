@@ -77,12 +77,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Form,
   FormControl,
@@ -93,6 +88,7 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { Switch } from "@/components/ui/switch"
 
 const updateDefinitionSchema = z.object({
@@ -303,23 +299,23 @@ export function DropdownsTable({
                 const isLocked = isManaged("case_dropdown", row.original.id)
                 return (
                   <div className="flex justify-end">
-                    <DropdownMenu>
+                    <RowMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" className="size-8 p-0">
                           <span className="sr-only">Open menu</span>
                           <DotsHorizontalIcon className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
+                      <RowMenuContent align="end">
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(row.original.ref)
                           }
                         >
                           <CopyIcon className="mr-2 size-3" />
                           Copy reference
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
+                        </RowMenuItem>
+                        <RowMenuItem
                           disabled={isLocked}
                           onClick={() => {
                             setSelectedDef(row.original)
@@ -328,8 +324,8 @@ export function DropdownsTable({
                         >
                           <PencilIcon className="mr-2 size-3" />
                           Edit dropdown
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
+                        </RowMenuItem>
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           disabled={isLocked}
                           onClick={() => {
@@ -339,9 +335,9 @@ export function DropdownsTable({
                         >
                           <Trash2Icon className="mr-2 size-3" />
                           Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                        </RowMenuItem>
+                      </RowMenuContent>
+                    </RowMenu>
                   </div>
                 )
               },

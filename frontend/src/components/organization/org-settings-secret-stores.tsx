@@ -63,6 +63,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { Switch } from "@/components/ui/switch"
 import { useOrgSecretStores } from "@/hooks/use-secret-stores"
 import { useWorkspaceManager } from "@/lib/hooks"
@@ -464,101 +471,105 @@ function StoreRow({
 
   return (
     <div className={cn("border-t", isOpen && "bg-muted/30")}>
-      <div className={cn(ROW_GRID, "min-h-[52px] py-2 text-sm")}>
-        <button
-          type="button"
-          // A store in setup has nothing to inspect yet; open its setup flow.
-          aria-expanded={setupComplete ? isOpen : undefined}
-          aria-haspopup={setupComplete ? undefined : "dialog"}
-          onClick={() =>
-            setupComplete ? onExpandedChange(!isOpen) : setSettingUp(true)
-          }
-          className="flex min-w-0 items-center gap-2 text-left font-medium"
-        >
-          <ChevronRightIcon
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-              isOpen && "rotate-90"
-            )}
-          />
-          <span className="break-all">{store.name}</span>
-        </button>
-        <span className="text-muted-foreground">{provider.summary(store)}</span>
-        <WorkspaceAccessMenu store={store} />
-        <span className="tabular-nums text-muted-foreground">
-          {referenceCount}
-        </span>
-        <span>
-          <Badge
-            variant="outline"
-            className={cn(
-              "whitespace-nowrap font-normal",
-              status === "Disabled" && "text-muted-foreground"
-            )}
+      <RowMenuTarget>
+        <div className={cn(ROW_GRID, "min-h-[52px] py-2 text-sm")}>
+          <button
+            type="button"
+            // A store in setup has nothing to inspect yet; open its setup flow.
+            aria-expanded={setupComplete ? isOpen : undefined}
+            aria-haspopup={setupComplete ? undefined : "dialog"}
+            onClick={() =>
+              setupComplete ? onExpandedChange(!isOpen) : setSettingUp(true)
+            }
+            className="flex min-w-0 items-center gap-2 text-left font-medium"
           >
-            {status}
-          </Badge>
-        </span>
-        <div className="flex items-center justify-end gap-1.5">
-          {(canUpdate || canDelete) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-7 text-muted-foreground"
-                  aria-label={`Actions for ${store.name}`}
-                  disabled={pending}
-                >
-                  <EllipsisIcon className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-56 shadow-none">
-                {canUpdate && !setupComplete && (
-                  <DropdownMenuItem
-                    className="text-xs"
-                    onSelect={() => setSettingUp(true)}
+            <ChevronRightIcon
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                isOpen && "rotate-90"
+              )}
+            />
+            <span className="break-all">{store.name}</span>
+          </button>
+          <span className="text-muted-foreground">
+            {provider.summary(store)}
+          </span>
+          <WorkspaceAccessMenu store={store} />
+          <span className="tabular-nums text-muted-foreground">
+            {referenceCount}
+          </span>
+          <span>
+            <Badge
+              variant="outline"
+              className={cn(
+                "whitespace-nowrap font-normal",
+                status === "Disabled" && "text-muted-foreground"
+              )}
+            >
+              {status}
+            </Badge>
+          </span>
+          <div className="flex items-center justify-end gap-1.5">
+            {(canUpdate || canDelete) && (
+              <RowMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 text-muted-foreground"
+                    aria-label={`Actions for ${store.name}`}
+                    disabled={pending}
                   >
-                    Finish setup
-                  </DropdownMenuItem>
-                )}
-                {canUpdate && (
-                  // A store in setup may need its region fixed before the role saves.
-                  <DropdownMenuItem
-                    className="text-xs"
-                    onSelect={() => setEditing(true)}
-                  >
-                    Edit store
-                  </DropdownMenuItem>
-                )}
-                {canUpdate && setupComplete && (
-                  <DropdownMenuItem className="text-xs" onSelect={handleToggle}>
-                    {toggleLabel}
-                  </DropdownMenuItem>
-                )}
-                {canUpdate && canDelete && <DropdownMenuSeparator />}
-                {canDelete && (
-                  <>
-                    <DropdownMenuItem
-                      disabled={referenceCount > 0}
-                      onSelect={() => setConfirm("delete")}
-                      className="text-xs text-destructive focus:text-destructive"
+                    <EllipsisIcon className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <RowMenuContent align="end" className="min-w-56 shadow-none">
+                  {canUpdate && !setupComplete && (
+                    <RowMenuItem
+                      className="text-xs"
+                      onSelect={() => setSettingUp(true)}
                     >
-                      Delete
-                    </DropdownMenuItem>
-                    {referenceCount > 0 && (
-                      <p className="whitespace-nowrap px-2 pb-1.5 text-xs text-muted-foreground">
-                        In use by {pluralize(referenceCount, "secret")}. Remove
-                        them first.
-                      </p>
-                    )}
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+                      Finish setup
+                    </RowMenuItem>
+                  )}
+                  {canUpdate && (
+                    // A store in setup may need its region fixed before the role saves.
+                    <RowMenuItem
+                      className="text-xs"
+                      onSelect={() => setEditing(true)}
+                    >
+                      Edit store
+                    </RowMenuItem>
+                  )}
+                  {canUpdate && setupComplete && (
+                    <RowMenuItem className="text-xs" onSelect={handleToggle}>
+                      {toggleLabel}
+                    </RowMenuItem>
+                  )}
+                  {canUpdate && canDelete && <RowMenuSeparator />}
+                  {canDelete && (
+                    <>
+                      <RowMenuItem
+                        disabled={referenceCount > 0}
+                        onSelect={() => setConfirm("delete")}
+                        className="text-xs text-destructive focus:text-destructive"
+                      >
+                        Delete
+                      </RowMenuItem>
+                      {referenceCount > 0 && (
+                        <p className="whitespace-nowrap px-2 pb-1.5 text-xs text-muted-foreground">
+                          In use by {pluralize(referenceCount, "secret")}.
+                          Remove them first.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </RowMenuContent>
+              </RowMenu>
+            )}
+          </div>
         </div>
-      </div>
+      </RowMenuTarget>
 
       {isOpen && (
         <div className="mx-4 mb-4 flex flex-col gap-4 rounded-lg border bg-background p-4">

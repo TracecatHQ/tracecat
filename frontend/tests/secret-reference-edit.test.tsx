@@ -130,7 +130,8 @@ async function openEditor() {
   expect(
     screen.getByRole("button", { name: "Check access" })
   ).toBeInTheDocument()
-  await user.click(screen.getByRole("button", { name: "Edit" }))
+  await user.click(screen.getByRole("button", { name: "Secret actions" }))
+  await user.click(screen.getByRole("menuitem", { name: "Edit" }))
   return user
 }
 

@@ -33,6 +33,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -335,71 +342,67 @@ export function AdminOrgInvitationsDialog({
                       </TableRow>
                     ) : (
                       invitations.map((invitation) => (
-                        <TableRow key={invitation.id}>
-                          <TableCell className="font-medium">
-                            {invitation.email}
-                          </TableCell>
-                          <TableCell>{invitation.role_name}</TableCell>
-                          <TableCell>
-                            <Badge variant={statusVariant(invitation.status)}>
-                              {formatStatus(invitation.status)}
-                            </Badge>
-                            {invitation.last_emailed_at && (
-                              <div className="mt-1 text-xs text-muted-foreground">
-                                {`Emailed ${new Date(
-                                  invitation.last_emailed_at
-                                ).toLocaleString()}`}
-                              </div>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            {new Date(
-                              invitation.expires_at
-                            ).toLocaleDateString()}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex justify-end gap-2">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() =>
-                                  copyInvitationLink(invitation.id)
-                                }
-                              >
-                                <CopyIcon data-icon="inline-start" />
-                                Copy link
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={
-                                  invitation.status !== "pending" ||
-                                  new Date(invitation.expires_at) <=
-                                    new Date() ||
-                                  resendPending
-                                }
-                                onClick={() =>
-                                  handleResendInvitation(invitation)
-                                }
-                              >
-                                <EnvelopeClosedIcon data-icon="inline-start" />
-                                Resend
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                disabled={invitation.status !== "pending"}
-                                onClick={() => setRevokeTarget(invitation)}
-                              >
-                                <TrashIcon data-icon="inline-start" />
-                                Revoke
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
+                        <RowMenuTarget key={invitation.id}>
+                          <TableRow>
+                            <TableCell className="font-medium">
+                              {invitation.email}
+                            </TableCell>
+                            <TableCell>{invitation.role_name}</TableCell>
+                            <TableCell>
+                              <Badge variant={statusVariant(invitation.status)}>
+                                {formatStatus(invitation.status)}
+                              </Badge>
+                              {invitation.last_emailed_at && (
+                                <div className="mt-1 text-xs text-muted-foreground">
+                                  {`Emailed ${new Date(
+                                    invitation.last_emailed_at
+                                  ).toLocaleString()}`}
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {new Date(
+                                invitation.expires_at
+                              ).toLocaleDateString()}
+                            </TableCell>
+                            <TableCell>
+                              <RowMenu>
+                                <RowMenuButton />
+                                <RowMenuContent>
+                                  <RowMenuItem
+                                    onClick={() =>
+                                      copyInvitationLink(invitation.id)
+                                    }
+                                  >
+                                    <CopyIcon data-icon="inline-start" />
+                                    Copy link
+                                  </RowMenuItem>
+                                  <RowMenuItem
+                                    disabled={
+                                      invitation.status !== "pending" ||
+                                      new Date(invitation.expires_at) <=
+                                        new Date() ||
+                                      resendPending
+                                    }
+                                    onClick={() =>
+                                      handleResendInvitation(invitation)
+                                    }
+                                  >
+                                    <EnvelopeClosedIcon data-icon="inline-start" />
+                                    Resend
+                                  </RowMenuItem>
+                                  <RowMenuItem
+                                    disabled={invitation.status !== "pending"}
+                                    onClick={() => setRevokeTarget(invitation)}
+                                  >
+                                    <TrashIcon data-icon="inline-start" />
+                                    Revoke
+                                  </RowMenuItem>
+                                </RowMenuContent>
+                              </RowMenu>
+                            </TableCell>
+                          </TableRow>
+                        </RowMenuTarget>
                       ))
                     )}
                   </TableBody>

@@ -16,12 +16,8 @@ import {
 } from "@/components/organization/org-secret-update"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { useOrgSecrets } from "@/lib/hooks"
 
 export function OrgSecretsTable() {
@@ -140,24 +136,24 @@ export function OrgSecretsTable() {
               enableHiding: false,
               cell: ({ row }) => {
                 return (
-                  <DropdownMenu>
+                  <RowMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" className="size-8 p-0">
                         <span className="sr-only">Open menu</span>
                         <DotsHorizontalIcon className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent>
-                      <DropdownMenuItem
+                    <RowMenuContent>
+                      <RowMenuItem
                         onClick={() =>
                           navigator.clipboard.writeText(row.original.id)
                         }
                       >
                         Copy secret ID
-                      </DropdownMenuItem>
+                      </RowMenuItem>
 
                       <UpdateOrgSecretDialogTrigger asChild>
-                        <DropdownMenuItem
+                        <RowMenuItem
                           onClick={() => {
                             if (!row.original) {
                               console.error("No secret to edit")
@@ -171,11 +167,11 @@ export function OrgSecretsTable() {
                           }}
                         >
                           Edit
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </UpdateOrgSecretDialogTrigger>
 
                       <DeleteOrgSecretAlertDialogTrigger asChild>
-                        <DropdownMenuItem
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           onClick={() => {
                             setSelectedSecret(row.original)
@@ -186,10 +182,10 @@ export function OrgSecretsTable() {
                           }}
                         >
                           Delete
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </DeleteOrgSecretAlertDialogTrigger>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                    </RowMenuContent>
+                  </RowMenu>
                 )
               },
             },

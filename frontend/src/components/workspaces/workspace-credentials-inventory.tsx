@@ -56,6 +56,13 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { CreateCredentialDialog } from "@/components/workspaces/create-credential-dialog"
 import {
@@ -459,99 +466,117 @@ export function WorkspaceCredentialsInventory({
                       }
                     >
                       <div className="border-b border-border/50">
-                        <div
-                          className={cn(
-                            "flex items-center gap-2 px-3 py-1.5 transition-colors",
-                            isExpandable && "hover:bg-muted/50"
-                          )}
-                        >
-                          {isExpandable ? (
-                            <CollapsibleTrigger asChild>
-                              <button
-                                type="button"
-                                className="flex min-w-0 flex-1 items-center gap-2 text-left [&[data-state=open]_.chevron]:rotate-90"
-                              >
-                                <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-                                  <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
+                        <RowMenuTarget>
+                          <div
+                            className={cn(
+                              "flex items-center gap-2 px-3 py-1.5 transition-colors",
+                              isExpandable && "hover:bg-muted/50"
+                            )}
+                          >
+                            {isExpandable ? (
+                              <CollapsibleTrigger asChild>
+                                <button
+                                  type="button"
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left [&[data-state=open]_.chevron]:rotate-90"
+                                >
+                                  <div className="flex h-7 w-7 shrink-0 items-center justify-center">
+                                    <ChevronRight className="chevron size-4 text-muted-foreground transition-transform duration-200" />
+                                  </div>
+                                  <CredentialGroupContent
+                                    name={group.name}
+                                    actions={group.template?.actions}
+                                    label={
+                                      credentialSecretTypeLabels[
+                                        group.secretType
+                                      ] ?? "Secret"
+                                    }
+                                    environments={group.environments}
+                                    isConnected={group.isConnected}
+                                    statusLabel={builtinGap?.label}
+                                    connectedHoverCard={
+                                      <ConnectedEnvironmentsHoverCard
+                                        groupName={group.name}
+                                        environments={group.environments}
+                                        isConnected={group.isConnected}
+                                      />
+                                    }
+                                  />
+                                </button>
+                              </CollapsibleTrigger>
+                            ) : (
+                              <>
+                                <div className="flex h-7 w-7 shrink-0 items-center justify-center" />
+                                <div className="min-w-0 flex-1">
+                                  <CredentialGroupContent
+                                    name={group.name}
+                                    actions={group.template?.actions}
+                                    label={
+                                      credentialSecretTypeLabels[
+                                        group.secretType
+                                      ] ?? "Secret"
+                                    }
+                                    environments={group.environments}
+                                    isConnected={group.isConnected}
+                                    statusLabel={builtinGap?.label}
+                                    connectedHoverCard={
+                                      <ConnectedEnvironmentsHoverCard
+                                        groupName={group.name}
+                                        environments={group.environments}
+                                        isConnected={group.isConnected}
+                                      />
+                                    }
+                                  />
                                 </div>
-                                <CredentialGroupContent
-                                  name={group.name}
-                                  actions={group.template?.actions}
-                                  label={
-                                    credentialSecretTypeLabels[
-                                      group.secretType
-                                    ] ?? "Secret"
-                                  }
-                                  environments={group.environments}
-                                  isConnected={group.isConnected}
-                                  statusLabel={builtinGap?.label}
-                                  connectedHoverCard={
-                                    <ConnectedEnvironmentsHoverCard
-                                      groupName={group.name}
-                                      environments={group.environments}
-                                      isConnected={group.isConnected}
-                                    />
-                                  }
-                                />
-                              </button>
-                            </CollapsibleTrigger>
-                          ) : (
-                            <>
-                              <div className="flex h-7 w-7 shrink-0 items-center justify-center" />
-                              <div className="min-w-0 flex-1">
-                                <CredentialGroupContent
-                                  name={group.name}
-                                  actions={group.template?.actions}
-                                  label={
-                                    credentialSecretTypeLabels[
-                                      group.secretType
-                                    ] ?? "Secret"
-                                  }
-                                  environments={group.environments}
-                                  isConnected={group.isConnected}
-                                  statusLabel={builtinGap?.label}
-                                  connectedHoverCard={
-                                    <ConnectedEnvironmentsHoverCard
-                                      groupName={group.name}
-                                      environments={group.environments}
-                                      isConnected={group.isConnected}
-                                    />
-                                  }
-                                />
-                              </div>
-                            </>
-                          )}
+                              </>
+                            )}
 
-                          <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
-                            {builtinGap && canFinishBuiltinSetup ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                aria-label={`Finish ${builtinGap.connectionName} setup in Getting started`}
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  openSetup("tools", builtinGap.connectionId)
-                                }}
-                              >
-                                Finish setup
-                              </Button>
-                            ) : null}
-                            {group.template ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  setActiveTemplate(group.template)
-                                }}
-                              >
-                                Configure
-                              </Button>
-                            ) : null}
-                          </ItemActions>
-                        </div>
+                            <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
+                              {builtinGap && canFinishBuiltinSetup && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
+                                  aria-label={`Finish ${builtinGap.connectionName} setup in Getting started`}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    openSetup("tools", builtinGap.connectionId)
+                                  }}
+                                >
+                                  Finish setup
+                                </Button>
+                              )}
+                              {(builtinGap && canFinishBuiltinSetup) ||
+                              group.template ? (
+                                <RowMenu>
+                                  <RowMenuButton label="Credential group actions" />
+                                  <RowMenuContent>
+                                    {builtinGap && canFinishBuiltinSetup && (
+                                      <RowMenuItem
+                                        onSelect={() =>
+                                          openSetup(
+                                            "tools",
+                                            builtinGap.connectionId
+                                          )
+                                        }
+                                      >
+                                        Finish setup
+                                      </RowMenuItem>
+                                    )}
+                                    {group.template && (
+                                      <RowMenuItem
+                                        onSelect={() =>
+                                          setActiveTemplate(group.template)
+                                        }
+                                      >
+                                        Configure
+                                      </RowMenuItem>
+                                    )}
+                                  </RowMenuContent>
+                                </RowMenu>
+                              ) : null}
+                            </ItemActions>
+                          </div>
+                        </RowMenuTarget>
 
                         {isExpandable ? (
                           <CollapsibleContent>
@@ -564,84 +589,36 @@ export function WorkspaceCredentialsInventory({
                                 const renderItem = (
                                   check: SecretReferenceCheck | null
                                 ) => (
-                                  <Item
-                                    key={secret.id}
-                                    variant="default"
-                                    size="sm"
-                                    className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 pl-12 text-left"
-                                  >
-                                    <ItemMedia className="translate-y-0 self-center">
-                                      {provider ? (
-                                        <span
-                                          role="img"
-                                          aria-label={provider.label}
-                                        >
-                                          <provider.Icon className="size-6 rounded" />
-                                        </span>
-                                      ) : (
-                                        <SecretIcon
-                                          secretName={group.name}
-                                          actions={group.template?.actions}
-                                          className="size-6 rounded"
-                                        />
-                                      )}
-                                    </ItemMedia>
-                                    <ItemContent className="min-w-0 gap-1">
-                                      <ItemTitle className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                                        <span className="truncate font-medium">
-                                          {normalizeSecretEnvironment(
-                                            secret.environment
-                                          )}
-                                        </span>
-                                        {isExternal &&
-                                          secret.keys.map((key) => (
-                                            <Badge
-                                              key={`${secret.id}-${key}`}
-                                              variant="secondary"
-                                              className="font-mono text-[10px]"
-                                            >
-                                              {key}
-                                            </Badge>
-                                          ))}
-                                        <ManagedResourceStatus
-                                          resourceType="secret_metadata"
-                                          id={secret.id}
-                                          name={secret.name}
-                                          showDetach
-                                        />
-                                        {secret.is_corrupted ? (
-                                          <Badge
-                                            variant="secondary"
-                                            className="text-[10px] text-amber-700"
+                                  <RowMenuTarget key={secret.id}>
+                                    <Item
+                                      variant="default"
+                                      size="sm"
+                                      className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 pl-12 text-left"
+                                    >
+                                      <ItemMedia className="translate-y-0 self-center">
+                                        {provider ? (
+                                          <span
+                                            role="img"
+                                            aria-label={provider.label}
                                           >
-                                            Reconfigure required
-                                          </Badge>
-                                        ) : null}
-                                        {isExternal && !secret.store_id ? (
-                                          <Badge
-                                            variant="secondary"
-                                            className="text-[10px] text-amber-700"
-                                          >
-                                            Choose a store
-                                          </Badge>
-                                        ) : null}
-                                      </ItemTitle>
-                                      {isExternal ? (
-                                        <p
-                                          className="truncate text-xs text-muted-foreground"
-                                          title={
-                                            secret.remote_reference ?? undefined
-                                          }
-                                        >
-                                          {secret.store_name ?? "No store"}
-                                          {" · "}
-                                          <code className="font-mono text-[11px]">
-                                            {secret.remote_reference}
-                                          </code>
-                                        </p>
-                                      ) : (
-                                        <div className="flex flex-wrap gap-1">
-                                          {secret.keys.length > 0 ? (
+                                            <provider.Icon className="size-6 rounded" />
+                                          </span>
+                                        ) : (
+                                          <SecretIcon
+                                            secretName={group.name}
+                                            actions={group.template?.actions}
+                                            className="size-6 rounded"
+                                          />
+                                        )}
+                                      </ItemMedia>
+                                      <ItemContent className="min-w-0 gap-1">
+                                        <ItemTitle className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                          <span className="truncate font-medium">
+                                            {normalizeSecretEnvironment(
+                                              secret.environment
+                                            )}
+                                          </span>
+                                          {isExternal &&
                                             secret.keys.map((key) => (
                                               <Badge
                                                 key={`${secret.id}-${key}`}
@@ -650,80 +627,139 @@ export function WorkspaceCredentialsInventory({
                                               >
                                                 {key}
                                               </Badge>
-                                            ))
-                                          ) : (
-                                            <span className="text-xs text-muted-foreground">
-                                              No keys available
-                                            </span>
-                                          )}
-                                        </div>
-                                      )}
-                                      {check && (
-                                        <SecretReferenceCheckHint
-                                          state={check.state}
-                                        />
-                                      )}
-                                    </ItemContent>
-                                    <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 self-start pl-3">
-                                      {check && (
-                                        <SecretReferenceCheckButton
-                                          state={check.state}
-                                          onCheck={check.run}
-                                        />
-                                      )}
-                                      {isExternal
-                                        ? externalSecretStoresEnabled &&
-                                          canUpdateSecrets && (
-                                            <Button
-                                              variant="outline"
-                                              size="sm"
-                                              className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                              onClick={(event) => {
-                                                event.stopPropagation()
-                                                setEditingExternalSecret(secret)
-                                              }}
+                                            ))}
+                                          <ManagedResourceStatus
+                                            resourceType="secret_metadata"
+                                            id={secret.id}
+                                            name={secret.name}
+                                            showDetach
+                                          />
+                                          {secret.is_corrupted ? (
+                                            <Badge
+                                              variant="secondary"
+                                              className="text-[10px] text-amber-700"
                                             >
-                                              Edit
-                                            </Button>
-                                          )
-                                        : canUpdateSecrets && (
-                                            <EditCredentialsDialogTrigger
-                                              asChild
+                                              Reconfigure required
+                                            </Badge>
+                                          ) : null}
+                                          {isExternal && !secret.store_id ? (
+                                            <Badge
+                                              variant="secondary"
+                                              className="text-[10px] text-amber-700"
                                             >
-                                              <Button
-                                                variant="outline"
-                                                size="sm"
-                                                className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:bg-muted"
-                                                onClick={(event) => {
-                                                  event.stopPropagation()
-                                                  setSelectedSecret(secret)
-                                                }}
-                                              >
-                                                Edit
-                                              </Button>
-                                            </EditCredentialsDialogTrigger>
-                                          )}
-                                      {canDeleteSecrets && (
-                                        <DeleteSecretAlertDialogTrigger asChild>
-                                          <Button
-                                            variant="outline"
-                                            size="sm"
-                                            disabled={isManaged(
-                                              "secret_metadata",
-                                              secret.id
-                                            )}
-                                            className="h-6 border-input bg-background px-2.5 text-[11px] text-foreground hover:border-destructive hover:bg-destructive hover:text-destructive-foreground"
-                                            onClick={(event) => {
-                                              event.stopPropagation()
-                                              setSelectedSecret(secret)
-                                            }}
+                                              Choose a store
+                                            </Badge>
+                                          ) : null}
+                                        </ItemTitle>
+                                        {isExternal ? (
+                                          <p
+                                            className="truncate text-xs text-muted-foreground"
+                                            title={
+                                              secret.remote_reference ??
+                                              undefined
+                                            }
                                           >
-                                            Delete
-                                          </Button>
-                                        </DeleteSecretAlertDialogTrigger>
-                                      )}
-                                    </ItemActions>
-                                  </Item>
+                                            {secret.store_name ?? "No store"}
+                                            {" · "}
+                                            <code className="font-mono text-[11px]">
+                                              {secret.remote_reference}
+                                            </code>
+                                          </p>
+                                        ) : (
+                                          <div className="flex flex-wrap gap-1">
+                                            {secret.keys.length > 0 ? (
+                                              secret.keys.map((key) => (
+                                                <Badge
+                                                  key={`${secret.id}-${key}`}
+                                                  variant="secondary"
+                                                  className="font-mono text-[10px]"
+                                                >
+                                                  {key}
+                                                </Badge>
+                                              ))
+                                            ) : (
+                                              <span className="text-xs text-muted-foreground">
+                                                No keys available
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+                                        {check && (
+                                          <SecretReferenceCheckHint
+                                            state={check.state}
+                                          />
+                                        )}
+                                      </ItemContent>
+                                      <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 self-start pl-3">
+                                        {check && (
+                                          <SecretReferenceCheckButton
+                                            state={check.state}
+                                            onCheck={check.run}
+                                          />
+                                        )}
+                                        {(((isExternal
+                                          ? externalSecretStoresEnabled
+                                          : true) &&
+                                          canUpdateSecrets) ||
+                                          canDeleteSecrets) && (
+                                          <RowMenu>
+                                            <RowMenuButton label="Secret actions" />
+                                            <RowMenuContent>
+                                              {isExternal
+                                                ? externalSecretStoresEnabled &&
+                                                  canUpdateSecrets && (
+                                                    <RowMenuItem
+                                                      onClick={(event) => {
+                                                        event.stopPropagation()
+                                                        setEditingExternalSecret(
+                                                          secret
+                                                        )
+                                                      }}
+                                                    >
+                                                      Edit
+                                                    </RowMenuItem>
+                                                  )
+                                                : canUpdateSecrets && (
+                                                    <EditCredentialsDialogTrigger
+                                                      asChild
+                                                    >
+                                                      <RowMenuItem
+                                                        onClick={(event) => {
+                                                          event.stopPropagation()
+                                                          setSelectedSecret(
+                                                            secret
+                                                          )
+                                                        }}
+                                                      >
+                                                        Edit
+                                                      </RowMenuItem>
+                                                    </EditCredentialsDialogTrigger>
+                                                  )}
+                                              {canDeleteSecrets && (
+                                                <DeleteSecretAlertDialogTrigger
+                                                  asChild
+                                                >
+                                                  <RowMenuItem
+                                                    disabled={isManaged(
+                                                      "secret_metadata",
+                                                      secret.id
+                                                    )}
+                                                    className="text-destructive focus:text-destructive"
+                                                    onClick={(event) => {
+                                                      event.stopPropagation()
+                                                      setSelectedSecret(secret)
+                                                    }}
+                                                  >
+                                                    Delete
+                                                  </RowMenuItem>
+                                                </DeleteSecretAlertDialogTrigger>
+                                              )}
+                                            </RowMenuContent>
+                                          </RowMenu>
+                                        )}
+                                      </ItemActions>
+                                    </Item>
+                                  </RowMenuTarget>
                                 )
                                 if (
                                   !isExternal ||

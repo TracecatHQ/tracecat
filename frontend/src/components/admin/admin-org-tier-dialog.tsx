@@ -15,6 +15,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -430,79 +437,101 @@ export function AdminOrgTierDialog({
                         const isInvalidDraft = hasDraft && parsedDraft === null
 
                         return (
-                          <TableRow key={row.key}>
-                            <TableCell className="text-xs font-medium whitespace-nowrap">
-                              {row.label}
-                            </TableCell>
-                            <TableCell
-                              className={cn(
-                                "text-xs tabular-nums whitespace-nowrap",
-                                tierValue == null && "text-muted-foreground"
-                              )}
-                            >
-                              {formatTierLimit(tierValue)}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap">
-                              {hasDraft ? (
-                                <Input
-                                  type="number"
-                                  min={1}
-                                  step={1}
-                                  inputMode="numeric"
-                                  aria-label={`${row.label} override`}
-                                  value={draft}
-                                  onChange={(event) =>
-                                    handleOverrideChange(
-                                      row.key,
-                                      event.target.value
-                                    )
-                                  }
-                                  className={cn(
-                                    "h-7 w-24 text-xs tabular-nums focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                                    isInvalidDraft
-                                      ? "border-destructive"
-                                      : "border-blue-500/40 bg-blue-500/5"
+                          <RowMenuTarget key={row.key}>
+                            <TableRow>
+                              <TableCell className="text-xs font-medium whitespace-nowrap">
+                                {row.label}
+                              </TableCell>
+                              <TableCell
+                                className={cn(
+                                  "text-xs tabular-nums whitespace-nowrap",
+                                  tierValue == null && "text-muted-foreground"
+                                )}
+                              >
+                                {formatTierLimit(tierValue)}
+                              </TableCell>
+                              <TableCell className="whitespace-nowrap">
+                                {hasDraft ? (
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    step={1}
+                                    inputMode="numeric"
+                                    aria-label={`${row.label} override`}
+                                    value={draft}
+                                    onChange={(event) =>
+                                      handleOverrideChange(
+                                        row.key,
+                                        event.target.value
+                                      )
+                                    }
+                                    className={cn(
+                                      "h-7 w-24 text-xs tabular-nums focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                                      isInvalidDraft
+                                        ? "border-destructive"
+                                        : "border-blue-500/40 bg-blue-500/5"
+                                    )}
+                                  />
+                                ) : (
+                                  <span className="text-xs text-muted-foreground">
+                                    none
+                                  </span>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-xs font-semibold tabular-nums whitespace-nowrap">
+                                {isInvalidDraft ? (
+                                  <span className="font-normal text-destructive">
+                                    Invalid
+                                  </span>
+                                ) : (
+                                  formatTierLimit(effectiveValue)
+                                )}
+                              </TableCell>
+                              <TableCell className="text-right whitespace-nowrap">
+                                <div className="flex items-center justify-end gap-1">
+                                  {hasDraft ? (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-7 px-2 text-xs"
+                                      onClick={() => handleResetField(row.key)}
+                                    >
+                                      Reset to tier
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-7 px-2.5 text-xs"
+                                      onClick={() =>
+                                        handleStartOverride(row.key)
+                                      }
+                                    >
+                                      Override
+                                    </Button>
                                   )}
-                                />
-                              ) : (
-                                <span className="text-xs text-muted-foreground">
-                                  none
-                                </span>
-                              )}
-                            </TableCell>
-                            <TableCell className="text-xs font-semibold tabular-nums whitespace-nowrap">
-                              {isInvalidDraft ? (
-                                <span className="font-normal text-destructive">
-                                  Invalid
-                                </span>
-                              ) : (
-                                formatTierLimit(effectiveValue)
-                              )}
-                            </TableCell>
-                            <TableCell className="text-right whitespace-nowrap">
-                              {hasDraft ? (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-7 px-2 text-xs"
-                                  onClick={() => handleResetField(row.key)}
-                                >
-                                  Reset to tier
-                                </Button>
-                              ) : (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-7 px-2.5 text-xs"
-                                  onClick={() => handleStartOverride(row.key)}
-                                >
-                                  Override
-                                </Button>
-                              )}
-                            </TableCell>
-                          </TableRow>
+                                  <RowMenu>
+                                    <RowMenuButton />
+                                    <RowMenuContent align="end">
+                                      <RowMenuItem
+                                        onSelect={() => {
+                                          if (hasDraft)
+                                            handleResetField(row.key)
+                                          else handleStartOverride(row.key)
+                                        }}
+                                      >
+                                        {hasDraft
+                                          ? "Reset to tier"
+                                          : "Override"}
+                                      </RowMenuItem>
+                                    </RowMenuContent>
+                                  </RowMenu>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          </RowMenuTarget>
                         )
                       })}
                     </TableBody>

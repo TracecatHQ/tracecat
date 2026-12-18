@@ -26,6 +26,10 @@ import { buildRelatedCasesColumnDef } from "@/components/cases/case-related-case
 import { TASK_ICON_TRIGGER_CLASS } from "@/components/cases/case-task-fields"
 import { Spinner } from "@/components/loading/spinner"
 import { AgGridPagination } from "@/components/tables/ag-grid-pagination"
+import {
+  GRID_ROW_ACTIONS_COLUMN,
+  GridRowMenuProvider,
+} from "@/components/tables/ag-grid-row-actions"
 import { TableCellValueDialog } from "@/components/tables/table-cell-value-dialog"
 import {
   TablePanelProvider,
@@ -40,8 +44,6 @@ import { Button } from "@/components/ui/button"
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import {
@@ -50,6 +52,11 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  RowMenuContextItems,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -330,9 +337,13 @@ export function CaseLinkedTable({
     }
   }
 
+  const hasRowActions = Boolean(onOpenRowProfile || canEditCells || canUpdate)
   const pinnedColumnDefs = useMemo(
-    () => [buildRelatedCasesColumnDef({ caseId, workspaceId, tableId })],
-    [caseId, workspaceId, tableId]
+    () => [
+      buildRelatedCasesColumnDef({ caseId, workspaceId, tableId }),
+      ...(hasRowActions ? [GRID_ROW_ACTIONS_COLUMN] : []),
+    ],
+    [caseId, workspaceId, tableId, hasRowActions]
   )
 
   const rowClassRules = useMemo<RowClassRules<TableRowRead>>(
@@ -393,6 +404,41 @@ export function CaseLinkedTable({
     setMenuRow(row)
   }
 
+  function renderRowItems(row: TableRowRead) {
+    return (
+      <>
+        {onOpenRowProfile && (
+          <RowMenuItem onSelect={() => onOpenRowProfile(row.id)}>
+            <PanelLeftOpen className="mr-2 size-3.5" />
+            Open profile
+          </RowMenuItem>
+        )}
+        {canEditCells && (
+          <RowMenuItem
+            disabled={!isAvailableRow(row)}
+            onSelect={() => setEditRow(row)}
+          >
+            <Pencil className="mr-2 size-3.5" />
+            Edit row
+          </RowMenuItem>
+        )}
+        {canUpdate && (
+          <>
+            {(onOpenRowProfile || canEditCells) && <RowMenuSeparator />}
+            <RowMenuItem
+              className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+              disabled={unlinkCaseRowsIsPending}
+              onSelect={() => handleUnlinkRow(row)}
+            >
+              <Unlink2 className="mr-2 size-3.5" />
+              Unlink row
+            </RowMenuItem>
+          </>
+        )}
+      </>
+    )
+  }
+
   async function handleCellValueChange({
     rowId,
     column,
@@ -426,13 +472,13 @@ export function CaseLinkedTable({
     )
   } else {
     gridContent = (
-      <>
+      <GridRowMenuProvider value={renderRowItems}>
         {/* Non-modal: a modal menu closing alongside the expanded dialog can
             leave `pointer-events: none` stuck on the body. */}
         <ContextMenu modal={false}>
           <ContextMenuTrigger
             asChild
-            disabled={menuRow === null}
+            disabled={!hasRowActions || menuRow === null}
             onContextMenu={handleGridContextMenu}
           >
             <div
@@ -472,44 +518,15 @@ export function CaseLinkedTable({
               />
             </div>
           </ContextMenuTrigger>
-          {menuRow && (
+          {hasRowActions && menuRow && (
             <ContextMenuContent className="w-48">
-              {onOpenRowProfile && (
-                <ContextMenuItem
-                  className="text-xs"
-                  onSelect={() => onOpenRowProfile(menuRow.id)}
-                >
-                  <PanelLeftOpen className="mr-2 size-3.5" />
-                  Open profile
-                </ContextMenuItem>
-              )}
-              {canEditCells && (
-                <ContextMenuItem
-                  className="text-xs"
-                  disabled={!isAvailableRow(menuRow)}
-                  onSelect={() => setEditRow(menuRow)}
-                >
-                  <Pencil className="mr-2 size-3.5" />
-                  Edit row
-                </ContextMenuItem>
-              )}
-              {canUpdate && (
-                <>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    className="text-xs text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-                    disabled={unlinkCaseRowsIsPending}
-                    onSelect={() => handleUnlinkRow(menuRow)}
-                  >
-                    <Unlink2 className="mr-2 size-3.5" />
-                    Unlink row
-                  </ContextMenuItem>
-                </>
-              )}
+              <RowMenuContextItems>
+                {renderRowItems(menuRow)}
+              </RowMenuContextItems>
             </ContextMenuContent>
           )}
         </ContextMenu>
-      </>
+      </GridRowMenuProvider>
     )
   }
 

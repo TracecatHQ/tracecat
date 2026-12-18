@@ -33,6 +33,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge, badgeVariants } from "@/components/ui/badge"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Tooltip,
@@ -487,59 +494,57 @@ function SessionRow({
   }
 
   return (
-    <div
-      onClick={() => onSelect(session.id)}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) {
-          return
-        }
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault()
-          onSelect(session.id)
-        }
-      }}
-      role="button"
-      tabIndex={0}
-      data-status={session.statusGroup}
-      style={gridStyle(columns, showActions)}
-      className={cn(
-        "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-4 pr-3 transition-colors",
-        "hover:bg-muted/50",
-        isSelected && "bg-muted hover:bg-muted"
-      )}
-    >
-      <SessionStatusIcon status={session.statusGroup} />
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-xs">{getDisplayName(session)}</span>
-        {session.channelThread ? (
-          <ThreadChannelBadge channelThread={session.channelThread} />
-        ) : null}
-      </div>
-      {columns.map(renderCell)}
-      {showActions && (
-        <div className="flex justify-end">
-          {onRequestDelete && session.pendingApprovalCount > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onRequestDelete(session.id)
-              }}
-              disabled={isDeleting}
-              className={cn(
-                "flex size-6 items-center justify-center rounded text-muted-foreground transition-colors",
-                "opacity-0 group-hover/row:opacity-100",
-                "hover:bg-destructive/10 hover:text-destructive",
-                isDeleting && "cursor-not-allowed opacity-50"
-              )}
-              aria-label="Delete approval"
-            >
-              <Trash2Icon className="size-3.5" />
-            </button>
-          )}
+    <RowMenuTarget>
+      <div
+        onClick={() => onSelect(session.id)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) {
+            return
+          }
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            onSelect(session.id)
+          }
+        }}
+        role="button"
+        tabIndex={0}
+        data-status={session.statusGroup}
+        style={gridStyle(columns, showActions)}
+        className={cn(
+          "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-4 pr-3 transition-colors",
+          "hover:bg-muted/50",
+          isSelected && "bg-muted hover:bg-muted"
+        )}
+      >
+        <SessionStatusIcon status={session.statusGroup} />
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-xs">{getDisplayName(session)}</span>
+          {session.channelThread ? (
+            <ThreadChannelBadge channelThread={session.channelThread} />
+          ) : null}
         </div>
-      )}
-    </div>
+        {columns.map(renderCell)}
+        {showActions && (
+          <div className="flex justify-end">
+            {onRequestDelete && session.pendingApprovalCount > 0 && (
+              <RowMenu>
+                <RowMenuButton className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+                <RowMenuContent>
+                  <RowMenuItem
+                    disabled={isDeleting}
+                    className="text-destructive focus:text-destructive"
+                    onSelect={() => onRequestDelete(session.id)}
+                  >
+                    <Trash2Icon className="mr-2 size-3.5" />
+                    Delete approval
+                  </RowMenuItem>
+                </RowMenuContent>
+              </RowMenu>
+            )}
+          </div>
+        )}
+      </div>
+    </RowMenuTarget>
   )
 }
 

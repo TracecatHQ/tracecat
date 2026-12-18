@@ -10,7 +10,7 @@ import {
   type WorkflowEventsListRow,
 } from "@/components/events/workflow-events-list"
 import { Spinner } from "@/components/loading/spinner"
-import { ContextMenuItem } from "@/components/ui/context-menu"
+import { RowMenuItem } from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -165,14 +165,14 @@ export function WorkflowExecutionEventHistory({
           : undefined,
         contextMenu:
           onRerunFrom && !actionRef.startsWith("__workflow_") ? (
-            <ContextMenuItem
+            <RowMenuItem
               className="gap-2 text-xs"
               disabled={execution.status === "RUNNING"}
               onSelect={() => onRerunFrom(actionRef)}
             >
               <RotateCcwIcon className="size-3.5" />
               Rerun from this action
-            </ContextMenuItem>
+            </RowMenuItem>
           ) : undefined,
       }
     }

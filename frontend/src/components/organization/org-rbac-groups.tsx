@@ -61,15 +61,15 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   Select,
   SelectContent,
@@ -429,7 +429,7 @@ function GroupListItem({
       isExpanded={isExpanded}
       onExpandedChange={onExpandedChange}
       actions={
-        <DropdownMenu>
+        <RowMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
@@ -439,30 +439,30 @@ function GroupListItem({
               <DotsHorizontalIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
+          <RowMenuContent align="end">
+            <RowMenuItem
               onClick={() => navigator.clipboard.writeText(group.id)}
             >
               Copy group ID
-            </DropdownMenuItem>
-            {hasGatedItems && <DropdownMenuSeparator />}
+            </RowMenuItem>
+            {hasGatedItems && <RowMenuSeparator />}
             {permissions.canUpdateGroup && (
               <DialogTrigger asChild>
-                <DropdownMenuItem onClick={onEdit}>Edit group</DropdownMenuItem>
+                <RowMenuItem onClick={onEdit}>Edit group</RowMenuItem>
               </DialogTrigger>
             )}
             {permissions.canDeleteGroup && (
               <AlertDialogTrigger asChild>
-                <DropdownMenuItem
+                <RowMenuItem
                   className="text-rose-500 focus:text-rose-600"
                   onClick={onDelete}
                 >
                   Delete
-                </DropdownMenuItem>
+                </RowMenuItem>
               </AlertDialogTrigger>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </RowMenuContent>
+        </RowMenu>
       }
     >
       <GroupExpandedContent

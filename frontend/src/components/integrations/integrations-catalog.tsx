@@ -44,6 +44,13 @@ import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import { Badge } from "@/components/ui/badge"
 import { isCodeEditorPanelEscape } from "@/components/ui/dialog"
 import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -698,84 +705,94 @@ function VendorTile({
   const subtitle = tileDescription(vendor)
 
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={`Open ${vendor.name}`}
-      className={cn(
-        "group flex w-full items-center gap-3.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        selected && "bg-muted/60 ring-1 ring-inset ring-border"
-      )}
-    >
-      <span className="flex size-11 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background">
-        <VendorIcon vendor={vendor} className="size-6 rounded-sm" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-sm font-medium text-foreground">
-            {vendor.name}
+    <RowMenuTarget>
+      <div className="group/item flex items-center">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`Open ${vendor.name}`}
+          className={cn(
+            "group flex w-full items-center gap-3.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            selected && "bg-muted/60 ring-1 ring-inset ring-border"
+          )}
+        >
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background">
+            <VendorIcon vendor={vendor} className="size-6 rounded-sm" />
           </span>
-          {vendor.isCustom ? (
-            <Badge
-              variant="secondary"
-              className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
-            >
-              Custom
-            </Badge>
-          ) : null}
-          {kinds.map((kind) => {
-            const kindConnected = isKindConnected(vendor, kind)
-            return (
-              <Badge
-                key={kind}
-                variant="outline"
-                className={cn(
-                  "h-4 shrink-0 gap-1 px-1.5 text-[10px] font-normal",
-                  kindConnected
-                    ? "border-emerald-500/40 text-foreground"
-                    : "text-muted-foreground"
-                )}
-              >
-                {kindConnected ? (
-                  <span
-                    className="size-1.5 rounded-full bg-emerald-500"
-                    aria-hidden="true"
-                  />
-                ) : null}
-                {AUTH_KIND_LABELS[kind]}
-              </Badge>
-            )
-          })}
-        </span>
-        <span className="mt-1 truncate text-xs text-muted-foreground">
-          {subtitle}
-        </span>
-      </span>
-      <span className="shrink-0 pl-2">
-        {connected ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                className="flex size-8 items-center justify-center text-emerald-600 dark:text-emerald-400"
-                aria-label="Connected"
-              >
-                <Check className="size-4" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-sm font-medium text-foreground">
+                {vendor.name}
               </span>
-            </TooltipTrigger>
-            <TooltipContent side="left">
-              <p>{summary.join(" · ")}</p>
-            </TooltipContent>
-          </Tooltip>
-        ) : (
-          <span
-            className="flex size-8 items-center justify-center rounded-md border border-border/70 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
-            aria-hidden="true"
-          >
-            <Plus className="size-4" />
+              {vendor.isCustom ? (
+                <Badge
+                  variant="secondary"
+                  className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
+                >
+                  Custom
+                </Badge>
+              ) : null}
+              {kinds.map((kind) => {
+                const kindConnected = isKindConnected(vendor, kind)
+                return (
+                  <Badge
+                    key={kind}
+                    variant="outline"
+                    className={cn(
+                      "h-4 shrink-0 gap-1 px-1.5 text-[10px] font-normal",
+                      kindConnected
+                        ? "border-emerald-500/40 text-foreground"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {kindConnected ? (
+                      <span
+                        className="size-1.5 rounded-full bg-emerald-500"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    {AUTH_KIND_LABELS[kind]}
+                  </Badge>
+                )
+              })}
+            </span>
+            <span className="mt-1 truncate text-xs text-muted-foreground">
+              {subtitle}
+            </span>
           </span>
-        )}
-      </span>
-    </button>
+          <span className="shrink-0 pl-2">
+            {connected ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    className="flex size-8 items-center justify-center text-emerald-600 dark:text-emerald-400"
+                    aria-label="Connected"
+                  >
+                    <Check className="size-4" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="left">
+                  <p>{summary.join(" · ")}</p>
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              <span
+                className="flex size-8 items-center justify-center rounded-md border border-border/70 bg-background text-muted-foreground transition-colors group-hover:border-foreground/30 group-hover:text-foreground"
+                aria-hidden="true"
+              >
+                <Plus className="size-4" />
+              </span>
+            )}
+          </span>
+        </button>
+        <RowMenu>
+          <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+          <RowMenuContent>
+            <RowMenuItem onSelect={onOpen}>Open integration</RowMenuItem>
+          </RowMenuContent>
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 

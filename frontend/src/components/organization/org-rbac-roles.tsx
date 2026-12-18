@@ -45,13 +45,13 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogTrigger } from "@/components/ui/dialog"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useRbacRoles, useRbacScopes } from "@/lib/hooks"
 import { groupScopesByResource } from "@/lib/rbac"
@@ -425,7 +425,7 @@ function RoleListItem({
       isExpanded={isExpanded}
       onExpandedChange={onExpandedChange}
       actions={
-        <DropdownMenu>
+        <RowMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
@@ -435,36 +435,32 @@ function RoleListItem({
               <DotsHorizontalIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onClick={() => navigator.clipboard.writeText(role.id)}
-            >
+          <RowMenuContent align="end">
+            <RowMenuItem onClick={() => navigator.clipboard.writeText(role.id)}>
               Copy role ID
-            </DropdownMenuItem>
+            </RowMenuItem>
             {!role.is_system && (
               <>
-                {(canUpdateRole || canDeleteRole) && <DropdownMenuSeparator />}
+                {(canUpdateRole || canDeleteRole) && <RowMenuSeparator />}
                 {canUpdateRole && (
                   <DialogTrigger asChild>
-                    <DropdownMenuItem onClick={onEdit}>
-                      Edit role
-                    </DropdownMenuItem>
+                    <RowMenuItem onClick={onEdit}>Edit role</RowMenuItem>
                   </DialogTrigger>
                 )}
                 {canDeleteRole && (
                   <AlertDialogTrigger asChild>
-                    <DropdownMenuItem
+                    <RowMenuItem
                       className="text-rose-500 focus:text-rose-600"
                       onClick={onDelete}
                     >
                       Delete
-                    </DropdownMenuItem>
+                    </RowMenuItem>
                   </AlertDialogTrigger>
                 )}
               </>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </RowMenuContent>
+        </RowMenu>
       }
     >
       <RoleDetails role={role} />

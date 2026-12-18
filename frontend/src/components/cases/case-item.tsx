@@ -68,18 +68,19 @@ import {
 } from "@/components/timestamps"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
-  ContextMenu,
-  ContextMenuCheckboxItem,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuRadioGroup,
-  ContextMenuRadioItem,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
+  RowMenu,
+  RowMenuButton,
+  RowMenuCheckboxItem,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuRadioGroup,
+  RowMenuRadioItem,
+  RowMenuSeparator,
+  RowMenuSub,
+  RowMenuSubContent,
+  RowMenuSubTrigger,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -702,8 +703,8 @@ export function CaseItem({
     ) : null
 
   const contextMenuContent = (
-    <ContextMenuContent className="w-48">
-      <ContextMenuItem asChild className="text-xs">
+    <RowMenuContent className="w-48">
+      <RowMenuItem asChild className="text-xs">
         <Link
           href={caseHref(workspaceId, caseData.id)}
           target="_blank"
@@ -712,37 +713,37 @@ export function CaseItem({
           <ExternalLink className="mr-2 size-3.5" />
           Open in new tab
         </Link>
-      </ContextMenuItem>
+      </RowMenuItem>
 
       {onOpenInSidePanel && (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           onClick={() => onOpenInSidePanel(caseData)}
         >
           <PanelRight className="mr-2 size-3.5" />
           Open in side panel
-        </ContextMenuItem>
+        </RowMenuItem>
       )}
 
-      <ContextMenuItem className="text-xs" onClick={handleCopyId}>
+      <RowMenuItem className="text-xs" onClick={handleCopyId}>
         <Copy className="mr-2 size-3.5" />
         Copy case ID
-      </ContextMenuItem>
+      </RowMenuItem>
 
-      <ContextMenuSeparator />
+      <RowMenuSeparator />
 
       {/* Status submenu */}
-      <ContextMenuSub>
-        <ContextMenuSubTrigger className="text-xs">
+      <RowMenuSub>
+        <RowMenuSubTrigger className="text-xs">
           <SignalIcon className="mr-2 size-3.5" />
           Status
-        </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="w-40">
-          <ContextMenuRadioGroup value={caseData.status}>
+        </RowMenuSubTrigger>
+        <RowMenuSubContent className="w-40">
+          <RowMenuRadioGroup value={caseData.status}>
             {Object.values(STATUSES).map((status) => {
               const StatusIcon = status.icon
               return (
-                <ContextMenuRadioItem
+                <RowMenuRadioItem
                   key={status.value}
                   value={status.value}
                   className="text-xs"
@@ -755,25 +756,25 @@ export function CaseItem({
                     )}
                   />
                   {status.label}
-                </ContextMenuRadioItem>
+                </RowMenuRadioItem>
               )
             })}
-          </ContextMenuRadioGroup>
-        </ContextMenuSubContent>
-      </ContextMenuSub>
+          </RowMenuRadioGroup>
+        </RowMenuSubContent>
+      </RowMenuSub>
 
       {/* Priority submenu */}
-      <ContextMenuSub>
-        <ContextMenuSubTrigger className="text-xs">
+      <RowMenuSub>
+        <RowMenuSubTrigger className="text-xs">
           <SignalHighIcon className="mr-2 size-3.5" />
           Priority
-        </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="w-40">
-          <ContextMenuRadioGroup value={caseData.priority}>
+        </RowMenuSubTrigger>
+        <RowMenuSubContent className="w-40">
+          <RowMenuRadioGroup value={caseData.priority}>
             {Object.values(PRIORITIES).map((priority) => {
               const PriorityIcon = priority.icon
               return (
-                <ContextMenuRadioItem
+                <RowMenuRadioItem
                   key={priority.value}
                   value={priority.value}
                   className="text-xs"
@@ -786,25 +787,25 @@ export function CaseItem({
                     )}
                   />
                   {priority.label}
-                </ContextMenuRadioItem>
+                </RowMenuRadioItem>
               )
             })}
-          </ContextMenuRadioGroup>
-        </ContextMenuSubContent>
-      </ContextMenuSub>
+          </RowMenuRadioGroup>
+        </RowMenuSubContent>
+      </RowMenuSub>
 
       {/* Severity submenu */}
-      <ContextMenuSub>
-        <ContextMenuSubTrigger className="text-xs">
+      <RowMenuSub>
+        <RowMenuSubTrigger className="text-xs">
           <ShieldAlertIcon className="mr-2 size-3.5" />
           Severity
-        </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="w-40">
-          <ContextMenuRadioGroup value={caseData.severity}>
+        </RowMenuSubTrigger>
+        <RowMenuSubContent className="w-40">
+          <RowMenuRadioGroup value={caseData.severity}>
             {Object.values(SEVERITIES).map((severity) => {
               const SeverityIcon = severity.icon
               return (
-                <ContextMenuRadioItem
+                <RowMenuRadioItem
                   key={severity.value}
                   value={severity.value}
                   className="text-xs"
@@ -817,33 +818,33 @@ export function CaseItem({
                     )}
                   />
                   {severity.label}
-                </ContextMenuRadioItem>
+                </RowMenuRadioItem>
               )
             })}
-          </ContextMenuRadioGroup>
-        </ContextMenuSubContent>
-      </ContextMenuSub>
+          </RowMenuRadioGroup>
+        </RowMenuSubContent>
+      </RowMenuSub>
 
       {/* Verdict submenu */}
-      <ContextMenuSub>
-        <ContextMenuSubTrigger className="text-xs">
+      <RowMenuSub>
+        <RowMenuSubTrigger className="text-xs">
           <ScaleIcon className="mr-2 size-3.5" />
           Verdict
-        </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="w-40">
-          <ContextMenuRadioGroup value={caseData.verdict ?? NO_VERDICT}>
-            <ContextMenuRadioItem
+        </RowMenuSubTrigger>
+        <RowMenuSubContent className="w-40">
+          <RowMenuRadioGroup value={caseData.verdict ?? NO_VERDICT}>
+            <RowMenuRadioItem
               value={NO_VERDICT}
               className="text-xs"
               onClick={() => handleVerdictChange(null)}
             >
               <CircleDashedIcon className="mr-2 size-3.5 text-muted-foreground" />
               No verdict
-            </ContextMenuRadioItem>
+            </RowMenuRadioItem>
             {Object.values(VERDICTS).map((verdict) => {
               const VerdictIcon = verdict.icon
               return (
-                <ContextMenuRadioItem
+                <RowMenuRadioItem
                   key={verdict.value}
                   value={verdict.value}
                   className="text-xs"
@@ -856,33 +857,33 @@ export function CaseItem({
                     )}
                   />
                   {verdict.label}
-                </ContextMenuRadioItem>
+                </RowMenuRadioItem>
               )
             })}
-          </ContextMenuRadioGroup>
-        </ContextMenuSubContent>
-      </ContextMenuSub>
+          </RowMenuRadioGroup>
+        </RowMenuSubContent>
+      </RowMenuSub>
 
       {/* Assignee submenu */}
-      <ContextMenuSub>
-        <ContextMenuSubTrigger className="text-xs">
+      <RowMenuSub>
+        <RowMenuSubTrigger className="text-xs">
           <UserIcon className="mr-2 size-3.5" />
           Assignee
-        </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="w-56">
-          <ContextMenuRadioGroup value={caseData.assignee?.id ?? UNASSIGNED}>
-            <ContextMenuRadioItem
+        </RowMenuSubTrigger>
+        <RowMenuSubContent className="w-56">
+          <RowMenuRadioGroup value={caseData.assignee?.id ?? UNASSIGNED}>
+            <RowMenuRadioItem
               value={UNASSIGNED}
               className="text-xs"
               onClick={() => handleAssigneeChange(UNASSIGNED)}
             >
               <CircleSlashIcon className="mr-2 size-3 text-muted-foreground/50" />
               Unassigned
-            </ContextMenuRadioItem>
+            </RowMenuRadioItem>
             {members?.map((member) => {
               const initials = member.email[0].toUpperCase()
               return (
-                <ContextMenuRadioItem
+                <RowMenuRadioItem
                   key={member.user_id}
                   value={member.user_id}
                   className="text-xs"
@@ -894,25 +895,25 @@ export function CaseItem({
                     </AvatarFallback>
                   </Avatar>
                   <span className="truncate">{member.email}</span>
-                </ContextMenuRadioItem>
+                </RowMenuRadioItem>
               )
             })}
-          </ContextMenuRadioGroup>
-        </ContextMenuSubContent>
-      </ContextMenuSub>
+          </RowMenuRadioGroup>
+        </RowMenuSubContent>
+      </RowMenuSub>
 
       {/* Tags submenu */}
       {tags && tags.length > 0 ? (
-        <ContextMenuSub>
-          <ContextMenuSubTrigger className="text-xs">
+        <RowMenuSub>
+          <RowMenuSubTrigger className="text-xs">
             <TagsIcon className="mr-2 size-3.5" />
             Tags
-          </ContextMenuSubTrigger>
-          <ContextMenuSubContent className="w-48">
+          </RowMenuSubTrigger>
+          <RowMenuSubContent className="w-48">
             {tags.map((tag) => {
               const hasTag = effectiveTagIds.has(tag.id)
               return (
-                <ContextMenuCheckboxItem
+                <RowMenuCheckboxItem
                   key={tag.id}
                   className="text-xs"
                   checked={hasTag}
@@ -931,19 +932,19 @@ export function CaseItem({
                     }}
                   />
                   <span>{tag.name}</span>
-                </ContextMenuCheckboxItem>
+                </RowMenuCheckboxItem>
               )
             })}
-          </ContextMenuSubContent>
-        </ContextMenuSub>
+          </RowMenuSubContent>
+        </RowMenuSub>
       ) : (
-        <ContextMenuItem
+        <RowMenuItem
           className="!bg-transparent text-xs !text-muted-foreground hover:cursor-not-allowed"
           disabled
         >
           <TagsIcon className="mr-2 size-3.5" />
           <span>No tags available</span>
-        </ContextMenuItem>
+        </RowMenuItem>
       )}
 
       {/* Dropdown submenus */}
@@ -954,8 +955,8 @@ export function CaseItem({
         )
         const currentOptionId = currentValue?.option_id ?? NONE_VALUE
         return (
-          <ContextMenuSub key={definition.id}>
-            <ContextMenuSubTrigger className="text-xs">
+          <RowMenuSub key={definition.id}>
+            <RowMenuSubTrigger className="text-xs">
               {definition.icon_name ? (
                 <DynamicLucideIcon
                   name={definition.icon_name}
@@ -966,23 +967,23 @@ export function CaseItem({
                 <ListIcon className="mr-2 size-3.5" />
               )}
               {definition.name}
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className="w-48">
-              <ContextMenuRadioGroup value={currentOptionId}>
-                <ContextMenuRadioItem
+            </RowMenuSubTrigger>
+            <RowMenuSubContent className="w-48">
+              <RowMenuRadioGroup value={currentOptionId}>
+                <RowMenuRadioItem
                   value={NONE_VALUE}
                   className="text-xs"
                   onClick={() => handleDropdownChange(definition.id, null)}
                 >
                   <CircleIcon className="mr-2 size-3.5 text-muted-foreground" />
                   None
-                </ContextMenuRadioItem>
+                </RowMenuRadioItem>
                 {definition.options?.map((opt) => {
                   const optionStyle = opt.color
                     ? ({ color: opt.color } as React.CSSProperties)
                     : undefined
                   return (
-                    <ContextMenuRadioItem
+                    <RowMenuRadioItem
                       key={opt.id}
                       value={opt.id}
                       className="text-xs"
@@ -1011,211 +1012,213 @@ export function CaseItem({
                         <CircleIcon className="mr-2 size-3.5 text-muted-foreground" />
                       )}
                       <span style={optionStyle}>{opt.label}</span>
-                    </ContextMenuRadioItem>
+                    </RowMenuRadioItem>
                   )
                 })}
-              </ContextMenuRadioGroup>
-            </ContextMenuSubContent>
-          </ContextMenuSub>
+              </RowMenuRadioGroup>
+            </RowMenuSubContent>
+          </RowMenuSub>
         )
       })}
 
       {onDeleteRequest && (
         <>
-          <ContextMenuSeparator />
-          <ContextMenuItem
+          <RowMenuSeparator />
+          <RowMenuItem
             className="text-xs text-rose-500 focus:text-rose-600"
             onClick={() => onDeleteRequest(caseData)}
           >
             <Trash2 className="mr-2 size-3.5" />
             Delete
-          </ContextMenuItem>
+          </RowMenuItem>
         </>
       )}
-    </ContextMenuContent>
+    </RowMenuContent>
   )
 
   if (isColumns) {
     return (
-      <ContextMenu onOpenChange={setIsContextMenuOpen}>
-        <ContextMenuTrigger asChild>
-          <div
-            role="row"
-            className={cn(
-              "grid w-full items-center border-b border-border/50 pl-3 pr-3",
-              rowClassName
-            )}
-            style={{ gridTemplateColumns }}
-          >
-            <div role="gridcell" className="flex items-center">
-              {checkbox}
-            </div>
-            <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-              <Link
-                href={href}
-                onClick={handleLinkClick}
-                className="col-[2/-1] grid items-center bg-transparent py-1.5 text-left"
-                style={{ gridTemplateColumns: "subgrid" }}
-              >
-                <span className="truncate pr-3 text-xs font-medium text-muted-foreground">
-                  {caseData.short_id}
-                </span>
-                <div className="min-w-0 pr-3">
-                  <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-                    <span className="truncate text-xs">{caseData.summary}</span>
-                    {parentIndicators}
-                  </div>
-                  {searchMatch}
-                </div>
-                <ColumnCell>
-                  {statusConfig && (
-                    <CaseBadge
-                      value={caseData.status}
-                      label={statusConfig.label}
-                      icon={statusConfig.icon}
-                      color={statusConfig.color}
-                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                    />
-                  )}
-                </ColumnCell>
-                <ColumnCell>
-                  {priorityConfig && (
-                    <CaseBadge
-                      value={caseData.priority}
-                      label={priorityConfig.label}
-                      icon={priorityConfig.icon}
-                      color={priorityConfig.color}
-                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                    />
-                  )}
-                </ColumnCell>
-                <ColumnCell>
-                  {severityConfig && (
-                    <CaseBadge
-                      value={caseData.severity}
-                      label={severityConfig.label}
-                      icon={severityConfig.icon}
-                      color={severityConfig.color}
-                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                    />
-                  )}
-                </ColumnCell>
-                <ColumnCell>
-                  {verdictConfig && (
-                    <CaseBadge
-                      value={verdictConfig.value}
-                      label={verdictConfig.label}
-                      icon={verdictConfig.icon}
-                      color={verdictConfig.color}
-                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                    />
-                  )}
-                </ColumnCell>
-                {(visibleColumnIds ?? []).map((columnId) => (
-                  <ColumnCell key={columnId}>
-                    {columnBadgesById.get(columnId)}
-                  </ColumnCell>
-                ))}
-                <ColumnCell>{tagList}</ColumnCell>
-                <ColumnCell>{assignee}</ColumnCell>
-                <ColumnCell>
-                  <UpdatedAtTimestamp updatedAt={caseData.updated_at} />
-                </ColumnCell>
-                <ColumnCell>
-                  <CreatedAtTimestamp createdAt={caseData.created_at} />
-                </ColumnCell>
-              </Link>
-            </TooltipProvider>
-          </div>
-        </ContextMenuTrigger>
-        {contextMenuContent}
-      </ContextMenu>
-    )
-  }
-
-  return (
-    <ContextMenu onOpenChange={setIsContextMenuOpen}>
-      <ContextMenuTrigger asChild>
+      <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
         <div
+          role="row"
           className={cn(
-            // Use negative margins to extend hover to full width
-            "-ml-[18px] flex w-[calc(100%+18px)] items-center gap-3 py-2 pl-3 pr-3 text-left",
+            "grid w-full items-center border-b border-border/50 pl-3 pr-3",
             rowClassName
           )}
+          style={{ gridTemplateColumns }}
         >
-          {/* Checkbox - flat design, hidden by default, shown on hover or when checked */}
-          {checkbox}
-
-          {/* Case ID + Summary + Badges */}
+          <div role="gridcell" className="flex items-center">
+            {checkbox}
+          </div>
           <TooltipProvider delayDuration={0} skipDelayDuration={0}>
             <Link
               href={href}
               onClick={handleLinkClick}
-              className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
+              className="col-[2/-2] grid items-center bg-transparent py-1.5 text-left"
+              style={{ gridTemplateColumns: "subgrid" }}
             >
-              <div className="min-w-0 flex-1">
+              <span className="truncate pr-3 text-xs font-medium text-muted-foreground">
+                {caseData.short_id}
+              </span>
+              <div className="min-w-0 pr-3">
                 <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-                  <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                    {caseData.short_id}
-                  </span>
                   <span className="truncate text-xs">{caseData.summary}</span>
                   {parentIndicators}
-                  {/* Badges - right next to summary */}
-                  {priorityConfig && (
-                    <CaseBadge
-                      value={caseData.priority}
-                      label={priorityConfig.label}
-                      icon={priorityConfig.icon}
-                      color={priorityConfig.color}
-                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                    />
-                  )}
-                  {severityConfig && (
-                    <CaseBadge
-                      value={caseData.severity}
-                      label={severityConfig.label}
-                      icon={severityConfig.icon}
-                      color={severityConfig.color}
-                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                    />
-                  )}
-                  {verdictConfig && (
-                    <CaseBadge
-                      value={verdictConfig.value}
-                      label={verdictConfig.label}
-                      icon={verdictConfig.icon}
-                      color={verdictConfig.color}
-                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                    />
-                  )}
-                  {/* Custom column badges */}
-                  {summaryColumnBadges}
                 </div>
                 {searchMatch}
               </div>
-
-              {/* Tags - right aligned */}
-              {tagList}
-
-              {durationBadges && (
-                <div className="flex shrink-0 items-center gap-1">
-                  {durationBadges}
-                </div>
-              )}
-
-              {/* Assignee */}
-              {assignee}
-
-              {/* Timestamps */}
-              <RowTimestamps
-                createdAt={caseData.created_at}
-                updatedAt={caseData.updated_at}
-              />
+              <ColumnCell>
+                {statusConfig && (
+                  <CaseBadge
+                    value={caseData.status}
+                    label={statusConfig.label}
+                    icon={statusConfig.icon}
+                    color={statusConfig.color}
+                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                  />
+                )}
+              </ColumnCell>
+              <ColumnCell>
+                {priorityConfig && (
+                  <CaseBadge
+                    value={caseData.priority}
+                    label={priorityConfig.label}
+                    icon={priorityConfig.icon}
+                    color={priorityConfig.color}
+                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                  />
+                )}
+              </ColumnCell>
+              <ColumnCell>
+                {severityConfig && (
+                  <CaseBadge
+                    value={caseData.severity}
+                    label={severityConfig.label}
+                    icon={severityConfig.icon}
+                    color={severityConfig.color}
+                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                  />
+                )}
+              </ColumnCell>
+              <ColumnCell>
+                {verdictConfig && (
+                  <CaseBadge
+                    value={verdictConfig.value}
+                    label={verdictConfig.label}
+                    icon={verdictConfig.icon}
+                    color={verdictConfig.color}
+                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                  />
+                )}
+              </ColumnCell>
+              {(visibleColumnIds ?? []).map((columnId) => (
+                <ColumnCell key={columnId}>
+                  {columnBadgesById.get(columnId)}
+                </ColumnCell>
+              ))}
+              <ColumnCell>{tagList}</ColumnCell>
+              <ColumnCell>{assignee}</ColumnCell>
+              <ColumnCell>
+                <UpdatedAtTimestamp updatedAt={caseData.updated_at} />
+              </ColumnCell>
+              <ColumnCell>
+                <CreatedAtTimestamp createdAt={caseData.created_at} />
+              </ColumnCell>
             </Link>
           </TooltipProvider>
+          <RowMenu onOpenChange={setIsContextMenuOpen}>
+            <RowMenuButton className="justify-self-end shrink-0" />
+            {contextMenuContent}
+          </RowMenu>
         </div>
-      </ContextMenuTrigger>
-      {contextMenuContent}
-    </ContextMenu>
+      </RowMenuTarget>
+    )
+  }
+
+  return (
+    <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
+      <div
+        className={cn(
+          // Use negative margins to extend hover to full width
+          "-ml-[18px] flex w-[calc(100%+18px)] items-center gap-3 py-2 pl-3 pr-3 text-left",
+          rowClassName
+        )}
+      >
+        {/* Checkbox - flat design, hidden by default, shown on hover or when checked */}
+        {checkbox}
+
+        {/* Case ID + Summary + Badges */}
+        <TooltipProvider delayDuration={0} skipDelayDuration={0}>
+          <Link
+            href={href}
+            onClick={handleLinkClick}
+            className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                  {caseData.short_id}
+                </span>
+                <span className="truncate text-xs">{caseData.summary}</span>
+                {parentIndicators}
+                {/* Badges - right next to summary */}
+                {priorityConfig && (
+                  <CaseBadge
+                    value={caseData.priority}
+                    label={priorityConfig.label}
+                    icon={priorityConfig.icon}
+                    color={priorityConfig.color}
+                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                  />
+                )}
+                {severityConfig && (
+                  <CaseBadge
+                    value={caseData.severity}
+                    label={severityConfig.label}
+                    icon={severityConfig.icon}
+                    color={severityConfig.color}
+                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                  />
+                )}
+                {verdictConfig && (
+                  <CaseBadge
+                    value={verdictConfig.value}
+                    label={verdictConfig.label}
+                    icon={verdictConfig.icon}
+                    color={verdictConfig.color}
+                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                  />
+                )}
+                {/* Custom column badges */}
+                {summaryColumnBadges}
+              </div>
+              {searchMatch}
+            </div>
+
+            {/* Tags - right aligned */}
+            {tagList}
+
+            {durationBadges && (
+              <div className="flex shrink-0 items-center gap-1">
+                {durationBadges}
+              </div>
+            )}
+
+            {/* Assignee */}
+            {assignee}
+
+            {/* Timestamps */}
+            <RowTimestamps
+              createdAt={caseData.created_at}
+              updatedAt={caseData.updated_at}
+            />
+          </Link>
+        </TooltipProvider>
+        <RowMenu onOpenChange={setIsContextMenuOpen}>
+          <RowMenuButton className="justify-self-end shrink-0" />
+          {contextMenuContent}
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }

@@ -51,14 +51,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { useRbacScopes } from "@/lib/hooks"
@@ -295,7 +291,7 @@ export function OrgRbacScopes({ viewSwitcher }: OrgRbacScopesProps) {
                     setExpandedScopeId(expanded ? scope.id : null)
                   }
                   actions={
-                    <DropdownMenu>
+                    <RowMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           variant="ghost"
@@ -305,33 +301,33 @@ export function OrgRbacScopes({ viewSwitcher }: OrgRbacScopesProps) {
                           <DotsHorizontalIcon className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
+                      <RowMenuContent align="end">
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(scope.name)
                           }
                         >
                           Copy scope name
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
+                        </RowMenuItem>
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(scope.id)
                           }
                         >
                           Copy scope ID
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                         {scope.source === "custom" && (
                           <AlertDialogTrigger asChild>
-                            <DropdownMenuItem
+                            <RowMenuItem
                               className="text-rose-500 focus:text-rose-600"
                               onClick={() => setSelectedScope(scope)}
                             >
                               Delete
-                            </DropdownMenuItem>
+                            </RowMenuItem>
                           </AlertDialogTrigger>
                         )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </RowMenuContent>
+                    </RowMenu>
                   }
                 >
                   <div className="space-y-3">

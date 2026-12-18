@@ -1,13 +1,13 @@
-import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { Link2Icon } from "lucide-react"
 import Link from "next/link"
 import type React from "react"
 import { Badge } from "@/components/ui/badge"
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -64,6 +64,7 @@ export function WorkflowEventsList({
             onKeyDown={(event) => {
               if (
                 isInteractive &&
+                event.target === event.currentTarget &&
                 (event.key === "Enter" || event.key === " ")
               ) {
                 event.preventDefault()
@@ -122,8 +123,12 @@ export function WorkflowEventsList({
                 <div className="whitespace-nowrap text-foreground/70">
                   {row.time}
                 </div>
-                {row.trailing ?? (
-                  <DotsHorizontalIcon className="size-4 text-foreground/70" />
+                {row.trailing}
+                {row.contextMenu && (
+                  <RowMenu>
+                    <RowMenuButton />
+                    <RowMenuContent>{row.contextMenu}</RowMenuContent>
+                  </RowMenu>
                 )}
               </div>
             </div>
@@ -131,11 +136,8 @@ export function WorkflowEventsList({
         )
         return (
           <div key={row.key}>
-            {row.contextMenu ? (
-              <ContextMenu>
-                <ContextMenuTrigger asChild>{content}</ContextMenuTrigger>
-                <ContextMenuContent>{row.contextMenu}</ContextMenuContent>
-              </ContextMenu>
+            {row.contextMenu || row.trailing ? (
+              <RowMenuTarget>{content}</RowMenuTarget>
             ) : (
               content
             )}

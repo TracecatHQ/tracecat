@@ -22,13 +22,13 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Dialog } from "@/components/ui/dialog"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuGroup,
+  RowMenuItem,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -176,35 +176,35 @@ export function OrgSessionsTable() {
               enableHiding: false,
               cell: ({ row }) => {
                 return (
-                  <DropdownMenu>
+                  <RowMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" className="size-8 p-0">
                         <span className="sr-only">Open menu</span>
                         <DotsHorizontalIcon className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent>
-                      <DropdownMenuItem
+                    <RowMenuContent>
+                      <RowMenuItem
                         onClick={() =>
                           navigator.clipboard.writeText(row.original.user_id)
                         }
                       >
                         Copy user ID
-                      </DropdownMenuItem>
+                      </RowMenuItem>
                       {canRemoveSession === true && (
-                        <DropdownMenuGroup>
+                        <RowMenuGroup>
                           <AlertDialogTrigger asChild>
-                            <DropdownMenuItem
+                            <RowMenuItem
                               className="text-rose-500 focus:text-rose-600"
                               onClick={() => setSelectedSession(row.original)}
                             >
                               Revoke session
-                            </DropdownMenuItem>
+                            </RowMenuItem>
                           </AlertDialogTrigger>
-                        </DropdownMenuGroup>
+                        </RowMenuGroup>
                       )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                    </RowMenuContent>
+                  </RowMenu>
                 )
               },
             },

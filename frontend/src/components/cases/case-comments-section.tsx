@@ -46,13 +46,14 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/use-toast"
@@ -449,78 +450,80 @@ function CommentRow({
   }
 
   return (
-    <div className="group space-y-3">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          {comment.is_deleted ? null : comment.agent ? (
-            <CaseCommentAgentAttribution attribution={comment.agent} />
-          ) : isWorkflowComment && comment.workflow ? (
-            <div className="flex min-w-0 items-center gap-2">
-              {getWorkflowStatusBadge(workflowStatus)}
-              <span className="truncate text-sm font-medium text-foreground">
-                {comment.workflow.title}
-              </span>
-              {workflowBadge ? (
-                <Badge
-                  variant="outline"
-                  className="h-5 shrink-0 rounded-full px-1.5 text-xs leading-none"
-                >
-                  {workflowBadge}
-                </Badge>
-              ) : null}
-              {workflowRunPath ? (
-                <Button
-                  asChild
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-                >
-                  <Link href={workflowRunPath}>
-                    <LinkIcon className="size-3.5" />
-                    <span className="sr-only">Open workflow run</span>
-                  </Link>
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            <div className="flex min-w-0 items-center gap-2">
-              <CaseUserAvatar user={user} size="sm" />
-              <span className="truncate text-sm font-medium text-foreground">
-                {user.getDisplayName()}
-              </span>
-            </div>
-          )}
+    <RowMenuTarget>
+      <div className="group space-y-3">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            {comment.is_deleted ? null : comment.agent ? (
+              <CaseCommentAgentAttribution attribution={comment.agent} />
+            ) : isWorkflowComment && comment.workflow ? (
+              <div className="flex min-w-0 items-center gap-2">
+                {getWorkflowStatusBadge(workflowStatus)}
+                <span className="truncate text-sm font-medium text-foreground">
+                  {comment.workflow.title}
+                </span>
+                {workflowBadge ? (
+                  <Badge
+                    variant="outline"
+                    className="h-5 shrink-0 rounded-full px-1.5 text-xs leading-none"
+                  >
+                    {workflowBadge}
+                  </Badge>
+                ) : null}
+                {workflowRunPath ? (
+                  <Button
+                    asChild
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+                  >
+                    <Link href={workflowRunPath}>
+                      <LinkIcon className="size-3.5" />
+                      <span className="sr-only">Open workflow run</span>
+                    </Link>
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="flex min-w-0 items-center gap-2">
+                <CaseUserAvatar user={user} size="sm" />
+                <span className="truncate text-sm font-medium text-foreground">
+                  {user.getDisplayName()}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
+            <CaseEventTimestamp
+              createdAt={comment.created_at}
+              lastEditedAt={comment.last_edited_at}
+            />
+            {!isEditing && (headerActions || canManage) ? (
+              <div className="flex items-center gap-1">
+                {headerActions}
+                {canManage ? (
+                  <CommentActionsWithEditing
+                    caseId={caseId}
+                    workspaceId={workspaceId}
+                    comment={comment}
+                    allowEdit={canEdit}
+                    allowDelete={canDelete}
+                    onEdit={onEdit}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
-          <CaseEventTimestamp
-            createdAt={comment.created_at}
-            lastEditedAt={comment.last_edited_at}
-          />
-          {!isEditing && (headerActions || canManage) ? (
-            <div className="flex items-center gap-1">
-              {headerActions}
-              {canManage ? (
-                <CommentActionsWithEditing
-                  caseId={caseId}
-                  workspaceId={workspaceId}
-                  comment={comment}
-                  allowEdit={canEdit}
-                  allowDelete={canDelete}
-                  onEdit={onEdit}
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+        {renderBody()}
+        {!comment.is_deleted ? (
+          <CaseCommentAgentInvocationList mentions={comment.mentions} />
+        ) : null}
       </div>
-
-      {renderBody()}
-      {!comment.is_deleted ? (
-        <CaseCommentAgentInvocationList mentions={comment.mentions} />
-      ) : null}
-    </div>
+    </RowMenuTarget>
   )
 }
 
@@ -924,7 +927,7 @@ function CommentActionsWithEditing({
 
   return (
     <>
-      <DropdownMenu>
+      <RowMenu>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -935,27 +938,27 @@ function CommentActionsWithEditing({
             <span className="sr-only">More options</span>
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <RowMenuContent align="end">
           {allowEdit ? (
-            <DropdownMenuItem
+            <RowMenuItem
               className="flex cursor-pointer items-center gap-2 text-xs"
               onClick={onEdit}
             >
               <PencilIcon className="size-3" />
               Edit
-            </DropdownMenuItem>
+            </RowMenuItem>
           ) : null}
           {allowDelete ? (
-            <DropdownMenuItem
+            <RowMenuItem
               className="flex cursor-pointer items-center gap-2 text-xs text-destructive focus:text-destructive"
               onClick={() => setShowDeleteConfirm(true)}
             >
               <Trash2Icon className="size-3" />
               Delete
-            </DropdownMenuItem>
+            </RowMenuItem>
           ) : null}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </RowMenuContent>
+      </RowMenu>
 
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <AlertDialogContent>

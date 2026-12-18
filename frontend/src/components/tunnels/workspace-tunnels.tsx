@@ -46,12 +46,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyDescription,
@@ -61,6 +56,7 @@ import {
 } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
@@ -449,7 +445,7 @@ export function WorkspaceTunnels() {
             cell: ({ row }) => {
               const tunnel = row.original
               return (
-                <DropdownMenu>
+                <RowMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
@@ -459,9 +455,9 @@ export function WorkspaceTunnels() {
                       <MoreHorizontal className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
+                  <RowMenuContent align="end">
                     {tunnel.provider === "native" ? (
-                      <DropdownMenuItem
+                      <RowMenuItem
                         disabled={canUpdate !== true || issueEnrollCodePending}
                         onSelect={async () => {
                           try {
@@ -477,26 +473,26 @@ export function WorkspaceTunnels() {
                       >
                         <ServerIcon className="mr-2 size-4" />
                         Install site agent
-                      </DropdownMenuItem>
+                      </RowMenuItem>
                     ) : (
-                      <DropdownMenuItem
+                      <RowMenuItem
                         disabled={canUpdate !== true}
                         onSelect={() => setRotateTarget(tunnel)}
                       >
                         <KeyRoundIcon className="mr-2 size-4" />
                         Rotate gateway key
-                      </DropdownMenuItem>
+                      </RowMenuItem>
                     )}
-                    <DropdownMenuItem
+                    <RowMenuItem
                       disabled={canDelete !== true}
                       className="text-destructive"
                       onSelect={() => setDeleteTarget(tunnel)}
                     >
                       <Trash2Icon className="mr-2 size-4" />
                       Delete
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                    </RowMenuItem>
+                  </RowMenuContent>
+                </RowMenu>
               )
             },
           },

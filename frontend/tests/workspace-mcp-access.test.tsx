@@ -258,7 +258,8 @@ describe("WorkspaceMcpAccess", () => {
       screen.getByRole("button", { name: /bob\.builder@example\.com/ })
     )
 
-    fireEvent.click(screen.getByRole("button", { name: "Revoke Laptop token" }))
+    fireEvent.contextMenu(screen.getByRole("cell", { name: "tc_mcp_...1234" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Revoke MCP token" }))
     fireEvent.click(screen.getByRole("button", { name: "Revoke token" }))
 
     await waitFor(() => {
@@ -273,8 +274,9 @@ describe("WorkspaceMcpAccess", () => {
       screen.getByRole("button", { name: /bob\.builder@example\.com/ })
     )
 
+    fireEvent.contextMenu(screen.getByRole("cell", { name: "tc_mcp_...1234" }))
     expect(
-      screen.getByRole("button", { name: "Revoke Laptop token" })
-    ).toBeDisabled()
+      screen.getByRole("menuitem", { name: "Revoke MCP token" })
+    ).toHaveAttribute("aria-disabled", "true")
   })
 })

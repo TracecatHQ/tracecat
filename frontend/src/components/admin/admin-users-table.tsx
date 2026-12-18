@@ -36,13 +36,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Form,
   FormControl,
@@ -54,6 +48,12 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminUsers } from "@/hooks/use-admin"
 import { useAuth } from "@/hooks/use-auth"
@@ -492,25 +492,25 @@ export function AdminUsersTable() {
                   rowUser.is_superuser && superuserCount <= 1
 
                 return (
-                  <DropdownMenu>
+                  <RowMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" className="size-8 p-0">
                         <span className="sr-only">Open menu</span>
                         <DotsHorizontalIcon className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
+                    <RowMenuContent align="end">
+                      <RowMenuItem
                         onSelect={() =>
                           navigator.clipboard.writeText(rowUser.id)
                         }
                       >
                         Copy user ID
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
+                      </RowMenuItem>
+                      <RowMenuSeparator />
                       {rowUser.is_superuser ? (
                         <AlertDialogTrigger asChild>
-                          <DropdownMenuItem
+                          <RowMenuItem
                             className="text-rose-500 focus:text-rose-600"
                             disabled={isSelf || isLastSuperuser}
                             onSelect={() => {
@@ -523,32 +523,32 @@ export function AdminUsersTable() {
                               : isSelf
                                 ? "Cannot demote yourself"
                                 : "Demote from superuser"}
-                          </DropdownMenuItem>
+                          </RowMenuItem>
                         </AlertDialogTrigger>
                       ) : (
                         <AlertDialogTrigger asChild>
-                          <DropdownMenuItem
+                          <RowMenuItem
                             onSelect={() => {
                               setSelectedUser(rowUser)
                               setActionType("promote")
                             }}
                           >
                             Promote to superuser
-                          </DropdownMenuItem>
+                          </RowMenuItem>
                         </AlertDialogTrigger>
                       )}
                       <AlertDialogTrigger asChild>
-                        <DropdownMenuItem
+                        <RowMenuItem
                           onSelect={() => {
                             setSelectedUser(rowUser)
                             setActionType("reset-mfa")
                           }}
                         >
                           Reset security keys
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </AlertDialogTrigger>
                       <AlertDialogTrigger asChild>
-                        <DropdownMenuItem
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           disabled={isSelf || isLastSuperuser}
                           onSelect={() => {
@@ -562,10 +562,10 @@ export function AdminUsersTable() {
                             : isSelf
                               ? "Cannot delete yourself"
                               : "Delete"}
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </AlertDialogTrigger>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                    </RowMenuContent>
+                  </RowMenu>
                 )
               },
             },

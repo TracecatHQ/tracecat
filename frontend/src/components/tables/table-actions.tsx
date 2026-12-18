@@ -2,10 +2,7 @@
 
 import { Copy, FolderKanban, Trash2 } from "lucide-react"
 import type { TableReadMinimal } from "@/client"
-import {
-  DropdownMenuGroup,
-  DropdownMenuItem,
-} from "@/components/ui/dropdown-menu"
+import { RowMenuGroup, RowMenuItem } from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 
@@ -22,8 +19,8 @@ export function TableActions({
   const { isManaged } = useManagedResources()
   const isLocked = isManaged("table", table.id)
   return (
-    <DropdownMenuGroup>
-      <DropdownMenuItem
+    <RowMenuGroup>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => {
           e.stopPropagation() // Prevent row click
@@ -36,9 +33,9 @@ export function TableActions({
       >
         <Copy className="mr-2 h-3 w-3" />
         Copy table ID
-      </DropdownMenuItem>
+      </RowMenuItem>
       {onMoveClick ? (
-        <DropdownMenuItem
+        <RowMenuItem
           className="text-xs"
           disabled={isLocked}
           onClick={(e) => {
@@ -48,9 +45,9 @@ export function TableActions({
         >
           <FolderKanban className="mr-2 h-3 w-3" />
           Move to folder
-        </DropdownMenuItem>
+        </RowMenuItem>
       ) : null}
-      <DropdownMenuItem
+      <RowMenuItem
         className="text-xs text-destructive focus:text-destructive"
         disabled={isLocked}
         onClick={(e) => {
@@ -60,7 +57,7 @@ export function TableActions({
       >
         <Trash2 className="mr-2 h-3 w-3" />
         Delete
-      </DropdownMenuItem>
-    </DropdownMenuGroup>
+      </RowMenuItem>
+    </RowMenuGroup>
   )
 }

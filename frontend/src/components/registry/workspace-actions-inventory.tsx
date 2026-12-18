@@ -62,12 +62,7 @@ import {
 } from "@/components/registry/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Item,
   ItemActions,
@@ -76,6 +71,12 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -861,15 +862,15 @@ const RegistryActionRow = memo(function RegistryActionRow({
       </ItemContent>
       <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
         {badges}
-        <DropdownMenu>
+        <RowMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" className="size-8 p-0">
               <span className="sr-only">Open menu</span>
               <DotsHorizontalIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
+          <RowMenuContent align="end">
+            <RowMenuItem
               onSelect={async () => {
                 try {
                   await copyToClipboard({
@@ -890,32 +891,36 @@ const RegistryActionRow = memo(function RegistryActionRow({
               }}
             >
               Copy action name
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            </RowMenuItem>
+          </RowMenuContent>
+        </RowMenu>
       </ItemActions>
     </>
   )
 
   if (isLocked) {
     return (
-      <Item
-        variant="default"
-        size="sm"
-        className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left text-muted-foreground"
-      >
-        {rowContent}
-      </Item>
+      <RowMenuTarget>
+        <Item
+          variant="default"
+          size="sm"
+          className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left text-muted-foreground"
+        >
+          {rowContent}
+        </Item>
+      </RowMenuTarget>
     )
   }
 
   return (
-    <Item
-      variant="default"
-      size="sm"
-      className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left"
-    >
-      {rowContent}
-    </Item>
+    <RowMenuTarget>
+      <Item
+        variant="default"
+        size="sm"
+        className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 text-left"
+      >
+        {rowContent}
+      </Item>
+    </RowMenuTarget>
   )
 })

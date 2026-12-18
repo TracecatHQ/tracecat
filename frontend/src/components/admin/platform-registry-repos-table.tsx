@@ -12,13 +12,13 @@ import {
 } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminRegistryStatus, useAdminRegistrySync } from "@/hooks/use-admin"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -182,7 +182,7 @@ export function PlatformRegistryReposTable({
               const isSyncing = syncingId === repo.id && syncPending
 
               return (
-                <DropdownMenu>
+                <RowMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" className="size-8 p-0">
                       <span className="sr-only">Open menu</span>
@@ -193,27 +193,27 @@ export function PlatformRegistryReposTable({
                       )}
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
+                  <RowMenuContent align="end">
+                    <RowMenuItem
                       onClick={() => navigator.clipboard.writeText(repo.id)}
                     >
                       Copy ID
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuSeparator />
+                    <RowMenuItem
                       onClick={() => setPendingSync({ repo, force: false })}
                       disabled={isSyncing}
                     >
                       Sync repository
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       onClick={() => setPendingSync({ repo, force: true })}
                       disabled={isSyncing}
                     >
                       Force sync (delete existing)
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                    </RowMenuItem>
+                  </RowMenuContent>
+                </RowMenu>
               )
             },
           },

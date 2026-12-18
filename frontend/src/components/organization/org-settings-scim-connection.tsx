@@ -26,12 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyContent,
@@ -40,6 +35,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { useScimConnection, useScimDirectorySummary } from "@/hooks/use-scim"
 import { getBaseUrl } from "@/lib/api"
 import { formatRelative } from "@/lib/time"
@@ -242,51 +243,53 @@ export function OrgSettingsScimConnection({
 
       {!connectionError && connection && (
         <div className="rounded-lg border">
-          <div className="flex items-center gap-3 border-b px-5 py-3">
-            <h3 className="flex-1 text-sm font-semibold">Connection</h3>
-            <a
-              href={SCIM_DOCS_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="text-sm underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-foreground"
-            >
-              Setup guide
-            </a>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-8"
-                  aria-label="Connection actions"
-                  disabled={canManage !== true}
-                >
-                  {issueTokenIsPending || disconnectIsPending ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <DotsHorizontalIcon className="size-4" />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  disabled={issueTokenIsPending}
-                  onSelect={() => setRotateOpen(true)}
-                >
-                  {isDisconnected ? "Generate new token" : "Rotate token"}
-                </DropdownMenuItem>
-                {isDisconnected ? null : (
-                  <DropdownMenuItem
-                    className="text-rose-500 focus:text-rose-600"
-                    disabled={disconnectIsPending}
-                    onSelect={() => setDisconnectOpen(true)}
+          <RowMenuTarget>
+            <div className="flex items-center gap-3 border-b px-5 py-3">
+              <h3 className="flex-1 text-sm font-semibold">Connection</h3>
+              <a
+                href={SCIM_DOCS_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="text-sm underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-foreground"
+              >
+                Setup guide
+              </a>
+              <RowMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="size-8"
+                    aria-label="Connection actions"
+                    disabled={canManage !== true}
                   >
-                    Disconnect
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+                    {issueTokenIsPending || disconnectIsPending ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <DotsHorizontalIcon className="size-4" />
+                    )}
+                  </Button>
+                </DropdownMenuTrigger>
+                <RowMenuContent align="end">
+                  <RowMenuItem
+                    disabled={issueTokenIsPending}
+                    onSelect={() => setRotateOpen(true)}
+                  >
+                    {isDisconnected ? "Generate new token" : "Rotate token"}
+                  </RowMenuItem>
+                  {isDisconnected ? null : (
+                    <RowMenuItem
+                      className="text-rose-500 focus:text-rose-600"
+                      disabled={disconnectIsPending}
+                      onSelect={() => setDisconnectOpen(true)}
+                    >
+                      Disconnect
+                    </RowMenuItem>
+                  )}
+                </RowMenuContent>
+              </RowMenu>
+            </div>
+          </RowMenuTarget>
           <ConnectionDetails connection={connection} baseUrl={baseUrl} />
         </div>
       )}

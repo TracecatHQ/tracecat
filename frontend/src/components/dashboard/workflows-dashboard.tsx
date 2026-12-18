@@ -59,17 +59,18 @@ import { BuiltinReadinessBadgeForPack } from "@/components/onboarding/builtin-re
 import { RowTimestamps } from "@/components/timestamps"
 import { Badge } from "@/components/ui/badge"
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
-import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -747,45 +748,46 @@ function WorkflowsListRow({
 
   if (item.type === "folder") {
     return (
-      <ContextMenu onOpenChange={setIsContextMenuOpen}>
-        <ContextMenuTrigger asChild>
-          <div
-            className={cn(
-              "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
-              isContextMenuOpen && "bg-muted/70"
-            )}
+      <RowMenuTarget onOpenChange={setIsContextMenuOpen}>
+        <div
+          className={cn(
+            "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+            isContextMenuOpen && "bg-muted/70"
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => onOpenFolder(item.path)}
+            className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
           >
-            <button
-              type="button"
-              onClick={() => onOpenFolder(item.path)}
-              className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
-            >
-              <FolderIcon className="size-4 shrink-0 text-foreground" />
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <span className={ROW_NAME_COLUMN_CLASS}>{item.name}</span>
-                <FolderMetadataBadges item={item} />
-                <RowTimestamps
-                  className="ml-auto"
-                  createdAt={item.created_at}
-                  updatedAt={item.updated_at}
-                />
-              </div>
-            </button>
-          </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-48">
-          <FolderActions
-            item={item}
-            setActiveDialog={setActiveDialog}
-            setSelectedFolder={setSelectedFolder}
-          />
-        </ContextMenuContent>
-      </ContextMenu>
+            <FolderIcon className="size-4 shrink-0 text-foreground" />
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className={ROW_NAME_COLUMN_CLASS}>{item.name}</span>
+              <FolderMetadataBadges item={item} />
+              <RowTimestamps
+                className="ml-auto"
+                createdAt={item.created_at}
+                updatedAt={item.updated_at}
+              />
+            </div>
+          </button>
+          <RowMenu onOpenChange={setIsContextMenuOpen}>
+            <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+            <RowMenuContent className="w-48">
+              <FolderActions
+                item={item}
+                setActiveDialog={setActiveDialog}
+                setSelectedFolder={setSelectedFolder}
+              />
+            </RowMenuContent>
+          </RowMenu>
+        </div>
+      </RowMenuTarget>
     )
   }
 
   return (
-    <ContextMenu
+    <RowMenuTarget
       onOpenChange={(open) => {
         setIsContextMenuOpen(open)
         if (open) {
@@ -793,54 +795,61 @@ function WorkflowsListRow({
         }
       }}
     >
-      <ContextMenuTrigger asChild>
-        <div
-          className={cn(
-            "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
-            isContextMenuOpen && "bg-muted/70"
-          )}
+      <div
+        className={cn(
+          "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+          isContextMenuOpen && "bg-muted/70"
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => onOpenWorkflow(item.id)}
+          className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
         >
-          <button
-            type="button"
-            onClick={() => onOpenWorkflow(item.id)}
-            className="flex min-w-0 flex-1 items-center gap-3 bg-transparent p-0 text-left"
-          >
-            <WorkflowIcon className="size-4 shrink-0 text-primary" />
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <span className={ROW_NAME_COLUMN_CLASS}>{item.title}</span>
-              <div className="flex min-w-0 flex-1 items-center justify-start gap-2 overflow-hidden">
-                <WorkflowMetadataBadges item={item} />
-                <WorkflowTagPills tags={item.tags} />
-              </div>
-              <WorkflowTriggerBadges item={item} />
-              <RowTimestamps
-                createdAt={item.created_at}
-                updatedAt={item.updated_at}
-                publishedAt={item.latest_definition?.created_at}
-              />
+          <WorkflowIcon className="size-4 shrink-0 text-primary" />
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className={ROW_NAME_COLUMN_CLASS}>{item.title}</span>
+            <div className="flex min-w-0 flex-1 items-center justify-start gap-2 overflow-hidden">
+              <WorkflowMetadataBadges item={item} />
+              <WorkflowTagPills tags={item.tags} />
             </div>
-          </button>
-          <BuiltinReadinessBadgeForPack
-            resourceType="workflow"
-            id={item.id}
-            contentPack={contentPack}
-          />
-        </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-52">
-        {/* Reuse the existing workflow action set, now rendered in right-click menu */}
-        <WorkflowActions
-          item={item}
-          onDuplicateWorkflow={onDuplicateWorkflow}
-          duplicateDisabled={duplicateDisabled}
-          availableTags={availableTags}
-          areTagsLoading={areTagsLoading}
-          showMoveToFolder
-          setSelectedWorkflow={setSelectedWorkflow}
-          setActiveDialog={setActiveDialog}
+            <WorkflowTriggerBadges item={item} />
+            <RowTimestamps
+              createdAt={item.created_at}
+              updatedAt={item.updated_at}
+              publishedAt={item.latest_definition?.created_at}
+            />
+          </div>
+        </button>
+        <BuiltinReadinessBadgeForPack
+          resourceType="workflow"
+          id={item.id}
+          contentPack={contentPack}
         />
-      </ContextMenuContent>
-    </ContextMenu>
+        <RowMenu
+          onOpenChange={(open) => {
+            setIsContextMenuOpen(open)
+            if (open) {
+              onWorkflowContextMenuOpen?.()
+            }
+          }}
+        >
+          <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+          <RowMenuContent className="w-52">
+            <WorkflowActions
+              item={item}
+              onDuplicateWorkflow={onDuplicateWorkflow}
+              duplicateDisabled={duplicateDisabled}
+              availableTags={availableTags}
+              areTagsLoading={areTagsLoading}
+              showMoveToFolder
+              setSelectedWorkflow={setSelectedWorkflow}
+              setActiveDialog={setActiveDialog}
+            />
+          </RowMenuContent>
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 

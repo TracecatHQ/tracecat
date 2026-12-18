@@ -371,8 +371,12 @@ describe("ServiceAccountsManager", () => {
     })
     expect(screen.getByText("API keys")).toBeInTheDocument()
     expect(screen.getByText("Scopes")).toBeInTheDocument()
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "API key actions" }),
+      { key: "Enter" }
+    )
     expect(
-      await screen.findByRole("button", { name: "Revoke API key" })
+      await screen.findByRole("menuitem", { name: "Revoke API key" })
     ).toBeInTheDocument()
     expect(screen.getAllByText(/alice@example\.com/).length).toBeGreaterThan(1)
   })

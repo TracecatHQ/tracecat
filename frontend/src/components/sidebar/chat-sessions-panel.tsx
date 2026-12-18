@@ -24,6 +24,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
@@ -363,37 +370,49 @@ export function ChatSessionsPanel({
           ) : null}
           <SidebarMenu>
             {sessions.map((session) => (
-              <SidebarMenuItem key={session.id}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={session.id === activeChatId}
-                  className="text-xs"
-                >
-                  <Link href={`${chatPath}/${session.id}`}>
-                    <span
-                      role="img"
-                      aria-label={session.statusLabel}
-                      title={session.statusLabel}
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        TONE_DOT_CLASS[session.statusTone]
-                      )}
-                    />
-                    <span className="truncate">
-                      {session.title || "Untitled chat"}
-                    </span>
-                    <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                      {shortTimeAgo(
-                        new Date(
-                          orderBy === "created_at"
-                            ? session.created_at
-                            : session.updated_at
-                        )
-                      )}
-                    </span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              <RowMenuTarget key={session.id}>
+                <SidebarMenuItem className="flex items-center">
+                  <SidebarMenuButton
+                    asChild
+                    isActive={session.id === activeChatId}
+                    className="min-w-0 flex-1 text-xs"
+                  >
+                    <Link href={`${chatPath}/${session.id}`}>
+                      <span
+                        role="img"
+                        aria-label={session.statusLabel}
+                        title={session.statusLabel}
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          TONE_DOT_CLASS[session.statusTone]
+                        )}
+                      />
+                      <span className="truncate">
+                        {session.title || "Untitled chat"}
+                      </span>
+                      <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                        {shortTimeAgo(
+                          new Date(
+                            orderBy === "created_at"
+                              ? session.created_at
+                              : session.updated_at
+                          )
+                        )}
+                      </span>
+                    </Link>
+                  </SidebarMenuButton>
+                  <RowMenu>
+                    <RowMenuButton className="shrink-0 opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+                    <RowMenuContent>
+                      <RowMenuItem asChild>
+                        <Link href={`${chatPath}/${session.id}`}>
+                          Open chat
+                        </Link>
+                      </RowMenuItem>
+                    </RowMenuContent>
+                  </RowMenu>
+                </SidebarMenuItem>
+              </RowMenuTarget>
             ))}
             {hasMore ? (
               <SidebarMenuItem>

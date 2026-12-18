@@ -427,6 +427,15 @@ describe("AdminOrgTierDialog", () => {
     const actionsRow = screen.getByText("Concurrent actions").closest("tr")
     await userEvent.click(
       within(actionsRow as HTMLElement).getByRole("button", {
+        name: "Open menu",
+      })
+    )
+    expect(
+      screen.getByRole("menuitem", { name: "Reset to tier" })
+    ).toBeVisible()
+    await userEvent.keyboard("{Escape}")
+    await userEvent.click(
+      within(actionsRow as HTMLElement).getByRole("button", {
         name: "Reset to tier",
       })
     )

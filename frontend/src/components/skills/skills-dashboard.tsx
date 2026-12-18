@@ -40,19 +40,6 @@ import {
 import { useSkillAgentFilter } from "@/components/skills/use-skill-agent-filter"
 import { Button } from "@/components/ui/button"
 import {
-  ContextMenu,
-  ContextMenuCheckboxItem,
-  ContextMenuContent,
-  ContextMenuGroup,
-  ContextMenuItem,
-  ContextMenuPortal,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
-import {
   Dialog,
   DialogBody,
   DialogContent,
@@ -74,6 +61,20 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuCheckboxItem,
+  RowMenuContent,
+  RowMenuGroup,
+  RowMenuItem,
+  RowMenuPortal,
+  RowMenuSeparator,
+  RowMenuSub,
+  RowMenuSubContent,
+  RowMenuSubTrigger,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -519,8 +520,8 @@ function SkillFolderContextActions({
   const workspaceId = useWorkspaceId()
   const { deleteFolder } = useSkillFolders(workspaceId, { enabled: false })
   return (
-    <ContextMenuGroup>
-      <ContextMenuItem
+    <RowMenuGroup>
+      <RowMenuItem
         className="text-xs"
         onSelect={(event) => {
           event.stopPropagation()
@@ -530,10 +531,10 @@ function SkillFolderContextActions({
       >
         <Copy className="mr-2 size-3.5" />
         Copy folder ID
-      </ContextMenuItem>
+      </RowMenuItem>
       {canUpdateSkill ? (
         <>
-          <ContextMenuItem
+          <RowMenuItem
             className="text-xs"
             onSelect={(event) => {
               event.stopPropagation()
@@ -543,8 +544,8 @@ function SkillFolderContextActions({
           >
             <Pencil className="mr-2 size-3.5" />
             Rename folder
-          </ContextMenuItem>
-          <ContextMenuItem
+          </RowMenuItem>
+          <RowMenuItem
             className="text-xs"
             onSelect={(event) => {
               event.stopPropagation()
@@ -554,13 +555,13 @@ function SkillFolderContextActions({
           >
             <FolderKanban className="mr-2 size-3.5" />
             Move folder
-          </ContextMenuItem>
+          </RowMenuItem>
         </>
       ) : null}
       {canDeleteSkill ? (
         <>
-          <ContextMenuSeparator />
-          <ContextMenuItem
+          <RowMenuSeparator />
+          <RowMenuItem
             className="text-xs text-rose-500 focus:text-rose-600"
             onSelect={(event) => {
               event.stopPropagation()
@@ -576,10 +577,10 @@ function SkillFolderContextActions({
           >
             <Trash2 className="mr-2 size-3.5" />
             Delete
-          </ContextMenuItem>
+          </RowMenuItem>
         </>
       ) : null}
-    </ContextMenuGroup>
+    </RowMenuGroup>
   )
 }
 
@@ -609,8 +610,8 @@ function SkillContextActions({
   const canDeleteSkill = canDeleteSkillScope && !isLocked
 
   return (
-    <ContextMenuGroup>
-      <ContextMenuItem className="text-xs" asChild>
+    <RowMenuGroup>
+      <RowMenuItem className="text-xs" asChild>
         <Link
           href={`/workspaces/${workspaceId}/skills/${item.id}`}
           target="_blank"
@@ -620,9 +621,9 @@ function SkillContextActions({
           <ExternalLinkIcon className="mr-2 size-3.5" />
           Open in new tab
         </Link>
-      </ContextMenuItem>
+      </RowMenuItem>
       {canUpdateSkill ? (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           onSelect={(event) => {
             event.stopPropagation()
@@ -632,23 +633,23 @@ function SkillContextActions({
         >
           <FolderKanban className="mr-2 size-3.5" />
           Move to folder
-        </ContextMenuItem>
+        </RowMenuItem>
       ) : null}
       {canUpdateSkill ? (
         availableTags && availableTags.length > 0 ? (
-          <ContextMenuSub>
-            <ContextMenuSubTrigger className="text-xs">
+          <RowMenuSub>
+            <RowMenuSubTrigger className="text-xs">
               <TagsIcon className="mr-2 size-3.5" />
               Tags
-            </ContextMenuSubTrigger>
-            <ContextMenuPortal>
-              <ContextMenuSubContent>
+            </RowMenuSubTrigger>
+            <RowMenuPortal>
+              <RowMenuSubContent>
                 {availableTags.map((tag) => {
                   const hasTag = item.tags.some(
                     (assignedTag) => assignedTag.id === tag.id
                   )
                   return (
-                    <ContextMenuCheckboxItem
+                    <RowMenuCheckboxItem
                       key={tag.id}
                       className="text-xs"
                       checked={hasTag}
@@ -676,25 +677,25 @@ function SkillContextActions({
                         style={{ backgroundColor: tag.color || undefined }}
                       />
                       <span>{tag.name}</span>
-                    </ContextMenuCheckboxItem>
+                    </RowMenuCheckboxItem>
                   )
                 })}
-              </ContextMenuSubContent>
-            </ContextMenuPortal>
-          </ContextMenuSub>
+              </RowMenuSubContent>
+            </RowMenuPortal>
+          </RowMenuSub>
         ) : areTagsLoading ? (
-          <ContextMenuItem className="!bg-transparent text-xs !text-muted-foreground">
+          <RowMenuItem className="!bg-transparent text-xs !text-muted-foreground">
             <TagsIcon className="mr-2 size-3.5" />
             Loading tags...
-          </ContextMenuItem>
+          </RowMenuItem>
         ) : (
-          <ContextMenuItem className="!bg-transparent text-xs !text-muted-foreground">
+          <RowMenuItem className="!bg-transparent text-xs !text-muted-foreground">
             <TagsIcon className="mr-2 size-3.5" />
             No tags available
-          </ContextMenuItem>
+          </RowMenuItem>
         )
       ) : null}
-      <ContextMenuItem
+      <RowMenuItem
         className="text-xs"
         onSelect={(event) => {
           event.stopPropagation()
@@ -704,11 +705,11 @@ function SkillContextActions({
       >
         <Copy className="mr-2 size-3.5" />
         Copy skill ID
-      </ContextMenuItem>
+      </RowMenuItem>
       {canDeleteSkill ? (
         <>
-          <ContextMenuSeparator />
-          <ContextMenuItem
+          <RowMenuSeparator />
+          <RowMenuItem
             className="text-xs text-rose-500 focus:text-rose-600"
             onSelect={(event) => {
               event.stopPropagation()
@@ -718,10 +719,10 @@ function SkillContextActions({
           >
             <Trash2 className="mr-2 size-3.5" />
             Delete
-          </ContextMenuItem>
+          </RowMenuItem>
         </>
       ) : null}
-    </ContextMenuGroup>
+    </RowMenuGroup>
   )
 }
 
@@ -761,54 +762,7 @@ function SkillCatalogRow({
   if (item.type === "folder") {
     const itemCountLabel = item.num_skills === 1 ? "skill" : "skills"
     return (
-      <ContextMenu onOpenChange={setContextMenuOpen}>
-        <ContextMenuTrigger asChild>
-          <div
-            role="row"
-            className={rowClassName}
-            style={{ gridTemplateColumns }}
-          >
-            <button
-              type="button"
-              onClick={() => onOpenFolder(item.path)}
-              className={cn(
-                readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
-                "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
-              )}
-              style={{ gridTemplateColumns: "subgrid" }}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <FolderIcon className="size-4 shrink-0 text-foreground" />
-                <span className="truncate">{item.name}</span>
-              </span>
-              <span className="truncate text-muted-foreground">
-                {item.num_skills} {itemCountLabel}
-              </span>
-              {organizationEnabled ? <span /> : null}
-              <SkillTimestamp value={item.created_at} />
-              <SkillTimestamp value={item.updated_at} />
-            </button>
-            {readinessEnabled ? (
-              <div role="cell" className="flex justify-end" />
-            ) : null}
-          </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-48">
-          <SkillFolderContextActions
-            item={item}
-            setActiveDialog={setActiveDialog}
-            setSelectedItem={setSelectedItem}
-            canUpdateSkill={canUpdateSkill}
-            canDeleteSkill={canDeleteSkill}
-          />
-        </ContextMenuContent>
-      </ContextMenu>
-    )
-  }
-
-  return (
-    <ContextMenu onOpenChange={setContextMenuOpen}>
-      <ContextMenuTrigger asChild>
+      <RowMenuTarget onOpenChange={setContextMenuOpen}>
         <div
           role="row"
           className={rowClassName}
@@ -816,7 +770,7 @@ function SkillCatalogRow({
         >
           <button
             type="button"
-            onClick={() => onOpenSkill(item.id)}
+            onClick={() => onOpenFolder(item.path)}
             className={cn(
               readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
               "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
@@ -824,44 +778,89 @@ function SkillCatalogRow({
             style={{ gridTemplateColumns: "subgrid" }}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <Pyramid className="size-4 shrink-0 text-primary" />
+              <FolderIcon className="size-4 shrink-0 text-foreground" />
               <span className="truncate">{item.name}</span>
-              <ManagedResourceStatus
-                resourceType="skill"
-                id={item.id}
-                name={item.slug}
-              />
             </span>
             <span className="truncate text-muted-foreground">
-              {item.current_version_id ? "Published" : "Unpublished"}
+              {item.num_skills} {itemCountLabel}
             </span>
-            {organizationEnabled ? (
-              <span className="min-w-0 overflow-hidden">
-                <SkillTagPills tags={item.tags} />
-              </span>
-            ) : null}
+            {organizationEnabled ? <span /> : null}
             <SkillTimestamp value={item.created_at} />
             <SkillTimestamp value={item.updated_at} />
           </button>
           {readinessEnabled ? (
-            <div role="cell" className="flex justify-end">
-              <BuiltinReadinessBadge resourceType="skill" id={item.id} />
-            </div>
+            <div role="cell" className="flex justify-end" />
           ) : null}
+          <RowMenu onOpenChange={setContextMenuOpen}>
+            <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+            <RowMenuContent className="w-48">
+              <SkillFolderContextActions
+                item={item}
+                setActiveDialog={setActiveDialog}
+                setSelectedItem={setSelectedItem}
+                canUpdateSkill={canUpdateSkill}
+                canDeleteSkill={canDeleteSkill}
+              />
+            </RowMenuContent>
+          </RowMenu>
         </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-52">
-        <SkillContextActions
-          item={item}
-          setActiveDialog={setActiveDialog}
-          setSelectedItem={setSelectedItem}
-          availableTags={availableTags}
-          areTagsLoading={areTagsLoading}
-          canUpdateSkill={canUpdateSkill}
-          canDeleteSkill={canDeleteSkill}
-        />
-      </ContextMenuContent>
-    </ContextMenu>
+      </RowMenuTarget>
+    )
+  }
+
+  return (
+    <RowMenuTarget onOpenChange={setContextMenuOpen}>
+      <div role="row" className={rowClassName} style={{ gridTemplateColumns }}>
+        <button
+          type="button"
+          onClick={() => onOpenSkill(item.id)}
+          className={cn(
+            readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
+            "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
+          )}
+          style={{ gridTemplateColumns: "subgrid" }}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Pyramid className="size-4 shrink-0 text-primary" />
+            <span className="truncate">{item.name}</span>
+            <ManagedResourceStatus
+              resourceType="skill"
+              id={item.id}
+              name={item.slug}
+            />
+          </span>
+          <span className="truncate text-muted-foreground">
+            {item.current_version_id ? "Published" : "Unpublished"}
+          </span>
+          {organizationEnabled ? (
+            <span className="min-w-0 overflow-hidden">
+              <SkillTagPills tags={item.tags} />
+            </span>
+          ) : null}
+          <SkillTimestamp value={item.created_at} />
+          <SkillTimestamp value={item.updated_at} />
+        </button>
+        {readinessEnabled ? (
+          <div role="cell" className="flex justify-end">
+            <BuiltinReadinessBadge resourceType="skill" id={item.id} />
+          </div>
+        ) : null}
+        <RowMenu onOpenChange={setContextMenuOpen}>
+          <RowMenuButton className="shrink-0 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+          <RowMenuContent className="w-52">
+            <SkillContextActions
+              item={item}
+              setActiveDialog={setActiveDialog}
+              setSelectedItem={setSelectedItem}
+              availableTags={availableTags}
+              areTagsLoading={areTagsLoading}
+              canUpdateSkill={canUpdateSkill}
+              canDeleteSkill={canDeleteSkill}
+            />
+          </RowMenuContent>
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 

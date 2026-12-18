@@ -26,12 +26,13 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { getApiErrorDetail } from "@/lib/errors"
 import { useOrgSecrets } from "@/lib/hooks"
@@ -137,10 +138,12 @@ export function OrgRegistrySshKeySection() {
     )
   } else if (sshKeys.length === 0) {
     body = (
-      <div className="flex items-center gap-3 px-3 py-2.5">
-        <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
-        <p className="text-sm text-muted-foreground">No SSH key added</p>
-      </div>
+      <RowMenuTarget>
+        <div className="flex items-center gap-3 px-3 py-2.5">
+          <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">No SSH key added</p>
+        </div>
+      </RowMenuTarget>
     )
   } else {
     body = (
@@ -167,7 +170,7 @@ export function OrgRegistrySshKeySection() {
                 </p>
               </div>
               {(canDelete || canReplaceThis) && (
-                <DropdownMenu>
+                <RowMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       type="button"
@@ -179,24 +182,24 @@ export function OrgRegistrySshKeySection() {
                       <MoreHorizontalIcon className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
+                  <RowMenuContent align="end">
                     {canReplaceThis && (
-                      <DropdownMenuItem onSelect={() => setReplaceOpen(true)}>
+                      <RowMenuItem onSelect={() => setReplaceOpen(true)}>
                         <RefreshCcw className="mr-2 size-4" />
                         Replace SSH key
-                      </DropdownMenuItem>
+                      </RowMenuItem>
                     )}
                     {canDelete && (
-                      <DropdownMenuItem
+                      <RowMenuItem
                         onSelect={() => setKeyPendingRemove(secret)}
                         className="text-destructive focus:text-destructive"
                       >
                         <Trash2Icon className="mr-2 size-4" />
                         Delete
-                      </DropdownMenuItem>
+                      </RowMenuItem>
                     )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  </RowMenuContent>
+                </RowMenu>
               )}
             </li>
           )

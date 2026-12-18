@@ -21,15 +21,15 @@ import type {
 import { DeleteWorkflowAlertDialogTrigger } from "@/components/dashboard/delete-workflow-dialog"
 import { ActiveDialog } from "@/components/dashboard/table-common"
 import {
-  ContextMenuCheckboxItem,
-  ContextMenuGroup,
-  ContextMenuItem,
-  ContextMenuPortal,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-} from "@/components/ui/context-menu"
+  RowMenuCheckboxItem,
+  RowMenuGroup,
+  RowMenuItem,
+  RowMenuPortal,
+  RowMenuSeparator,
+  RowMenuSub,
+  RowMenuSubContent,
+  RowMenuSubTrigger,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { exportWorkflow, handleExportError } from "@/lib/export"
@@ -85,8 +85,8 @@ export function WorkflowActions({
   }
 
   return (
-    <ContextMenuGroup>
-      <ContextMenuItem
+    <RowMenuGroup>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => e.stopPropagation()}
         asChild
@@ -99,9 +99,9 @@ export function WorkflowActions({
           <ExternalLink className="mr-2 size-3.5" />
           Open in new tab
         </Link>
-      </ContextMenuItem>
+      </RowMenuItem>
       {item.alias && (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           onClick={(e) => {
             e.stopPropagation() // Prevent row click
@@ -112,9 +112,9 @@ export function WorkflowActions({
         >
           <Copy className="mr-2 size-3.5" />
           Copy workflow alias
-        </ContextMenuItem>
+        </RowMenuItem>
       )}
-      <ContextMenuItem
+      <RowMenuItem
         className="text-xs"
         disabled={isLocked}
         onClick={(e) => {
@@ -125,9 +125,9 @@ export function WorkflowActions({
       >
         <Pencil className="mr-2 size-3.5" />
         Rename workflow
-      </ContextMenuItem>
+      </RowMenuItem>
       {showMoveToFolder && (
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs"
           disabled={isLocked}
           onClick={(e) => {
@@ -138,24 +138,24 @@ export function WorkflowActions({
         >
           <FolderUp className="mr-2 size-3.5" />
           Move to folder
-        </ContextMenuItem>
+        </RowMenuItem>
       )}
       {availableTags && availableTags.length > 0 ? (
-        <ContextMenuSub>
-          <ContextMenuSubTrigger
+        <RowMenuSub>
+          <RowMenuSubTrigger
             className="text-xs"
             disabled={isLocked}
             onClick={(e) => e.stopPropagation()}
           >
             <TagsIcon className="mr-2 size-3.5" />
             Tags
-          </ContextMenuSubTrigger>
-          <ContextMenuPortal>
-            <ContextMenuSubContent>
+          </RowMenuSubTrigger>
+          <RowMenuPortal>
+            <RowMenuSubContent>
               {availableTags.map((tag) => {
                 const hasTag = item.tags?.some((t) => t.id === tag.id)
                 return (
-                  <ContextMenuCheckboxItem
+                  <RowMenuCheckboxItem
                     key={tag.id}
                     className="text-xs"
                     checked={hasTag}
@@ -204,30 +204,30 @@ export function WorkflowActions({
                       }}
                     />
                     <span>{tag.name}</span>
-                  </ContextMenuCheckboxItem>
+                  </RowMenuCheckboxItem>
                 )
               })}
-            </ContextMenuSubContent>
-          </ContextMenuPortal>
-        </ContextMenuSub>
+            </RowMenuSubContent>
+          </RowMenuPortal>
+        </RowMenuSub>
       ) : areTagsLoading ? (
-        <ContextMenuItem
+        <RowMenuItem
           className="!bg-transparent text-xs !text-muted-foreground"
           onClick={(e) => e.stopPropagation()}
         >
           <TagsIcon className="mr-2 size-3.5" />
           <span>Loading tags...</span>
-        </ContextMenuItem>
+        </RowMenuItem>
       ) : (
-        <ContextMenuItem
+        <RowMenuItem
           className="!bg-transparent text-xs !text-muted-foreground hover:cursor-not-allowed"
           onClick={(e) => e.stopPropagation()}
         >
           <TagsIcon className="mr-2 size-3.5" />
           <span>No tags available</span>
-        </ContextMenuItem>
+        </RowMenuItem>
       )}
-      <ContextMenuItem
+      <RowMenuItem
         className="text-xs"
         disabled={!enabledExport}
         onClick={(e) => {
@@ -237,8 +237,8 @@ export function WorkflowActions({
       >
         <DownloadIcon className="mr-2 size-3.5" />
         Export draft
-      </ContextMenuItem>
-      <ContextMenuItem
+      </RowMenuItem>
+      <RowMenuItem
         className="text-xs"
         disabled={!enabledExport}
         onClick={(e) => {
@@ -248,8 +248,8 @@ export function WorkflowActions({
       >
         <DownloadIcon className="mr-2 size-3.5" />
         Export saved
-      </ContextMenuItem>
-      <ContextMenuItem
+      </RowMenuItem>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => {
           e.stopPropagation() // Prevent row click
@@ -258,8 +258,8 @@ export function WorkflowActions({
       >
         <Copy className="mr-2 size-3.5" />
         Copy workflow ID
-      </ContextMenuItem>
-      <ContextMenuItem
+      </RowMenuItem>
+      <RowMenuItem
         className="text-xs"
         disabled={duplicateDisabled || !enabledExport}
         onClick={(event) => {
@@ -269,10 +269,10 @@ export function WorkflowActions({
       >
         <CopyPlus className="mr-2 size-3.5" />
         Duplicate workflow
-      </ContextMenuItem>
-      <ContextMenuSeparator />
+      </RowMenuItem>
+      <RowMenuSeparator />
       <DeleteWorkflowAlertDialogTrigger asChild disabled={isLocked}>
-        <ContextMenuItem
+        <RowMenuItem
           className="text-xs text-rose-500 focus:text-rose-600"
           disabled={isLocked}
           onClick={(e) => {
@@ -282,9 +282,9 @@ export function WorkflowActions({
         >
           <Trash2 className="mr-2 size-3.5" />
           Delete
-        </ContextMenuItem>
+        </RowMenuItem>
       </DeleteWorkflowAlertDialogTrigger>
-    </ContextMenuGroup>
+    </RowMenuGroup>
   )
 }
 
@@ -300,8 +300,8 @@ export function FolderActions({
   const workspaceId = useWorkspaceId()
   const { deleteFolder } = useFolders(workspaceId, { enabled: false })
   return (
-    <ContextMenuGroup>
-      <ContextMenuItem
+    <RowMenuGroup>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => e.stopPropagation()}
         onSelect={(e) => {
@@ -311,8 +311,8 @@ export function FolderActions({
       >
         <Copy className="mr-2 size-3.5" />
         Copy folder ID
-      </ContextMenuItem>
-      <ContextMenuItem
+      </RowMenuItem>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => e.stopPropagation()}
         onSelect={(e) => {
@@ -323,8 +323,8 @@ export function FolderActions({
       >
         <Pencil className="mr-2 size-3.5" />
         Rename folder
-      </ContextMenuItem>
-      <ContextMenuItem
+      </RowMenuItem>
+      <RowMenuItem
         className="text-xs"
         onClick={(e) => e.stopPropagation()}
         onSelect={(e) => {
@@ -335,9 +335,9 @@ export function FolderActions({
       >
         <FolderKanban className="mr-2 size-3.5" />
         Move folder
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem
+      </RowMenuItem>
+      <RowMenuSeparator />
+      <RowMenuItem
         className="text-xs text-rose-500 focus:text-rose-600"
         onClick={(e) => e.stopPropagation()}
         onSelect={(e) => {
@@ -355,7 +355,7 @@ export function FolderActions({
       >
         <Trash2 className="mr-2 size-3.5" />
         Delete
-      </ContextMenuItem>
-    </ContextMenuGroup>
+      </RowMenuItem>
+    </RowMenuGroup>
   )
 }

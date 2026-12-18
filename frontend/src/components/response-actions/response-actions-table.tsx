@@ -15,12 +15,13 @@ import { ResponseActionTypeBadge } from "@/components/response-actions/response-
 import { CreatedAtTimestamp, UpdatedAtTimestamp } from "@/components/timestamps"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollBar } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
@@ -253,115 +254,117 @@ function ResponseActionTableRow({
   const inUse = taskCount > 0
 
   return (
-    <div
-      role="row"
-      onClick={() => onEdit(responseAction)}
-      className="grid min-h-11 cursor-pointer items-center border-b border-border/50 px-3 py-2 transition-colors hover:bg-muted/50"
-      style={{ gridTemplateColumns: GRID_TEMPLATE_COLUMNS }}
-    >
-      <div role="gridcell" className="flex min-w-0 items-center gap-2.5 pr-3">
-        <ResponseActionIcon
-          responseAction={responseAction}
-          className="size-6 shrink-0 rounded border"
-          iconClassName="size-3.5"
-          fallback={
-            <span className="flex size-6 shrink-0 items-center justify-center rounded border">
-              <WorkflowIcon className="size-3.5 text-muted-foreground" />
-            </span>
-          }
-        />
-        <span className="truncate text-xs font-medium">
-          {responseAction.title}
-        </span>
-      </div>
+    <RowMenuTarget>
       <div
-        role="gridcell"
-        className="flex min-w-0 items-center gap-1 overflow-hidden pr-3"
+        role="row"
+        onClick={() => onEdit(responseAction)}
+        className="grid min-h-11 cursor-pointer items-center border-b border-border/50 px-3 py-2 transition-colors hover:bg-muted/50"
+        style={{ gridTemplateColumns: GRID_TEMPLATE_COLUMNS }}
       >
-        <ResponseActionTypeBadge responseAction={responseAction} />
-        {isWorkflow && responseAction.workflow_published === false ? (
-          <Badge variant="outline" className={statusBadgeClassName}>
-            Not published
-          </Badge>
-        ) : null}
-        {!isWorkflow && responseAction.available === false ? (
-          <Badge variant="outline" className={statusBadgeClassName}>
-            Unavailable
-          </Badge>
-        ) : null}
-      </div>
-      <div role="gridcell" className="min-w-0 pr-3">
-        <DefendTacticBadges techniques={techniques} />
-      </div>
-      <div role="gridcell" className="min-w-0 pr-3">
-        <DefendTechniqueBadges techniques={techniques} />
-      </div>
-      <div
-        role="gridcell"
-        className="truncate pr-3 text-xs text-muted-foreground"
-        title={revertedBy(responseAction)}
-      >
-        {responseAction.revertible ? "True" : "False"}
-      </div>
-      <div
-        role="gridcell"
-        className="truncate pr-3 text-xs tabular-nums text-muted-foreground"
-      >
-        {usedByLabel(taskCount)}
-      </div>
-      <div role="gridcell" className="min-w-0 pr-3">
-        <UpdatedAtTimestamp updatedAt={responseAction.updated_at} />
-      </div>
-      <div role="gridcell" className="min-w-0 pr-3">
-        <CreatedAtTimestamp createdAt={responseAction.created_at} />
-      </div>
-      <div
-        role="gridcell"
-        className="flex justify-end"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" className="size-7 p-0">
-              <span className="sr-only">Open menu</span>
-              <DotsHorizontalIcon className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {isWorkflow && responseAction.workflow_id ? (
-              <DropdownMenuItem asChild>
-                <Link
-                  href={`/workspaces/${workspaceId}/workflows/${responseAction.workflow_id}`}
+        <div role="gridcell" className="flex min-w-0 items-center gap-2.5 pr-3">
+          <ResponseActionIcon
+            responseAction={responseAction}
+            className="size-6 shrink-0 rounded border"
+            iconClassName="size-3.5"
+            fallback={
+              <span className="flex size-6 shrink-0 items-center justify-center rounded border">
+                <WorkflowIcon className="size-3.5 text-muted-foreground" />
+              </span>
+            }
+          />
+          <span className="truncate text-xs font-medium">
+            {responseAction.title}
+          </span>
+        </div>
+        <div
+          role="gridcell"
+          className="flex min-w-0 items-center gap-1 overflow-hidden pr-3"
+        >
+          <ResponseActionTypeBadge responseAction={responseAction} />
+          {isWorkflow && responseAction.workflow_published === false ? (
+            <Badge variant="outline" className={statusBadgeClassName}>
+              Not published
+            </Badge>
+          ) : null}
+          {!isWorkflow && responseAction.available === false ? (
+            <Badge variant="outline" className={statusBadgeClassName}>
+              Unavailable
+            </Badge>
+          ) : null}
+        </div>
+        <div role="gridcell" className="min-w-0 pr-3">
+          <DefendTacticBadges techniques={techniques} />
+        </div>
+        <div role="gridcell" className="min-w-0 pr-3">
+          <DefendTechniqueBadges techniques={techniques} />
+        </div>
+        <div
+          role="gridcell"
+          className="truncate pr-3 text-xs text-muted-foreground"
+          title={revertedBy(responseAction)}
+        >
+          {responseAction.revertible ? "True" : "False"}
+        </div>
+        <div
+          role="gridcell"
+          className="truncate pr-3 text-xs tabular-nums text-muted-foreground"
+        >
+          {usedByLabel(taskCount)}
+        </div>
+        <div role="gridcell" className="min-w-0 pr-3">
+          <UpdatedAtTimestamp updatedAt={responseAction.updated_at} />
+        </div>
+        <div role="gridcell" className="min-w-0 pr-3">
+          <CreatedAtTimestamp createdAt={responseAction.created_at} />
+        </div>
+        <div
+          role="gridcell"
+          className="flex justify-end"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <RowMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="size-7 p-0">
+                <span className="sr-only">Open menu</span>
+                <DotsHorizontalIcon className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <RowMenuContent align="end">
+              {isWorkflow && responseAction.workflow_id ? (
+                <RowMenuItem asChild>
+                  <Link
+                    href={`/workspaces/${workspaceId}/workflows/${responseAction.workflow_id}`}
+                  >
+                    Open workflow
+                  </Link>
+                </RowMenuItem>
+              ) : null}
+              <RowMenuItem onSelect={() => onEdit(responseAction)}>
+                {canManage ? "Edit" : "View"}
+              </RowMenuItem>
+              {isAgent && responseAction.agent_preset_id ? (
+                <RowMenuItem asChild>
+                  <Link
+                    href={`/workspaces/${workspaceId}/agents/${responseAction.agent_preset_id}`}
+                  >
+                    Open agent
+                  </Link>
+                </RowMenuItem>
+              ) : null}
+              {canManage ? (
+                <RowMenuItem
+                  disabled={inUse}
+                  className="text-destructive focus:text-destructive"
+                  onSelect={() => onDelete(responseAction)}
                 >
-                  Open workflow
-                </Link>
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem onSelect={() => onEdit(responseAction)}>
-              {canManage ? "Edit" : "View"}
-            </DropdownMenuItem>
-            {isAgent && responseAction.agent_preset_id ? (
-              <DropdownMenuItem asChild>
-                <Link
-                  href={`/workspaces/${workspaceId}/agents/${responseAction.agent_preset_id}`}
-                >
-                  Open agent
-                </Link>
-              </DropdownMenuItem>
-            ) : null}
-            {canManage ? (
-              <DropdownMenuItem
-                disabled={inUse}
-                className="text-destructive focus:text-destructive"
-                onSelect={() => onDelete(responseAction)}
-              >
-                {inUse ? "Remove (in use by tasks)" : "Remove"}
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
+                  {inUse ? "Remove (in use by tasks)" : "Remove"}
+                </RowMenuItem>
+              ) : null}
+            </RowMenuContent>
+          </RowMenu>
+        </div>
       </div>
-    </div>
+    </RowMenuTarget>
   )
 }
 

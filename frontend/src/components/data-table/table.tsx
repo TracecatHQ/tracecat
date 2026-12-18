@@ -12,6 +12,7 @@ import {
   getPaginationRowModel,
   getSortedRowModel,
   type Row,
+  type RowData,
   type SortingState,
   type TableState,
   useReactTable,
@@ -35,6 +36,7 @@ import {
   ListEmptyState,
   splitEmptyMessage,
 } from "@/components/list-empty-state"
+import { RowMenuTarget } from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -49,11 +51,13 @@ import { cn } from "@/lib/utils"
 
 import type { DataTableToolbarProps } from "./toolbar"
 
-type ColumnMeta = {
-  headerClassName?: string
-  headerStyle?: React.CSSProperties
-  cellClassName?: string
-  cellStyle?: React.CSSProperties
+declare module "@tanstack/react-table" {
+  interface ColumnMeta<TData extends RowData, TValue> {
+    headerClassName?: string
+    headerStyle?: React.CSSProperties
+    cellClassName?: string
+    cellStyle?: React.CSSProperties
+  }
 }
 
 export type TableCol<TData> = {
@@ -249,9 +253,7 @@ export function DataTable<TData, TValue>({
                   className="h-9 hover:bg-transparent"
                 >
                   {headerGroup.headers.map((header) => {
-                    const columnMeta = header.column.columnDef.meta as
-                      | ColumnMeta
-                      | undefined
+                    const columnMeta = header.column.columnDef.meta
 
                     return (
                       <AuxClickMenu
@@ -389,70 +391,69 @@ function TableContents<TData>({
         const href = getRowHref?.(row)
 
         return (
-          <TableRow
-            key={row.id}
-            data-state={row.getIsSelected() && "selected"}
-            onClick={!href ? onClickRow?.(row) : undefined}
-            className={cn(
-              "h-11 border-border/50",
-              (href || onClickRow) && "cursor-pointer"
-            )}
-          >
-            {row.getVisibleCells().map((cell, cellIndex) => {
-              const columnId = cell.column.id?.toString().toLowerCase()
-              const isActionsCol = columnId === "actions"
-              const isSelectCol = columnId === "select"
-              const columnMeta = cell.column.columnDef.meta as
-                | ColumnMeta
-                | undefined
-              const cellClassName = cn(
-                "px-3 py-2 first:pl-[18px]",
-                columnMeta?.cellClassName
-              )
+          <RowMenuTarget key={row.id}>
+            <TableRow
+              data-state={row.getIsSelected() && "selected"}
+              onClick={!href ? onClickRow?.(row) : undefined}
+              className={cn(
+                "h-11 border-border/50",
+                (href || onClickRow) && "cursor-pointer"
+              )}
+            >
+              {row.getVisibleCells().map((cell, cellIndex) => {
+                const columnId = cell.column.id?.toString().toLowerCase()
+                const isActionsCol = columnId === "actions"
+                const isSelectCol = columnId === "select"
+                const columnMeta = cell.column.columnDef.meta
+                const cellClassName = cn(
+                  "px-3 py-2 first:pl-[18px]",
+                  columnMeta?.cellClassName
+                )
 
-              const content = flexRender(
-                cell.column.columnDef.cell,
-                cell.getContext()
-              )
+                const content = flexRender(
+                  cell.column.columnDef.cell,
+                  cell.getContext()
+                )
 
-              // For action and select columns, don't wrap in Link
-              if (isActionsCol || isSelectCol || !href) {
+                // For action and select columns, don't wrap in Link
+                if (isActionsCol || isSelectCol || !href) {
+                  return (
+                    <TableCell
+                      key={cell.id}
+                      className={cellClassName}
+                      style={columnMeta?.cellStyle}
+                    >
+                      {isActionsCol ? (
+                        <div className="flex justify-end">{content}</div>
+                      ) : (
+                        content
+                      )}
+                    </TableCell>
+                  )
+                }
+
+                // For regular cells with href, wrap content in Link
                 return (
                   <TableCell
                     key={cell.id}
                     className={cellClassName}
                     style={columnMeta?.cellStyle}
                   >
-                    {isActionsCol ? (
-                      <div className="flex justify-end">{content}</div>
-                    ) : (
-                      content
-                    )}
+                    <Link
+                      href={href}
+                      prefetch={false}
+                      className={cn(
+                        "-mx-3 -my-2 block px-3 py-2",
+                        cellIndex === 0 && "-ml-[18px] pl-[18px]"
+                      )}
+                    >
+                      {content}
+                    </Link>
                   </TableCell>
                 )
-              }
-
-              // For regular cells with href, wrap content in Link
-              return (
-                <TableCell
-                  key={cell.id}
-                  className={cellClassName}
-                  style={columnMeta?.cellStyle}
-                >
-                  <Link
-                    href={href}
-                    prefetch={false}
-                    className={cn(
-                      "-mx-3 -my-2 block px-3 py-2",
-                      cellIndex === 0 && "-ml-[18px] pl-[18px]"
-                    )}
-                  >
-                    {content}
-                  </Link>
-                </TableCell>
-              )
-            })}
-          </TableRow>
+              })}
+            </TableRow>
+          </RowMenuTarget>
         )
       })}
     </>

@@ -72,6 +72,13 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -595,40 +602,43 @@ function UserDetailPanel({
               {tokens.map((token) => {
                 const status = getTokenStatus(token)
                 return (
-                  <TableRow key={token.id} className="hover:bg-transparent">
-                    <TableCell className="text-xs font-medium">
-                      {token.name}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={status} />
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">
-                      {token.preview}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <Timestamp value={token.created_at} />
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <Timestamp value={token.expires_at} />
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <Timestamp value={token.last_used_at} />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-7"
-                        aria-label={`Revoke ${token.name}`}
-                        title="Revoke MCP token"
-                        disabled={!canRevoke || status === "revoked"}
-                        onClick={() => onRevoke(token)}
-                      >
-                        <CircleXIcon className="size-3.5 text-destructive" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
+                  <RowMenuTarget key={token.id}>
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell className="text-xs font-medium">
+                        {token.name}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={status} />
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {token.preview}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <Timestamp value={token.created_at} />
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <Timestamp value={token.expires_at} />
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <Timestamp value={token.last_used_at} />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <RowMenu>
+                          <RowMenuButton />
+                          <RowMenuContent>
+                            <RowMenuItem
+                              className="text-destructive"
+                              disabled={!canRevoke || status === "revoked"}
+                              onClick={() => onRevoke(token)}
+                            >
+                              <CircleXIcon className="size-3.5 text-destructive" />
+                              Revoke MCP token
+                            </RowMenuItem>
+                          </RowMenuContent>
+                        </RowMenu>
+                      </TableCell>
+                    </TableRow>
+                  </RowMenuTarget>
                 )
               })}
             </TableBody>

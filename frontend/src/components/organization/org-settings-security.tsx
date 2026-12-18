@@ -53,6 +53,13 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { Switch } from "@/components/ui/switch"
 import {
   Table,
@@ -305,43 +312,40 @@ export function IPAllowlistSettingsForm({
               </TableHeader>
               <TableBody>
                 {allowlists.map((item, index) => (
-                  <TableRow key={item.name}>
-                    <TableCell className="font-medium">{item.name}</TableCell>
-                    <TableCell className="max-w-xs text-muted-foreground">
-                      {item.description || (
-                        <span className="italic">No description</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5 font-mono text-xs">
-                        {item.cidrs.map((cidr) => (
-                          <span key={cidr}>{cidr}</span>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Edit ${item.name}`}
-                          onClick={() => openEdit(index)}
-                        >
-                          <PencilIcon className="size-4" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Delete ${item.name}`}
-                          onClick={() => setDeletingIndex(index)}
-                        >
-                          <Trash2Icon className="size-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                  <RowMenuTarget key={item.name}>
+                    <TableRow>
+                      <TableCell className="font-medium">{item.name}</TableCell>
+                      <TableCell className="max-w-xs text-muted-foreground">
+                        {item.description || (
+                          <span className="italic">No description</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-0.5 font-mono text-xs">
+                          {item.cidrs.map((cidr) => (
+                            <span key={cidr}>{cidr}</span>
+                          ))}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <RowMenu>
+                          <RowMenuButton />
+                          <RowMenuContent>
+                            <RowMenuItem onClick={() => openEdit(index)}>
+                              <PencilIcon className="size-4" />
+                              Edit
+                            </RowMenuItem>
+                            <RowMenuItem
+                              onClick={() => setDeletingIndex(index)}
+                            >
+                              <Trash2Icon className="size-4" />
+                              Delete
+                            </RowMenuItem>
+                          </RowMenuContent>
+                        </RowMenu>
+                      </TableCell>
+                    </TableRow>
+                  </RowMenuTarget>
                 ))}
               </TableBody>
             </Table>

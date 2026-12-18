@@ -81,7 +81,7 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
     autoHeight?: boolean
     sizeColumnsToContent?: boolean
     isPlaceholderData?: boolean
-    pinnedColumnDefs?: readonly { colId?: string }[]
+    pinnedColumnDefs?: readonly { colId?: string; pinned?: string | boolean }[]
     onRowClicked?: (row: { id: string }) => void
   }) => {
     mockRowsByTable.set(tableId, [
@@ -99,6 +99,11 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
         data-placeholder={String(Boolean(isPlaceholderData))}
         data-columns={columns.map((column) => column.name).join(",")}
         data-pinned-columns={(pinnedColumnDefs ?? [])
+          .filter((def) => def.pinned !== "right")
+          .map((def) => def.colId)
+          .join(",")}
+        data-right-pinned-columns={(pinnedColumnDefs ?? [])
+          .filter((def) => def.pinned === "right")
           .map((def) => def.colId)
           .join(",")}
       >
@@ -821,6 +826,7 @@ describe("CaseLinkedRowsSection", () => {
 
     for (const grid of screen.getAllByTestId("rows-grid")) {
       expect(grid).toHaveAttribute("data-pinned-columns", "__tc_related_cases")
+      expect(grid).toHaveAttribute("data-right-pinned-columns", "actions")
     }
   })
 

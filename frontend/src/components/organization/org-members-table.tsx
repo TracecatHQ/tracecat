@@ -72,16 +72,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuGroup,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
@@ -269,7 +269,7 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
   function renderMemberActions(member: OrgMemberRead) {
     const isInvited = member.status === "invited"
     return (
-      <DropdownMenu>
+      <RowMenu>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -285,12 +285,12 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
             <DotsHorizontalIcon className="size-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <RowMenuContent align="end">
           {isInvited ? (
             <>
               {canInviteMembers && (
                 <>
-                  <DropdownMenuItem
+                  <RowMenuItem
                     onSelect={async () => {
                       if (!member.invitation_id) return
                       try {
@@ -313,8 +313,8 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
                     }}
                   >
                     Copy invitation link
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
+                  </RowMenuItem>
+                  <RowMenuItem
                     disabled={resendInvitationIsPending}
                     onSelect={async () => {
                       if (!member.invitation_id) return
@@ -341,22 +341,22 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
                     }}
                   >
                     Resend invitation email
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
+                  </RowMenuItem>
+                  <RowMenuSeparator />
                   <AlertDialogTrigger asChild>
-                    <DropdownMenuItem
+                    <RowMenuItem
                       className="text-rose-500 focus:text-rose-600"
                       onSelect={() => setSelectedMember(member)}
                     >
                       Revoke invitation
-                    </DropdownMenuItem>
+                    </RowMenuItem>
                   </AlertDialogTrigger>
                 </>
               )}
             </>
           ) : (
             <>
-              <DropdownMenuItem
+              <RowMenuItem
                 onClick={() => {
                   if (member.user_id) {
                     navigator.clipboard.writeText(member.user_id)
@@ -364,38 +364,36 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
                 }}
               >
                 Copy user ID
-              </DropdownMenuItem>
+              </RowMenuItem>
               {(canReadRbac || canChangeEmail || canRemoveMembers) && (
-                <DropdownMenuGroup>
+                <RowMenuGroup>
                   {canReadRbac && (
                     <DialogTrigger asChild>
-                      <DropdownMenuItem
+                      <RowMenuItem
                         onClick={() => {
                           setSelectedMember(member)
                           setIsChangeRoleOpen(true)
                         }}
                       >
                         Manage roles
-                      </DropdownMenuItem>
+                      </RowMenuItem>
                     </DialogTrigger>
                   )}
                   {canChangeEmail && (
-                    <DropdownMenuItem
+                    <RowMenuItem
                       onSelect={() => {
                         setSelectedMember(member)
                         setIsChangeEmailOpen(true)
                       }}
                     >
                       Change email
-                    </DropdownMenuItem>
+                    </RowMenuItem>
                   )}
                   {canRemoveMembers && (
                     <>
-                      {(canReadRbac || canChangeEmail) && (
-                        <DropdownMenuSeparator />
-                      )}
+                      {(canReadRbac || canChangeEmail) && <RowMenuSeparator />}
                       <AlertDialogTrigger asChild>
-                        <DropdownMenuItem
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           onClick={() => {
                             setSelectedMember(member)
@@ -403,16 +401,16 @@ export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
                           }}
                         >
                           Remove from organization
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </AlertDialogTrigger>
                     </>
                   )}
-                </DropdownMenuGroup>
+                </RowMenuGroup>
               )}
             </>
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </RowMenuContent>
+      </RowMenu>
     )
   }
 

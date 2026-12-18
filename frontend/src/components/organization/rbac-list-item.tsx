@@ -11,6 +11,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { RowMenuTarget } from "@/components/ui/row-menu"
 import { cn } from "@/lib/utils"
 
 interface RbacListItemProps {
@@ -56,76 +57,80 @@ export function RbacListItem({
           className
         )}
       >
-        <div
-          className={cn(
-            "flex items-center gap-3 px-3 py-2 transition-colors hover:bg-muted/50",
-            isExpanded && "bg-muted/30"
-          )}
-        >
-          {/* Expand chevron */}
-          {hasExpandableContent ? (
-            <CollapsibleTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="size-7 shrink-0 p-0 hover:bg-transparent"
-              >
-                <ChevronRightIcon
-                  className={cn(
-                    "size-4 text-muted-foreground transition-transform duration-200",
-                    isExpanded && "rotate-90"
-                  )}
-                />
-              </Button>
-            </CollapsibleTrigger>
-          ) : reserveExpandSpace ? (
-            <div className="size-7 shrink-0" />
-          ) : null}
+        <RowMenuTarget>
+          <div
+            className={cn(
+              "flex items-center gap-3 px-3 py-2 transition-colors hover:bg-muted/50",
+              isExpanded && "bg-muted/30"
+            )}
+          >
+            {/* Expand chevron */}
+            {hasExpandableContent ? (
+              <CollapsibleTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="size-7 shrink-0 p-0 hover:bg-transparent"
+                >
+                  <ChevronRightIcon
+                    className={cn(
+                      "size-4 text-muted-foreground transition-transform duration-200",
+                      isExpanded && "rotate-90"
+                    )}
+                  />
+                </Button>
+              </CollapsibleTrigger>
+            ) : reserveExpandSpace ? (
+              <div className="size-7 shrink-0" />
+            ) : null}
 
-          {/* Icon */}
-          {icon && (
-            <div className="flex-shrink-0 text-muted-foreground">{icon}</div>
-          )}
+            {/* Icon */}
+            {icon && (
+              <div className="flex-shrink-0 text-muted-foreground">{icon}</div>
+            )}
 
-          {/* Main content - clickable to expand */}
-          <CollapsibleTrigger asChild disabled={!hasExpandableContent}>
-            <button
-              type="button"
-              className={cn(
-                "flex min-w-0 flex-1 items-center gap-3 text-left",
-                hasExpandableContent && "cursor-pointer"
-              )}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-xs font-medium">{title}</span>
-                  {badges}
-                </div>
-                {subtitle && (
-                  <div className="truncate text-xs text-muted-foreground">
-                    {subtitle}
-                  </div>
+            {/* Main content - clickable to expand */}
+            <CollapsibleTrigger asChild disabled={!hasExpandableContent}>
+              <button
+                type="button"
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-3 text-left",
+                  hasExpandableContent && "cursor-pointer"
                 )}
-              </div>
-              {trailing ? (
-                <div className="flex shrink-0 items-center gap-2">
-                  {trailing}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-xs font-medium">
+                      {title}
+                    </span>
+                    {badges}
+                  </div>
+                  {subtitle && (
+                    <div className="truncate text-xs text-muted-foreground">
+                      {subtitle}
+                    </div>
+                  )}
                 </div>
-              ) : null}
-            </button>
-          </CollapsibleTrigger>
+                {trailing ? (
+                  <div className="flex shrink-0 items-center gap-2">
+                    {trailing}
+                  </div>
+                ) : null}
+              </button>
+            </CollapsibleTrigger>
 
-          {/* Actions */}
-          {actions && (
-            <div
-              className="-mr-1 flex-shrink-0"
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.stopPropagation()}
-            >
-              {actions}
-            </div>
-          )}
-        </div>
+            {/* Actions */}
+            {actions && (
+              <div
+                className="-mr-1 flex-shrink-0"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                {actions}
+              </div>
+            )}
+          </div>
+        </RowMenuTarget>
 
         {/* Expanded content */}
         {hasExpandableContent && (

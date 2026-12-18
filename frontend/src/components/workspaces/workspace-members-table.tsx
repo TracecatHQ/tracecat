@@ -30,12 +30,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import {
   useWorkspaceMembers,
@@ -137,7 +133,7 @@ export function WorkspaceMembersTable({
               setExpandedMember(expanded ? member.user_id : null)
             }
             actions={
-              <DropdownMenu>
+              <RowMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
@@ -147,26 +143,26 @@ export function WorkspaceMembersTable({
                     <DotsHorizontalIcon className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
+                <RowMenuContent align="end">
+                  <RowMenuItem
                     onClick={() =>
                       navigator.clipboard.writeText(member.user_id)
                     }
                   >
                     Copy user ID
-                  </DropdownMenuItem>
+                  </RowMenuItem>
                   {canRemoveMembers && (
                     <AlertDialogTrigger asChild>
-                      <DropdownMenuItem
+                      <RowMenuItem
                         className="text-rose-500 focus:text-rose-600"
                         onClick={() => setSelectedUser(member)}
                       >
                         Remove from workspace
-                      </DropdownMenuItem>
+                      </RowMenuItem>
                     </AlertDialogTrigger>
                   )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                </RowMenuContent>
+              </RowMenu>
             }
           >
             <div className="space-y-2">

@@ -31,13 +31,14 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -156,232 +157,234 @@ export function WorkflowRunItem({
   const isRunning = run.status === "RUNNING"
 
   return (
-    <div
-      className={cn(
-        "group/item flex w-full items-center gap-2 border-b border-border/50 py-2 pl-3 pr-3 text-left transition-colors",
-        "hover:bg-muted/50",
-        checked && "bg-muted/30",
-        detailPath && "cursor-pointer"
-      )}
-      onClick={() => {
-        if (detailPath) {
-          router.push(detailPath)
-        }
-      }}
-    >
-      <button
-        type="button"
-        className="flex h-7 w-7 shrink-0 items-center justify-center"
-        onClick={(event) => {
-          event.stopPropagation()
-          onCheckedChange(!checked)
+    <RowMenuTarget>
+      <div
+        className={cn(
+          "group/item flex w-full items-center gap-2 border-b border-border/50 py-2 pl-3 pr-3 text-left transition-colors",
+          "hover:bg-muted/50",
+          checked && "bg-muted/30",
+          detailPath && "cursor-pointer"
+        )}
+        onClick={() => {
+          if (detailPath) {
+            router.push(detailPath)
+          }
         }}
-        role="checkbox"
-        aria-checked={checked}
-        aria-label={`Select run ${run.id}`}
       >
-        <span
-          className={cn(
-            "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
-            !checked && "opacity-0 group-hover/item:opacity-100",
-            checked
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-muted-foreground/40 bg-transparent"
-          )}
+        <button
+          type="button"
+          className="flex h-7 w-7 shrink-0 items-center justify-center"
+          onClick={(event) => {
+            event.stopPropagation()
+            onCheckedChange(!checked)
+          }}
+          role="checkbox"
+          aria-checked={checked}
+          aria-label={`Select run ${run.id}`}
         >
-          {checked && <Check className="size-3" aria-hidden />}
-        </span>
-      </button>
-
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {statusIcon}
-          {workflowId ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-xs font-medium">
-                    {run.workflow_title ?? "Unknown workflow"}
-                  </span>
-                  {run.workflow_alias && columns.includes("alias") ? (
-                    <span className="truncate text-[10px] text-muted-foreground">
-                      @{run.workflow_alias}
-                    </span>
-                  ) : null}
-                </div>
-              </TooltipTrigger>
-              <TooltipContent>
-                <span>Workflow ID: {workflowId}</span>
-              </TooltipContent>
-            </Tooltip>
-          ) : (
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-xs font-medium">
-                {run.workflow_title ?? "Unknown workflow"}
-              </span>
-              {run.workflow_alias && columns.includes("alias") ? (
-                <span className="truncate text-[10px] text-muted-foreground">
-                  @{run.workflow_alias}
-                </span>
-              ) : null}
-            </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {columns.includes("trigger") && (
-            <Badge
-              variant="secondary"
-              className="h-5 px-2 text-[10px] font-normal"
-            >
-              {TRIGGER_LABELS[run.trigger_type] ?? run.trigger_type}
-            </Badge>
-          )}
-          {columns.includes("duration") && durationLabel && (
-            <Badge
-              variant="secondary"
-              className="h-5 px-2 text-[10px] font-normal"
-            >
-              <Clock3 className="mr-1 size-3" />
-              {durationLabel}
-            </Badge>
-          )}
-          {columns.includes("start_time") && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge
-                  variant="secondary"
-                  className="h-5 cursor-default px-2 text-[10px] font-normal"
-                >
-                  <FlagTriangleRight className="mr-1 size-3" />
-                  {getRelativeDateLabel(run.start_time)}
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent>
-                Started {format(new Date(run.start_time), "PPpp")}
-              </TooltipContent>
-            </Tooltip>
-          )}
-          {!columns.includes("close_time") ? null : run.close_time ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge
-                  variant="secondary"
-                  className="h-5 cursor-default px-2 text-[10px] font-normal"
-                >
-                  <CircleCheck className="mr-1 size-3" />
-                  {getRelativeDateLabel(run.close_time)}
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent>
-                Ended {format(new Date(run.close_time), "PPpp")}
-              </TooltipContent>
-            </Tooltip>
-          ) : (
-            <Badge
-              variant="secondary"
-              className="h-5 px-2 text-[10px] font-normal"
-            >
-              <CircleDot className="mr-1 size-3" />
-              Open
-            </Badge>
-          )}
-        </div>
-      </div>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            className="size-7 p-0 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 data-[state=open]:opacity-100"
-            onClick={(event) => event.stopPropagation()}
+          <span
+            className={cn(
+              "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
+              !checked && "opacity-0 group-hover/item:opacity-100",
+              checked
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-muted-foreground/40 bg-transparent"
+            )}
           >
-            <span className="sr-only">Open run actions</span>
-            <DotsHorizontalIcon className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {workflowPath ? (
-            <DropdownMenuItem asChild className="text-xs">
-              <Link
-                href={workflowPath}
+            {checked && <Check className="size-3" aria-hidden />}
+          </span>
+        </button>
+
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {statusIcon}
+            {workflowId ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-xs font-medium">
+                      {run.workflow_title ?? "Unknown workflow"}
+                    </span>
+                    {run.workflow_alias && columns.includes("alias") ? (
+                      <span className="truncate text-[10px] text-muted-foreground">
+                        @{run.workflow_alias}
+                      </span>
+                    ) : null}
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <span>Workflow ID: {workflowId}</span>
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-xs font-medium">
+                  {run.workflow_title ?? "Unknown workflow"}
+                </span>
+                {run.workflow_alias && columns.includes("alias") ? (
+                  <span className="truncate text-[10px] text-muted-foreground">
+                    @{run.workflow_alias}
+                  </span>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {columns.includes("trigger") && (
+              <Badge
+                variant="secondary"
+                className="h-5 px-2 text-[10px] font-normal"
+              >
+                {TRIGGER_LABELS[run.trigger_type] ?? run.trigger_type}
+              </Badge>
+            )}
+            {columns.includes("duration") && durationLabel && (
+              <Badge
+                variant="secondary"
+                className="h-5 px-2 text-[10px] font-normal"
+              >
+                <Clock3 className="mr-1 size-3" />
+                {durationLabel}
+              </Badge>
+            )}
+            {columns.includes("start_time") && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge
+                    variant="secondary"
+                    className="h-5 cursor-default px-2 text-[10px] font-normal"
+                  >
+                    <FlagTriangleRight className="mr-1 size-3" />
+                    {getRelativeDateLabel(run.start_time)}
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent>
+                  Started {format(new Date(run.start_time), "PPpp")}
+                </TooltipContent>
+              </Tooltip>
+            )}
+            {!columns.includes("close_time") ? null : run.close_time ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge
+                    variant="secondary"
+                    className="h-5 cursor-default px-2 text-[10px] font-normal"
+                  >
+                    <CircleCheck className="mr-1 size-3" />
+                    {getRelativeDateLabel(run.close_time)}
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent>
+                  Ended {format(new Date(run.close_time), "PPpp")}
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              <Badge
+                variant="secondary"
+                className="h-5 px-2 text-[10px] font-normal"
+              >
+                <CircleDot className="mr-1 size-3" />
+                Open
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <RowMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              className="size-7 p-0 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 data-[state=open]:opacity-100"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <span className="sr-only">Open run actions</span>
+              <DotsHorizontalIcon className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <RowMenuContent align="end">
+            {workflowPath ? (
+              <RowMenuItem asChild className="text-xs">
+                <Link
+                  href={workflowPath}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                  }}
+                >
+                  View workflow
+                </Link>
+              </RowMenuItem>
+            ) : null}
+            {isRunning ? (
+              <RowMenuItem
+                className="text-xs"
                 onClick={(event) => {
                   event.stopPropagation()
+                  onCancel(run.id)
                 }}
               >
-                View workflow
-              </Link>
-            </DropdownMenuItem>
-          ) : null}
-          {isRunning ? (
-            <DropdownMenuItem
+                Cancel
+              </RowMenuItem>
+            ) : null}
+            {isRunning ? (
+              <RowMenuItem
+                className="text-xs text-rose-500 focus:text-rose-600"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setTerminateConfirmOpen(true)
+                }}
+              >
+                Terminate
+              </RowMenuItem>
+            ) : null}
+            <RowMenuSeparator />
+            <RowMenuItem
               className="text-xs"
               onClick={(event) => {
                 event.stopPropagation()
-                onCancel(run.id)
+                onReset(run.id)
               }}
             >
-              Cancel
-            </DropdownMenuItem>
-          ) : null}
-          {isRunning ? (
-            <DropdownMenuItem
-              className="text-xs text-rose-500 focus:text-rose-600"
-              onClick={(event) => {
-                event.stopPropagation()
-                setTerminateConfirmOpen(true)
-              }}
-            >
-              Terminate
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="text-xs"
-            onClick={(event) => {
-              event.stopPropagation()
-              onReset(run.id)
-            }}
-          >
-            Reset
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+              Reset
+            </RowMenuItem>
+          </RowMenuContent>
+        </RowMenu>
 
-      <AlertDialog
-        open={terminateConfirmOpen}
-        onOpenChange={(nextOpen) => setTerminateConfirmOpen(nextOpen)}
-      >
-        <AlertDialogContent onClick={(event) => event.stopPropagation()}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Terminate workflow run</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will immediately terminate the run. This action cannot be
-              undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={(event) => {
-                event.stopPropagation()
-                setTerminateConfirmOpen(false)
-              }}
-            >
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={(event) => {
-                event.stopPropagation()
-                setTerminateConfirmOpen(false)
-                onTerminate(run.id)
-              }}
-            >
-              Terminate
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        <AlertDialog
+          open={terminateConfirmOpen}
+          onOpenChange={(nextOpen) => setTerminateConfirmOpen(nextOpen)}
+        >
+          <AlertDialogContent onClick={(event) => event.stopPropagation()}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Terminate workflow run</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will immediately terminate the run. This action cannot be
+                undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setTerminateConfirmOpen(false)
+                }}
+              >
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setTerminateConfirmOpen(false)
+                  onTerminate(run.id)
+                }}
+              >
+                Terminate
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </RowMenuTarget>
   )
 }

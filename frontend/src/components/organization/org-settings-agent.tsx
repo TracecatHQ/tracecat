@@ -88,12 +88,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Form,
   FormControl,
@@ -104,6 +99,12 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
@@ -1290,73 +1291,77 @@ function CustomSourceModelRow({
   ].filter(Boolean)
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <div className="min-w-0 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="truncate text-sm font-medium">{title}</p>
-          <Badge variant="outline">{model.model_provider}</Badge>
-          {model.base_url ? <Badge variant="outline">Custom URL</Badge> : null}
-        </div>
-        {detailParts.length ? (
-          <p className="truncate text-xs text-muted-foreground">
-            {detailParts.join(" · ")}
-          </p>
-        ) : null}
-        {capabilityParts.length ? (
-          <p className="truncate text-xs text-muted-foreground">
-            {capabilityParts.join(" · ")}
-          </p>
-        ) : null}
-        <ModelMatchStatusRow
-          disabled={disabled}
-          model={model}
-          onClearMatch={onClearMatch}
-          onOpenMatchPicker={onOpenMatchPicker}
-        />
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            aria-label="Model actions"
+    <RowMenuTarget>
+      <div className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate text-sm font-medium">{title}</p>
+            <Badge variant="outline">{model.model_provider}</Badge>
+            {model.base_url ? (
+              <Badge variant="outline">Custom URL</Badge>
+            ) : null}
+          </div>
+          {detailParts.length ? (
+            <p className="truncate text-xs text-muted-foreground">
+              {detailParts.join(" · ")}
+            </p>
+          ) : null}
+          {capabilityParts.length ? (
+            <p className="truncate text-xs text-muted-foreground">
+              {capabilityParts.join(" · ")}
+            </p>
+          ) : null}
+          <ModelMatchStatusRow
             disabled={disabled}
-            size="icon"
-            type="button"
-            variant="ghost"
-          >
-            <MoreVertical className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            onSelect={() => {
-              void onToggle(model)
-            }}
-          >
-            {model.enabled ? "Disable" : "Enable"}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={async () => {
-              try {
-                await navigator.clipboard.writeText(model.id)
-                toast({
-                  title: "Copied",
-                  description: `Catalog ID ${model.id} copied to clipboard.`,
-                })
-              } catch {
-                toast({
-                  title: "Copy failed",
-                  description:
-                    "Could not copy the catalog ID to your clipboard.",
-                  variant: "destructive",
-                })
-              }
-            }}
-          >
-            Copy catalog ID
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+            model={model}
+            onClearMatch={onClearMatch}
+            onOpenMatchPicker={onOpenMatchPicker}
+          />
+        </div>
+        <RowMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              aria-label="Model actions"
+              disabled={disabled}
+              size="icon"
+              type="button"
+              variant="ghost"
+            >
+              <MoreVertical className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <RowMenuContent align="end">
+            <RowMenuItem
+              onSelect={() => {
+                void onToggle(model)
+              }}
+            >
+              {model.enabled ? "Disable" : "Enable"}
+            </RowMenuItem>
+            <RowMenuItem
+              onSelect={async () => {
+                try {
+                  await navigator.clipboard.writeText(model.id)
+                  toast({
+                    title: "Copied",
+                    description: `Catalog ID ${model.id} copied to clipboard.`,
+                  })
+                } catch {
+                  toast({
+                    title: "Copy failed",
+                    description:
+                      "Could not copy the catalog ID to your clipboard.",
+                    variant: "destructive",
+                  })
+                }
+              }}
+            >
+              Copy catalog ID
+            </RowMenuItem>
+          </RowMenuContent>
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 
@@ -1404,126 +1409,128 @@ function ProviderAllowlistModelRow({
 
   return (
     <div className="border-b border-border/40 py-3 last:border-b-0">
-      <div
-        className={cn(
-          "grid gap-3 sm:items-center sm:gap-4",
-          showCapabilityColumns
-            ? canManageModels
-              ? "sm:grid-cols-[minmax(0,1fr)_88px_88px_7rem_2rem]"
-              : "sm:grid-cols-[minmax(0,1fr)_88px_88px_2rem]"
-            : canManageModels
-              ? "sm:grid-cols-[minmax(0,1fr)_7rem_2rem]"
-              : "sm:grid-cols-[minmax(0,1fr)_2rem]"
-        )}
-      >
-        <div className="min-w-0 space-y-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <p
-              className="min-w-0 truncate text-sm font-medium"
-              title={model.model_name}
-            >
-              {label}
-            </p>
-            {subscriptionStatus ? (
-              <BedrockSubscriptionBadge status={subscriptionStatus} />
-            ) : null}
-            {canSubscribe ? (
-              <Button
-                className="h-6 shrink-0 px-2 text-xs"
-                disabled={disabled || subscribePending}
-                onClick={async () => {
-                  setSubscribePending(true)
-                  try {
-                    await onSubscribe(model)
-                  } finally {
-                    setSubscribePending(false)
-                  }
-                }}
-                size="sm"
-                variant="outline"
+      <RowMenuTarget>
+        <div
+          className={cn(
+            "grid gap-3 sm:items-center sm:gap-4",
+            showCapabilityColumns
+              ? canManageModels
+                ? "sm:grid-cols-[minmax(0,1fr)_88px_88px_7rem_2rem]"
+                : "sm:grid-cols-[minmax(0,1fr)_88px_88px_2rem]"
+              : canManageModels
+                ? "sm:grid-cols-[minmax(0,1fr)_7rem_2rem]"
+                : "sm:grid-cols-[minmax(0,1fr)_2rem]"
+          )}
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <p
+                className="min-w-0 truncate text-sm font-medium"
+                title={model.model_name}
               >
-                {subscribePending ? (
-                  <Loader2 className="mr-1 size-3 animate-spin" />
-                ) : null}
-                Subscribe
-              </Button>
+                {label}
+              </p>
+              {subscriptionStatus ? (
+                <BedrockSubscriptionBadge status={subscriptionStatus} />
+              ) : null}
+              {canSubscribe ? (
+                <Button
+                  className="h-6 shrink-0 px-2 text-xs"
+                  disabled={disabled || subscribePending}
+                  onClick={async () => {
+                    setSubscribePending(true)
+                    try {
+                      await onSubscribe(model)
+                    } finally {
+                      setSubscribePending(false)
+                    }
+                  }}
+                  size="sm"
+                  variant="outline"
+                >
+                  {subscribePending ? (
+                    <Loader2 className="mr-1 size-3 animate-spin" />
+                  ) : null}
+                  Subscribe
+                </Button>
+              ) : null}
+            </div>
+            {showCapabilityColumns ? (
+              <p className="text-xs text-muted-foreground sm:hidden">
+                {getModelContextLabel(model)} ctx {"·"}{" "}
+                {getModelOutputLabel(model)} out
+              </p>
+            ) : null}
+            {statusMessage ? (
+              <p className="text-xs text-muted-foreground">{statusMessage}</p>
+            ) : null}
+            {supportsModelMatch ? (
+              <ModelMatchStatusRow
+                disabled={disabled || !canManageModels}
+                model={model}
+                onClearMatch={canManageModels ? onClearMatch : undefined}
+                onOpenMatchPicker={
+                  canManageModels ? onOpenMatchPicker : undefined
+                }
+              />
             ) : null}
           </div>
           {showCapabilityColumns ? (
-            <p className="text-xs text-muted-foreground sm:hidden">
-              {getModelContextLabel(model)} ctx {"·"}{" "}
-              {getModelOutputLabel(model)} out
-            </p>
+            <>
+              <p className="hidden text-right text-xs text-muted-foreground sm:block">
+                {getModelContextLabel(model)}
+              </p>
+              <p className="hidden text-right text-xs text-muted-foreground sm:block">
+                {getModelOutputLabel(model)}
+              </p>
+            </>
           ) : null}
-          {statusMessage ? (
-            <p className="text-xs text-muted-foreground">{statusMessage}</p>
+          {canManageModels ? (
+            <div className="flex items-center justify-center">
+              <Button
+                className="w-24"
+                disabled={disabled || !canEnable}
+                onClick={() => {
+                  void onToggle(model)
+                }}
+                size="sm"
+                variant={model.enabled ? "secondary" : "outline"}
+              >
+                {model.enabled ? "Disallow" : "Allow"}
+              </Button>
+            </div>
           ) : null}
-          {supportsModelMatch ? (
-            <ModelMatchStatusRow
-              disabled={disabled || !canManageModels}
-              model={model}
-              onClearMatch={canManageModels ? onClearMatch : undefined}
-              onOpenMatchPicker={
-                canManageModels ? onOpenMatchPicker : undefined
-              }
-            />
-          ) : null}
-        </div>
-        {showCapabilityColumns ? (
-          <>
-            <p className="hidden text-right text-xs text-muted-foreground sm:block">
-              {getModelContextLabel(model)}
-            </p>
-            <p className="hidden text-right text-xs text-muted-foreground sm:block">
-              {getModelOutputLabel(model)}
-            </p>
-          </>
-        ) : null}
-        {canManageModels ? (
-          <div className="flex items-center justify-center">
-            <Button
-              className="w-24"
-              disabled={disabled || !canEnable}
-              onClick={() => {
-                void onToggle(model)
-              }}
-              size="sm"
-              variant={model.enabled ? "secondary" : "outline"}
-            >
-              {model.enabled ? "Disallow" : "Allow"}
-            </Button>
+          <div className="flex items-center justify-end">
+            {showOverflowMenu ? (
+              <RowMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    aria-label="Model actions"
+                    disabled={disabled}
+                    size="icon"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <MoreVertical className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <RowMenuContent align="end">
+                  {onEdit ? (
+                    <RowMenuItem onSelect={() => onEdit(model)}>
+                      Edit
+                    </RowMenuItem>
+                  ) : null}
+                  {onDelete ? (
+                    <RowMenuItem onSelect={() => onDelete(model)}>
+                      Delete
+                    </RowMenuItem>
+                  ) : null}
+                </RowMenuContent>
+              </RowMenu>
+            ) : null}
           </div>
-        ) : null}
-        <div className="flex items-center justify-end">
-          {showOverflowMenu ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  aria-label="Model actions"
-                  disabled={disabled}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <MoreVertical className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {onEdit ? (
-                  <DropdownMenuItem onSelect={() => onEdit(model)}>
-                    Edit
-                  </DropdownMenuItem>
-                ) : null}
-                {onDelete ? (
-                  <DropdownMenuItem onSelect={() => onDelete(model)}>
-                    Delete
-                  </DropdownMenuItem>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
         </div>
-      </div>
+      </RowMenuTarget>
     </div>
   )
 }

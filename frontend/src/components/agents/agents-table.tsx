@@ -20,13 +20,13 @@ import {
 import { getIcon, getMcpProviderIconId, ProviderIcon } from "@/components/icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -225,7 +225,7 @@ function AgentActionsMenu({
   isDuplicating: boolean
 }) {
   return (
-    <DropdownMenu>
+    <RowMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -236,33 +236,33 @@ function AgentActionsMenu({
           <DotsHorizontalIcon className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
+      <RowMenuContent
         align="end"
         className="min-w-0 w-fit"
         onClick={(event) => event.stopPropagation()}
       >
-        <DropdownMenuItem className="text-xs" onClick={() => onCopy(preset)}>
+        <RowMenuItem className="text-xs" onClick={() => onCopy(preset)}>
           <Copy className="mr-2 size-3.5" />
           Copy agent ID
-        </DropdownMenuItem>
-        <DropdownMenuItem
+        </RowMenuItem>
+        <RowMenuItem
           className="text-xs"
           disabled={isDuplicating}
           onClick={() => onDuplicate(preset)}
         >
           <CopyPlus className="mr-2 size-3.5" />
           {isDuplicating ? "Duplicating..." : "Duplicate agent"}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
+        </RowMenuItem>
+        <RowMenuSeparator />
+        <RowMenuItem
           className="text-xs text-rose-500 focus:text-rose-600"
           onClick={() => onDelete(preset)}
         >
           <Trash2 className="mr-2 size-3.5" />
           Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </RowMenuItem>
+      </RowMenuContent>
+    </RowMenu>
   )
 }
 

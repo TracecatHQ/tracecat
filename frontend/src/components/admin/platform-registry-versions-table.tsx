@@ -17,6 +17,12 @@ import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import {
   useAdminRegistryStatus,
@@ -374,41 +380,40 @@ export function PlatformRegistryVersionsTable() {
               if (version.is_current ?? false) return null
 
               return (
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setVersionPendingPromote(version)}
-                    disabled={isPromoting || isDeleting}
-                  >
-                    {isPromoting ? (
-                      "Promoting..."
-                    ) : (
-                      <>
-                        <CheckIcon className="mr-1 size-3" />
-                        Promote
-                      </>
-                    )}
-                  </Button>
-                  {canDelete && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setVersionPendingDelete(version)}
-                      disabled={isDeleting || isPromoting}
-                      className="text-destructive hover:text-destructive"
+                <RowMenu>
+                  <RowMenuButton />
+                  <RowMenuContent>
+                    <RowMenuItem
+                      onClick={() => setVersionPendingPromote(version)}
+                      disabled={isPromoting || isDeleting}
                     >
-                      {isDeleting ? (
-                        "Deleting..."
+                      {isPromoting ? (
+                        "Promoting..."
                       ) : (
                         <>
-                          <Trash2Icon className="mr-1 size-3" />
-                          Delete
+                          <CheckIcon className="mr-1 size-3" />
+                          Promote
                         </>
                       )}
-                    </Button>
-                  )}
-                </div>
+                    </RowMenuItem>
+                    {canDelete && (
+                      <RowMenuItem
+                        onClick={() => setVersionPendingDelete(version)}
+                        disabled={isDeleting || isPromoting}
+                        className="text-destructive hover:text-destructive"
+                      >
+                        {isDeleting ? (
+                          "Deleting..."
+                        ) : (
+                          <>
+                            <Trash2Icon className="mr-1 size-3" />
+                            Delete
+                          </>
+                        )}
+                      </RowMenuItem>
+                    )}
+                  </RowMenuContent>
+                </RowMenu>
               )
             },
           },
