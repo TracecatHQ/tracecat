@@ -45,14 +45,20 @@ export function SourceSection() {
         {source && (
           <>
             <SettingsRow label="Workspace ID">
-              <code>{source.workspace_id}</code>
+              <code className="text-xs text-muted-foreground">
+                {source.workspace_id}
+              </code>
             </SettingsRow>
             <SettingsRow label="Organization ID">
-              <code>{source.organization_id}</code>
+              <code className="text-xs text-muted-foreground">
+                {source.organization_id}
+              </code>
             </SettingsRow>
             <SettingsRow label="Repository" description={source.git_repo_url} />
             <SettingsRow label="Provider">
-              <span className="text-sm">{source.git_provider}</span>
+              <span className="text-xs text-muted-foreground">
+                {source.git_provider}
+              </span>
             </SettingsRow>
           </>
         )}
