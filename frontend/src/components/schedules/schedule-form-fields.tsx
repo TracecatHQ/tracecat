@@ -60,6 +60,7 @@ const BASIC_CRON_REGEX = /^(\S+\s+){4,5}\S+$/
 const DURATION_FIELDS = [
   { name: "duration.years", label: "Years" },
   { name: "duration.months", label: "Months" },
+  { name: "duration.weeks", label: "Weeks" },
   { name: "duration.days", label: "Days" },
   { name: "duration.hours", label: "Hours" },
   { name: "duration.minutes", label: "Minutes" },
