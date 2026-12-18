@@ -173,9 +173,6 @@ def _include_internal_routers(app: FastAPI) -> None:
     from tracecat.agent.skill.internal_router import (
         router as internal_agent_skill_router,
     )
-    from tracecat.case_types.internal_router import (
-        router as internal_case_types_router,
-    )
     from tracecat.cases.attachments.internal_router import (
         router as internal_case_attachments_router,
     )
@@ -209,7 +206,6 @@ def _include_internal_routers(app: FastAPI) -> None:
     app.include_router(internal_agent_skill_router)
     app.include_router(internal_case_attachments_router)
     app.include_router(internal_cases_router)
-    app.include_router(internal_case_types_router)
     app.include_router(internal_deduplicate_router)
     app.include_router(internal_case_rows_router)
     app.include_router(internal_case_linked_cases_router)

@@ -118,23 +118,6 @@ revert:
 
 ## How Response Actions relate to cases
 
-```yaml case_types/phishing.yml
-ref: phishing
-name: Phishing
-fields:
-  - sender_domain
-  - reporter_email
-task_groups:
-  - title: Contain
-    tasks:
-      - title: Block ${{ case.fields.sender_domain }}
-        response_action: block_sender_domain
-      - title: Suspend the reporter's account
-        response_action: suspend_user
-```
-
-- A [case type](/automations/cases/case-types) lists tasks. Each task names one Response Action by its `ref`.
-- A case of that type is created with those tasks.
 - An analyst runs a task's Response Action from the task row, or any Response Action with a `/` command in a comment.
 - Each run belongs to the task and the case, and shows in the case activity.
 - A completed run can be checked and reverted from the task.
@@ -173,8 +156,8 @@ task_groups:
 
 ## Sync with Git
 
-[Workspace Git sync](/gitops/workspace-git-sync#response-actions) writes one file per Response Action under `response_actions/` and one per case type under `case_types/`.
-A pull imports workflows and agents first, then Response Actions, then case types.
+[Workspace Git sync](/gitops/workspace-git-sync#response-actions) writes one file per Response Action under `response_actions/`.
+A pull imports workflows and agents first and then Response Actions.
 
 ```text
 response_actions/
@@ -182,8 +165,6 @@ response_actions/
   suspend-user.yml
   block-sender-domain.yml
   delete-database.yml
-case_types/
-  phishing.yml
 ```
 
 ## Related pages
@@ -191,5 +172,4 @@ case_types/
 - See [Pre-built Response Actions](/response-actions/prebuilt) to wrap an action from the integrations catalog.
 - See [Custom Response Actions](/response-actions/custom) to wrap a workflow, agent, or custom action.
 - See [Create a Response Action](/response-actions/create-response-action) to add, check, revert, and run one in the app.
-- See [Case types](/automations/cases/case-types) to give a kind of case its tasks and Response Actions.
 - See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) to push and pull Response Action files.

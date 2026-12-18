@@ -525,15 +525,15 @@
 </ResponseField>
 
 <ResponseField name="get_case" type="tool">
-  Get one case in full: description, payload, custom field values, tags, dropdown values, parent and case type. Use search_cases to find cases.
+  Get one case in full: description, payload, custom field values, tags, dropdown values and parent. Use search_cases to find cases.
 
-  Needs `case:read`. `fields` holds each custom field's `name`, `type` and `value`; list_case_fields has the definitions. A case with a case type only has that type's fields. `dropdown_values` is empty without the case add-ons entitlement. Comments, tasks, tags and history have their own tools (list_case_comments, list_case_tasks, list_case_events).
+  Needs `case:read`. `fields` holds each custom field's `name`, `type` and `value`; list_case_fields has the definitions. `dropdown_values` is empty without the case add-ons entitlement. Comments, tasks, tags and history have their own tools (list_case_comments, list_case_tasks, list_case_events).
 </ResponseField>
 
 <ResponseField name="create_case" type="tool">
   Create a case. Returns its `id` (used by every other case tool) and `short_id`.
 
-  Needs `case:create`. A case gets its type's latest version and keeps it: only that type's fields can be set, its tasks come from the type, and the type cannot be changed later.
+  Needs `case:create`.
 </ResponseField>
 
 <ResponseField name="update_case" type="tool">
@@ -599,7 +599,7 @@
 <ResponseField name="list_case_tasks" type="tool">
   List every task on a case, with full detail.
 
-  Needs `case:read`. `response_action_id` (or `workflow_id`) and `action_name` say what run_case_task would run. Tasks of a case with a case type also have `position` and `group`, and their title and description are rendered from the case's current field and table values.
+  Needs `case:read`. `response_action_id` (or `workflow_id`) and `action_name` say what run_case_task would run.
 </ResponseField>
 
 <ResponseField name="get_case_task" type="tool">
@@ -617,7 +617,7 @@
 <ResponseField name="update_case_task" type="tool">
   Update a case task, for example to mark it completed. Only the arguments passed change. Returns the updated task.
 
-  Needs `case:update`. A task that came from a case type keeps the type's title, description and response action.
+  Needs `case:update`.
 </ResponseField>
 
 <ResponseField name="run_case_task" type="tool">
@@ -642,36 +642,6 @@
   Fails when the case was created after `at`, or when its history cannot be rebuilt: it predates change recording, or its snapshot was too large to store.
 </ResponseField>
 
-<ResponseField name="list_case_types" type="tool">
-  List the workspace's case types; use `get_case_type` for a definition.
-
-  A case type sets which custom fields a case has, the tables it always shows, and the tasks it is created with. The built-in `default` type (every field, no tasks) is not listed. `version` is the latest. Requires `case:read`.
-</ResponseField>
-
-<ResponseField name="get_case_type" type="tool">
-  Get one version of a case type: its definition and the custom fields its cases accept.
-
-  `eligible_fields` are the fields `create_case` and `update_case` accept for a case of this type. Requires `case:read`.
-</ResponseField>
-
-<ResponseField name="create_case_type" type="tool">
-  Create a case type at version 1; check the definition with `preview_case_type` first.
-
-  Task and task group titles and descriptions may hold `${{ case.fields.<field> }}`; task descriptions may also hold `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's linked rows. Nothing else is allowed inside `${{ }}`, and the field or table must be in the definition. Expressions render from the case's current values on every read. Requires `case:create`.
-</ResponseField>
-
-<ResponseField name="update_case_type" type="tool">
-  Update a case type; omitted fields keep their value.
-
-  A `definition` that differs from the latest version saves a new version, used by cases created from then on; existing cases keep theirs. Read the current definition with `get_case_type` first. Returns the latest `version`. Requires `case:update`.
-</ResponseField>
-
-<ResponseField name="preview_case_type" type="tool">
-  Render a case type's task groups and tasks without saving anything; use it to test a definition before `create_case_type` or `update_case_type`.
-
-  Give exactly one of `ref` or `definition`. Each title and description returns as `raw` and `rendered` text with its `expressions`. `problems` lists the fields, tables and response actions the definition names that do not exist, each with its `path` in the definition; when empty the definition can be saved. Requires `case:read`.
-</ResponseField>
-
 <ResponseField name="list_response_actions" type="tool">
   List response actions, in full: the workflows, registry actions and agents that case tasks and comment slash commands may run.
 
@@ -689,7 +659,7 @@
 <ResponseField name="update_response_action" type="tool">
   Update a response action; omitted fields keep their value. Returns a summary; `list_response_actions` returns it in full.
 
-  An empty string clears `title`, `description`, `icon` or `icon_color` (title and description fall back to the workflow's or action's own). Changing `ref` fails while a case type or case task uses the response action. See `create_response_action` for the `TRIGGER` and `RUN.result` expressions `args`, `prompt`, `revert` and `check` may hold. Requires `workflow:update`.
+  An empty string clears `title`, `description`, `icon` or `icon_color` (title and description fall back to the workflow's or action's own). Changing `ref` fails while a case task uses the response action. See `create_response_action` for the `TRIGGER` and `RUN.result` expressions `args`, `prompt`, `revert` and `check` may hold. Requires `workflow:update`.
 </ResponseField>
 
 <ResponseField name="check_response_action_run" type="tool">
@@ -785,7 +755,7 @@
 <ResponseField name="list_case_fields" type="tool">
   List the workspace's case field definitions, built-in (`reserved`) and custom.
 
-  `name` identifies a field in `update_case_field`, in a case's `fields` and in a case type definition.
+  `name` identifies a field in `update_case_field`, in a case's `fields`.
 </ResponseField>
 
 <ResponseField name="create_case_field" type="tool">

@@ -153,20 +153,6 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.authz.service import MembershipService
 from tracecat.build_info import AppVersionRead, get_app_version_info
-from tracecat.case_types.schemas import (
-    CaseTypeCreate,
-    CaseTypeDefinition,
-    CaseTypePreviewCreate,
-    CaseTypeUpdate,
-)
-from tracecat.case_types.service import (
-    CaseTypesService,
-    RenderedTask,
-    record_case_task_run,
-    render_case_task_run_text,
-    render_case_tasks,
-)
-from tracecat.case_types.store import read_case_type_ref
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -219,7 +205,6 @@ from tracecat.cases.schemas import (
     CaseFieldUpdate,
     CaseTaskCreate,
     CaseTaskUpdate,
-    CaseTypeRef,
     CaseUpdate,
 )
 from tracecat.cases.search_schemas import CaseSearchOrder, CaseSearchRequest
@@ -2507,8 +2492,7 @@ Expression rules that fail validation when broken:
   verdict, assignee, tags, dropdowns, and custom `fields` (names from
   `list_case_fields`). `update_cases` applies one change to many cases;
   `assignee_id` is a `user_id` from `list_workspace_members`. `update_case`
-  `tags` replaces every tag; use `add_case_tag` / `remove_case_tag` for one. `case_type` (from
-  `list_case_types`) is set on create only.
+  `tags` replaces every tag; use `add_case_tag` / `remove_case_tag` for one.
 - Comments, tasks, attachments, linked table rows, sub-cases, and events have
   their own tools.
 - Response actions (`list_response_actions`, `create_response_action`) are the
@@ -9747,12 +9731,6 @@ class MCPCaseDropdownValue(BaseModel):
     option_label: str | None = Field(default=None)
 
 
-class MCPCaseTypeRef(BaseModel):
-    ref: str
-    name: str
-    version: int
-
-
 class MCPCaseDetail(BaseModel):
     id: uuid.UUID
     short_id: str
@@ -9773,7 +9751,6 @@ class MCPCaseDetail(BaseModel):
     dropdown_values: list[MCPCaseDropdownValue] = Field(default_factory=list)
     parent: MCPCaseRef | None = Field(default=None)
     num_sub_cases: int = Field(default=0)
-    case_type: MCPCaseTypeRef
 
 
 class MCPCaseDropdownSelection(BaseModel):
@@ -9849,11 +9826,6 @@ class MCPCaseCommentCreated(BaseModel):
     execution_id: str | None = Field(default=None)
 
 
-class MCPCaseTaskGroup(BaseModel):
-    index: int
-    title: str
-
-
 class MCPCaseTask(BaseModel):
     id: uuid.UUID
     case_id: uuid.UUID
@@ -9868,8 +9840,6 @@ class MCPCaseTask(BaseModel):
     response_action_id: uuid.UUID | None = Field(default=None)
     action_name: str | None = Field(default=None)
     default_trigger_values: dict[str, Any] | None = Field(default=None)
-    position: int | None = Field(default=None)
-    group: MCPCaseTaskGroup | None = Field(default=None)
 
 
 class MCPCaseEvent(BaseModel):
@@ -9946,18 +9916,14 @@ def _case_user_payload(user: Any) -> MCPCaseUser | None:
     return MCPCaseUser.model_validate(user, from_attributes=True) if user else None
 
 
-def _case_task_payload(
-    task: CaseTask, rendered: RenderedTask | None = None
-) -> MCPCaseTask:
-    """Serialize a case task, with case type task text rendered for the case."""
-    group = rendered.group if rendered is not None else None
+def _case_task_payload(task: CaseTask) -> MCPCaseTask:
     return MCPCaseTask(
         id=task.id,
         case_id=task.case_id,
         created_at=task.created_at,
         updated_at=task.updated_at,
-        title=rendered.title if rendered is not None else task.title,
-        description=rendered.description if rendered is not None else task.description,
+        title=task.title,
+        description=task.description,
         priority=_enum_text(task.priority),
         status=_enum_text(task.status),
         assignee=_case_user_payload(task.assignee),
@@ -9967,16 +9933,7 @@ def _case_task_payload(
         response_action_id=task.response_action_id,
         action_name=task.response_action.action_name if task.response_action else None,
         default_trigger_values=task.default_trigger_values,
-        position=task.position,
-        group=MCPCaseTaskGroup(index=group.index, title=group.title) if group else None,
     )
-
-
-async def _case_task_payloads(
-    session: AsyncSession, role: Role, tasks: Sequence[CaseTask]
-) -> list[MCPCaseTask]:
-    rendered = await render_case_tasks(session, role, tasks)
-    return [_case_task_payload(task, rendered.get(task.id)) for task in tasks]
 
 
 def _case_comment_reply_payload(comment: CaseCommentRead) -> MCPCaseCommentReply:
@@ -10061,11 +10018,10 @@ async def get_case(
     ],
 ) -> MCPCaseDetail:
     """Get one case in full: description, payload, custom field values, tags,
-    dropdown values, parent and case type. Use search_cases to find cases.
+    dropdown values and parent. Use search_cases to find cases.
 
     Needs `case:read`. `fields` holds each custom field's `name`, `type` and
-    `value`; list_case_fields has the definitions. A case with a case type
-    only has that type's fields. `dropdown_values` is empty without the case
+    `value`; list_case_fields has the definitions. `dropdown_values` is empty without the case
     add-ons entitlement. Comments, tasks, tags and history have their own
     tools (list_case_comments, list_case_tasks, list_case_events).
     """
@@ -10084,7 +10040,6 @@ async def get_case(
                 dropdown_values = await dropdown_service.list_values_for_case(case_id)
             hierarchy = (await svc.hierarchy.get_hierarchy([case])).get(case.id)
             parent = hierarchy.parent if hierarchy else None
-            case_type: CaseTypeRef = await read_case_type_ref(svc.session, case)
             return MCPCaseDetail(
                 id=case.id,
                 short_id=case.short_id,
@@ -10114,9 +10069,6 @@ async def get_case(
                 if parent
                 else None,
                 num_sub_cases=hierarchy.num_sub_cases if hierarchy else 0,
-                case_type=MCPCaseTypeRef.model_validate(
-                    case_type, from_attributes=True
-                ),
             )
     except Exception as e:
         raise _case_tool_error(e, "get case") from e
@@ -10179,15 +10131,16 @@ async def create_case(
     ] = None,
     case_type: Annotated[
         str | None,
-        Field(description="Case type ref from list_case_types. Omit for the default."),
+        Field(
+            description="Deprecated and ignored. Scheduled for removal.",
+            deprecated=True,
+        ),
     ] = None,
 ) -> CaseCreatedResponse:
     """Create a case. Returns its `id` (used by every other case tool) and
     `short_id`.
 
-    Needs `case:create`. A case gets its type's latest version and keeps it:
-    only that type's fields can be set, its tasks come from the type, and the
-    type cannot be changed later.
+    Needs `case:create`.
     """
 
     try:
@@ -10209,7 +10162,6 @@ async def create_case(
             payload=payload,
             dropdown_values=_case_dropdown_inputs(dropdown_values),
             parent_id=parent_id,
-            case_type=case_type,
         )
 
         async with CasesService.with_session(role=role) as svc:
@@ -10799,9 +10751,7 @@ async def list_case_tasks(
     """List every task on a case, with full detail.
 
     Needs `case:read`. `response_action_id` (or `workflow_id`) and
-    `action_name` say what run_case_task would run. Tasks of a case with a
-    case type also have `position` and `group`, and their title and
-    description are rendered from the case's current field and table values.
+    `action_name` say what run_case_task would run.
     """
 
     try:
@@ -10810,7 +10760,7 @@ async def list_case_tasks(
         check_scopes(role, "case:read")
         async with CaseTasksService.with_session(role=role) as svc:
             tasks = await svc.list_tasks(case_id)
-            return await _case_task_payloads(svc.session, role, tasks)
+            return [_case_task_payload(task) for task in tasks]
     except Exception as e:
         raise _case_tool_error(e, "list case tasks") from e
 
@@ -10832,7 +10782,7 @@ async def get_case_task(
         check_scopes(role, "case:read")
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
-            return (await _case_task_payloads(svc.session, role, [task]))[0]
+            return _case_task_payload(task)
     except Exception as e:
         raise _case_tool_error(e, "get case task") from e
 
@@ -10895,7 +10845,7 @@ async def create_case_task(
 
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.create_task(case_id, params)
-            return (await _case_task_payloads(svc.session, role, [task]))[0]
+            return _case_task_payload(task)
     except Exception as e:
         raise _case_tool_error(e, "create case task") from e
 
@@ -10933,8 +10883,7 @@ async def update_case_task(
     """Update a case task, for example to mark it completed. Only the
     arguments passed change. Returns the updated task.
 
-    Needs `case:update`. A task that came from a case type keeps the type's
-    title, description and response action.
+    Needs `case:update`.
     """
 
     try:
@@ -10973,7 +10922,7 @@ async def update_case_task(
             if existing.case_id != case_id:
                 raise ToolError(_CASE_TASK_WRONG_CASE)
             task = await svc.update_task(task_id, params)
-            return (await _case_task_payloads(svc.session, role, [task]))[0]
+            return _case_task_payload(task)
     except Exception as e:
         raise _case_tool_error(e, "update case task") from e
 
@@ -11081,7 +11030,6 @@ async def run_case_task(
         )
 
         async with get_async_session_context_manager() as session:
-            run_text = await render_case_task_run_text(session, role, task)
             execution_id = (
                 await prepare_case_response_run(
                     session, role, wf_id, case_id, response_action.id
@@ -11098,8 +11046,6 @@ async def run_case_task(
             registry_lock=registry_lock,
             correlation_id=build_case_task_correlation_id(task_id),
         )
-        async with get_async_session_context_manager() as session:
-            await record_case_task_run(session, task, response["wf_exec_id"], run_text)
         response_workflow_id = WorkflowUUID.new(response["wf_id"])
         return CaseTaskRunStartedResponse(
             workflow_id=response_workflow_id,
@@ -11226,26 +11172,8 @@ async def get_case_state_at(
 
 
 # ---------------------------------------------------------------------------
-# Case types
+# Case configuration
 # ---------------------------------------------------------------------------
-
-
-def _case_type_tool_error(e: Exception, action: str) -> ToolError:
-    match e:
-        case ScopeDeniedError():
-            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
-        case (
-            EntitlementRequired()
-            | TracecatNotFoundError()
-            | TracecatValidationError()
-            | TracecatConflictError()
-            | PaginationError()
-            | ValueError()
-        ):
-            return ToolError(str(e))
-        case _:
-            logger.error(f"Failed to {action}", error_type=type(e).__name__)
-            return ToolError(f"Failed to {action}: {e}")
 
 
 def _drop_null_branches(schema: dict[str, Any]) -> None:
@@ -11276,33 +11204,6 @@ class _CaseConfigModel(BaseModel):
     model_config = ConfigDict(json_schema_extra=_drop_null_branches)
 
 
-_CasePriorityName = Literal["unknown", "low", "medium", "high", "critical", "other"]
-_CASE_TYPE_TASK_GROUPS_DESCRIPTION = "Each a `title` and `tasks`, shaped as `tasks`."
-
-
-class _CaseTypeTask(_CaseConfigModel):
-    model_config = ConfigDict(extra="forbid")
-
-    title: str
-    description: str | None = Field(default=None, exclude_if=_is_null)
-    priority: _CasePriorityName = Field(default="unknown")
-    response_action: str | None = Field(default=None, exclude_if=_is_null)
-    args: dict[str, Any] | None = Field(default=None, exclude_if=_is_null)
-
-
-class _CaseTypeDefinition(_CaseConfigModel):
-    """Lean MCP shape of ``CaseTypeDefinition``, which validates it."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    fields: list[str] = Field(default_factory=list)
-    tables: list[str] = Field(default_factory=list)
-    task_groups: list[dict[str, Any]] = Field(
-        default_factory=list, description=_CASE_TYPE_TASK_GROUPS_DESCRIPTION
-    )
-    tasks: list[_CaseTypeTask] = Field(default_factory=list)
-
-
 class _CaseFieldDefinition(_CaseConfigModel):
     name: str
     display_name: str
@@ -11314,66 +11215,6 @@ class _CaseFieldDefinition(_CaseConfigModel):
     options: list[str] | None = Field(default=None, exclude_if=_is_null)
     kind: str | None = Field(default=None, exclude_if=_is_null)
     required_on_closure: bool = Field(default=False)
-
-
-class _CaseTypeSummary(_CaseConfigModel):
-    id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
-    ref: str
-    name: str
-    description: str | None = Field(default=None, exclude_if=_is_null)
-    version: int
-    case_count: int | None = Field(default=None, exclude_if=_is_null)
-
-
-class _CaseTypeDetail(_CaseTypeSummary):
-    latest_version: int
-    icon: str | None = Field(default=None, exclude_if=_is_null)
-    icon_color: str | None = Field(default=None, exclude_if=_is_null)
-    created_at: datetime | None = Field(default=None, exclude_if=_is_null)
-    updated_at: datetime | None = Field(default=None, exclude_if=_is_null)
-    definition: _CaseTypeDefinition
-    eligible_fields: list[_CaseFieldDefinition]
-
-
-class _PreviewExpression(_CaseConfigModel):
-    expression: str
-    kind: str
-    name: str
-    resolved: bool
-
-
-class _PreviewText(_CaseConfigModel):
-    raw: str
-    rendered: str
-    expressions: list[_PreviewExpression]
-
-
-class _CaseTypeTaskPreview(_CaseConfigModel):
-    position: int
-    title: _PreviewText
-    description: _PreviewText | None = Field(default=None, exclude_if=_is_null)
-    priority: str
-    response_action: str | None = Field(default=None, exclude_if=_is_null)
-    response_action_id: uuid.UUID | None = Field(default=None, exclude_if=_is_null)
-
-
-class _CaseTypeProblem(_CaseConfigModel):
-    message: str
-    path: list[str | int]
-
-
-class _CaseTypePreview(_CaseConfigModel):
-    fields: list[str]
-    tables: list[str]
-    task_groups: list[dict[str, Any]] = Field(
-        description=_CASE_TYPE_TASK_GROUPS_DESCRIPTION
-    )
-    tasks: list[_CaseTypeTaskPreview]
-    problems: list[_CaseTypeProblem]
-
-
-def _case_type_definition(definition: _CaseTypeDefinition) -> CaseTypeDefinition:
-    return CaseTypeDefinition.model_validate(definition.model_dump(exclude_unset=True))
 
 
 def _case_config_payload[T: BaseModel](model: type[T], source: BaseModel) -> T:
@@ -11402,236 +11243,6 @@ def _case_config_page_params(limit: int, cursor: str | None) -> PageParams:
         ),
         cursor=cursor,
     )
-
-
-_CASE_TYPE_DEFINITION_DESCRIPTION = (
-    "`fields`: custom field names from `list_case_fields`. `tables`: table "
-    "names always shown on the case. `task_groups`: each a `title` and "
-    "`tasks`. `tasks`: ungrouped tasks, after the groups. A task has `title`, "
-    "`description`, `priority`, `response_action` (ref or ID from "
-    "`list_response_actions`) and static `args` for it."
-)
-_CASE_TYPE_ICON_DESCRIPTION = "Lucide icon as `lucide:<icon name>`."
-_CASE_TYPE_ICON_COLOR_DESCRIPTION = "Hex color such as `#ef4444`."
-
-
-@mcp.tool(annotations=_READ_ONLY)
-async def list_case_types(
-    workspace_id: uuid.UUID,
-    search: Annotated[
-        str | None, Field(description="Text matched against ref and name.")
-    ] = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[_CaseTypeSummary]:
-    """List the workspace's case types; use `get_case_type` for a definition.
-
-    A case type sets which custom fields a case has, the tables it always
-    shows, and the tasks it is created with. The built-in `default` type
-    (every field, no tasks) is not listed. `version` is the latest. Requires
-    `case:read`.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with CaseTypesService.with_session(role=role) as svc:
-            page = await svc.list_case_types(
-                page=_case_config_page_params(limit, cursor),
-                search=search,
-            )
-            return _case_config_page(_CaseTypeSummary, page)
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _case_type_tool_error(e, "list case types") from e
-
-
-@mcp.tool(annotations=_READ_ONLY)
-async def get_case_type(
-    workspace_id: uuid.UUID,
-    ref: Annotated[
-        str,
-        Field(
-            description="Ref from `list_case_types`, or `default` for the "
-            "built-in type that allows every field."
-        ),
-    ],
-    version: Annotated[int | None, Field(description="Defaults to the latest.")] = None,
-) -> _CaseTypeDetail:
-    """Get one version of a case type: its definition and the custom fields
-    its cases accept.
-
-    `eligible_fields` are the fields `create_case` and `update_case` accept
-    for a case of this type. Requires `case:read`.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        async with CaseTypesService.with_session(role=role) as svc:
-            return _case_config_payload(
-                _CaseTypeDetail, await svc.get_case_type(ref, version)
-            )
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _case_type_tool_error(e, "get case type") from e
-
-
-@mcp.tool(annotations=_ADDITIVE)
-async def create_case_type(
-    workspace_id: uuid.UUID,
-    ref: Annotated[
-        str,
-        Field(
-            description="Immutable slug such as `phishing`: lowercase "
-            "letters, digits and underscores, starting with a letter."
-        ),
-    ],
-    name: Annotated[str, Field(description="Display name, at most 64 characters.")],
-    definition: Annotated[
-        _CaseTypeDefinition, Field(description=_CASE_TYPE_DEFINITION_DESCRIPTION)
-    ],
-    description: str | None = None,
-    icon: Annotated[str | None, Field(description=_CASE_TYPE_ICON_DESCRIPTION)] = None,
-    icon_color: Annotated[
-        str | None, Field(description=_CASE_TYPE_ICON_COLOR_DESCRIPTION)
-    ] = None,
-) -> _CaseTypeSummary:
-    """Create a case type at version 1; check the definition with
-    `preview_case_type` first.
-
-    Task and task group titles and descriptions may hold
-    `${{ case.fields.<field> }}`; task descriptions may also hold
-    `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's
-    linked rows. Nothing else is allowed inside `${{ }}`, and the field or
-    table must be in the definition. Expressions render from the case's
-    current values on every read. Requires `case:create`.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        params = CaseTypeCreate(
-            ref=ref,
-            name=name,
-            description=description,
-            icon=icon,
-            icon_color=icon_color,
-            definition=_case_type_definition(definition),
-        )
-        async with CaseTypesService.with_session(role=role) as svc:
-            return _case_config_payload(
-                _CaseTypeSummary, await svc.create_case_type(params)
-            )
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _case_type_tool_error(e, "create case type") from e
-
-
-@mcp.tool(annotations=_IDEMPOTENT)
-async def update_case_type(
-    workspace_id: uuid.UUID,
-    ref: str,
-    name: str | None = None,
-    description: str | None = None,
-    definition: Annotated[
-        _CaseTypeDefinition | None,
-        Field(
-            description="Replaces the whole definition, in the shape "
-            "`create_case_type` takes."
-        ),
-    ] = None,
-    icon: Annotated[str | None, Field(description=_CASE_TYPE_ICON_DESCRIPTION)] = None,
-    icon_color: Annotated[
-        str | None, Field(description=_CASE_TYPE_ICON_COLOR_DESCRIPTION)
-    ] = None,
-) -> _CaseTypeSummary:
-    """Update a case type; omitted fields keep their value.
-
-    A `definition` that differs from the latest version saves a new version,
-    used by cases created from then on; existing cases keep theirs. Read the
-    current definition with `get_case_type` first. Returns the latest
-    `version`. Requires `case:update`.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        update_kwargs: dict[str, Any] = {}
-        if name is not None:
-            update_kwargs["name"] = name
-        if description is not None:
-            update_kwargs["description"] = description
-        if definition is not None:
-            update_kwargs["definition"] = _case_type_definition(definition)
-        if icon is not None:
-            update_kwargs["icon"] = icon
-        if icon_color is not None:
-            update_kwargs["icon_color"] = icon_color
-        async with CaseTypesService.with_session(role=role) as svc:
-            return _case_config_payload(
-                _CaseTypeSummary,
-                await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs)),
-            )
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _case_type_tool_error(e, "update case type") from e
-
-
-@mcp.tool(annotations=_READ_ONLY)
-async def preview_case_type(
-    workspace_id: uuid.UUID,
-    ref: Annotated[
-        str | None, Field(description="A saved case type to render.")
-    ] = None,
-    version: Annotated[
-        int | None,
-        Field(description="Version of the saved type. Defaults to the latest."),
-    ] = None,
-    definition: Annotated[
-        _CaseTypeDefinition | None,
-        Field(
-            description="An unsaved definition to render, in the shape "
-            "`create_case_type` takes."
-        ),
-    ] = None,
-    case_id: Annotated[
-        uuid.UUID | None,
-        Field(
-            description="Case whose field and linked table values fill the "
-            "expressions. Without it each renders as a `{name}` placeholder."
-        ),
-    ] = None,
-) -> _CaseTypePreview:
-    """Render a case type's task groups and tasks without saving anything;
-    use it to test a definition before `create_case_type` or
-    `update_case_type`.
-
-    Give exactly one of `ref` or `definition`. Each title and description
-    returns as `raw` and `rendered` text with its `expressions`. `problems`
-    lists the fields, tables and response actions the definition names that
-    do not exist, each with its `path` in the definition; when empty the
-    definition can be saved. Requires `case:read`.
-    """
-
-    try:
-        if case_id is not None:
-            case_id = _coerce_uuid_arg(case_id, "case_id")
-        _, role = await _resolve_workspace_role(workspace_id)
-        params = CaseTypePreviewCreate(
-            ref=ref,
-            version=version,
-            definition=_case_type_definition(definition)
-            if definition is not None
-            else None,
-            case_id=case_id,
-        )
-        async with CaseTypesService.with_session(role=role) as svc:
-            return _case_config_payload(_CaseTypePreview, await svc.preview(params))
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _case_type_tool_error(e, "preview case type") from e
 
 
 # ---------------------------------------------------------------------------
@@ -11767,7 +11378,7 @@ _RESPONSE_ACTION_CLASSIFICATION_DESCRIPTION = (
     '["D3-NI"]}`. Find D3FEND IDs with `list_defend_techniques`.'
 )
 _RESPONSE_ACTION_REF_DESCRIPTION = (
-    "Slug that case types, case tasks and other tools name it by, such as "
+    "Slug that case tasks and other tools name it by, such as "
     "`isolate_host`: lowercase letters, digits and underscores, starting "
     "with a letter."
 )
@@ -12004,7 +11615,7 @@ async def update_response_action(
 
     An empty string clears `title`, `description`, `icon` or `icon_color`
     (title and description fall back to the workflow's or action's own).
-    Changing `ref` fails while a case type or case task uses the response
+    Changing `ref` fails while a case task uses the response
     action. See `create_response_action` for the `TRIGGER` and `RUN.result`
     expressions `args`, `prompt`, `revert` and `check` may hold. Requires
     `workflow:update`.
@@ -12816,8 +12427,7 @@ async def list_case_fields(
     """List the workspace's case field definitions, built-in (`reserved`) and
     custom.
 
-    `name` identifies a field in `update_case_field`, in a case's `fields`
-    and in a case type definition.
+    `name` identifies a field in `update_case_field`, in a case's `fields`.
     """
 
     try:
@@ -12899,7 +12509,7 @@ async def update_case_field(
     ],
     name: Annotated[
         str | None,
-        Field(description="New name; fails while a case type uses the field."),
+        Field(description="New name."),
     ] = None,
     display_name: str | None = None,
     type: SqlType | None = None,

@@ -18,7 +18,6 @@ from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.authz.controls import require_scope
-from tracecat.case_types.references import CaseTypeErrorCode, response_action_case_types
 from tracecat.cases.agent_sessions.service import CaseAgentSessionInteractionService
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.db.models import (
@@ -592,7 +591,7 @@ class ResponseActionsService(BaseWorkspaceService):
         ref, so the ref of one that is in use does not change.
 
         Raises:
-            TracecatConflictError: If a case type or case task uses the
+            TracecatConflictError: If a case task uses the
                 response action, or another response action has the ref.
         """
         if response_action.ref == ref:
@@ -624,7 +623,7 @@ class ResponseActionsService(BaseWorkspaceService):
     async def _ensure_unused(
         self, response_action: ResponseAction, *, action: str
     ) -> None:
-        """Refuse when a case task or a case type's latest version uses it.
+        """Refuse when a case task uses it.
 
         Raises:
             TracecatConflictError: With what uses it in ``detail``.
@@ -653,16 +652,6 @@ class ResponseActionsService(BaseWorkspaceService):
                 detail={
                     "code": ResponseActionErrorCode.IN_USE.value,
                     "referenced_by": [str(task_id) for task_id in task_ids],
-                },
-            )
-        if case_types := await response_action_case_types(
-            self.session, self.workspace_id, response_action.id
-        ):
-            raise TracecatConflictError(
-                f"{action} is used by case types: {', '.join(case_types)}",
-                detail={
-                    "code": CaseTypeErrorCode.REFERENCED.value,
-                    "referenced_by": case_types,
                 },
             )
 
@@ -879,7 +868,7 @@ class ResponseActionsService(BaseWorkspaceService):
         """Remove a response action that nothing uses.
 
         Raises:
-            TracecatConflictError: If a case task or case type uses it.
+            TracecatConflictError: If a case task uses it.
         """
         response_action = await self.get_response_action(response_action_id)
         # Wait out any task that is being linked right now, so the usage check

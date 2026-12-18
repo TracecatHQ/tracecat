@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils"
 
 export enum CasesViewMode {
   Cases = "cases",
-  CaseTypes = "case-types",
   Tags = "tags",
   CustomFields = "custom-fields",
   Dropdowns = "dropdowns",

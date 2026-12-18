@@ -151,7 +151,7 @@ export function ResponseActionDetailsDialog({
                 }
               >
                 {refError ??
-                  "Case types, Git sync and the API name the response action by its reference. It cannot change while a case type or case task uses it."}
+                  "Git sync and the API name the response action by its reference. It cannot change while a case task uses it."}
               </p>
             </div>
             <div className="space-y-2">
