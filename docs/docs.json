@@ -139,7 +139,8 @@
             "icon": "shield-check",
             "pages": [
               "response-actions/overview",
-              "response-actions/prebuilt-and-custom",
+              "response-actions/prebuilt",
+              "response-actions/custom",
               "response-actions/create-response-action"
             ]
           }
@@ -575,6 +576,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/response-actions/prebuilt-and-custom",
+      "destination": "/response-actions/prebuilt"
+    },
     {
       "source": "/automations/cases/response-actions",
       "destination": "/response-actions/create-response-action"
