@@ -89,7 +89,12 @@ import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { usePendingApprovalsCount } from "@/hooks/use-pending-approvals-count"
-import { SAVED_VIEW_PARAM, useSavedViews } from "@/hooks/use-saved-views"
+import {
+  ALL_SAVED_VIEWS_PARAM,
+  SAVED_VIEW_PARAM,
+  useSavedViews,
+} from "@/hooks/use-saved-views"
+import { useWorkspaceDetails } from "@/hooks/use-workspace"
 import { formatPendingApprovalCount } from "@/lib/approvals"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -498,14 +503,29 @@ export function AppSidebar({
   const gitSyncEnabled = hasEntitlement("git_sync")
   // Open to every plan; the tab checks each trigger kind's entitlement itself.
   const triggersVisible = canViewTriggers === true
+  const { workspace } = useWorkspaceDetails({ enabled: Boolean(workspaceId) })
+  const resolveSidebarViewId = (
+    onPage: boolean,
+    paramName: string,
+    defaultViewId: string | null | undefined
+  ) => {
+    if (!onPage) return null
+    const param = searchParams?.get(paramName) ?? null
+    if (param === ALL_SAVED_VIEWS_PARAM) return null
+    return param ?? defaultViewId ?? null
+  }
   // Case views are an enterprise feature (case add-ons).
   const caseViews = useCaseViews(
     workspaceId,
     canViewCases === true && hasEntitlement("case_addons")
   )
-  const activeCaseViewId = pathname?.startsWith(`${basePath}/cases`)
-    ? (searchParams?.get(VIEW_PARAM) ?? null)
-    : null
+  const activeCaseViewId = resolveSidebarViewId(
+    Boolean(pathname?.startsWith(`${basePath}/cases`)),
+    VIEW_PARAM,
+    hasEntitlement("case_addons")
+      ? workspace?.settings?.default_case_view_id
+      : null
+  )
   // Only pinned views appear under Cases, built-in ones included.
   const caseViewItems = useMemo(
     () =>
@@ -524,12 +544,16 @@ export function AppSidebar({
     canViewSessions === true
   )
   const runViews = useSavedViews("runs", workspaceId, canViewWorkflows === true)
-  const activeSessionViewId = pathname?.startsWith(`${basePath}/sessions`)
-    ? (searchParams?.get(SAVED_VIEW_PARAM) ?? null)
-    : null
-  const activeRunViewId = pathname?.startsWith(`${basePath}/runs`)
-    ? (searchParams?.get(SAVED_VIEW_PARAM) ?? null)
-    : null
+  const activeSessionViewId = resolveSidebarViewId(
+    Boolean(pathname?.startsWith(`${basePath}/sessions`)),
+    SAVED_VIEW_PARAM,
+    workspace?.settings?.default_session_view_id
+  )
+  const activeRunViewId = resolveSidebarViewId(
+    Boolean(pathname?.startsWith(`${basePath}/runs`)),
+    SAVED_VIEW_PARAM,
+    workspace?.settings?.default_run_view_id
+  )
   const sessionViewItems = useMemo(
     () =>
       sessionViews.pinned.map((view) => ({
@@ -870,6 +894,15 @@ export function AppSidebar({
         url: `${basePath}/general/cases`,
         icon: LayersIcon,
         isActive: under("/general/cases"),
+        visible: canUpdateWorkspace === true,
+        heading: "Workspace",
+        subheading: "General",
+      },
+      {
+        title: "Views",
+        url: `${basePath}/general/views`,
+        icon: SlidersHorizontalIcon,
+        isActive: under("/general/views"),
         visible: canUpdateWorkspace === true,
         heading: "Workspace",
         subheading: "General",

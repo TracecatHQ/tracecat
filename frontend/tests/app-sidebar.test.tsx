@@ -75,6 +75,10 @@ jest.mock("@/hooks/use-auth", () => ({
   }),
 }))
 
+jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceDetails: () => ({ workspace: undefined }),
+}))
+
 jest.mock("@/components/settings/settings-modal-context", () => ({
   useSettingsModal: () => ({ setOpen: jest.fn() }),
 }))

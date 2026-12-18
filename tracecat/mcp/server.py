@@ -3853,6 +3853,108 @@ async def update_workspace_attachment_types(
         raise ToolError(f"Failed to update workspace attachment types: {e}") from None
 
 
+class WorkspaceDefaultViewsResponse(BaseModel):
+    default_case_view_id: str | None = Field(
+        default=None,
+        description="Default case view ID, or null for All cases.",
+    )
+    default_run_view_id: str | None = Field(
+        default=None,
+        description="Default workflow run view ID, or null for All runs.",
+    )
+    default_session_view_id: str | None = Field(
+        default=None,
+        description="Default agent session view ID, or null for All sessions.",
+    )
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def update_workspace_default_views(
+    workspace_id: uuid.UUID,
+    default_case_view_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                'Built-in (`"assigned_to_me"`) or workspace-shared case view ID. '
+                'Pass `""` to reset to All cases; omit to leave unchanged.'
+            )
+        ),
+    ] = None,
+    default_run_view_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Workspace-shared workflow run view ID. "
+                'Pass `""` to reset to All runs; omit to leave unchanged.'
+            )
+        ),
+    ] = None,
+    default_session_view_id: Annotated[
+        str | None,
+        Field(
+            description=(
+                'Built-in (`"approval_required"`) or workspace-shared session view ID. '
+                'Pass `""` to reset to All sessions; omit to leave unchanged.'
+            )
+        ),
+    ] = None,
+) -> WorkspaceDefaultViewsResponse:
+    """Read or update the default Cases, Runs, and Sessions views for a workspace.
+
+    With no view IDs passed, reads the current defaults (`workspace:read`).
+    Passing any view ID updates those defaults (`workspace:update`). Only
+    built-in or workspace-shared views can be set as defaults; personal views
+    are rejected. Pass an empty string (`""`) to clear a default back to
+    All cases / All runs / All sessions.
+    """
+    try:
+        workspace_id, role = await _resolve_workspace_role(workspace_id)
+        settings_update: dict[str, str | None] = {}
+        if default_case_view_id is not None:
+            settings_update["default_case_view_id"] = (
+                default_case_view_id.strip() or None
+            )
+        if default_run_view_id is not None:
+            settings_update["default_run_view_id"] = default_run_view_id.strip() or None
+        if default_session_view_id is not None:
+            settings_update["default_session_view_id"] = (
+                default_session_view_id.strip() or None
+            )
+        check_scopes(role, "workspace:update" if settings_update else "workspace:read")
+
+        async with get_async_session_context_manager() as session:
+            service = WorkspaceService(session, role=role)
+            workspace = await service.get_workspace(workspace_id)
+            if workspace is None:
+                raise ToolError(
+                    f"Workspace {workspace_id} not found. Use list_workspaces "
+                    "to find accessible workspace IDs."
+                )
+            if settings_update:
+                workspace = await service.update_workspace(
+                    workspace,
+                    params=WorkspaceUpdate(
+                        settings=WorkspaceSettingsUpdate.model_validate(settings_update)
+                    ),
+                )
+            settings = WorkspaceSettingsRead.model_validate(workspace.settings or {})
+        return WorkspaceDefaultViewsResponse(
+            default_case_view_id=settings.default_case_view_id,
+            default_run_view_id=settings.default_run_view_id,
+            default_session_view_id=settings.default_session_view_id,
+        )
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (TracecatValidationError, ValueError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to update workspace default views", error=str(e))
+        raise ToolError(f"Failed to update workspace default views: {e}") from None
+
+
 class MCPCaseClosureRequirements(BaseModel):
     properties: list[CaseClosureProperty] = Field(
         description="Required built-in case properties."

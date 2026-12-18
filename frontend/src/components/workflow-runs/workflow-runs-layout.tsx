@@ -105,7 +105,7 @@ import {
   useWorkflowRunMutations,
   useWorkflowRuns,
 } from "@/hooks/use-workflow-runs"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import { getDisplayName } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -1009,8 +1009,16 @@ export function WorkflowRunsLayout({
   fromCaseTask?: boolean
 }) {
   const workspaceId = useWorkspaceId()
+  const { workspace, workspaceLoading } = useWorkspaceDetails({
+    enabled: !fromCaseTask,
+  })
   const lists = useSavedViews<WorkflowRunViewRead>("runs", workspaceId)
-  const active = useActiveSavedView(lists)
+  const active = useActiveSavedView(lists, {
+    defaultViewId: fromCaseTask
+      ? null
+      : (workspace?.settings?.default_run_view_id ?? null),
+    isDefaultLoading: !fromCaseTask && workspaceLoading,
+  })
   // Wait for the view named in the URL, so the list never flashes unfiltered.
   if (active.isLoading && !fromCaseTask) {
     return null

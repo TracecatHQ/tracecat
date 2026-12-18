@@ -18,3 +18,4 @@ class WorkflowRunViewsService(
     pin_model = WorkflowRunViewPin
     query_model = WorkflowRunViewQuery
     shared_view_scope = "workflow:update"
+    default_view_setting_key = "default_run_view_id"

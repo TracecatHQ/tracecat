@@ -18,3 +18,4 @@ class AgentSessionViewsService(
     pin_model = AgentSessionViewPin
     query_model = AgentSessionViewQuery
     shared_view_scope = "agent:update"
+    default_view_setting_key = "default_session_view_id"

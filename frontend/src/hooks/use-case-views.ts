@@ -118,6 +118,10 @@ export function useCaseViewMutations(workspaceId: string) {
   const queryClient = useQueryClient()
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: caseViewsKey(workspaceId) })
+  const invalidateWithWorkspace = () => {
+    invalidate()
+    queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId] })
+  }
 
   const createView = useMutation({
     mutationFn: (requestBody: CaseViewCreate) =>
@@ -132,12 +136,12 @@ export function useCaseViewMutations(workspaceId: string) {
       viewId: string
       requestBody: CaseViewUpdate
     }) => caseViewsUpdateCaseView({ workspaceId, viewId, requestBody }),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithWorkspace,
   })
   const deleteView = useMutation({
     mutationFn: (viewId: string) =>
       caseViewsDeleteCaseView({ workspaceId, viewId }),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithWorkspace,
   })
   const pinView = useMutation({
     mutationFn: (viewId: string) =>

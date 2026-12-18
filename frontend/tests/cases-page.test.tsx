@@ -278,7 +278,11 @@ describe("CasesPage", () => {
 
     const { rerender } = render(<CasesPage />)
 
-    expect(mockUseActiveCaseView).toHaveBeenLastCalledWith("workspace-1", false)
+    expect(mockUseActiveCaseView).toHaveBeenLastCalledWith(
+      "workspace-1",
+      false,
+      null
+    )
     expect(screen.queryByTestId("case-view-menu")).not.toBeInTheDocument()
     expect(mockCasesLayout).toHaveBeenLastCalledWith(
       expect.objectContaining({ viewBar: undefined })
@@ -287,7 +291,11 @@ describe("CasesPage", () => {
     mockCaseAddonsEnabled = true
     rerender(<CasesPage />)
 
-    expect(mockUseActiveCaseView).toHaveBeenLastCalledWith("workspace-1", true)
+    expect(mockUseActiveCaseView).toHaveBeenLastCalledWith(
+      "workspace-1",
+      true,
+      null
+    )
     expect(screen.getByTestId("case-view-menu")).toBeInTheDocument()
     expect(mockCasesLayout.mock.lastCall?.[0].viewBar).toBeDefined()
   })
@@ -303,7 +311,11 @@ describe("CasesPage", () => {
     mockEntitlementsFailed = true
     rerender(<CasesPage />)
 
-    expect(mockUseActiveCaseView).toHaveBeenLastCalledWith("workspace-1", false)
+    expect(mockUseActiveCaseView).toHaveBeenLastCalledWith(
+      "workspace-1",
+      false,
+      null
+    )
     expect(mockCasesLayout).toHaveBeenCalled()
   })
 })

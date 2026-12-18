@@ -20302,6 +20302,9 @@ export type WorkspaceSettingsRead = {
   validate_attachment_magic_number?: boolean | null
   close_sub_cases_with_parent?: boolean | null
   default_case_layout?: CaseListLayout | null
+  default_case_view_id?: string | null
+  default_run_view_id?: string | null
+  default_session_view_id?: string | null
   case_comment_tabs?: Array<CaseCommentTab> | null
   case_closure_required_properties?: Array<CaseClosureProperty> | null
   /**
@@ -20345,6 +20348,18 @@ export type WorkspaceSettingsUpdate = {
    * Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.
    */
   default_case_layout?: CaseListLayout | null
+  /**
+   * Built-in or workspace-shared case view ID opened by default when members visit Cases without a ?view= parameter. Null uses All cases.
+   */
+  default_case_view_id?: string | null
+  /**
+   * Workspace-shared workflow run view ID opened by default when members visit Runs without a ?view= parameter. Null uses All runs.
+   */
+  default_run_view_id?: string | null
+  /**
+   * Built-in or workspace-shared agent session view ID opened by default when members visit Sessions without a ?view= parameter. Null uses All sessions.
+   */
+  default_session_view_id?: string | null
   /**
    * Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.
    */

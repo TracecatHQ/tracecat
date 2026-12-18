@@ -25,6 +25,7 @@ function createActiveView(
     mapped: null,
     isLoading: false,
     isError: false,
+    isUsingDefault: false,
     selectView: jest.fn(),
     ...overrides,
   }

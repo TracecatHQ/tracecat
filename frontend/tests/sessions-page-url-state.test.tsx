@@ -31,6 +31,13 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-test",
 }))
 
+jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceDetails: () => ({
+    workspace: { id: "workspace-test", settings: {} },
+    workspaceLoading: false,
+  }),
+}))
+
 jest.mock("@/hooks/use-saved-views", () => ({
   useSavedViews: () => ({
     builtin: [],

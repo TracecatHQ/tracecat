@@ -2,18 +2,12 @@
 
 import {
   AlertTriangleIcon,
-  CheckIcon,
   CopyPlusIcon,
   LayersIcon,
   LayersPlusIcon,
-  LinkIcon,
   LockIcon,
-  PencilIcon,
-  PinIcon,
-  PinOffIcon,
   RotateCcwIcon,
   SaveIcon,
-  Trash2Icon,
   UsersIcon,
 } from "lucide-react"
 import { usePathname } from "next/navigation"
@@ -51,14 +45,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import {
-  RowMenu,
-  RowMenuButton,
-  RowMenuContent,
-  RowMenuItem,
-  RowMenuSeparator,
-  RowMenuTarget,
-} from "@/components/ui/row-menu"
 import { Separator } from "@/components/ui/separator"
 import {
   Tooltip,
@@ -66,9 +52,15 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
+import {
+  AllViewsMenuItemRow,
+  ViewMenuItemRow,
+} from "@/components/views/view-menu-item-row"
 import { useAuth } from "@/hooks/use-auth"
 import type { CaseViewControls } from "@/hooks/use-case-view-state"
 import { useCaseViewMutations, useCaseViews } from "@/hooks/use-case-views"
+import { useWorkspaceDetails } from "@/hooks/use-workspace"
+import { useWorkspaceSettings } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 import { useHasScope } from "@/providers/scopes"
 
@@ -110,7 +102,12 @@ export function CaseViewMenu({
 }: CaseViewMenuProps) {
   const { active } = controls
   const canReadCases = useHasScope("case:read") === true
+  const canUpdateWorkspace = useHasScope("workspace:update") === true
   const views = useCaseViews(workspaceId, canReadCases)
+  const { workspace } = useWorkspaceDetails()
+  const defaultViewId = workspace?.settings?.default_case_view_id ?? null
+  const { updateWorkspace, isUpdating: isUpdatingDefault } =
+    useWorkspaceSettings(workspaceId, undefined, { quiet: true })
   const { deleteView, pinView, unpinView } = useCaseViewMutations(workspaceId)
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
@@ -184,124 +181,46 @@ export function CaseViewMenu({
     )
   }
 
+  async function updateDefaultView(nextViewId: string | null) {
+    try {
+      await updateWorkspace({ settings: { default_case_view_id: nextViewId } })
+      toast({
+        title: nextViewId ? "Default view updated" : "Default view cleared",
+      })
+    } catch {
+      // useWorkspaceSettings surfaces the error toast.
+    }
+  }
+
   function renderItem(item: CaseViewRead) {
     const isActive = active.viewId === item.id
-    function renderRow(actions: React.ReactNode) {
-      return (
-        <CommandItem
-          key={item.id}
-          value={`${item.name} ${item.id}`}
-          onSelect={() => select(item.id)}
-          data-view-actions={item.kind === "custom" ? "" : undefined}
-          className="group flex items-center gap-2 text-xs"
-        >
-          <CheckIcon
-            className={cn("size-3.5 shrink-0", !isActive && "invisible")}
-          />
-          <span className="truncate">{item.name}</span>
-          <button
-            type="button"
-            aria-label={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-            title={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-            className={cn(
-              "ml-auto rounded p-0.5 text-muted-foreground hover:text-foreground",
-              !item.pinned && "opacity-0 group-hover:opacity-100"
-            )}
-            onClick={(event) => {
-              event.stopPropagation()
-              togglePin(item)
-            }}
-          >
-            <PinIcon className={cn("size-3", item.pinned && "fill-current")} />
-          </button>
-          {actions}
-        </CommandItem>
-      )
-    }
-    if (item.kind !== "custom") {
-      return (
-        <RowMenuTarget key={item.id}>
-          {renderRow(
-            <RowMenu>
-              <RowMenuButton label="View actions" />
-              <RowMenuContent>
-                <RowMenuItem onSelect={() => togglePin(item)}>
-                  {item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-                </RowMenuItem>
-              </RowMenuContent>
-            </RowMenu>
-          )}
-        </RowMenuTarget>
-      )
-    }
     // Duplicating saves the current filters, so it needs the view to be open.
     let duplicateBlockedReason = controls.saveBlockedReason
     if (!isActive) {
       duplicateBlockedReason = "Open this view to duplicate it."
     }
     return (
-      <RowMenuTarget key={item.id}>
-        {renderRow(
-          <RowMenu>
-            <RowMenuButton label="View actions" />
-            <RowMenuContent className="w-48">
-              {item.can_edit && (
-                <RowMenuItem
-                  onSelect={() => openEditor({ kind: "edit", view: item })}
-                  className="gap-2 text-xs"
-                >
-                  <PencilIcon className="size-3.5" />
-                  Edit...
-                </RowMenuItem>
-              )}
-              <RowMenuItem
-                disabled={duplicateBlockedReason !== null}
-                title={duplicateBlockedReason ?? undefined}
-                onSelect={() => openEditor({ kind: "duplicate", view: item })}
-                className="gap-2 text-xs"
-              >
-                <LayersPlusIcon className="size-3.5" />
-                Duplicate...
-              </RowMenuItem>
-              <RowMenuSeparator />
-              <RowMenuItem
-                onSelect={() => togglePin(item)}
-                className="gap-2 text-xs"
-              >
-                {item.pinned ? (
-                  <PinOffIcon className="size-3.5" />
-                ) : (
-                  <PinIcon className="size-3.5" />
-                )}
-                {item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-              </RowMenuItem>
-              <RowMenuItem
-                onSelect={() => void copyLink(item)}
-                className="gap-2 text-xs"
-              >
-                <LinkIcon className="size-3.5" />
-                Copy link
-              </RowMenuItem>
-              {item.can_edit && (
-                <>
-                  <RowMenuSeparator />
-                  <RowMenuItem
-                    onSelect={() => {
-                      setOpen(false)
-                      setDeleteTarget(item)
-                      setDeleteOpen(true)
-                    }}
-                    className="gap-2 text-xs text-destructive focus:text-destructive"
-                  >
-                    <Trash2Icon className="size-3.5" />
-                    Delete
-                  </RowMenuItem>
-                </>
-              )}
-            </RowMenuContent>
-          </RowMenu>
-        )}
-      </RowMenuTarget>
+      <ViewMenuItemRow
+        key={item.id}
+        item={item}
+        isActive={isActive}
+        isDefault={defaultViewId === item.id}
+        canUpdateWorkspace={canUpdateWorkspace}
+        isUpdatingDefault={isUpdatingDefault}
+        duplicateBlockedReason={duplicateBlockedReason}
+        onSelect={() => select(item.id)}
+        onEdit={() => openEditor({ kind: "edit", view: item })}
+        onDuplicate={() => openEditor({ kind: "duplicate", view: item })}
+        onTogglePin={() => togglePin(item)}
+        onCopyLink={() => void copyLink(item)}
+        onSetDefault={() => void updateDefaultView(item.id)}
+        onRemoveDefault={() => void updateDefaultView(null)}
+        onDelete={() => {
+          setOpen(false)
+          setDeleteTarget(item)
+          setDeleteOpen(true)
+        }}
+      />
     )
   }
 
@@ -344,19 +263,16 @@ export function CaseViewMenu({
                 No matching views.
               </CommandEmpty>
               <CommandGroup heading="Built-in">
-                <CommandItem
+                <AllViewsMenuItemRow
+                  label="All cases"
                   value="all cases"
+                  isActive={active.viewId === null}
+                  hasCustomDefault={defaultViewId !== null}
+                  canUpdateWorkspace={canUpdateWorkspace}
+                  isUpdatingDefault={isUpdatingDefault}
                   onSelect={() => select(null)}
-                  className="flex items-center gap-2 text-xs"
-                >
-                  <CheckIcon
-                    className={cn(
-                      "size-3.5 shrink-0",
-                      active.viewId !== null && "invisible"
-                    )}
-                  />
-                  All cases
-                </CommandItem>
+                  onSetAsDefault={() => void updateDefaultView(null)}
+                />
                 {views.builtins.map(renderItem)}
               </CommandGroup>
               {views.personal.length > 0 && (
