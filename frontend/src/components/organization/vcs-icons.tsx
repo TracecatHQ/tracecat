@@ -51,33 +51,33 @@ export function VcsProviderLogo({
   }
 }
 
+const VCS_PROVIDER_ICON_SIZES = {
+  default: { box: "size-6", muted: "size-5" },
+  sm: { box: "size-5", muted: "size-4" },
+  xs: { box: "size-3.5", muted: "size-3.5" },
+} as const
+
 /** List-row mark: brand logo in light mode, the muted outline mark in dark mode. */
 export function VcsProviderIcon({
   provider,
   size = "default",
 }: {
   provider: VcsProviderId
-  /** `sm` fits a size-9 tile. */
-  size?: "default" | "sm"
+  /** `sm` fits a size-9 tile; `xs` fits inline toolbar rows. */
+  size?: "default" | "sm" | "xs"
 }) {
-  const isSmall = size === "sm"
+  const sizes = VCS_PROVIDER_ICON_SIZES[size]
   return (
     <span
-      className={cn(
-        "flex shrink-0 items-center justify-center",
-        isSmall ? "size-5" : "size-6"
-      )}
+      className={cn("flex shrink-0 items-center justify-center", sizes.box)}
     >
       <VcsProviderLogo
         provider={provider}
-        className={cn("dark:hidden", isSmall ? "size-5" : "size-6")}
+        className={cn("dark:hidden", sizes.box)}
       />
       <MutedVcsProviderIcon
         provider={provider}
-        className={cn(
-          "hidden text-muted-foreground dark:block",
-          isSmall ? "size-4" : "size-5"
-        )}
+        className={cn("hidden text-muted-foreground dark:block", sizes.muted)}
       />
     </span>
   )

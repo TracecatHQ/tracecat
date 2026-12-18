@@ -102,7 +102,7 @@ export function GitSyncPreviewButton({
       type="button"
       variant="outline"
       size="sm"
-      className="shrink-0 gap-1.5 text-foreground"
+      className="h-7 shrink-0 gap-1.5 px-2.5 text-foreground shadow-none"
       disabled={disabled || isLoading}
       onClick={onPreview}
     >

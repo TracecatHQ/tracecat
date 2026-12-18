@@ -88,7 +88,7 @@ export function GitSyncBranchPicker({
   }
 
   if (isLoading) {
-    return <Skeleton className={cn("h-8 w-full rounded-md", className)} />
+    return <Skeleton className={cn("h-7 w-full rounded-md", className)} />
   }
 
   return (
@@ -99,7 +99,7 @@ export function GitSyncBranchPicker({
             type="button"
             aria-label={branch ? `Branch: ${branch}` : "Branch"}
             disabled={disabled}
-            className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md border bg-background px-2.5 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md border bg-background px-2.5 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 truncate font-mono text-xs font-medium text-foreground">

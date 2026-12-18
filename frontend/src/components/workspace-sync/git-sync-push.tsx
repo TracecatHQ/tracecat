@@ -516,13 +516,13 @@ function PushSplitButton({
   onPush: () => void
 }) {
   return (
-    <div className="flex">
+    <div className="flex items-center">
       <Button
         type="button"
         size="sm"
         onClick={onPush}
         disabled={disabled}
-        className="shrink-0 gap-1.5 rounded-r-none"
+        className="h-7 shrink-0 gap-1.5 rounded-r-none px-2.5 shadow-none"
       >
         <PushButtonIcon
           isPending={isPending}
@@ -537,7 +537,7 @@ function PushSplitButton({
             size="sm"
             aria-label="Push options"
             disabled={menuDisabled}
-            className="rounded-l-none border-l border-primary-foreground/30 px-2"
+            className="h-7 rounded-l-none border-l border-primary-foreground/30 px-1.5 shadow-none"
           >
             <ChevronDownIcon className="size-3.5" />
           </Button>
@@ -586,12 +586,12 @@ function PushButtonIcon({
   createPr: boolean
 }) {
   if (isPending) {
-    return <Loader2Icon className="size-4 animate-spin" />
+    return <Loader2Icon className="size-3.5 animate-spin" />
   }
   if (createPr) {
-    return <GitPullRequestIcon className="size-4" />
+    return <GitPullRequestIcon className="size-3.5" />
   }
-  return <ArrowUpIcon className="size-4" />
+  return <ArrowUpIcon className="size-3.5" />
 }
 
 function getBlockedPushBranch({

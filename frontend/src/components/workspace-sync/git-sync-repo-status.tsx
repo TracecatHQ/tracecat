@@ -27,7 +27,7 @@ export function GitSyncRepoStatus({
 }: GitSyncRepoStatusProps) {
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-      <VcsProviderIcon provider={provider} size="sm" />
+      <VcsProviderIcon provider={provider} size="xs" />
       <span className="min-w-0 truncate font-mono text-foreground/80">
         {repoName}
       </span>
