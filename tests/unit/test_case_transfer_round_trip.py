@@ -554,5 +554,6 @@ async def test_history_keeps_its_actors_and_names_ids_of_the_target_workspace(
     ).all()
     assert actor.id == imported_event.change_set_id != change_set.id
     assert (actor.actor_type, actor.via) == ("agent", "mcp")
-    assert actor.actor_id not in (None, agent_session_id)
+    # The agent's chat is not in the bundle, so there is no session to name.
+    assert actor.actor_id is None
     assert actor.on_behalf_of_user_id == member.id

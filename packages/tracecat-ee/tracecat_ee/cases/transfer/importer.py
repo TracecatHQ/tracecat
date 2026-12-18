@@ -145,6 +145,7 @@ class CaseImporter(BaseWorkspaceService):
         self._labels: dict[uuid.UUID, str] = {}
         self._bundle_cases: set[uuid.UUID] = set()
         self._history_ids: dict[str, str] = {}
+        self._bundle_sessions: set[uuid.UUID] = set()
         self._skipped_cases: set[uuid.UUID] = set()
         self._skipped_sessions: set[uuid.UUID] = set()
         self._dropped: set[uuid.UUID] = set()
@@ -555,17 +556,36 @@ class CaseImporter(BaseWorkspaceService):
             case ChangeActorType.USER:
                 return self._user(source_id)
             case ChangeActorType.AGENT:
-                # Agent sessions get their derived ID when chats are imported.
-                return self._ref(source_id)
+                # Only a chat that is in the bundle exists here to be opened.
+                if source_id is None or source_id not in self._bundle_sessions:
+                    return None
+                return self._new_id(source_id)
             case _:
                 # Service accounts are not carried over.
                 return None
 
     async def _import_change_sets(self) -> None:
         workflows = await self._ids_in_workspace(Workflow)
+        if self._reader.has_table(t.AGENT_SESSIONS.name):
+            self._bundle_sessions = {
+                row["id"] for batch in self._owned(t.AGENT_SESSIONS) for row in batch
+            }
         for batch in self._reader.read(t.CHANGE_SETS.name):
-            await self._insert(
-                ChangeSet,
+            if self._dry or not batch:
+                continue
+            statement = pg_insert(ChangeSet)
+            await self.session.execute(
+                # A change set an earlier run of this bundle left behind takes
+                # this run's actors: members may have joined since.
+                statement.on_conflict_do_update(
+                    index_elements=[ChangeSet.id],
+                    set_={
+                        "actor_id": statement.excluded.actor_id,
+                        "on_behalf_of_user_id": statement.excluded.on_behalf_of_user_id,
+                        "wf_id": statement.excluded.wf_id,
+                    },
+                    where=ChangeSet.workspace_id == self.workspace_id,
+                ),
                 [
                     {
                         "id": self._new_id(row["id"]),
@@ -581,8 +601,6 @@ class CaseImporter(BaseWorkspaceService):
                     }
                     for row in batch
                 ],
-                # Shared with cases an earlier run of this bundle imported.
-                skip_conflicts=True,
             )
 
     def _local(self, value: object) -> object:
