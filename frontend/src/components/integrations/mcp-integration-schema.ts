@@ -297,7 +297,17 @@ const mcpIntegrationFormObjectSchema = z.object({
  * empty set for BYO servers, which declare no credential types.
  */
 export function buildMcpIntegrationFormSchema(
-  urlEnvKeys: Set<string> = new Set()
+  urlEnvKeys: Set<string> = new Set(),
+  {
+    customCredentialsRequired = true,
+  }: {
+    /**
+     * Whether API key auth needs headers in `custom_credentials`. The edit
+     * dialog passes `false`: stored headers are kept server-side and changed
+     * through a per-header draft instead of this field.
+     */
+    customCredentialsRequired?: boolean
+  } = {}
 ) {
   return (
     mcpIntegrationFormObjectSchema
@@ -342,7 +352,11 @@ export function buildMcpIntegrationFormSchema(
       )
       .refine(
         (data) => {
-          if (data.server_type === "http" && data.auth_type === "CUSTOM") {
+          if (
+            customCredentialsRequired &&
+            data.server_type === "http" &&
+            data.auth_type === "CUSTOM"
+          ) {
             if (
               !data.custom_credentials ||
               data.custom_credentials.trim() === ""

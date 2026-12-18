@@ -26,6 +26,14 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { getMcpProviderIconId, ProviderIcon } from "@/components/icons"
 import {
+  buildMcpHeaderPatch,
+  EMPTY_MCP_HEADER_DRAFT,
+  isMcpHeaderDraftDirty,
+  type McpHeaderDraft,
+  validateMcpHeaderDraft,
+} from "@/components/integrations/mcp-header-draft"
+import { McpHeadersEditor } from "@/components/integrations/mcp-headers-editor"
+import {
   ALLOWED_COMMANDS,
   AUTH_TYPES,
   buildMcpIntegrationFormSchema,
@@ -79,6 +87,7 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -428,6 +437,12 @@ export function MCPIntegrationDialog({
   const [isEditHydrated, setIsEditHydrated] = useState(false)
   const [catalogOAuthClientIsPending, setCatalogOAuthClientIsPending] =
     useState(false)
+  // Edit mode never loads stored header values; it records per-header changes
+  // here and leaves the `custom_credentials` form field unused.
+  const [headerDraft, setHeaderDraft] = useState<McpHeaderDraft>(
+    EMPTY_MCP_HEADER_DRAFT
+  )
+  const [headerDraftError, setHeaderDraftError] = useState<string | null>(null)
   const open = controlledOpen ?? internalOpen
   const { className: triggerClassName, ...restTriggerProps } =
     triggerProps ?? {}
@@ -466,6 +481,29 @@ export function MCPIntegrationDialog({
   const authType = form.watch("auth_type")
   const oauthSetup = form.watch("oauth_setup")
   const connectionOptionId = form.watch("connection_option_id")
+
+  // Switching API key auth to OAuth drops the stored headers on save, so they
+  // are not offered as kept in that case.
+  const storedHeaderNames =
+    mcpIntegration?.server_type === "http" &&
+    !(mcpIntegration.auth_type === "CUSTOM" && authType === "OAUTH2")
+      ? (mcpIntegration.custom_header_names ?? [])
+      : []
+  const headerDraftIsDirty = isMcpHeaderDraftDirty(headerDraft)
+
+  function handleHeaderDraftChange(draft: McpHeaderDraft) {
+    setHeaderDraft(draft)
+    setHeaderDraftError(null)
+  }
+
+  /** Validate the edit-mode header draft, surfacing the first problem inline. */
+  function checkHeaderDraft(nextAuthType: string): boolean {
+    const error = validateMcpHeaderDraft(headerDraft, storedHeaderNames, {
+      required: nextAuthType === "CUSTOM",
+    })
+    setHeaderDraftError(error)
+    return error === null
+  }
 
   const dirtyFields = form.formState.dirtyFields
   const stdioConnectionFieldsAreDirty = Boolean(
@@ -519,10 +557,34 @@ export function MCPIntegrationDialog({
         dirtyFields.oauth_integration_id ||
         dirtyFields.tunnel_id ||
         dirtyFields.custom_credentials ||
-        dirtyFields.timeout
+        dirtyFields.timeout ||
+        headerDraftIsDirty
     )
     if (isEditMode && mcpIntegrationId && !connectionFieldsAreDirty) {
       await testMcpIntegrationConnection(mcpIntegrationId)
+      return
+    }
+    if (isEditMode) {
+      // Stored headers the draft leaves alone are merged in server-side.
+      if (values.auth_type !== "NONE" && !checkHeaderDraft(values.auth_type)) {
+        return
+      }
+      await testMcpConnectionConfig({
+        mcp_integration_id: mcpIntegrationId ?? null,
+        server_type: "http",
+        server_uri: serverUri,
+        auth_type: values.auth_type,
+        oauth_integration_id:
+          values.oauth_integration_id ||
+          mcpIntegration?.oauth_integration_id ||
+          null,
+        tunnel_id: values.tunnel_id || null,
+        custom_header_patch:
+          values.auth_type === "NONE"
+            ? null
+            : (buildMcpHeaderPatch(headerDraft, storedHeaderNames) ?? null),
+        timeout: values.timeout ?? null,
+      })
       return
     }
     // Mirror the save path: an edited-but-empty editor means the user cleared
@@ -585,11 +647,15 @@ export function MCPIntegrationDialog({
     .join(",")
   React.useEffect(() => {
     const urlEnvKeys = new Set(urlEnvKeysKey ? urlEnvKeysKey.split(",") : [])
-    resolverRef.current = zodResolver(buildMcpIntegrationFormSchema(urlEnvKeys))
+    resolverRef.current = zodResolver(
+      buildMcpIntegrationFormSchema(urlEnvKeys, {
+        customCredentialsRequired: !isEditMode,
+      })
+    )
     if (form.formState.isSubmitted) {
       void form.trigger("stdio_env")
     }
-  }, [urlEnvKeysKey, form])
+  }, [urlEnvKeysKey, isEditMode, form])
 
   const hasCatalogOAuthClient = hasOAuthClientConfig(selectedCatalogSpec)
   // The headers editor lives inside Advanced; open it up front when the
@@ -657,6 +723,8 @@ export function MCPIntegrationDialog({
       })
       // Explicitly sync field-array state; reset() can lag on first mount.
       replaceStdioArgs(hydratedStdioArgs)
+      setHeaderDraft(EMPTY_MCP_HEADER_DRAFT)
+      setHeaderDraftError(null)
       setIsEditHydrated(true)
     }
   }, [
@@ -683,6 +751,8 @@ export function MCPIntegrationDialog({
   }, [isEditMode, open, catalogEntry?.slug])
 
   const resetForm = () => {
+    setHeaderDraft(EMPTY_MCP_HEADER_DRAFT)
+    setHeaderDraftError(null)
     if (
       isEditMode &&
       mcpIntegration &&
@@ -735,6 +805,11 @@ export function MCPIntegrationDialog({
 
   const onSubmit = async (values: MCPIntegrationFormValues) => {
     let hookHandledError = false
+    const editsHttpHeaders =
+      isEditMode && values.server_type === "http" && values.auth_type !== "NONE"
+    if (editsHttpHeaders && !checkHeaderDraft(values.auth_type)) {
+      return
+    }
     try {
       // Parse stdio_args list to string array
       const stdioArgs = values.stdio_args
@@ -757,23 +832,9 @@ export function MCPIntegrationDialog({
         catalog_slug: values.catalog_slug || undefined,
       }
       const trimmedCustomCredentials = values.custom_credentials?.trim() ?? ""
-      const customCredentialsWasEdited = Boolean(
-        form.formState.dirtyFields.custom_credentials
-      )
-
       let customCredentialsForCreate: string | undefined
       if (values.auth_type !== "NONE" && trimmedCustomCredentials !== "") {
         customCredentialsForCreate = trimmedCustomCredentials
-      }
-
-      let customCredentialsForUpdate: string | undefined
-      if (values.auth_type !== "NONE") {
-        if (trimmedCustomCredentials !== "") {
-          customCredentialsForUpdate = trimmedCustomCredentials
-        } else if (customCredentialsWasEdited) {
-          // Explicitly send an empty string when a user clears the editor in edit mode.
-          customCredentialsForUpdate = ""
-        }
       }
 
       if (isEditMode && mcpIntegrationId) {
@@ -798,7 +859,10 @@ export function MCPIntegrationDialog({
                     ? values.oauth_integration_id
                     : null,
                 tunnel_id: values.tunnel_id || null,
-                custom_credentials: customCredentialsForUpdate,
+                // Headers the draft does not name keep their stored values.
+                custom_header_patch: editsHttpHeaders
+                  ? buildMcpHeaderPatch(headerDraft, storedHeaderNames)
+                  : undefined,
               }
         hookHandledError = true
         await updateMcpIntegration({
@@ -1780,7 +1844,32 @@ export function MCPIntegrationDialog({
                           />
                         ) : null}
 
-                        {serverType === "http" && authType === "OAUTH2" ? (
+                        {serverType === "http" &&
+                        authType === "OAUTH2" &&
+                        isEditMode ? (
+                          <div className="space-y-2">
+                            <Label>Additional headers</Label>
+                            <McpHeadersEditor
+                              storedNames={storedHeaderNames}
+                              draft={headerDraft}
+                              onChange={handleHeaderDraftChange}
+                              disabled={!canUpdate}
+                            />
+                            <p className="text-xs text-muted-foreground">
+                              Saved values stay hidden and are kept unless you
+                              replace or remove them. Authorization is set from
+                              OAuth and cannot be overridden.
+                            </p>
+                            {headerDraftError ? (
+                              <p className="text-xs font-medium text-destructive">
+                                {headerDraftError}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {serverType === "http" &&
+                        authType === "OAUTH2" &&
+                        !isEditMode ? (
                           <FormField
                             control={form.control}
                             name="custom_credentials"
@@ -1828,30 +1917,54 @@ export function MCPIntegrationDialog({
                     </AccordionItem>
                   </Accordion>
 
-                  {serverType === "http" && authType === "CUSTOM" && (
-                    <FormField
-                      control={form.control}
-                      name="custom_credentials"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Headers / API key (JSON)</FormLabel>
-                          <FormControl>
-                            <CodeEditor
-                              value={field.value || ""}
-                              onChange={field.onChange}
-                              language="json"
-                              className="font-mono text-xs [&_.cm-content]:text-xs [&_.cm-editor]:min-h-[220px]"
-                            />
-                          </FormControl>
-                          <FormDescription className="text-xs">
-                            Enter headers as a JSON object, for example{" "}
-                            <code>{`{"Authorization":"Bearer token123"}`}</code>
-                          </FormDescription>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  )}
+                  {serverType === "http" &&
+                    authType === "CUSTOM" &&
+                    isEditMode && (
+                      <div className="space-y-2">
+                        <Label>Headers / API key</Label>
+                        <McpHeadersEditor
+                          storedNames={storedHeaderNames}
+                          draft={headerDraft}
+                          onChange={handleHeaderDraftChange}
+                          disabled={!canUpdate}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Saved values stay hidden and are kept unless you
+                          replace or remove them.
+                        </p>
+                        {headerDraftError ? (
+                          <p className="text-xs font-medium text-destructive">
+                            {headerDraftError}
+                          </p>
+                        ) : null}
+                      </div>
+                    )}
+                  {serverType === "http" &&
+                    authType === "CUSTOM" &&
+                    !isEditMode && (
+                      <FormField
+                        control={form.control}
+                        name="custom_credentials"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Headers / API key (JSON)</FormLabel>
+                            <FormControl>
+                              <CodeEditor
+                                value={field.value || ""}
+                                onChange={field.onChange}
+                                language="json"
+                                className="font-mono text-xs [&_.cm-content]:text-xs [&_.cm-editor]:min-h-[220px]"
+                              />
+                            </FormControl>
+                            <FormDescription className="text-xs">
+                              Enter headers as a JSON object, for example{" "}
+                              <code>{`{"Authorization":"Bearer token123"}`}</code>
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
                 </form>
               </Form>
             )}

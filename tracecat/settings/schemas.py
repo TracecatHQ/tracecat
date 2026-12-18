@@ -1,7 +1,7 @@
 import base64
 import binascii
 from enum import StrEnum
-from typing import Any, Literal, cast
+from typing import Any, ClassVar, Literal, Self, cast
 
 from pydantic import (
     BaseModel,
@@ -10,6 +10,7 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
     field_validator,
+    model_validator,
 )
 
 from tracecat.agent.otel_config import AgentOtelConfig, validate_otel_header_items
@@ -21,16 +22,19 @@ from tracecat.auth.ip_allowlist import (
     normalize_cidrs,
 )
 from tracecat.git.constants import GIT_SSH_URL_REGEX
+from tracecat.headers import HeaderPatch
 from tracecat.identifiers import WorkspaceID
 
 
 class BaseSettingsGroup(BaseModel):
     """Base class for configurable settings."""
 
+    _non_persisted_keys: ClassVar[frozenset[str]] = frozenset()
+
     @classmethod
     def keys(cls, *, exclude: set[str] | None = None) -> set[str]:
-        """Get the setting keys as a set."""
-        all_keys = set(cls.model_fields.keys())
+        """Get the persisted setting keys as a set."""
+        all_keys = set(cls.model_fields.keys()) - cls._non_persisted_keys
         if exclude:
             all_keys -= exclude
         return all_keys
@@ -151,14 +155,29 @@ class AppSettingsUpdate(BaseSettingsGroup):
     )
 
 
+def payload_keys_from_mapping(payload: object) -> list[str]:
+    """Return top-level keys of a stored JSON payload mapping, never its values."""
+    if not isinstance(payload, dict):
+        return []
+    return [key for key in payload if isinstance(key, str)]
+
+
 class AuditSettingsRead(BaseSettingsGroup):
     """Settings for audit logging."""
 
     audit_webhook_url: str | None
-    audit_webhook_custom_headers: dict[str, str] | None = None
-    audit_webhook_custom_payload: dict[str, Any] | None = None
-    audit_webhook_payload_attribute: str | None = None
-    audit_webhook_verify_ssl: bool = True
+    # NOTE: header and custom payload values are write-only; only names/keys
+    # are returned so an editor can show what is stored without exposing secrets.
+    audit_webhook_custom_header_names: list[str] = Field(
+        default_factory=list,
+        description="Names of the stored custom HTTP headers (values are not exposed).",
+    )
+    audit_webhook_custom_payload_keys: list[str] = Field(
+        default_factory=list,
+        description="Top-level keys of the stored custom JSON payload (values are not exposed).",
+    )
+    audit_webhook_payload_attribute: str | None = Field(default=None)
+    audit_webhook_verify_ssl: bool = Field(default=True)
     decryption_failed_keys: list[str] = Field(
         default_factory=list,
         description=(
@@ -168,8 +187,18 @@ class AuditSettingsRead(BaseSettingsGroup):
     )
 
 
+class AuditCustomPayloadReveal(BaseModel):
+    """Explicitly revealed custom JSON payload for an audit webhook."""
+
+    audit_webhook_custom_payload: dict[str, Any] | None = Field(default=None)
+
+
 class AuditSettingsUpdate(BaseSettingsGroup):
     """Settings for audit logging."""
+
+    _non_persisted_keys: ClassVar[frozenset[str]] = frozenset(
+        {"audit_webhook_custom_header_patch"}
+    )
 
     audit_webhook_url: str | None = Field(
         default=None,
@@ -178,6 +207,14 @@ class AuditSettingsUpdate(BaseSettingsGroup):
     audit_webhook_custom_headers: dict[str, str] | None = Field(
         default=None,
         description="Custom headers to include in audit webhook requests. Header names are case-insensitive.",
+    )
+    audit_webhook_custom_header_patch: HeaderPatch | None = Field(
+        default=None,
+        description=(
+            "Per-header changes merged into the stored headers; unnamed headers "
+            "keep their stored values. Mutually exclusive with "
+            "audit_webhook_custom_headers."
+        ),
     )
     audit_webhook_custom_payload: dict[str, Any] | None = Field(
         default=None,
@@ -201,6 +238,18 @@ class AuditSettingsUpdate(BaseSettingsGroup):
             "Disable only for trusted on-prem/self-signed endpoints."
         ),
     )
+
+    @model_validator(mode="after")
+    def _reject_both_header_forms(self) -> Self:
+        if (
+            "audit_webhook_custom_headers" in self.model_fields_set
+            and self.audit_webhook_custom_header_patch is not None
+        ):
+            raise ValueError(
+                "Send either audit_webhook_custom_headers or "
+                "audit_webhook_custom_header_patch, not both"
+            )
+        return self
 
 
 AuditWebhookTestErrorCategory = Literal[

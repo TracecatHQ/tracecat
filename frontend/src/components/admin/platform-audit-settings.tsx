@@ -10,6 +10,8 @@ export function PlatformAuditSettings() {
     auditSettingsError,
     updateAuditSettings,
     updateAuditSettingsIsPending,
+    revealCustomPayload,
+    revealCustomPayloadIsPending,
     testAuditWebhook,
     testAuditWebhookIsPending,
   } = useAdminAuditSettings()
@@ -21,6 +23,8 @@ export function PlatformAuditSettings() {
       auditSettingsError={auditSettingsError}
       updateAuditSettings={updateAuditSettings}
       updateAuditSettingsIsPending={updateAuditSettingsIsPending}
+      revealCustomPayload={revealCustomPayload}
+      revealCustomPayloadIsPending={revealCustomPayloadIsPending}
       testAuditWebhook={testAuditWebhook}
       testAuditWebhookIsPending={testAuditWebhookIsPending}
       decryptFailureTitle="Unable to decrypt platform settings"

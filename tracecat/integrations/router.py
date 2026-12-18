@@ -28,6 +28,7 @@ from tracecat.integrations.dependencies import (
     ProviderInfoDep,
 )
 from tracecat.integrations.enums import IntegrationStatus, OAuthGrantType
+from tracecat.integrations.mcp_headers import stored_header_names
 from tracecat.integrations.mcp_validation import MCPConnectionVerificationError
 from tracecat.integrations.providers import all_providers
 from tracecat.integrations.providers.base import (
@@ -110,6 +111,11 @@ def _mcp_integration_read(
         stdio_command=mcp_integration.stdio_command,
         stdio_args=mcp_integration.stdio_args,
         has_stdio_env=bool(mcp_integration.encrypted_stdio_env),
+        custom_header_names=(
+            stored_header_names(mcp_integration.encrypted_headers)
+            if mcp_integration.server_type == "http"
+            else []
+        ),
         timeout=mcp_integration.timeout,
         tools=MCPToolSummary.validate_stored(
             mcp_integration.tools, mcp_integration_id=mcp_integration.id

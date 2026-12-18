@@ -299,6 +299,7 @@ from tracecat.integrations.enums import (
     MCPAuthType,
     OAuthGrantType,
 )
+from tracecat.integrations.mcp_headers import stored_header_names
 from tracecat.integrations.providers import all_providers
 from tracecat.integrations.service import IntegrationService
 from tracecat.logger import logger
@@ -770,6 +771,11 @@ async def _list_mcp_integrations(role: Role) -> list[IntegrationMCPItem]:
             oauth_integration_id=integration.oauth_integration_id,
             tunnel_id=integration.tunnel_id,
             timeout=integration.timeout,
+            custom_header_names=(
+                stored_header_names(integration.encrypted_headers)
+                if integration.server_type == "http"
+                else []
+            ),
         )
         for integration in mcp_integrations
     ]
@@ -1431,6 +1437,10 @@ class IntegrationMCPItem(BaseModel):
     oauth_integration_id: uuid.UUID | None = Field(default=None)
     tunnel_id: uuid.UUID | None = Field(default=None)
     timeout: float | None = Field(default=None)
+    custom_header_names: list[str] = Field(
+        default_factory=list,
+        description="Names of the stored custom HTTP headers; values are never returned.",
+    )
 
 
 class OAuthProviderInventoryItem(BaseModel):

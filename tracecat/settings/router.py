@@ -27,6 +27,7 @@ from tracecat.config import SAML_PUBLIC_ACS_URL
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import OrganizationDomain
 from tracecat.exceptions import TracecatValidationError
+from tracecat.headers import header_names_from_mapping
 from tracecat.identifiers import OrganizationID
 from tracecat.settings.schemas import (
     AgentOtelSettingsRead,
@@ -35,6 +36,7 @@ from tracecat.settings.schemas import (
     AgentSettingsUpdate,
     AppSettingsRead,
     AppSettingsUpdate,
+    AuditCustomPayloadReveal,
     AuditSettingsRead,
     AuditSettingsUpdate,
     AuditWebhookTestResult,
@@ -51,10 +53,13 @@ from tracecat.settings.schemas import (
     SettingCreate,
     SettingUpdate,
     parse_stored_ip_allowlists,
+    payload_keys_from_mapping,
 )
 from tracecat.settings.service import (
+    AUDIT_SETTINGS_KEYS,
     AgentOtelEndpointNotAllowedError,
     SettingsService,
+    resolve_audit_webhook_header_patch,
 )
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
@@ -267,13 +272,17 @@ async def get_audit_settings(
     session: AsyncDBSession,
 ) -> AuditSettingsRead:
     service = SettingsService(session, role)
-    keys = AuditSettingsRead.keys(exclude={"decryption_failed_keys"})
-    settings = await service.list_org_settings(keys=keys)
+    settings = await service.list_org_settings(keys=AUDIT_SETTINGS_KEYS)
     settings_dict, decryption_failed_keys = service.get_values_with_decryption_fallback(
         settings
     )
+    stored_headers = settings_dict.pop("audit_webhook_custom_headers", None)
+    stored_payload = settings_dict.pop("audit_webhook_custom_payload", None)
     return AuditSettingsRead(
-        **settings_dict, decryption_failed_keys=decryption_failed_keys
+        **settings_dict,
+        audit_webhook_custom_header_names=header_names_from_mapping(stored_headers),
+        audit_webhook_custom_payload_keys=payload_keys_from_mapping(stored_payload),
+        decryption_failed_keys=decryption_failed_keys,
     )
 
 
@@ -287,6 +296,19 @@ async def update_audit_settings(
 ) -> None:
     service = SettingsService(session, role)
     await service.update_audit_settings(params)
+
+
+@router.post("/audit/custom-payload/reveal", response_model=AuditCustomPayloadReveal)
+@require_scope("org:settings:update")
+async def reveal_audit_custom_payload(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+) -> AuditCustomPayloadReveal:
+    """Explicitly reveal the stored audit webhook custom JSON payload."""
+    service = SettingsService(session, role)
+    payload = await service.reveal_audit_webhook_custom_payload()
+    return AuditCustomPayloadReveal(audit_webhook_custom_payload=payload)
 
 
 @router.get("/security", response_model=SecuritySettingsRead)
@@ -416,12 +438,60 @@ async def test_audit_webhook(
     params: AuditSettingsUpdate,
 ) -> AuditWebhookTestResult:
     """Probe the submitted audit webhook configuration with a marked test event."""
+    submitted_url = (params.audit_webhook_url or "").strip()
+    if not submitted_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audit webhook is not configured",
+        )
+    resolved = params
+    needs_stored_headers = "audit_webhook_custom_headers" not in params.model_fields_set
+    needs_stored_payload = "audit_webhook_custom_payload" not in params.model_fields_set
+    if needs_stored_headers or needs_stored_payload:
+        # Read stored secrets in a short-lived session and release it before
+        # starting the outbound HTTP probe. Only reuse stored secrets when the
+        # probe targets the saved webhook URL so they cannot be redirected.
+        async with SettingsService.with_session(role=role) as service:
+            (
+                stored_url,
+                stored_headers,
+                failed,
+                stored_payload,
+            ) = await service.get_stored_audit_webhook_secrets()
+        same_target = stored_url is not None and stored_url == submitted_url
+        has_stored_headers = bool(stored_headers) or failed
+        if (
+            not same_target
+            and has_stored_headers
+            and params.audit_webhook_custom_header_patch is not None
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot reuse stored audit webhook headers when testing a different URL",
+            )
+        updates: dict[str, object] = {}
+        if needs_stored_headers:
+            if params.audit_webhook_custom_header_patch is not None:
+                updates["audit_webhook_custom_headers"] = (
+                    resolve_audit_webhook_header_patch(
+                        stored_headers if same_target else None,
+                        params.audit_webhook_custom_header_patch,
+                        decryption_failed=failed if same_target else False,
+                    )
+                )
+                updates["audit_webhook_custom_header_patch"] = None
+            elif same_target:
+                updates["audit_webhook_custom_headers"] = stored_headers
+        if needs_stored_payload and same_target:
+            updates["audit_webhook_custom_payload"] = stored_payload
+        if updates:
+            resolved = params.model_copy(update=updates)
     try:
         return await AuditService.probe_webhook(
             sink="organization",
             organization_id=role.organization_id,
             role=role,
-            settings=params,
+            settings=resolved,
         )
     except AuditWebhookNotConfiguredError as exc:
         raise HTTPException(

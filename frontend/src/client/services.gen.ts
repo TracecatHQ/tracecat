@@ -121,6 +121,7 @@ import type {
   AdminResendOrganizationInvitationResponse,
   AdminResetUserMfaData,
   AdminResetUserMfaResponse,
+  AdminRevealAuditCustomPayloadResponse,
   AdminRevokeOrganizationInvitationData,
   AdminRevokeOrganizationInvitationResponse,
   AdminSaveReferenceMatchesData,
@@ -1123,6 +1124,7 @@ import type {
   SettingsGetMfaPolicyResponse,
   SettingsGetSamlSettingsResponse,
   SettingsGetSecuritySettingsResponse,
+  SettingsRevealAuditCustomPayloadResponse,
   SettingsTestAuditWebhookData,
   SettingsTestAuditWebhookResponse,
   SettingsUpdateAgentOtelSettingsData,
@@ -2590,6 +2592,20 @@ export const adminUpdateAuditSettings = (
     },
   })
 }
+
+/**
+ * Reveal Audit Custom Payload
+ * Explicitly reveal the stored platform audit webhook custom JSON payload.
+ * @returns AuditCustomPayloadReveal Successful Response
+ * @throws ApiError
+ */
+export const adminRevealAuditCustomPayload =
+  (): CancelablePromise<AdminRevealAuditCustomPayloadResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/admin/settings/audit/custom-payload/reveal",
+    })
+  }
 
 /**
  * Test Audit Webhook
@@ -16838,6 +16854,20 @@ export const settingsUpdateAuditSettings = (
     },
   })
 }
+
+/**
+ * Reveal Audit Custom Payload
+ * Explicitly reveal the stored audit webhook custom JSON payload.
+ * @returns AuditCustomPayloadReveal Successful Response
+ * @throws ApiError
+ */
+export const settingsRevealAuditCustomPayload =
+  (): CancelablePromise<SettingsRevealAuditCustomPayloadResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/settings/audit/custom-payload/reveal",
+    })
+  }
 
 /**
  * Get Security Settings

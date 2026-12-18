@@ -401,3 +401,118 @@ async def test_platform_audit_webhook_test_posts_platform_event(
     assert event["resource_type"] == "platform_setting"
     assert event["resource_id"] is None
     assert event["data"] == {"test": True}
+
+
+@pytest.mark.anyio
+async def test_org_audit_webhook_test_merges_header_patch_over_stored_headers(
+    client: TestClient,
+    test_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Probing with a header patch merges over stored headers in a short-lived session."""
+    del test_admin_role
+    monkeypatch.setattr(
+        "tracecat.audit.service.httpx.AsyncClient", FakeAuditWebhookClient
+    )
+
+    class _FakeSettingsService:
+        async def get_stored_audit_webhook_secrets(
+            self,
+        ) -> tuple[str | None, dict[str, str] | None, bool, dict[str, object] | None]:
+            return (
+                "https://audit.example.test/ingest",
+                {"Authorization": "Bearer stored-secret", "X-Tenant": "acme"},
+                False,
+                {"source": "stored-payload-value"},
+            )
+
+    @asynccontextmanager
+    async def _fake_with_session(*, role: Role) -> AsyncIterator[_FakeSettingsService]:
+        yield _FakeSettingsService()
+
+    monkeypatch.setattr(
+        settings_router.SettingsService, "with_session", _fake_with_session
+    )
+
+    test_resp = client.post(
+        "/settings/audit/test",
+        json={
+            "audit_webhook_url": "https://audit.example.test/ingest",
+            "audit_webhook_custom_header_patch": {
+                "set": {"X-Extra": "new-val"},
+                "remove": ["X-Tenant"],
+            },
+        },
+    )
+    assert test_resp.status_code == status.HTTP_200_OK
+    assert len(FakeAuditWebhookClient.calls) == 1
+    sent_headers = FakeAuditWebhookClient.calls[0]["headers"]
+    assert sent_headers["Authorization"] == "Bearer stored-secret"
+    assert sent_headers["X-Extra"] == "new-val"
+    assert "X-Tenant" not in sent_headers
+    assert FakeAuditWebhookClient.calls[0]["json"]["source"] == "stored-payload-value"
+
+    # Probing a DIFFERENT URL must never receive stored headers or payload.
+    FakeAuditWebhookClient.calls.clear()
+    other_resp = client.post(
+        "/settings/audit/test",
+        json={"audit_webhook_url": "https://other.example.test/ingest"},
+    )
+    assert other_resp.status_code == status.HTTP_200_OK
+    assert len(FakeAuditWebhookClient.calls) == 1
+    assert "Authorization" not in FakeAuditWebhookClient.calls[0]["headers"]
+    assert "source" not in FakeAuditWebhookClient.calls[0]["json"]
+
+    # Patching stored headers against a different URL is rejected.
+    patch_other_resp = client.post(
+        "/settings/audit/test",
+        json={
+            "audit_webhook_url": "https://other.example.test/ingest",
+            "audit_webhook_custom_header_patch": {"set": {"X-Extra": "new-val"}},
+        },
+    )
+    assert patch_other_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.anyio
+async def test_org_audit_webhook_test_allows_header_patch_for_new_webhook(
+    client: TestClient,
+    test_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Probing a new webhook with freshly entered headers via patch succeeds."""
+    del test_admin_role
+    monkeypatch.setattr(
+        "tracecat.audit.service.httpx.AsyncClient", FakeAuditWebhookClient
+    )
+
+    class _EmptySettingsService:
+        async def get_stored_audit_webhook_secrets(
+            self,
+        ) -> tuple[str | None, dict[str, str] | None, bool, dict[str, object] | None]:
+            return None, None, False, None
+
+    @asynccontextmanager
+    async def _fake_with_session(*, role: Role) -> AsyncIterator[_EmptySettingsService]:
+        yield _EmptySettingsService()
+
+    monkeypatch.setattr(
+        settings_router.SettingsService, "with_session", _fake_with_session
+    )
+
+    resp = client.post(
+        "/settings/audit/test",
+        json={
+            "audit_webhook_url": "https://new.example.test/ingest",
+            "audit_webhook_custom_header_patch": {
+                "set": {"Authorization": "Bearer fresh-token"},
+                "remove": [],
+            },
+        },
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    assert len(FakeAuditWebhookClient.calls) == 1
+    assert (
+        FakeAuditWebhookClient.calls[0]["headers"]["Authorization"]
+        == "Bearer fresh-token"
+    )
