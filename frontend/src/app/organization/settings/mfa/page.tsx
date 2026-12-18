@@ -2,6 +2,7 @@
 
 import { MfaPolicyCard } from "@/components/settings/mfa-policy-card"
 import {
+  SettingsCard,
   SettingsPage,
   SettingsSection,
 } from "@/components/settings/settings-layout"
@@ -9,14 +10,13 @@ import {
 export default function MfaSettingsPage() {
   return (
     <SettingsPage title="MFA">
-      <SettingsSection
-        title="Multi-factor authentication"
-        description="Require members to verify with a hardware security key or passkey at every sign-in."
-      >
-        <MfaPolicyCard
-          scope="organization"
-          description="Applies to password, Google/OIDC, and SAML sign-in. Members without a key must register one at their next sign-in. You need a key registered in Settings > Security first."
-        />
+      <SettingsSection title="Multi-factor authentication">
+        <SettingsCard>
+          <MfaPolicyCard
+            scope="organization"
+            description="Require a security key or passkey at every sign-in. Register your own key before enabling this policy."
+          />
+        </SettingsCard>
       </SettingsSection>
     </SettingsPage>
   )

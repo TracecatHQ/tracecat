@@ -1,26 +1,22 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
+import { type SetStateAction, useState } from "react"
 import { z } from "zod"
+import type { GitSettingsRead, GitSettingsUpdate } from "@/client"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { AlertNotification } from "@/components/notifications"
 import { OrgRegistryRepositoryRemoveSection } from "@/components/organization/org-registry-repository-remove"
 import { OrgRegistrySshKeySection } from "@/components/organization/org-registry-ssh-key"
-import { CustomTagInput } from "@/components/tags-input"
-import { Button } from "@/components/ui/button"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
+import { CustomTagInput, type Tag } from "@/components/tags-input"
+import { Label } from "@/components/ui/label"
 import { validateGitSshUrl } from "@/lib/git"
 import { useOrgGitSettings } from "@/lib/hooks"
+import { useQueryClient } from "@/lib/query"
 
 export const gitFormSchema = z.object({
   git_allowed_domains: z.array(
@@ -42,14 +38,6 @@ export const gitFormSchema = z.object({
     .transform((name) => name?.trim() || null),
 })
 
-type GitFormValues = z.infer<typeof gitFormSchema>
-
-/**
- * Lets the SSH key section sit between the form fields and the submit
- * button without nesting its dialogs inside the Git settings form.
- */
-const GIT_SETTINGS_FORM_ID = "org-git-settings-form"
-
 /** Git repository settings for the custom registry, plus the SSH key used to clone it. */
 export function OrgSettingsCustomRegistryForm() {
   const {
@@ -59,144 +47,110 @@ export function OrgSettingsCustomRegistryForm() {
     updateGitSettings,
     updateGitSettingsIsPending,
   } = useOrgGitSettings()
+  const queryClient = useQueryClient()
+  const [tagInputKey, setTagInputKey] = useState(0)
+  const tags = (gitSettings?.git_allowed_domains ?? ["github.com"]).map(
+    (text, index) => ({ id: index.toString(), text })
+  )
 
-  const form = useForm<GitFormValues>({
-    resolver: zodResolver(gitFormSchema),
-    values: {
-      git_allowed_domains: gitSettings?.git_allowed_domains?.map(
-        (domain, index) => ({
-          id: index.toString(),
-          text: domain,
-        })
-      ) ?? [{ id: "0", text: "github.com" }],
-      git_repo_url: gitSettings?.git_repo_url ?? "",
-      git_repo_package_name: gitSettings?.git_repo_package_name ?? "",
-    },
-    mode: "onChange",
-    // when a field already has an error, re-validate it on change too
-    reValidateMode: "onChange",
-  })
-  const onSubmit = async (data: GitFormValues) => {
-    try {
-      await updateGitSettings({
-        requestBody: {
-          git_allowed_domains: data.git_allowed_domains.map(
-            (domain) => domain.text
-          ),
-          git_repo_url: data.git_repo_url,
-          git_repo_package_name: data.git_repo_package_name,
-        },
-      })
-    } catch {
-      console.error("Failed to update Git settings")
-    }
+  async function save(requestBody: GitSettingsUpdate) {
+    await updateGitSettings({ requestBody })
+    queryClient.setQueryData<GitSettingsRead>(
+      ["org-git-settings"],
+      (current) => (current ? { ...current, ...requestBody } : current)
+    )
   }
 
-  if (gitSettingsIsLoading) {
-    return <CenteredSpinner />
+  function saveDomains(action: SetStateAction<Tag[]>) {
+    const next = typeof action === "function" ? action(tags) : action
+    const result = gitFormSchema.shape.git_allowed_domains.safeParse(next)
+    if (!result.success) return
+    const domains = result.data.map((tag) => tag.text)
+    if (
+      domains.length === tags.length &&
+      domains.every((domain, index) => domain === tags[index].text)
+    )
+      return
+    void save({ git_allowed_domains: domains }).catch(() => undefined)
   }
+
+  if (gitSettingsIsLoading) return <CenteredSpinner />
   if (gitSettingsError || !gitSettings) {
     return (
-      <AlertNotification
-        level="error"
-        message={`Error loading Git settings: ${gitSettingsError?.message || "Unknown error"}`}
-      />
+      <p role="alert" className="text-sm text-destructive">
+        {gitSettingsError?.message ?? "Could not load Git settings."}
+      </p>
     )
   }
 
   return (
-    <div className="space-y-8">
-      <Form {...form}>
-        <form
-          id={GIT_SETTINGS_FORM_ID}
-          onSubmit={form.handleSubmit(onSubmit)}
-          className="space-y-8"
-        >
-          <FormField
-            control={form.control}
-            name="git_repo_url"
-            render={({ field }) => (
-              <FormItem className="flex flex-col">
-                <FormLabel>Remote repository URL</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="git+ssh://someuser@git.example.com:2222/org/team/repo.git"
-                    {...field}
-                    value={field.value ?? ""}
-                  />
-                </FormControl>
-                <FormDescription className="flex flex-col gap-2">
-                  <span>
-                    The pip git URL of the remote repository, which uses the{" "}
-                    <span className="font-mono tracking-tighter">git+ssh</span>{" "}
-                    scheme. Supports nested groups and custom ports.
-                  </span>
-                  <span>
-                    Format:{" "}
-                    <span className="font-mono tracking-tight">
-                      {"git+ssh://<user>@<hostname>[:<port>]/<org>/<repo>.git"}
-                    </span>
-                  </span>
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="git_repo_package_name"
-            render={({ field }) => (
-              <FormItem className="flex flex-col">
-                <FormLabel>Repository package name</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="package_name"
-                    {...field}
-                    value={field.value ?? ""}
-                  />
-                </FormControl>
-                <FormDescription>
-                  Name of the python package in the repository. If not provided,
-                  the repository name from the Git URL will be used.
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name="git_allowed_domains"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Allowed Git domains</FormLabel>
-                <FormControl>
-                  <CustomTagInput
-                    {...field}
-                    placeholder="Enter a domain..."
-                    tags={field.value}
-                    setTags={field.onChange}
-                  />
-                </FormControl>
-                <FormDescription>
-                  Add domains that are allowed for Git operations (e.g.,
-                  github.com, gitlab.com, or gitlab.example.com:2222 with port)
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </form>
-      </Form>
+    <>
+      <SettingsSection title="Git settings">
+        <SettingsCard>
+          <SettingsRow
+            label={<Label htmlFor="org-git-url">Remote repository URL</Label>}
+            description="Use a git+ssh URL; nested groups and custom ports are supported."
+          >
+            <AutoSaveInput
+              id="org-git-url"
+              normalize={(value) => value.trim()}
+              placeholder="git+ssh://git@git.example.com/org/repo.git"
+              value={gitSettings.git_repo_url ?? ""}
+              validate={(value) =>
+                gitFormSchema.shape.git_repo_url.safeParse(value).error
+                  ?.issues[0]?.message
+              }
+              onSave={(value) => save({ git_repo_url: value.trim() || null })}
+              disabled={updateGitSettingsIsPending}
+              className="h-8 w-72"
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={
+              <Label htmlFor="org-git-package">Repository package name</Label>
+            }
+            description="Python package to load; defaults to the repository name."
+          >
+            <AutoSaveInput
+              id="org-git-package"
+              normalize={(value) => value.trim()}
+              placeholder="package_name"
+              value={gitSettings.git_repo_package_name ?? ""}
+              onSave={(value) =>
+                save({ git_repo_package_name: value.trim() || null })
+              }
+              disabled={updateGitSettingsIsPending}
+              className="h-8 w-72"
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={<Label htmlFor="org-git-domains">Allowed Git domains</Label>}
+            description="Domains that can be used for Git operations."
+          >
+            <div
+              className="w-72"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault()
+                  setTagInputKey((key) => key + 1)
+                }
+              }}
+            >
+              <CustomTagInput
+                key={tagInputKey}
+                id="org-git-domains"
+                placeholder="Enter a domain..."
+                tags={tags}
+                setTags={saveDomains}
+                addTagsOnBlur
+                disabled={updateGitSettingsIsPending}
+              />
+            </div>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
       <OrgRegistrySshKeySection />
-      <Button
-        type="submit"
-        form={GIT_SETTINGS_FORM_ID}
-        disabled={updateGitSettingsIsPending}
-      >
-        Save repository settings
-      </Button>
       <OrgRegistryRepositoryRemoveSection />
-    </div>
+    </>
   )
 }

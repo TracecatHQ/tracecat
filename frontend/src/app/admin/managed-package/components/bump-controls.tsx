@@ -44,7 +44,7 @@ export function BumpControls({
   }).length
 
   return (
-    <div className="space-y-2 rounded-md border p-3">
+    <div className="space-y-2 px-1">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm">
           {selectedTargets.length} target
@@ -72,6 +72,7 @@ export function BumpControls({
           </Select>
           <Button
             size="sm"
+            variant="outline"
             onClick={() => chosenTag && onPreview(chosenTag)}
             disabled={!chosenTag || isPending}
           >

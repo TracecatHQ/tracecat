@@ -7,6 +7,12 @@ import type {
   ManagedRolloutRead,
   ManagedTargetRead,
 } from "@/client"
+import { ListEmptyState } from "@/components/list-empty-state"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -17,14 +23,6 @@ import {
   RowMenuSeparator,
   RowMenuTarget,
 } from "@/components/ui/row-menu"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { toast } from "@/components/ui/use-toast"
 import { getApiErrorDetail } from "@/lib/errors"
 import { getRelativeTime } from "@/lib/event-history"
@@ -172,119 +170,105 @@ export function TargetsSection({
   }
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h3 className="text-sm font-medium">Targets</h3>
-          <p className="text-sm text-muted-foreground">
-            Customer workspaces that receive the package. Select targets to
-            preview and apply a version.
-          </p>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setAssignOpen(true)}
-          disabled={!hasSource || tags.length === 0}
-        >
-          <PlusIcon className="mr-1 size-3" />
-          Assign target
-        </Button>
-      </div>
+    <>
+      <SettingsSection
+        title="Targets"
+        action={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setAssignOpen(true)}
+            disabled={!hasSource || tags.length === 0}
+          >
+            <PlusIcon className="mr-1 size-3" />
+            Assign target
+          </Button>
+        }
+      >
+        {selectedTargets.length > 0 && (
+          <BumpControls
+            selectedTargets={selectedTargets}
+            tags={tags}
+            isPending={previewRollouts.isPending}
+            onPreview={(tag) =>
+              startPreview(
+                selectedTargets.map((target) => target.id),
+                tag
+              )
+            }
+            onClearSelection={() => setSelectedIds(new Set())}
+          />
+        )}
 
-      {selectedTargets.length > 0 && (
-        <BumpControls
-          selectedTargets={selectedTargets}
-          tags={tags}
-          isPending={previewRollouts.isPending}
-          onPreview={(tag) =>
-            startPreview(
-              selectedTargets.map((target) => target.id),
-              tag
-            )
-          }
-          onClearSelection={() => setSelectedIds(new Set())}
-        />
-      )}
-
-      {isLoading && (
-        <div className="text-sm text-muted-foreground">Loading targets...</div>
-      )}
-      {!isLoading && Boolean(error) && (
-        <div className="text-sm text-destructive">
-          {getApiErrorDetail(error) ?? "Failed to load targets."}
-        </div>
-      )}
-      {!isLoading && !error && targets.length === 0 && (
-        <div className="text-sm text-muted-foreground">
-          No targets yet. Assign a customer workspace to get started.
-        </div>
-      )}
-      {!isLoading && !error && targets.length > 0 && (
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-8">
-                  <Checkbox
-                    aria-label="Select all targets"
-                    checked={headerChecked}
-                    onCheckedChange={(value) =>
-                      setSelectedIds(
-                        value === true
-                          ? new Set(targets.map((target) => target.id))
-                          : new Set()
-                      )
-                    }
-                  />
-                </TableHead>
-                <TableHead className="text-xs">Organization</TableHead>
-                <TableHead className="text-xs">Workspace</TableHead>
-                <TableHead className="text-xs">Pinned</TableHead>
-                <TableHead className="text-xs">Applied</TableHead>
-                <TableHead className="text-xs">Status</TableHead>
-                <TableHead className="text-xs">Last rollout</TableHead>
-                <TableHead className="w-10" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+        <SettingsCard>
+          {isLoading && <SettingsRow label="Loading targets..." />}
+          {!isLoading && Boolean(error) && (
+            <SettingsRow
+              label={
+                <span role="alert" className="text-destructive">
+                  {getApiErrorDetail(error) ?? "Failed to load targets."}
+                </span>
+              }
+            />
+          )}
+          {!isLoading && !error && targets.length === 0 && (
+            <ListEmptyState
+              className="!min-h-40"
+              title="No targets"
+              description="Assign a workspace to deploy the package to it."
+            />
+          )}
+          {!isLoading && !error && targets.length > 0 && (
+            <>
+              <SettingsRow
+                label={
+                  <label htmlFor="select-all-targets">Select all targets</label>
+                }
+              >
+                <Checkbox
+                  id="select-all-targets"
+                  aria-label="Select all targets"
+                  checked={headerChecked}
+                  onCheckedChange={(value) =>
+                    setSelectedIds(
+                      value === true
+                        ? new Set(targets.map((target) => target.id))
+                        : new Set()
+                    )
+                  }
+                />
+              </SettingsRow>
               {targets.map((target) => (
                 <RowMenuTarget key={target.id}>
-                  <TableRow
-                    data-state={
-                      selectedIds.has(target.id) ? "selected" : undefined
-                    }
-                  >
-                    <TableCell>
-                      <Checkbox
-                        aria-label={`Select ${target.workspace_name}`}
-                        checked={selectedIds.has(target.id)}
-                        onCheckedChange={(value) =>
-                          toggleTarget(target.id, value === true)
-                        }
-                      />
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {target.organization_name}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {target.workspace_name}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {target.pinned_tag}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {target.last_applied_tag ?? "-"}
-                    </TableCell>
-                    <TableCell>
-                      <TargetStatusBadge status={target.last_rollout_status} />
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {target.last_rollout_at
-                        ? getRelativeTime(new Date(target.last_rollout_at))
-                        : "-"}
-                    </TableCell>
-                    <TableCell>
+                  <div>
+                    <SettingsRow
+                      label={
+                        <div className="flex items-center gap-2">
+                          <Checkbox
+                            aria-label={`Select ${target.workspace_name}`}
+                            checked={selectedIds.has(target.id)}
+                            onCheckedChange={(value) =>
+                              toggleTarget(target.id, value === true)
+                            }
+                          />
+                          <span className="truncate">
+                            {target.workspace_name}
+                          </span>
+                          <TargetStatusBadge
+                            status={target.last_rollout_status}
+                          />
+                        </div>
+                      }
+                      description={
+                        <span className="block pl-6">
+                          {target.organization_name} · Pinned:{" "}
+                          <code>{target.pinned_tag}</code> · Applied:{" "}
+                          <code>{target.last_applied_tag ?? "—"}</code>
+                          {target.last_rollout_at &&
+                            ` · Last rollout: ${getRelativeTime(new Date(target.last_rollout_at))}`}
+                        </span>
+                      }
+                    >
                       <RowMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -315,14 +299,14 @@ export function TargetsSection({
                           </RowMenuItem>
                         </RowMenuContent>
                       </RowMenu>
-                    </TableCell>
-                  </TableRow>
+                    </SettingsRow>
+                  </div>
                 </RowMenuTarget>
               ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+            </>
+          )}
+        </SettingsCard>
+      </SettingsSection>
 
       {rollouts.length > 0 && (
         <RolloutProgress
@@ -374,6 +358,6 @@ export function TargetsSection({
           if (!open) setDetailRolloutId(null)
         }}
       />
-    </section>
+    </>
   )
 }

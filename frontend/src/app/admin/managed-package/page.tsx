@@ -37,7 +37,7 @@ export default function AdminManagedPackagePage() {
   const candidateQuery = useReleaseCandidate({ enabled: hasSource })
 
   return (
-    <SettingsPage title="Managed Workspaces" width="wide">
+    <SettingsPage title="Managed workspaces">
       {hasSource && (
         <ReleaseSteps
           candidate={candidateQuery.candidate}

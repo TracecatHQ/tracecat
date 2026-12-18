@@ -12,15 +12,14 @@ export default function CustomRegistrySettingsPage() {
 
   if (isLoading) return <CenteredSpinner />
 
+  if (!customRegistryEnabled) {
+    return (
+      <EntitlementRequiredEmptyState description="Custom registry is unavailable on your current plan." />
+    )
+  }
   return (
-    <SettingsPage title="Repository" width="wide">
-      {customRegistryEnabled ? (
-        <OrgSettingsCustomRegistryForm />
-      ) : (
-        <div className="flex flex-1 items-center justify-center pb-8">
-          <EntitlementRequiredEmptyState description="Custom registry Git settings are unavailable on your current plan." />
-        </div>
-      )}
+    <SettingsPage title="Repository">
+      <OrgSettingsCustomRegistryForm />
     </SettingsPage>
   )
 }

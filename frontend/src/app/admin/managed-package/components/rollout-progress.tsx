@@ -1,6 +1,11 @@
 "use client"
 
 import type { ManagedRolloutRead, ManagedTargetRead } from "@/client"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import {
   RowMenu,
@@ -9,14 +14,6 @@ import {
   RowMenuItem,
   RowMenuTarget,
 } from "@/components/ui/row-menu"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { APPLICABLE_ROLLOUT_STATUSES } from "../managed-package-utils"
 import { RolloutStatusBadge } from "./status-badge"
 
@@ -69,16 +66,9 @@ export function RolloutProgress({
   )
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h4 className="text-sm font-medium">Rollouts</h4>
-          <p className="text-xs text-muted-foreground">
-            {isActive
-              ? "Previews and applies run in the background. This list refreshes on its own."
-              : "Open a rollout to see its changes before applying."}
-          </p>
-        </div>
+    <SettingsSection
+      title="Rollouts"
+      action={
         <div className="flex items-center gap-2">
           {/* Dismissing stops polling, so wait until every rollout settles
               and the targets table gets the final state. */}
@@ -92,6 +82,7 @@ export function RolloutProgress({
           </Button>
           <Button
             size="sm"
+            variant="outline"
             onClick={() => onApply(applicable.map((rollout) => rollout.id))}
             disabled={applicable.length === 0 || applyPending}
           >
@@ -100,47 +91,30 @@ export function RolloutProgress({
               : `Apply ready targets (${applicable.length})`}
           </Button>
         </div>
-      </div>
-      <div className="rounded-md border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="text-xs">Workspace</TableHead>
-              <TableHead className="text-xs">Tag</TableHead>
-              <TableHead className="text-xs">Status</TableHead>
-              <TableHead className="text-xs">Summary</TableHead>
-              <TableHead className="text-xs" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rollouts.map((rollout) => {
-              const target = rollout.target_id
-                ? targetsById.get(rollout.target_id)
-                : undefined
-              return (
-                <RowMenuTarget key={rollout.id}>
-                  <TableRow>
-                    <TableCell className="text-xs">
-                      {target ? (
-                        <>
-                          <span className="text-muted-foreground">
-                            {target.organization_name} /{" "}
-                          </span>
-                          {target.workspace_name}
-                        </>
-                      ) : (
-                        <span className="font-mono">
-                          {rollout.workspace_id}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {rollout.tag ?? "-"}
-                    </TableCell>
-                    <TableCell>
+      }
+    >
+      <SettingsCard>
+        {rollouts.map((rollout) => {
+          const target = rollout.target_id
+            ? targetsById.get(rollout.target_id)
+            : undefined
+          return (
+            <RowMenuTarget key={rollout.id}>
+              <div>
+                <SettingsRow
+                  label={
+                    <span className="flex flex-wrap items-center gap-2">
+                      {target?.workspace_name ?? rollout.workspace_id}
                       <RolloutStatusBadge status={rollout.status} />
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
+                    </span>
+                  }
+                  description={
+                    <>
+                      <span className="block">
+                        {target?.organization_name &&
+                          `${target.organization_name} · `}
+                        <code>{rollout.tag ?? "—"}</code>
+                      </span>
                       {rollout.error ? (
                         <span className="text-destructive">
                           {rollout.error}
@@ -148,33 +122,28 @@ export function RolloutProgress({
                       ) : (
                         summarize(rollout)
                       )}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <RowMenu>
-                        <RowMenuButton />
-                        <RowMenuContent>
-                          {rollout.status === "needs_references" && target && (
-                            <RowMenuItem
-                              onClick={() => onMatchReferences(target)}
-                            >
-                              References
-                            </RowMenuItem>
-                          )}
-                          <RowMenuItem
-                            onClick={() => onShowDetails(rollout.id)}
-                          >
-                            Details
-                          </RowMenuItem>
-                        </RowMenuContent>
-                      </RowMenu>
-                    </TableCell>
-                  </TableRow>
-                </RowMenuTarget>
-              )
-            })}
-          </TableBody>
-        </Table>
-      </div>
-    </div>
+                    </>
+                  }
+                >
+                  <RowMenu>
+                    <RowMenuButton />
+                    <RowMenuContent>
+                      {rollout.status === "needs_references" && target && (
+                        <RowMenuItem onClick={() => onMatchReferences(target)}>
+                          References
+                        </RowMenuItem>
+                      )}
+                      <RowMenuItem onClick={() => onShowDetails(rollout.id)}>
+                        Details
+                      </RowMenuItem>
+                    </RowMenuContent>
+                  </RowMenu>
+                </SettingsRow>
+              </div>
+            </RowMenuTarget>
+          )
+        })}
+      </SettingsCard>
+    </SettingsSection>
   )
 }

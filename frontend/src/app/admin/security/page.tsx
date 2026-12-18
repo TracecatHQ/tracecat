@@ -4,6 +4,7 @@ import { PlatformSecuritySettings } from "@/components/admin/platform-security-s
 import { MfaPolicyCard } from "@/components/settings/mfa-policy-card"
 import { SecuritySettings } from "@/components/settings/security-settings"
 import {
+  SettingsCard,
   SettingsPage,
   SettingsSection,
 } from "@/components/settings/settings-layout"
@@ -11,22 +12,16 @@ import {
 export default function AdminSecuritySettingsPage() {
   return (
     <SettingsPage title="Security">
-      <SettingsSection
-        title="Multi-factor authentication"
-        description="Once you register a security key, privileged platform admin actions, such as deleting organizations or inviting users, ask you to verify with it if you haven't in the last 5 minutes."
-      >
-        <MfaPolicyCard
-          scope="platform"
-          description="Require platform admins to verify with a security key or passkey at every sign-in. Admins without a key must register one at their next sign-in."
-        />
-        <SecuritySettings />
+      <SettingsSection title="Multi-factor authentication">
+        <SettingsCard>
+          <MfaPolicyCard
+            scope="platform"
+            description="Require platform admins to verify with a security key or passkey at every sign-in."
+          />
+        </SettingsCard>
       </SettingsSection>
-      <SettingsSection
-        title="IP allowlist"
-        description="Restrict platform admin access to trusted IP addresses, such as your VPN egress ranges."
-      >
-        <PlatformSecuritySettings />
-      </SettingsSection>
+      <SecuritySettings platform />
+      <PlatformSecuritySettings />
     </SettingsPage>
   )
 }

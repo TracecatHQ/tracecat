@@ -1,6 +1,11 @@
 "use client"
 
 import { type FormEvent, useState } from "react"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -46,70 +51,85 @@ function ChangePasswordForm() {
   }
 
   return (
-    <form className="space-y-3" onSubmit={onSubmit}>
-      <div className="space-y-1">
-        <h3 className="text-sm font-medium">Password</h3>
-        <p className="text-sm text-muted-foreground">
-          Changing your password signs you out everywhere except this browser.
-        </p>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="space-y-1.5">
-          <Label htmlFor="change-password-current">Current password</Label>
-          <Input
-            id="change-password-current"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-          />
+    <SettingsSection title="Password">
+      <form className="space-y-3" onSubmit={onSubmit}>
+        <SettingsCard>
+          <SettingsRow
+            label={
+              <Label htmlFor="change-password-current">Current password</Label>
+            }
+            description="Changing your password signs you out of other sessions."
+          >
+            <Input
+              id="change-password-current"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={<Label htmlFor="change-password-new">New password</Label>}
+            description={
+              tooShort ? (
+                <span className="text-destructive">
+                  Use at least {MIN_PASSWORD_LENGTH} characters.
+                </span>
+              ) : undefined
+            }
+          >
+            <Input
+              id="change-password-new"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={
+              <Label htmlFor="change-password-confirm">
+                Confirm new password
+              </Label>
+            }
+            description={
+              mismatch ? (
+                <span className="text-destructive">
+                  Passwords don&apos;t match.
+                </span>
+              ) : undefined
+            }
+          >
+            <Input
+              id="change-password-confirm"
+              type="password"
+              autoComplete="new-password"
+              required
+              aria-invalid={mismatch}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+          </SettingsRow>
+        </SettingsCard>
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            type="submit"
+            variant="outline"
+            disabled={
+              changePasswordPending ||
+              !currentPassword ||
+              !newPassword ||
+              tooShort ||
+              newPassword !== confirmPassword
+            }
+          >
+            {changePasswordPending ? "Updating..." : "Change password"}
+          </Button>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="change-password-new">New password</Label>
-          <Input
-            id="change-password-new"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="change-password-confirm">Confirm new password</Label>
-          <Input
-            id="change-password-confirm"
-            type="password"
-            autoComplete="new-password"
-            required
-            aria-invalid={mismatch}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-          />
-        </div>
-      </div>
-      {tooShort && (
-        <p className="text-sm text-destructive">
-          Use at least {MIN_PASSWORD_LENGTH} characters.
-        </p>
-      )}
-      {mismatch && (
-        <p className="text-sm text-destructive">Passwords don&apos;t match.</p>
-      )}
-      <Button
-        type="submit"
-        variant="outline"
-        disabled={
-          changePasswordPending ||
-          !currentPassword ||
-          !newPassword ||
-          tooShort ||
-          newPassword !== confirmPassword
-        }
-      >
-        {changePasswordPending ? "Updating..." : "Change password"}
-      </Button>
-    </form>
+      </form>
+    </SettingsSection>
   )
 }
