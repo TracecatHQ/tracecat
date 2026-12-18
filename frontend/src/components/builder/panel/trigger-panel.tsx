@@ -1168,6 +1168,7 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
     deleteSchedule,
   } = useSchedules(workflowId)
   const workspaceId = useWorkspaceId()
+  const canUpdateSchedule = useScopeCheck("schedule:update") === true
   const [editingSchedule, setEditingSchedule] = useState<ScheduleRead | null>(
     null
   )
@@ -1234,6 +1235,48 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
               const endLabel = formatScheduleDate(end_at)
               const inputKeys = inputs ? Object.keys(inputs) : []
               const formattedInputs = formatScheduleInputs(inputs)
+              const keyCountLabel = `${inputKeys.length} ${inputKeys.length === 1 ? "key" : "keys"}`
+              let inputsCell: React.ReactNode
+              if (inputKeys.length > 0) {
+                inputsCell = (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        {canUpdateSchedule ? (
+                          <button
+                            type="button"
+                            className="cursor-pointer whitespace-nowrap underline decoration-dotted underline-offset-2 hover:text-foreground"
+                            onClick={() => setEditingSchedule(schedule)}
+                          >
+                            {keyCountLabel}
+                          </button>
+                        ) : (
+                          <span className="whitespace-nowrap underline decoration-dotted underline-offset-2">
+                            {keyCountLabel}
+                          </span>
+                        )}
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
+                          {formattedInputs}
+                        </pre>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )
+              } else if (canUpdateSchedule) {
+                inputsCell = (
+                  <button
+                    type="button"
+                    className="cursor-pointer text-muted-foreground hover:text-foreground"
+                    onClick={() => setEditingSchedule(schedule)}
+                  >
+                    None
+                  </button>
+                )
+              } else {
+                inputsCell = <span className="text-muted-foreground">None</span>
+              }
 
               return (
                 <RowMenuTarget key={id}>
@@ -1280,35 +1323,7 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
                       )}
                     </TableCell>
                     <TableCell className="items-center text-xs">
-                      {inputKeys.length > 0 ? (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button
-                                type="button"
-                                className="cursor-pointer whitespace-nowrap underline decoration-dotted underline-offset-2 hover:text-foreground"
-                                onClick={() => setEditingSchedule(schedule)}
-                              >
-                                {inputKeys.length}{" "}
-                                {inputKeys.length === 1 ? "key" : "keys"}
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-xs">
-                              <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
-                                {formattedInputs}
-                              </pre>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      ) : (
-                        <button
-                          type="button"
-                          className="cursor-pointer text-muted-foreground hover:text-foreground"
-                          onClick={() => setEditingSchedule(schedule)}
-                        >
-                          None
-                        </button>
-                      )}
+                      {inputsCell}
                     </TableCell>
                     <TableCell className="text-xs capitalize">
                       <div className="flex">
@@ -1348,12 +1363,14 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
                               <RowMenuLabel className="text-xs">
                                 Actions
                               </RowMenuLabel>
-                              <RowMenuItem
-                                onClick={() => setEditingSchedule(schedule)}
-                                className="text-xs"
-                              >
-                                Edit
-                              </RowMenuItem>
+                              {canUpdateSchedule ? (
+                                <RowMenuItem
+                                  onClick={() => setEditingSchedule(schedule)}
+                                  className="text-xs"
+                                >
+                                  Edit
+                                </RowMenuItem>
+                              ) : null}
                               <RowMenuItem
                                 onClick={() =>
                                   id && navigator.clipboard.writeText(id)
