@@ -302,8 +302,15 @@ def _convert_remaining_tasks() -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
-    op.execute('LOCK TABLE "case", case_task IN ACCESS EXCLUSIVE MODE')
-    _convert_remaining_tasks()
+    op.execute('LOCK TABLE "case", case_task IN SHARE ROW EXCLUSIVE MODE')
+    conn = op.get_bind()
+    if conn.scalar(
+        sa.text("""
+            SELECT EXISTS (SELECT 1 FROM "case" WHERE case_type_version_id IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM case_task WHERE position IS NOT NULL)
+        """)
+    ):
+        _convert_remaining_tasks()
     op.drop_column("case", "case_type_version_id")
     op.drop_column("case_task", "position")
     op.drop_table("case_task_run")
