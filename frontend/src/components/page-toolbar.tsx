@@ -20,6 +20,9 @@ export const PAGE_LIST_SCROLL_ROW_GUTTER_CLASS = "pl-[18px] pr-4"
 /** First- and last-column padding for shared data-table cells. */
 export const PAGE_TABLE_CELL_GUTTER_CLASS = "first:pl-[18px] last:pr-0"
 
+/** Extra trailing gutter for table action cells aligned with toolbar controls. */
+export const PAGE_TABLE_ACTION_CELL_GUTTER_CLASS = "pr-1"
+
 /** Leading padding for the first data column after a selection checkbox. */
 export const PAGE_TABLE_FIRST_DATA_CELL_GUTTER_CLASS = "pl-[18px]"
 

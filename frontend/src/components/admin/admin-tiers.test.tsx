@@ -19,6 +19,7 @@ import { AdminOrgTierDialog } from "@/components/admin/admin-org-tier-dialog"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
 import { AdminTiersTable } from "@/components/admin/admin-tiers-table"
 import { CreateTierDialog } from "@/components/admin/create-tier-dialog"
+import { PAGE_TABLE_ACTION_CELL_GUTTER_CLASS } from "@/components/page-toolbar"
 import { toast } from "@/components/ui/use-toast"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
@@ -187,6 +188,12 @@ describe("AdminTiersTable", () => {
 
     const starterRow = screen.getByText("Starter").closest("tr")
     expect(starterRow).toHaveTextContent(/12.*2 overrides/)
+    const starterMenu = within(starterRow as HTMLElement).getByRole("button", {
+      name: "Open menu for Starter",
+    })
+    expect(
+      starterMenu.closest("td")?.querySelector(".flex.justify-end")
+    ).toHaveClass(PAGE_TABLE_ACTION_CELL_GUTTER_CLASS)
   })
 
   it("hides the concurrency banner when workflow-concurrency-limits is enabled", async () => {

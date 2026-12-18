@@ -12,7 +12,11 @@ import type { TierRead } from "@/client"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
-import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
+import {
+  PAGE_TABLE_ACTION_CELL_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -446,7 +450,12 @@ export function AdminTiersTable({
                           <TierFeaturesPopover tier={tier} />
                         </TableCell>
                         <TableCell className="p-2 text-right">
-                          <div className="flex justify-end">
+                          <div
+                            className={cn(
+                              "flex justify-end",
+                              PAGE_TABLE_ACTION_CELL_GUTTER_CLASS
+                            )}
+                          >
                             <RowMenu>
                               <DropdownMenuTrigger asChild>
                                 <Button variant="ghost" className="size-7 p-0">
