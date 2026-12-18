@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import type { CaseReadMinimal, CaseStatusGroupCounts } from "@/client"
 import { CasesAccordion } from "@/components/cases/cases-accordion"
 
@@ -34,6 +34,7 @@ function renderAccordion(
 ) {
   return render(
     <CasesAccordion
+      workspaceId="test-workspace"
       cases={[NEW_CASE]}
       selectedId={null}
       selectedCaseIds={new Set()}
@@ -51,6 +52,28 @@ function renderedGroups(container: HTMLElement): string[] {
 }
 
 describe("CasesAccordion", () => {
+  it("remembers opened and closed groups across remounts per workspace", () => {
+    const props = { workspaceId: "test-persistence" }
+    const group = () => screen.getByRole("button", { name: /^New\b/i })
+    const first = renderAccordion(props)
+    expect(group()).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(group())
+    expect(group()).toHaveAttribute("aria-expanded", "true")
+    first.unmount()
+
+    const otherWorkspace = renderAccordion({ workspaceId: "test-other" })
+    expect(group()).toHaveAttribute("aria-expanded", "false")
+    otherWorkspace.unmount()
+
+    const reopened = renderAccordion(props)
+    expect(group()).toHaveAttribute("aria-expanded", "true")
+    fireEvent.click(group())
+    reopened.unmount()
+
+    renderAccordion(props)
+    expect(group()).toHaveAttribute("aria-expanded", "false")
+  })
+
   it("hides status groups whose count is zero", () => {
     const { container } = renderAccordion({ stageCounts: STAGE_COUNTS })
 

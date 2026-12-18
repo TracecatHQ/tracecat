@@ -31,6 +31,7 @@ import type {
   FilterMode,
   SortDirection,
 } from "@/components/filters/filter-multi-select"
+import { useLocalStorage } from "@/hooks/use-local-storage"
 import { formatCaseCount } from "@/lib/cases/case-count"
 import { cn } from "@/lib/utils"
 
@@ -115,8 +116,8 @@ const GROUP_ORDER: StatusGroup[] = [
   "unknown",
 ]
 
-function isStatusGroup(value: string): value is StatusGroup {
-  return value in STATUS_GROUPS
+function isStatusGroup(value: unknown): value is StatusGroup {
+  return typeof value === "string" && Object.hasOwn(STATUS_GROUPS, value)
 }
 
 /**
@@ -173,6 +174,7 @@ export function orderCasesForDisplay(
 }
 
 interface CasesAccordionProps {
+  workspaceId: string | undefined
   cases: CaseReadMinimal[]
   selectedId: string | null
   selectedCaseIds: Set<string>
@@ -359,6 +361,7 @@ function VirtualizedGroupRows({
 }
 
 export function CasesAccordion({
+  workspaceId,
   cases,
   selectedId,
   selectedCaseIds,
@@ -388,7 +391,13 @@ export function CasesAccordion({
   isFetchingNextPage = false,
   onLoadMore,
 }: CasesAccordionProps) {
-  const [expandedGroups, setExpandedGroups] = useState<StatusGroup[]>([])
+  const [storedGroups, setExpandedGroups] = useLocalStorage<unknown>(
+    `cases-expanded-groups:${workspaceId ?? ""}`,
+    []
+  )
+  const expandedGroups = Array.isArray(storedGroups)
+    ? storedGroups.filter(isStatusGroup)
+    : []
   const hasExplicitSort =
     hasExplicitSortProp ||
     prioritySortDirection ||

@@ -648,6 +648,7 @@ export function CasesLayout({
               </section>
             )}
             <CasesAccordion
+              workspaceId={workspaceId}
               cases={filteredCases}
               selectedId={sidePanelCaseId ?? selectedId}
               selectedCaseIds={selectedCaseIdsSet}
