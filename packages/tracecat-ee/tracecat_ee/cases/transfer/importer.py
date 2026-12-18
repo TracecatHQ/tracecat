@@ -31,6 +31,7 @@ from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.cases.service import CaseFieldsService
+from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
@@ -53,6 +54,7 @@ from tracecat.db.models import (
     CaseType,
     CaseTypeVersion,
     CaseVersion,
+    ChangeSet,
     File,
     OrganizationMembership,
     ResponseAction,
@@ -142,6 +144,7 @@ class CaseImporter(BaseWorkspaceService):
         self._users: dict[uuid.UUID, uuid.UUID] = {}
         self._labels: dict[uuid.UUID, str] = {}
         self._bundle_cases: set[uuid.UUID] = set()
+        self._history_ids: dict[str, str] = {}
         self._skipped_cases: set[uuid.UUID] = set()
         self._skipped_sessions: set[uuid.UUID] = set()
         self._dropped: set[uuid.UUID] = set()
@@ -546,7 +549,72 @@ class CaseImporter(BaseWorkspaceService):
                 )
             await self._insert(CaseDropdownValue, values)
 
+    def _actor(self, actor_type: str, source_id: uuid.UUID | None) -> uuid.UUID | None:
+        """The ID a change set's actor has in this workspace, if it has one."""
+        match actor_type:
+            case ChangeActorType.USER:
+                return self._user(source_id)
+            case ChangeActorType.AGENT:
+                # Agent sessions get their derived ID when chats are imported.
+                return self._ref(source_id)
+            case _:
+                # Service accounts are not carried over.
+                return None
+
+    async def _import_change_sets(self) -> None:
+        workflows = await self._ids_in_workspace(Workflow)
+        for batch in self._reader.read(t.CHANGE_SETS.name):
+            await self._insert(
+                ChangeSet,
+                [
+                    {
+                        "id": self._new_id(row["id"]),
+                        "workspace_id": self.workspace_id,
+                        "actor_type": row["actor_type"],
+                        "actor_id": self._actor(row["actor_type"], row["actor_id"]),
+                        "on_behalf_of_user_id": self._user(row["on_behalf_of_user_id"]),
+                        "via": row["via"],
+                        "wf_id": row["wf_id"] if row["wf_id"] in workflows else None,
+                        "wf_exec_id": row["wf_exec_id"],
+                        "created_at": row["created_at"],
+                        "updated_at": row["updated_at"],
+                    }
+                    for row in batch
+                ],
+                # Shared with cases an earlier run of this bundle imported.
+                skip_conflicts=True,
+            )
+
+    def _local(self, value: object) -> object:
+        """A history value with the users, cases and tasks it names by ID
+        renamed to their IDs in this workspace."""
+        match value:
+            case str():
+                return self._history_ids.get(value, value)
+            case list():
+                return [self._local(item) for item in value]
+            case dict():
+                return {key: self._local(item) for key, item in value.items()}
+            case _:
+                return value
+
+    def _local_key(self, field_key: str) -> str:
+        """A change line key such as ``task:<id>:status`` with its ID renamed."""
+        return ":".join(
+            self._history_ids.get(part, part) for part in field_key.split(":")
+        )
+
     async def _import_history(self) -> None:
+        await self._import_change_sets()
+        self._history_ids = {
+            **{str(source): str(local) for source, local in self._users.items()},
+            **{str(source): str(self._new_id(source)) for source in self._bundle_cases},
+            **{
+                str(row["id"]): str(self._new_id(row["id"]))
+                for batch in self._owned(t.CASE_TASKS)
+                for row in batch
+            },
+        }
         for batch in self._owned(t.CASE_EVENTS):
             await self._insert(
                 CaseEvent,
@@ -556,7 +624,7 @@ class CaseImporter(BaseWorkspaceService):
                         "workspace_id": self.workspace_id,
                         "case_id": self._new_id(row["case_id"]),
                         "type": row["type"],
-                        "data": row["data"],
+                        "data": self._local(row["data"]),
                         "user_id": self._user(row["user_id"]),
                         "change_set_id": self._ref(row["change_set_id"]),
                         "created_at": row["created_at"],
@@ -576,9 +644,9 @@ class CaseImporter(BaseWorkspaceService):
                         "case_id": self._new_id(row["case_id"]),
                         "event_id": self._new_id(row["event_id"]),
                         "change_set_id": self._ref(row["change_set_id"]),
-                        "field_key": row["field_key"],
-                        "old_value": row["old_value"],
-                        "new_value": row["new_value"],
+                        "field_key": self._local_key(row["field_key"]),
+                        "old_value": self._local(row["old_value"]),
+                        "new_value": self._local(row["new_value"]),
                         "supersedes_change_id": self._ref(row["supersedes_change_id"]),
                         "is_override": row["is_override"],
                         "created_at": row["created_at"],

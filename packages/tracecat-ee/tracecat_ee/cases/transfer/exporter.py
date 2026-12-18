@@ -18,6 +18,7 @@ from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.cases.rows.hydration import CaseRowHydrator
 from tracecat.cases.service import CaseFieldsService
+from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import (
     AgentSession,
     AgentSessionHistory,
@@ -38,6 +39,7 @@ from tracecat.db.models import (
     CaseType,
     CaseTypeVersion,
     CaseVersion,
+    ChangeSet,
     File,
     ResponseAction,
     User,
@@ -64,6 +66,7 @@ class ExportState:
     case_type_version_ids: set[uuid.UUID] = field(default_factory=set)
     missing_attachments: int = 0
     attachment_bytes: int = 0
+    change_set_ids: set[uuid.UUID] = field(default_factory=set)
     max_attachment_bytes: int | None = None
 
 
@@ -238,7 +241,7 @@ class CaseExporter(BaseWorkspaceService):
             .order_by(CaseDropdownValue.case_id, CaseDropdownValue.id),
             state,
         )
-        await self._write(
+        events = await self._write(
             writer,
             t.CASE_EVENTS,
             select(
@@ -255,7 +258,7 @@ class CaseExporter(BaseWorkspaceService):
             .order_by(CaseEvent.case_id, CaseEvent.created_at, CaseEvent.id),
             state,
         )
-        await self._write(
+        changes = await self._write(
             writer,
             t.CASE_EVENT_CHANGES,
             select(
@@ -276,6 +279,7 @@ class CaseExporter(BaseWorkspaceService):
             ),
             state,
         )
+        await self._write_change_sets(writer, [*events, *changes], state)
         await self._write(
             writer,
             t.CASE_VERSIONS,
@@ -449,6 +453,47 @@ class CaseExporter(BaseWorkspaceService):
                 )
                 continue
             writer.add_attachment(sha256)
+
+    async def _write_change_sets(
+        self, writer: BundleWriter, lines: Sequence[Row], state: ExportState
+    ) -> None:
+        """Write who made the changes: the agent, person or workflow behind them."""
+        # One change set can span cases in different batches: write it once.
+        new_ids = {
+            change_set_id
+            for line in lines
+            if isinstance(change_set_id := line["change_set_id"], uuid.UUID)
+        } - state.change_set_ids
+        state.change_set_ids |= new_ids
+        ids = sorted(new_ids)
+        for start in range(0, len(ids), _ID_CHUNK):
+            rows = await self._write(
+                writer,
+                t.CHANGE_SETS,
+                select(
+                    ChangeSet.id,
+                    ChangeSet.actor_type,
+                    ChangeSet.actor_id,
+                    ChangeSet.on_behalf_of_user_id,
+                    ChangeSet.via,
+                    ChangeSet.wf_id,
+                    ChangeSet.wf_exec_id,
+                    ChangeSet.created_at,
+                    ChangeSet.updated_at,
+                )
+                .where(
+                    ChangeSet.workspace_id == self.workspace_id,
+                    ChangeSet.id.in_(ids[start : start + _ID_CHUNK]),
+                )
+                .order_by(ChangeSet.id),
+                state,
+            )
+            state.user_ids.update(
+                row["actor_id"]
+                for row in rows
+                if row["actor_type"] == ChangeActorType.USER
+                and row["actor_id"] is not None
+            )
 
     async def _write_linked_rows(
         self, writer: BundleWriter, case_ids: list[uuid.UUID]

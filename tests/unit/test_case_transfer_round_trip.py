@@ -40,8 +40,10 @@ from tracecat.db.models import (
     CaseAgentSessionInteraction,
     CaseComment,
     CaseEvent,
+    CaseEventChange,
     CaseTag,
     CaseTask,
+    ChangeSet,
     OrganizationMembership,
     User,
     Workspace,
@@ -460,3 +462,97 @@ async def test_authors_match_organization_members_without_workspace_membership(
     assert imported_case.assignee_id is None
     assert report.users_unmatched == 1
     assert any(issue.code == "user_unmatched" for issue in report.issues)
+
+
+async def test_history_keeps_its_actors_and_names_ids_of_the_target_workspace(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    source_case: Case,
+    tmp_path: Path,
+) -> None:
+    assert svc_role.organization_id is not None
+    member = User(
+        id=uuid.uuid4(),
+        email=f"analyst-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="unused",
+        is_active=True,
+        is_verified=True,
+        is_superuser=False,
+        last_login_at=None,
+    )
+    session.add(member)
+    await session.flush()
+    session.add(
+        OrganizationMembership(
+            user_id=member.id, organization_id=svc_role.organization_id
+        )
+    )
+    # The bundle user gets a different ID in the target: match is by email.
+    source_user_id = uuid.uuid4()
+    agent_session_id = uuid.uuid4()
+    change_set = ChangeSet(
+        workspace_id=svc_role.workspace_id,
+        actor_type="agent",
+        actor_id=agent_session_id,
+        on_behalf_of_user_id=member.id,
+        via="mcp",
+    )
+    session.add(change_set)
+    await session.flush()
+    event = CaseEvent(
+        workspace_id=svc_role.workspace_id,
+        case_id=source_case.id,
+        type="parent_changed",
+        data={"old": None, "new": str(source_case.id), "by": str(source_user_id)},
+        change_set_id=change_set.id,
+    )
+    session.add(event)
+    await session.flush()
+    session.add(
+        CaseEventChange(
+            workspace_id=svc_role.workspace_id,
+            case_id=source_case.id,
+            event_id=event.id,
+            change_set_id=change_set.id,
+            field_key=f"sub_case:{source_case.id}",
+            old_value=None,
+            new_value={"assignee_id": str(member.id)},
+        )
+    )
+    await session.commit()
+    work = tmp_path / "import"
+    work.mkdir()
+    bundle = await _export(session, svc_role, tmp_path)
+
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as opened:
+        await _import(session, target_role, opened, uuid.uuid4())
+
+    [imported_case] = await _cases(session, target_role)
+    [line] = (
+        await session.scalars(
+            select(CaseEventChange).where(
+                CaseEventChange.case_id == imported_case.id,
+                CaseEventChange.field_key == f"sub_case:{imported_case.id}",
+            )
+        )
+    ).all()
+    assert line.new_value == {"assignee_id": str(member.id)}
+    [imported_event] = (
+        await session.scalars(select(CaseEvent).where(CaseEvent.id == line.event_id))
+    ).all()
+    assert imported_event.data["new"] == str(imported_case.id)
+    # An ID that names nothing in the bundle is left as it was.
+    assert imported_event.data["by"] == str(source_user_id)
+    [actor] = (
+        await session.scalars(
+            select(ChangeSet).where(
+                ChangeSet.workspace_id == target_role.workspace_id,
+                ChangeSet.id == line.change_set_id,
+            )
+        )
+    ).all()
+    assert actor.id == imported_event.change_set_id != change_set.id
+    assert (actor.actor_type, actor.via) == ("agent", "mcp")
+    assert actor.actor_id not in (None, agent_session_id)
+    assert actor.on_behalf_of_user_id == member.id

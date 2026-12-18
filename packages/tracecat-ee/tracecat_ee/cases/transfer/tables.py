@@ -59,6 +59,20 @@ CASE_DROPDOWN_VALUES = TableSpec(
         Column("option_label", "str"),
     ),
 )
+CHANGE_SETS = TableSpec(
+    "change_sets",
+    (
+        Column("id", "uuid", "local"),
+        Column("actor_type", "str"),
+        # A user, agent session or service account, by actor_type.
+        Column("actor_id", "uuid"),
+        Column("on_behalf_of_user_id", "uuid", "user"),
+        Column("via", "str"),
+        Column("wf_id", "uuid"),
+        Column("wf_exec_id", "str"),
+        *_TIMESTAMPS,
+    ),
+)
 CASE_EVENTS = TableSpec(
     "case_events",
     (
@@ -248,6 +262,7 @@ TABLES: tuple[TableSpec, ...] = (
     CASE_FIELD_VALUES,
     CASE_TAGS,
     CASE_DROPDOWN_VALUES,
+    CHANGE_SETS,
     CASE_EVENTS,
     CASE_EVENT_CHANGES,
     CASE_VERSIONS,
