@@ -11,7 +11,7 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 import sqlalchemy as sa
 
 from alembic import op
