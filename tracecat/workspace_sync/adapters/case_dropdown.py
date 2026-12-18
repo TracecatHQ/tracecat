@@ -135,7 +135,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
                 if (
                     workspace_service.commit_spec or workspace_spec
                 ).case_closure_requirements
-                else spec.required_on_closure
+                else bool(spec.required_on_closure)
             )
             # Match the existing definition by mapping first, then by ref.
             dropdown = await self._dropdown_for_import(

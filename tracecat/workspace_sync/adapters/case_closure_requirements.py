@@ -8,6 +8,7 @@ from sqlalchemy import select
 from tracecat.authz.controls import check_scopes
 from tracecat.cases.constants import RESERVED_CASE_FIELDS
 from tracecat.db.models import CaseDropdownDefinition, CaseFields, Workspace
+from tracecat.managed_resources.guard import managed_local_ids
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
@@ -129,6 +130,16 @@ class CaseClosureRequirementsAdapter(FlatManifestAdapter):
         if spec is None:
             return []
         check_scopes(service.role, "workspace:update", "case:update")
+        managed_fields = await managed_local_ids(
+            service.session,
+            workspace_id=service.workspace_id,
+            resource_type=SyncResourceType.CASE_FIELD,
+        )
+        managed_dropdowns = await managed_local_ids(
+            service.session,
+            workspace_id=service.workspace_id,
+            resource_type=SyncResourceType.CASE_DROPDOWN,
+        )
         workspace = await service.session.scalar(
             select(Workspace)
             .where(Workspace.id == service.workspace_id)
@@ -172,7 +183,10 @@ class CaseClosureRequirementsAdapter(FlatManifestAdapter):
         if fields is not None:
             schema = dict(fields.schema or {})
             for name in field_sources:
-                if name in RESERVED_CASE_FIELDS:
+                if (
+                    name in RESERVED_CASE_FIELDS
+                    or case_field_local_id(fields.id, name) in managed_fields
+                ):
                     continue
                 definition = dict(schema[name])
                 if name in required_fields:
@@ -182,7 +196,8 @@ class CaseClosureRequirementsAdapter(FlatManifestAdapter):
                 schema[name] = definition
             fields.schema = schema
         for dropdown in dropdowns:
-            dropdown.required_on_closure = dropdown.id in required_dropdowns
+            if dropdown.id not in managed_dropdowns:
+                dropdown.required_on_closure = dropdown.id in required_dropdowns
         await service.session.flush()
         return [self.imported_resource(spec.id, workspace.id)]
 

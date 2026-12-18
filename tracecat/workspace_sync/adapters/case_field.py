@@ -109,7 +109,7 @@ class CaseFieldAdapter(FlatManifestAdapter):
                 if (
                     workspace_service.commit_spec or workspace_spec
                 ).case_closure_requirements
-                else spec.required_on_closure
+                else bool(spec.required_on_closure)
             )
             definition = await workspace_service.session.scalar(
                 select(CaseFields).where(

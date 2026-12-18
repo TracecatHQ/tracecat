@@ -3861,6 +3861,9 @@ async def _case_closure_required_properties(
     role: Role,
     properties: list[CaseClosureProperty] | None = None,
 ) -> MCPCaseClosureRequiredProperties:
+    check_scopes(
+        role, "workspace:update" if properties is not None else "workspace:read"
+    )
     async with WorkspaceService.with_session(role=role) as service:
         workspace = await service.get_workspace(workspace_id)
         if workspace is None:
@@ -3896,7 +3899,6 @@ async def get_case_closure_required_properties(
     """
     try:
         workspace_id, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "workspace:read")
         return await _case_closure_required_properties(workspace_id, role)
     except Exception as e:
         raise _service_tool_error(e, "read case closure required properties") from e
@@ -3917,7 +3919,6 @@ async def update_case_closure_required_properties(
     """
     try:
         workspace_id, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "workspace:update")
         return await _case_closure_required_properties(
             workspace_id, role, case_closure_required_properties
         )

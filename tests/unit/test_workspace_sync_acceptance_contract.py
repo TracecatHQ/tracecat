@@ -63,6 +63,7 @@ from tracecat.db.models import (
     CaseTrigger,
     Form,
     FormSubmission,
+    ManagedResource,
     MCPIntegration,
     OrganizationSecretStore,
     Secret,
@@ -7695,6 +7696,99 @@ async def test_closure_requirements_sync_rolls_back_missing_references(
         )
         is None
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("with_settings", [False, True])
+async def test_closure_requirements_clearing_respects_definition_ownership(
+    session: AsyncSession, svc_role: Role, with_settings: bool
+) -> None:
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    field_path = f"{CASE_FIELD_ROOT}/note.yml"
+    dropdown_path = f"{CASE_DROPDOWN_ROOT}/disposition.yml"
+    policy_path = f"{CASE_CLOSURE_REQUIREMENTS_ROOT}/settings.yml"
+    field = {"id": "note", "name": "note", "field_type": "text"}
+    dropdown = {"id": "disposition", "name": "Disposition"}
+    manifest = {MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest())}
+    original, diagnostics = await service.parse_files(
+        {
+            **manifest,
+            field_path: _yaml({**field, "required_on_closure": True}),
+            dropdown_path: _yaml({**dropdown, "required_on_closure": True}),
+        },
+        commit_sha="a" * 40,
+    )
+    assert diagnostics == []
+    result = await service._import_snapshot(original, sync_schedules=False)
+    assert result.success, result.diagnostics
+    assert svc_role.workspace_id is not None
+    fields = await session.scalar(
+        select(CaseFields).where(CaseFields.workspace_id == svc_role.workspace_id)
+    )
+    definition = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == svc_role.workspace_id,
+            CaseDropdownDefinition.ref == "disposition",
+        )
+    )
+    assert fields is not None and fields.schema["note"]["required_on_closure"]
+    assert definition is not None and definition.required_on_closure
+    incoming = {**manifest, field_path: _yaml(field), dropdown_path: _yaml(dropdown)}
+    if with_settings:
+        for resource_type, source_id, source_path, local_id in (
+            (
+                SyncResourceType.CASE_FIELD,
+                "note",
+                field_path,
+                uuid.uuid5(fields.id, "note"),
+            ),
+            (
+                SyncResourceType.CASE_DROPDOWN,
+                "disposition",
+                dropdown_path,
+                definition.id,
+            ),
+        ):
+            session.add(
+                ManagedResource(
+                    workspace_id=svc_role.workspace_id,
+                    resource_type=resource_type.value,
+                    source_id=source_id,
+                    source_path=source_path,
+                    local_id=local_id,
+                    deployed_tag="v1",
+                    deployed_commit_sha="a" * 40,
+                )
+            )
+        await session.flush()
+        incoming[policy_path] = _yaml(
+            {"properties": ["verdict"], "fields": [], "dropdowns": []}
+        )
+
+    snapshot, diagnostics = await service.parse_files(incoming, commit_sha="b" * 40)
+    assert diagnostics == []
+    prepared = await service.prepare_pull_preview(snapshot, sync_schedules=False)
+    assert prepared.preview.success, prepared.preview.diagnostics
+    assert prepared.preview.resource_diffs is not None
+    changes = {
+        (diff.resource_type, diff.source_id) for diff in prepared.preview.resource_diffs
+    }
+    if with_settings:
+        assert changes == {
+            (SyncResourceType.CASE_CLOSURE_REQUIREMENTS.value, "settings")
+        }
+        assert set(prepared.preview.skipped_managed) == {field_path, dropdown_path}
+    else:
+        assert changes == {
+            (SyncResourceType.CASE_FIELD.value, "note"),
+            (SyncResourceType.CASE_DROPDOWN.value, "disposition"),
+        }
+    result = await service._import_snapshot(
+        snapshot, sync_schedules=False, changed_resources=changes
+    )
+    assert result.success, result.diagnostics
+    assert bool(fields.schema["note"].get("required_on_closure")) is with_settings
+    assert definition.required_on_closure is with_settings
 
 
 @pytest.mark.anyio

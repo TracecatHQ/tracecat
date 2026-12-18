@@ -81,6 +81,7 @@ from tracecat.workflow.store.schemas import (
 from tracecat.workspace_sync.adapters import (
     AGENT_PRESET_RESOURCE_ADAPTER,
     BUNDLED_RESOURCE_ADAPTERS,
+    CASE_CLOSURE_REQUIREMENTS_RESOURCE_ADAPTER,
     CASE_TAG_RESOURCE_ADAPTER,
     CASE_TYPE_RESOURCE_ADAPTER,
     EVENT_SOURCE_RESOURCE_ADAPTER,
@@ -2295,7 +2296,33 @@ class WorkspaceSyncService(SyncMappingService):
             # the package and must not block its preview.
             skip_unpublished=self.is_managed_writer,
         )
-        current_spec = _rekey_adopted_resources(current_projection.spec, target_spec)
+        current_spec = current_projection.spec
+        legacy_requirements = not target_spec.case_closure_requirements
+        if target_spec.case_fields or target_spec.case_dropdowns:
+            if legacy_requirements:
+                policy = (
+                    await CASE_CLOSURE_REQUIREMENTS_RESOURCE_ADAPTER.project(self)
+                ).specs.get("settings")
+                if isinstance(policy, CaseClosureRequirementsResourceSpec):
+                    current_spec = _with_legacy_closure_flags(
+                        current_spec,
+                        fields=set(policy.fields),
+                        dropdowns=set(policy.dropdowns),
+                    )
+            target_spec = _with_legacy_closure_flags(
+                target_spec,
+                fields={
+                    source_id
+                    for source_id, spec in target_spec.case_fields.items()
+                    if legacy_requirements and spec.required_on_closure
+                },
+                dropdowns={
+                    source_id
+                    for source_id, spec in target_spec.case_dropdowns.items()
+                    if legacy_requirements and spec.required_on_closure
+                },
+            )
+        current_spec = _rekey_adopted_resources(current_spec, target_spec)
         target_presets = dict(target_spec.agent_presets)
         for source_id, preset in target_presets.items():
             current_preset = current_spec.agent_presets.get(source_id)
@@ -3280,6 +3307,32 @@ def _natural_identity(
         return identity
     name = adapter.display_name(spec)
     return (name,) if name else None
+
+
+def _with_legacy_closure_flags(
+    spec: WorkspaceSpec, *, fields: set[str], dropdowns: set[str]
+) -> WorkspaceSpec:
+    """Normalize legacy flags for pull diffs without putting them in Git exports."""
+    return spec.model_copy(
+        update={
+            "case_fields": {
+                source_id: definition.model_copy(
+                    update={
+                        "required_on_closure": True if source_id in fields else None
+                    }
+                )
+                for source_id, definition in spec.case_fields.items()
+            },
+            "case_dropdowns": {
+                source_id: definition.model_copy(
+                    update={
+                        "required_on_closure": True if source_id in dropdowns else None
+                    }
+                )
+                for source_id, definition in spec.case_dropdowns.items()
+            },
+        }
+    )
 
 
 def _rekey_adopted_resources(
