@@ -21,6 +21,7 @@ from tracecat.auth.ip_allowlist import (
     IP_ALLOWLIST_NAME_MAX_LENGTH,
     normalize_cidrs,
 )
+from tracecat.auth.session_policy import SESSION_MAX_AGE_MIN_SECONDS
 from tracecat.git.constants import GIT_SSH_URL_REGEX
 from tracecat.headers import HeaderPatch
 from tracecat.identifiers import WorkspaceID
@@ -366,6 +367,25 @@ class SecuritySettingsUpdate(BaseSettingsGroup):
     @property
     def cidrs(self) -> list[str]:
         return ip_allowlist_cidrs(self.ip_allowlists)
+
+
+class SessionPolicyRead(BaseModel):
+    """How long members of the organization stay signed in."""
+
+    session_max_age_seconds: int | None
+    """Organization limit in seconds, or None when the platform limit applies."""
+    platform_max_age_seconds: int
+    """Platform limit in seconds. The organization limit cannot exceed it."""
+
+
+class SessionPolicyUpdate(BaseModel):
+    session_max_age_seconds: int | None = Field(
+        ge=SESSION_MAX_AGE_MIN_SECONDS,
+        description=(
+            "Sign members out this many seconds after they sign in. Cannot "
+            "exceed the platform limit. Null removes the organization limit."
+        ),
+    )
 
 
 class IPAllowlistCheckRequest(BaseModel):

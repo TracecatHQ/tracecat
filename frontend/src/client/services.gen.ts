@@ -1124,6 +1124,7 @@ import type {
   SettingsGetMfaPolicyResponse,
   SettingsGetSamlSettingsResponse,
   SettingsGetSecuritySettingsResponse,
+  SettingsGetSessionPolicyResponse,
   SettingsRevealAuditCustomPayloadResponse,
   SettingsTestAuditWebhookData,
   SettingsTestAuditWebhookResponse,
@@ -1145,6 +1146,8 @@ import type {
   SettingsUpdateSamlSettingsResponse,
   SettingsUpdateSecuritySettingsData,
   SettingsUpdateSecuritySettingsResponse,
+  SettingsUpdateSessionPolicyData,
+  SettingsUpdateSessionPolicyResponse,
   SkillFoldersCreateFolderData,
   SkillFoldersCreateFolderResponse,
   SkillFoldersDeleteFolderData,
@@ -16938,6 +16941,45 @@ export const settingsUpdateMfaPolicy = (
   return __request(OpenAPI, {
     method: "PATCH",
     url: "/settings/security/mfa",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Session Policy
+ * How long members of the organization stay signed in.
+ * @returns SessionPolicyRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetSessionPolicy =
+  (): CancelablePromise<SettingsGetSessionPolicyResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/security/session-policy",
+    })
+  }
+
+/**
+ * Update Session Policy
+ * Set or remove the organization's maximum sign-in session length.
+ *
+ * A member of several organizations gets the shortest limit any of them
+ * sets. Sessions already older than the new limit end on their next request.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns SessionPolicyRead Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateSessionPolicy = (
+  data: SettingsUpdateSessionPolicyData
+): CancelablePromise<SettingsUpdateSessionPolicyResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/security/session-policy",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
