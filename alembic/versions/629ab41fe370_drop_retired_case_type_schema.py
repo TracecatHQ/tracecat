@@ -133,6 +133,8 @@ def render(text: str, values: RenderValues, *, markdown: bool) -> str:
         return _escape_markdown(value) if markdown else value
 
     rendered = _BLOCK.sub(replace, text)
+    if rendered == text:
+        return text
     limit = MAX_RENDERED_DESCRIPTION_LENGTH if markdown else MAX_RENDERED_TITLE_LENGTH
     return _truncate(rendered, limit)
 
@@ -255,7 +257,7 @@ def _convert_remaining_tasks() -> None:
             tasks = (
                 conn.execute(
                     sa.text("""
-                    SELECT id, position, title, description FROM case_task
+                    SELECT id, title, description FROM case_task
                     WHERE workspace_id = :workspace_id AND case_id = :case_id
                       AND position IS NOT NULL
                 """),
@@ -266,22 +268,6 @@ def _convert_remaining_tasks() -> None:
             )
             if not tasks:
                 continue
-            if definition is None:
-                specs = [(title, description) for _, _, title, description in tasks]
-            else:
-                ordered = [
-                    task
-                    for group in definition.get("task_groups", [])
-                    for task in group["tasks"]
-                ] + definition.get("tasks", [])
-                if any(not 0 <= position < len(ordered) for _, position, _, _ in tasks):
-                    raise RuntimeError(
-                        "A case task position is outside its pinned definition"
-                    )
-                specs = [
-                    (ordered[position]["title"], ordered[position].get("description"))
-                    for _, position, _, _ in tasks
-                ]
             values = _values(
                 conn,
                 workspace_id,
@@ -289,13 +275,13 @@ def _convert_remaining_tasks() -> None:
                 definition,
                 [
                     text
-                    for title, description in specs
+                    for _, title, description in tasks
                     for text in (title, description)
                     if text is not None
                 ],
             )
             updates = []
-            for (task_id, *_), (title, description) in zip(tasks, specs, strict=True):
+            for task_id, title, description in tasks:
                 updates.append(
                     {
                         "id": task_id,

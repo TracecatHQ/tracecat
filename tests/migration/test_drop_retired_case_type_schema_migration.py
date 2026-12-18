@@ -58,6 +58,7 @@ def test_drop_converts_late_typed_tasks(db_url: str) -> None:
         "unpinned": uuid4(),
         "pinned_task": uuid4(),
         "unpinned_task": uuid4(),
+        "edited_task": uuid4(),
         "ordinary_task": uuid4(),
         "title": "Review ${{ case.fields.host }}",
         "description": "Investigate ${{ case.fields.host }}",
@@ -123,6 +124,8 @@ def test_drop_converts_late_typed_tasks(db_url: str) -> None:
                             'HIGH', 'IN_PROGRESS', 0, '{"source":"typed"}'),
                         (:unpinned_task, :workspace, :unpinned, :title, :description,
                             'HIGH', 'IN_PROGRESS', 0, '{"source":"typed"}'),
+                        (:edited_task, :workspace, :pinned, 'My edited title', :description,
+                            'HIGH', 'IN_PROGRESS', 0, '{"source":"typed"}'),
                         (:ordinary_task, :workspace, :pinned, :title, :description,
                             'HIGH', 'IN_PROGRESS', NULL, '{"source":"plain"}')
                 """),
@@ -150,6 +153,12 @@ def test_drop_converts_late_typed_tasks(db_url: str) -> None:
             assert rows[params["unpinned_task"]] == (
                 "Review unpinned host",
                 "Investigate unpinned host",
+                "IN_PROGRESS",
+                {"source": "typed"},
+            )
+            assert rows[params["edited_task"]] == (
+                "My edited title",
+                "Investigate pinned host",
                 "IN_PROGRESS",
                 {"source": "typed"},
             )
