@@ -10215,9 +10215,8 @@ async def update_case(
     their value.
 
     Needs `case:update`. Closing or resolving a parent case also closes or
-    resolves its open sub-cases unless the workspace turned that off. A
-    case's type cannot be changed, and a case with a type only accepts that
-    type's fields. Use set_case_parent to move a case under a parent.
+    resolves its open sub-cases unless the workspace turned that off.
+    Use set_case_parent to move a case under a parent.
     """
 
     try:
