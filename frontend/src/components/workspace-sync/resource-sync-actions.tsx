@@ -132,12 +132,19 @@ export function WorkspaceResourceSyncActions({
   const repoName = getRepoDisplayName(gitRepoUrl)
   const baseBranch = getWorkspaceSyncBaseBranch(gitRepoUrl, repoBranches)
   const targetBranch = exportBranch.trim()
-  const compareRef = isCreatingBranch ? baseBranch : targetBranch || undefined
+  const isExistingTargetBranch = Boolean(
+    targetBranch &&
+      repoBranches?.some((candidate) => candidate.name === targetBranch)
+  )
+  const effectiveIsCreatingBranch = isCreatingBranch && !isExistingTargetBranch
+  const compareRef = effectiveIsCreatingBranch
+    ? baseBranch
+    : targetBranch || undefined
   const pushOutcome = getWorkspaceSyncPushOutcome({
     mode: "pull-request",
     targetBranch,
     defaultBranch: baseBranch,
-    isCreatingBranch,
+    isCreatingBranch: effectiveIsCreatingBranch,
   })
   const {
     preview,
@@ -157,7 +164,7 @@ export function WorkspaceResourceSyncActions({
     },
     compareRef,
     provider,
-    isCreatingBranch,
+    isCreatingBranch: effectiveIsCreatingBranch,
   })
   const [previewRequested, setPreviewRequested] = useState(false)
   const visiblePreview = previewRequested ? preview : undefined

@@ -235,3 +235,21 @@ it("does not report a background continuation as a failed resource push", async 
   await waitFor(() => expect(mockExport).toHaveBeenCalledTimes(1))
   expect(toast).not.toHaveBeenCalled()
 })
+
+it("invalidates the loaded preview when typing an existing branch name into the new-branch field", async () => {
+  const user = userEvent.setup()
+  renderActions()
+  await user.click(screen.getByRole("button", { name: "Push" }))
+  await user.click(screen.getByRole("button", { name: "Preview changes" }))
+  expect(screen.getByRole("button", { name: "Push & open PR" })).toBeEnabled()
+
+  const branch = screen.getByPlaceholderText("sync/variables")
+  await user.clear(branch)
+  await user.type(branch, "main")
+
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Push & open PR" })
+    ).toBeDisabled()
+  )
+})

@@ -315,6 +315,18 @@ class SyncLifecycleService(BaseWorkspaceService):
             current.status == "completed"
             and params.preview_revision == current.preview_revision
         ):
+            requested_push = (
+                params.push.model_dump(mode="json") if params.push is not None else None
+            )
+            applied_push = (
+                (history.summary or {}).get("apply_push")
+                if history is not None
+                else None
+            )
+            if requested_push != applied_push:
+                raise SyncOperationConflictError(
+                    "This operation changed or expired. Refresh its state before confirming."
+                )
             return current
         conflict = False
         missing = False

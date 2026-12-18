@@ -166,9 +166,7 @@ async def workspace_sync_prepare_lifecycle(
             return _prepared_ref(operation)
 
 
-@activity.defn
-@safe_activity
-async def workspace_sync_apply_lifecycle(params: SyncApplyInput) -> bool:
+async def _apply_lifecycle(params: SyncApplyInput) -> bool:
     """Save imported resources and their receipt together; ignore history status."""
     start = params.start
     async with (
@@ -203,6 +201,11 @@ async def workspace_sync_apply_lifecycle(params: SyncApplyInput) -> bool:
             )
             operation.summary = {
                 **(operation.summary or {}),
+                "apply_push": (
+                    params.push.model_dump(mode="json")
+                    if params.push is not None
+                    else None
+                ),
                 "schedule_changes": SCHEDULE_CHANGES.dump_python(changes, mode="json"),
                 "schedule_role": role.model_dump(mode="json"),
             }
@@ -210,6 +213,22 @@ async def workspace_sync_apply_lifecycle(params: SyncApplyInput) -> bool:
         finally:
             ctx_role.reset(token)
     return start.inputs.direction == "pull"
+
+
+@activity.defn
+@safe_activity
+async def workspace_sync_apply_lifecycle(params: SyncApplyInput) -> bool:
+    """Save imported resources and their receipt together; ignore history status."""
+    return await _apply_lifecycle(params)
+
+
+@activity.defn
+@safe_activity
+async def workspace_sync_apply_with_overrides_lifecycle(
+    params: SyncApplyInput,
+) -> bool:
+    """Apply a push preview with delivery overrides on override-capable workers."""
+    return await _apply_lifecycle(params)
 
 
 @activity.defn

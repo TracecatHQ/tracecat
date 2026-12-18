@@ -108,6 +108,12 @@ class LifecycleActivities:
             raise ApplicationError("Synthetic lost acknowledgement", non_retryable=True)
         return False
 
+    @activity.defn(name="workspace_sync_apply_with_overrides_lifecycle")
+    async def apply_with_overrides(self, params: SyncApplyInput) -> bool:
+        self.override_applies = getattr(self, "override_applies", 0) + 1
+        self.last_override_push = params.push
+        return await self.apply(params)
+
     @activity.defn(name="workspace_sync_committed_lifecycle")
     async def receipt(self, start: SyncLifecycleInput) -> str:
         return "committed" if self.committed else "uncommitted"
@@ -137,6 +143,7 @@ class LifecycleActivities:
                 self.initialize,
                 self.prepare,
                 self.apply,
+                self.apply_with_overrides,
                 self.receipt,
                 self.finish,
                 self.project,
