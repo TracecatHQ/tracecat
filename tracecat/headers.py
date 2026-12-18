@@ -54,13 +54,15 @@ def merge_header_patch(
     replacements = {name.strip().casefold(): name.strip() for name in set_headers}
     values = {name.strip().casefold(): value for name, value in set_headers.items()}
     removed = {name.strip().casefold() for name in remove}
+    replaced: set[str] = set()
     merged: dict[str, str] = {}
     for name, value in stored.items():
         folded = name.casefold()
-        if folded in removed:
+        if folded in removed or folded in replaced:
             continue
         if folded in replacements:
             merged[replacements.pop(folded)] = values[folded]
+            replaced.add(folded)
         else:
             merged[name] = value
     for folded, name in replacements.items():
