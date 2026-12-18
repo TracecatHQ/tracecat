@@ -636,3 +636,15 @@ async def test_completed_push_replay_rejects_different_overrides(
             inputs.id, "apply", different
         )
     handle.execute_update.assert_not_awaited()
+
+    # Replaying a retry (which omits push overrides) after completion returns the receipt.
+    retry_replay = SyncOperationCommand(
+        command_id=uuid.uuid4(),
+        preview_revision=0,
+        state_revision=2,
+    )
+    retry_response = await SyncLifecycleService(session, svc_role).command(
+        inputs.id, "retry", retry_replay
+    )
+    assert retry_response.status == "completed"
+    handle.execute_update.assert_not_awaited()
