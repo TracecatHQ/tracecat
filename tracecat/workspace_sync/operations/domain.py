@@ -37,6 +37,7 @@ from tracecat.workspace_sync.operations.mappings import surviving_mapping_target
 from tracecat.workspace_sync.operations.schemas import (
     PreparedSync,
     SyncOperationCreate,
+    SyncPushApplyOverrides,
     SyncPushResult,
 )
 from tracecat.workspace_sync.operations.types import (
@@ -522,10 +523,23 @@ class DurableSyncService(WorkspaceSyncService):
         inputs: SyncOperationCreate,
         prepared: PreparedSync,
         operation_id: uuid.UUID,
+        *,
+        push_overrides: SyncPushApplyOverrides | None = None,
     ) -> SyncPushResult | PullResult:
         """Apply exactly the reviewed state within the caller's transaction."""
         await self.require_entitlement(Entitlement.GIT_SYNC)
-        if inputs.pull and (
+        effective_inputs = inputs
+        if push_overrides is not None:
+            if inputs.push is None:
+                raise TracecatValidationError(
+                    "Push overrides are only valid for push operations"
+                )
+            updates = push_overrides.model_dump(exclude_none=True)
+            if updates:
+                effective_inputs = inputs.model_copy(
+                    update={"push": inputs.push.model_copy(update=updates)}
+                )
+        if effective_inputs.pull and (
             not isinstance(prepared.preview, PullResult) or not prepared.preview.success
         ):
             raise TracecatValidationError("Pull preview failed; create a new preview")
@@ -534,6 +548,14 @@ class DurableSyncService(WorkspaceSyncService):
             != prepared.repository_fingerprint
         ):
             raise StaleSyncPreviewError("Repository settings changed; preview again")
+        if params := effective_inputs.push:
+            if (
+                inputs.push is not None
+                and prepared.target_exists
+                and params.branch != inputs.push.branch
+            ):
+                raise StaleSyncPreviewError("Target branch changed; preview again")
+            self._validate_export_params(params)
         url = await self._workspace_git_url()
         transport = self._transport_for_provider()
         # Never wait on a repository lock inside an established snapshot.
@@ -541,11 +563,11 @@ class DurableSyncService(WorkspaceSyncService):
         if not await try_pg_advisory_xact_lock(
             self.session,
             lock_key(
-                f"git-sync/{url.host}/{url.org}/{url.repo}/{inputs.push.branch if inputs.push else prepared.compare_ref}"
+                f"git-sync/{url.host}/{url.org}/{url.repo}/{effective_inputs.push.branch if effective_inputs.push else prepared.compare_ref}"
             ),
         ):
             raise RuntimeError("Repository sync is already in progress")
-        if params := inputs.push:
+        if params := effective_inputs.push:
             projection = prepared.projection
             if projection is None:
                 raise StaleSyncPreviewError("Missing prepared projection")

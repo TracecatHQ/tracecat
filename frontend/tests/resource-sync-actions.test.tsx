@@ -81,7 +81,13 @@ beforeEach(() => {
   jest
     .mocked(useWorkspaceSyncExportPreview)
     .mockImplementation(function usePreview(_workspaceId, options) {
-      const key = JSON.stringify(options?.push)
+      const key = JSON.stringify([
+        options?.isCreatingBranch ? null : options?.push?.branch,
+        options?.push?.resources,
+        options?.push?.include_schedules,
+        options?.compareRef,
+        options?.provider,
+      ])
       const [preparedKey, setPreparedKey] = useState<string>()
       return {
         preview: preparedKey === key ? preview : undefined,
@@ -97,33 +103,48 @@ beforeEach(() => {
     })
 })
 
-it.each(["message", "branch"])(
-  "allows a fresh resource preview after editing its %s",
+it.each(["message", "branch"] as const)(
+  "keeps a loaded resource preview when editing its %s and sends it on push",
   async (field) => {
     const user = userEvent.setup()
+    mockExport.mockResolvedValue({
+      commit: {
+        status: "committed",
+        sha: "a".repeat(40),
+        ref: "updated-resource",
+        base_ref: "main",
+        pr_url: null,
+        message: "updated-resource",
+      },
+      files: [],
+    })
     renderActions()
     await user.click(screen.getByRole("button", { name: "Push" }))
     await user.click(screen.getByRole("button", { name: "Preview changes" }))
     expect(
       screen.getByRole("button", { name: "Refresh preview" })
     ).toBeVisible()
-    const message =
+    const input =
       field === "message"
         ? screen.getByRole("textbox", { name: "Commit message" })
         : screen.getByPlaceholderText("sync/variables")
-    await user.clear(message)
-    await user.type(message, "updated-resource")
-    expect(
-      screen.getByRole("button", { name: "Preview changes" })
-    ).toBeEnabled()
-    await user.click(screen.getByRole("button", { name: "Preview changes" }))
+    await user.clear(input)
+    await user.type(input, "updated-resource")
     expect(
       screen.getByRole("button", { name: "Refresh preview" })
     ).toBeVisible()
-    expect(mockPreviewRequests).toHaveBeenLastCalledWith(
-      expect.objectContaining({ [field]: "updated-resource" })
+    const pushButton = screen.getByRole("button", { name: "Push & open PR" })
+    expect(pushButton).toBeEnabled()
+    await user.click(pushButton)
+    await waitFor(() =>
+      expect(mockExport).toHaveBeenCalledWith({
+        operationId: "operation-test",
+        push: expect.objectContaining({
+          [field]: "updated-resource",
+          create_pr: true,
+        }),
+      })
     )
-    expect(mockExport).not.toHaveBeenCalled()
   }
 )
 

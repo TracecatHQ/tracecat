@@ -163,6 +163,7 @@ export function GitSyncPushTab({
     },
     compareRef,
     provider,
+    isCreatingBranch,
   })
   // Direct pushes to the sync base or repository default are off.
   const blockedBranch = getBlockedPushBranch({
@@ -199,12 +200,10 @@ export function GitSyncPushTab({
     resetPreview()
   }, [
     compareRef,
+    isCreatingBranch,
     persistedGitUrl,
     provider,
     syncRevision,
-    targetBranch,
-    mode,
-    message,
     packageIncludeKey,
     includeSchedules,
   ])
@@ -225,7 +224,14 @@ export function GitSyncPushTab({
   async function handlePush() {
     try {
       if (pushDisabled || !previewOperationId) return
-      const result = await exportWorkspace({ operationId: previewOperationId })
+      const result = await exportWorkspace({
+        operationId: previewOperationId,
+        push: {
+          message: message.trim(),
+          branch: targetBranch,
+          create_pr: outcome.createPr,
+        },
+      })
       writeLastPushBranch(rememberScope, targetBranch)
       // The new branch now exists, so later previews compare against it.
       if (isCreatingBranch) {

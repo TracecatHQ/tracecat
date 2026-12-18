@@ -15976,6 +15976,10 @@ export type SyncOperationCommand = {
   command_id: string
   preview_revision: number
   state_revision: number
+  /**
+   * Optional push delivery overrides (commit message, new branch name, PR mode).
+   */
+  push?: SyncPushApplyOverrides | null
 }
 
 /**
@@ -16034,6 +16038,24 @@ export type SyncPreviewResource = {
   source_id: string
   name: string
   path: string
+}
+
+/**
+ * Push delivery options that may change after preview without altering its diff.
+ */
+export type SyncPushApplyOverrides = {
+  /**
+   * Updated commit message for the push.
+   */
+  message?: string | null
+  /**
+   * Updated target branch name when creating a new branch from the previewed base.
+   */
+  branch?: string | null
+  /**
+   * Updated pull/merge request preference for the push.
+   */
+  create_pr?: boolean | null
 }
 
 /**

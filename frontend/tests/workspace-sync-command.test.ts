@@ -43,3 +43,24 @@ it("binds retry to one failure revision and separates different commands", () =>
     syncOperationCommand("other-workspace", failed, "retry").command_id
   ).not.toEqual(first.command_id)
 })
+
+it("reuses command_id for identical push overrides and rotates when overrides change", () => {
+  const workspace = crypto.randomUUID()
+  const first = syncOperationCommand(workspace, operation, "apply", {
+    push: { message: "Commit A", branch: "sync/a", create_pr: true },
+  })
+  expect(
+    syncOperationCommand(workspace, operation, "apply", {
+      push: { message: "Commit A", branch: "sync/a", create_pr: true },
+    })
+  ).toEqual(first)
+  const changed = syncOperationCommand(workspace, operation, "apply", {
+    push: { message: "Commit B", branch: "sync/a", create_pr: true },
+  })
+  expect(changed.command_id).not.toEqual(first.command_id)
+  expect(changed.push).toEqual({
+    message: "Commit B",
+    branch: "sync/a",
+    create_pr: true,
+  })
+})

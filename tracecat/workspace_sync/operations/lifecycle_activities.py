@@ -190,7 +190,12 @@ async def workspace_sync_apply_lifecycle(params: SyncApplyInput) -> bool:
                     "Preview artifact is no longer available"
                 ) from None
             with ScheduleChanges.capture(session) as changes:
-                result = await sync.apply(start.inputs, prepared, start.inputs.id)
+                result = await sync.apply(
+                    start.inputs,
+                    prepared,
+                    start.inputs.id,
+                    push_overrides=params.push,
+                )
             operation.result = json_document(
                 result.model_dump(mode="json")
                 if isinstance(result, SyncPushResult)

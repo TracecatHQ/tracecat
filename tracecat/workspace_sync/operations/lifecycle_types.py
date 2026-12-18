@@ -6,7 +6,10 @@ from datetime import datetime
 from typing import Literal
 
 from tracecat.auth.types import Role
-from tracecat.workspace_sync.operations.schemas import SyncOperationCreate
+from tracecat.workspace_sync.operations.schemas import (
+    SyncOperationCreate,
+    SyncPushApplyOverrides,
+)
 from tracecat.workspace_sync.operations.types import SyncStage, SyncStatus
 
 type SyncReceiptStatus = Literal["committed", "uncommitted", "missing"]
@@ -35,6 +38,7 @@ class SyncCommand:
     command_id: uuid.UUID
     preview_revision: int
     state_revision: int
+    push: SyncPushApplyOverrides | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +65,7 @@ class SyncLifecycleSnapshot:
 class SyncApplyInput:
     start: SyncLifecycleInput
     preview: SyncPreparedRef
+    push: SyncPushApplyOverrides | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -157,6 +157,7 @@ export function WorkspaceResourceSyncActions({
     },
     compareRef,
     provider,
+    isCreatingBranch,
   })
   const [previewRequested, setPreviewRequested] = useState(false)
   const visiblePreview = previewRequested ? preview : undefined
@@ -205,7 +206,7 @@ export function WorkspaceResourceSyncActions({
 
   useEffect(() => {
     setPreviewRequested(false)
-  }, [compareRef, provider, targetBranch, exportMessage, previewRevision])
+  }, [compareRef, isCreatingBranch, provider, previewRevision])
 
   if (!canPushWorkspaceSync) {
     return null
@@ -218,7 +219,14 @@ export function WorkspaceResourceSyncActions({
 
     try {
       if (exportDisabled || !previewOperationId) return
-      const result = await exportWorkspace({ operationId: previewOperationId })
+      const result = await exportWorkspace({
+        operationId: previewOperationId,
+        push: {
+          message: exportMessage.trim(),
+          branch: targetBranch,
+          create_pr: pushOutcome.createPr,
+        },
+      })
       const prUrl = result.commit.pr_url
       toast({
         title: prUrl ? `${reviewRequestTitle} ready` : "Push complete",
