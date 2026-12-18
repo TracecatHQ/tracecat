@@ -6,6 +6,10 @@ icon: logo:tools.google_directory
 classification:
   defend:
   - D3-UAP
+check:
+  workflow_alias: tc_google_workspace_lookup_user_admin_roles
+  args:
+    gws_user_email: ${{ TRIGGER.user_email }}
 revert:
   workflow_alias: tc_google_workspace_user_remove_admin_role_undo
   args:

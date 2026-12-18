@@ -178,3 +178,48 @@ def test_revert_refuses_a_run_that_returned_no_saved_state() -> None:
             inputs=inputs,
             result={"before": "ACTIVE"},
         )
+
+
+def test_response_action_checks_are_read_only_lookups_fed_from_trigger() -> None:
+    """Each check runs a lookup in the manifest, with each required input of the
+    lookup read from TRIGGER, so it works before a run and after one."""
+    from tracecat.response_actions.calls import build_call_inputs
+    from tracecat.response_actions.enums import ResponseActionCallKind
+
+    manifest = load_manifest()
+    workflows = {wf.alias: wf for wf in manifest.workflows}
+    checked = 0
+    for item in manifest.response_actions:
+        spec = load_response_action_spec(item)
+        if spec.check is None:
+            continue
+        checked += 1
+        alias = spec.check.workflow_alias
+        assert alias in workflows, f"{spec.ref}: check {alias!r} not in manifest"
+        assert spec.workflow_alias is not None, spec.ref
+        assert "_lookup_" in alias, f"{spec.ref}: check {alias!r} is not a lookup"
+        assert set(workflows[alias].requires) <= set(
+            workflows[spec.workflow_alias].requires
+        ), f"{spec.ref}: check needs a connection that the action does not"
+        args = spec.check.args or {}
+        for value in args.values():
+            assert isinstance(value, str) and value.startswith("${{ TRIGGER."), (
+                f"{spec.ref}: check arg {value!r} does not read TRIGGER"
+            )
+        expects = load_workflow_spec(workflows[alias]).definition.entrypoint.expects
+        for name, field in (expects or {}).items():
+            if field.default is UNSET and not field.optional:
+                assert name in args, f"{spec.ref}: check misses input {name!r}"
+        action = load_workflow_spec(workflows[spec.workflow_alias])
+        action_expects = action.definition.entrypoint.expects or {}
+        inputs = {
+            name.removeprefix("${{ TRIGGER.").removesuffix(" }}"): "x"
+            for name in args.values()
+        }
+        assert set(inputs) <= set(action_expects), spec.ref
+        for result in (None, {"undo_state": {}}):
+            payload = build_call_inputs(
+                args, call=ResponseActionCallKind.CHECK, inputs=inputs, result=result
+            )
+            assert payload == dict.fromkeys(args, "x"), spec.ref
+    assert checked > 0

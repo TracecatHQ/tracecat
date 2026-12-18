@@ -6,6 +6,11 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-UAP
+check:
+  workflow_alias: tc_aws_lookup_iam_principal_attached_policies
+  args:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
 revert:
   workflow_alias: tc_aws_iam_user_remove_managed_policy_undo
   args:

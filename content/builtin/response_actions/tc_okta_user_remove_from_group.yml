@@ -6,6 +6,10 @@ icon: logo:tools.okta
 classification:
   defend:
   - D3-UGPH
+check:
+  workflow_alias: tc_okta_lookup_user_groups
+  args:
+    okta_user_id: ${{ TRIGGER.okta_user_id }}
 revert:
   workflow_alias: tc_okta_user_remove_from_group_undo
   args:
