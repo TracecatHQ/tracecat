@@ -23,6 +23,7 @@ from tracecat import config
 from tracecat.auth.dependencies import ExecutorWorkspaceRole
 from tracecat.auth.schemas import UserRead
 from tracecat.authz.controls import require_scope
+from tracecat.authz.service import workspace_membership_exists
 from tracecat.case_types.service import (
     read_case_task,
     read_case_tasks,
@@ -1634,7 +1635,7 @@ async def assign_user_to_case(
         updated_case = await service.update_case(
             case, CaseUpdate(assignee_id=assignee_id)
         )
-    except ValueError as e:
+    except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
             detail=str(e),
@@ -1668,7 +1669,9 @@ async def assign_user_by_email_to_case(
 
     # Look up user by email
     user = await lookup_user_by_email(session=session, email=params.assignee_email)
-    if not user:
+    if user is None or not await workspace_membership_exists(
+        session, user_id=user.id, workspace_id=service.workspace_id
+    ):
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail=f"User with email {params.assignee_email} not found",
@@ -1676,7 +1679,7 @@ async def assign_user_by_email_to_case(
 
     try:
         updated_case = await service.update_case(case, CaseUpdate(assignee_id=user.id))
-    except ValueError as e:
+    except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
             detail=str(e),

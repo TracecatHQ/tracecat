@@ -21,6 +21,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests.shared import add_workspace_member
 from tracecat.auth.types import Role
 from tracecat.cases.agent_invocations.completion import (
     CaseCommentAgentInvocationCompletionService,
@@ -648,6 +649,13 @@ async def test_deletes_elsewhere_record_what_they_clear_on_cases(
         is_active=True,
     )
     session.add(user)
+    await session.flush()
+    await add_workspace_member(
+        session,
+        organization_id=svc_workspace.organization_id,
+        workspace_id=svc_workspace.id,
+        user_id=user.id,
+    )
     await session.commit()
     user_id = user.id
     await cases.update_case(case, CaseUpdate(assignee_id=user_id))

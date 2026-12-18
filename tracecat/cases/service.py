@@ -25,6 +25,7 @@ from tracecat.audit.types import AuditMetadata, AuditMetadataValue
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, require_scope
+from tracecat.authz.service import workspace_membership_exists
 from tracecat.case_types.expressions import RenderValues, render
 from tracecat.case_types.references import (
     CaseTypeReferenceKind,
@@ -251,8 +252,12 @@ PENDING_CASE_NUMBER = 0
 
 
 async def _validate_case_assignee(
-    session: AsyncSession, assignee_id: uuid.UUID | None
+    session: AsyncSession,
+    assignee_id: uuid.UUID | None,
+    *,
+    workspace_id: uuid.UUID,
 ) -> None:
+    """Require an assignee to be a member of the workspace."""
     if assignee_id is None:
         return
     user_id_column = User.__table__.c.id
@@ -261,7 +266,9 @@ async def _validate_case_assignee(
         .where(user_id_column == assignee_id)
         .with_for_update(read=True, key_share=True)
     )
-    if user_id is None:
+    if user_id is None or not await workspace_membership_exists(
+        session, user_id=assignee_id, workspace_id=workspace_id
+    ):
         raise TracecatValidationError("Assignee not found")
 
 
@@ -774,7 +781,9 @@ class CasesService(BaseWorkspaceService):
                 false. No case is created.
         """
         try:
-            await _validate_case_assignee(self.session, params.assignee_id)
+            await _validate_case_assignee(
+                self.session, params.assignee_id, workspace_id=self.workspace_id
+            )
             # Ensure the workspace-scoped `case_fields` schema/table exists before we
             # take locks on the `case` table (e.g. via INSERT/UPDATE). This avoids
             # deadlocks under concurrency when schema initialization requires a
@@ -1183,7 +1192,10 @@ class CasesService(BaseWorkspaceService):
         # Update case parameters if provided
         set_fields = params.model_dump(exclude_unset=True)
         dropdown_values = set_fields.pop("dropdown_values", None)
-        await _validate_case_assignee(self.session, set_fields.get("assignee_id"))
+        if (new_assignee_id := set_fields.get("assignee_id")) != case.assignee_id:
+            await _validate_case_assignee(
+                self.session, new_assignee_id, workspace_id=self.workspace_id
+            )
 
         # Validate closure requirements before any mutations
         closure_settings: WorkspaceSettings = {}
@@ -3826,6 +3838,10 @@ class CaseTasksService(BaseWorkspaceService):
                 response_action, params.default_trigger_values
             )
 
+        await _validate_case_assignee(
+            self.session, params.assignee_id, workspace_id=self.workspace_id
+        )
+
         task = CaseTask(
             workspace_id=self.workspace_id,
             case_id=case_id,
@@ -3938,6 +3954,9 @@ class CaseTasksService(BaseWorkspaceService):
             new_assignee = set_fields.pop("assignee_id")
             old_assignee = task.assignee_id
             if old_assignee != new_assignee:
+                await _validate_case_assignee(
+                    self.session, new_assignee, workspace_id=self.workspace_id
+                )
                 task.assignee_id = new_assignee
                 await events_svc.create_event(
                     case=case,

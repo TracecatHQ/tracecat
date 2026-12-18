@@ -13,9 +13,14 @@ import httpx
 import pytest
 import yaml
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowHistory
 from temporalio.exceptions import ApplicationError
 
+from tracecat.authz.membership import ensure_member
+from tracecat.db.models import Role as DBRole
+from tracecat.db.models import UserRoleAssignment
+from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.identifiers.action import ref
 from tracecat.identifiers.workflow import EXEC_ID_PREFIX, WorkflowUUID
 from tracecat.registry.actions.schemas import TemplateAction
@@ -29,6 +34,33 @@ from tracecat.storage.object import (
     get_object_storage,
 )
 from tracecat.temporal.errors import raise_application_error_from_classification
+
+
+async def add_workspace_member(
+    session: AsyncSession,
+    *,
+    organization_id: OrganizationID,
+    workspace_id: WorkspaceID,
+    user_id: UserID,
+) -> None:
+    """Give a user a role in a workspace, which makes them a member of it."""
+    role = DBRole(
+        name="Test member",
+        slug=f"test-member-{user_id.hex[:8]}",
+        organization_id=organization_id,
+    )
+    session.add(role)
+    await session.flush()
+    await ensure_member(session, organization_id, user_id)
+    session.add(
+        UserRoleAssignment(
+            organization_id=organization_id,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            role_id=role.id,
+        )
+    )
+    await session.flush()
 
 
 def user_client() -> httpx.AsyncClient:

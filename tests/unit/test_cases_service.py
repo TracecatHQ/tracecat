@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
+from tests.shared import add_workspace_member
 from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
@@ -2695,8 +2696,8 @@ class TestCasesService:
 @pytest.mark.anyio
 class TestCaseAssigneeIntegration:
     @pytest.fixture
-    async def test_user(self, session: AsyncSession) -> User:
-        """Create a test user for assignment."""
+    async def test_user(self, session: AsyncSession, svc_role: Role) -> User:
+        """Create a workspace member for assignment."""
         # Create an actual user in the database for testing assignee relationship
         user = User(
             email="test-assignee@example.com",
@@ -2707,6 +2708,14 @@ class TestCaseAssigneeIntegration:
             last_login_at=None,
         )
         session.add(user)
+        await session.flush()
+        assert svc_role.organization_id and svc_role.workspace_id
+        await add_workspace_member(
+            session,
+            organization_id=svc_role.organization_id,
+            workspace_id=svc_role.workspace_id,
+            user_id=user.id,
+        )
         await session.commit()
         await session.refresh(user)
         return user

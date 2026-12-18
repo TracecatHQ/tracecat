@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests.shared import add_workspace_member
 from tests.unit.change_actors import (
     as_agent,
     create_agent_session,
@@ -400,6 +401,13 @@ async def _case_line_at(session: AsyncSession, case_id: uuid.UUID) -> datetime:
 async def test_case_state_at_a_moment(
     session: AsyncSession, role: Role, alice: User, agent_session: AgentSession
 ) -> None:
+    assert role.organization_id and role.workspace_id
+    await add_workspace_member(
+        session,
+        organization_id=role.organization_id,
+        workspace_id=role.workspace_id,
+        user_id=alice.id,
+    )
     fields = CaseFieldsService(session=session, role=role)
     await fields.create_field(CaseFieldCreate(name="hostname", type=SqlType.TEXT))
     await fields.create_field(CaseFieldCreate(name="hits", type=SqlType.INTEGER))
