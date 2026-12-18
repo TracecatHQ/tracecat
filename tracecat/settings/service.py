@@ -395,12 +395,18 @@ class SettingsService(BaseOrgService):
     @require_scope("org:settings:update")
     async def get_stored_audit_webhook_secrets(
         self,
-    ) -> tuple[dict[str, str] | None, bool, dict[str, Any] | None]:
-        """Return decrypted audit webhook headers, header decrypt status, and custom payload."""
+    ) -> tuple[str | None, dict[str, str] | None, bool, dict[str, Any] | None]:
+        """Return stored webhook URL, decrypted headers, decrypt status, and custom payload."""
         settings = await self.list_org_settings(
-            keys={"audit_webhook_custom_headers", "audit_webhook_custom_payload"}
+            keys={
+                "audit_webhook_url",
+                "audit_webhook_custom_headers",
+                "audit_webhook_custom_payload",
+            }
         )
         values, failed = self.get_values_with_decryption_fallback(settings)
+        raw_url = values.get("audit_webhook_url")
+        stored_url = raw_url.strip() if isinstance(raw_url, str) else None
         raw_headers = values.get("audit_webhook_custom_headers")
         headers = (
             {
@@ -413,21 +419,21 @@ class SettingsService(BaseOrgService):
         )
         raw_payload = values.get("audit_webhook_custom_payload")
         payload = raw_payload if isinstance(raw_payload, dict) else None
-        return headers, "audit_webhook_custom_headers" in failed, payload
+        return stored_url, headers, "audit_webhook_custom_headers" in failed, payload
 
     @require_scope("org:settings:update")
     async def get_stored_audit_webhook_headers(
         self,
     ) -> tuple[dict[str, str] | None, bool]:
         """Return decrypted audit webhook headers and whether decryption failed."""
-        headers, failed, _ = await self.get_stored_audit_webhook_secrets()
+        _, headers, failed, _ = await self.get_stored_audit_webhook_secrets()
         return headers, failed
 
     @require_scope("org:settings:update")
     @audit_log(resource_type="organization_setting", action="read")
     async def reveal_audit_webhook_custom_payload(self) -> dict[str, Any] | None:
         """Return decrypted audit webhook custom payload on explicit reveal."""
-        _, _, payload = await self.get_stored_audit_webhook_secrets()
+        _, _, _, payload = await self.get_stored_audit_webhook_secrets()
         return payload
 
     @require_scope("org:settings:update")

@@ -418,8 +418,9 @@ async def test_org_audit_webhook_test_merges_header_patch_over_stored_headers(
     class _FakeSettingsService:
         async def get_stored_audit_webhook_secrets(
             self,
-        ) -> tuple[dict[str, str] | None, bool, dict[str, object] | None]:
+        ) -> tuple[str | None, dict[str, str] | None, bool, dict[str, object] | None]:
             return (
+                "https://audit.example.test/ingest",
                 {"Authorization": "Bearer stored-secret", "X-Tenant": "acme"},
                 False,
                 {"source": "stored-payload-value"},
@@ -450,3 +451,24 @@ async def test_org_audit_webhook_test_merges_header_patch_over_stored_headers(
     assert sent_headers["X-Extra"] == "new-val"
     assert "X-Tenant" not in sent_headers
     assert FakeAuditWebhookClient.calls[0]["json"]["source"] == "stored-payload-value"
+
+    # Probing a DIFFERENT URL must never receive stored headers or payload.
+    FakeAuditWebhookClient.calls.clear()
+    other_resp = client.post(
+        "/settings/audit/test",
+        json={"audit_webhook_url": "https://other.example.test/ingest"},
+    )
+    assert other_resp.status_code == status.HTTP_200_OK
+    assert len(FakeAuditWebhookClient.calls) == 1
+    assert "Authorization" not in FakeAuditWebhookClient.calls[0]["headers"]
+    assert "source" not in FakeAuditWebhookClient.calls[0]["json"]
+
+    # Patching stored headers against a different URL is rejected.
+    patch_other_resp = client.post(
+        "/settings/audit/test",
+        json={
+            "audit_webhook_url": "https://other.example.test/ingest",
+            "audit_webhook_custom_header_patch": {"set": {"X-Extra": "new-val"}},
+        },
+    )
+    assert patch_other_resp.status_code == status.HTTP_400_BAD_REQUEST

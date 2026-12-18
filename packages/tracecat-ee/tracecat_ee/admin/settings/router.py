@@ -68,7 +68,7 @@ async def reveal_audit_custom_payload(
 ) -> AuditCustomPayloadReveal:
     """Explicitly reveal the stored platform audit webhook custom JSON payload."""
     service = AdminSettingsService(session, role)
-    _, _, payload = await service.get_stored_audit_webhook_secrets()
+    _, _, _, payload = await service.get_stored_audit_webhook_secrets()
     return AuditCustomPayloadReveal(audit_webhook_custom_payload=payload)
 
 
@@ -78,7 +78,8 @@ async def test_audit_webhook(
     params: PlatformAuditSettingsUpdate,
 ) -> AuditWebhookTestResult:
     """Probe the submitted platform audit webhook configuration."""
-    if not (params.audit_webhook_url or "").strip():
+    submitted_url = (params.audit_webhook_url or "").strip()
+    if not submitted_url:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Audit webhook is not configured",
@@ -88,16 +89,24 @@ async def test_audit_webhook(
     needs_stored_payload = "audit_webhook_custom_payload" not in params.model_fields_set
     if needs_stored_headers or needs_stored_payload:
         # Read stored secrets in a short-lived session and release it before
-        # starting the outbound HTTP probe.
+        # starting the outbound HTTP probe. Only reuse stored secrets when the
+        # probe targets the saved webhook URL so they cannot be redirected.
         async with get_async_session_bypass_rls_context_manager() as session:
             service = AdminSettingsService(session, role)
             (
+                stored_url,
                 stored_headers,
                 failed,
                 stored_payload,
             ) = await service.get_stored_audit_webhook_secrets()
+        same_target = stored_url is not None and stored_url == submitted_url
+        if not same_target and params.audit_webhook_custom_header_patch is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot reuse stored audit webhook headers when testing a different URL",
+            )
         updates: dict[str, object] = {}
-        if needs_stored_headers:
+        if needs_stored_headers and same_target:
             updates["audit_webhook_custom_headers"] = (
                 resolve_audit_webhook_header_patch(
                     stored_headers,
@@ -108,9 +117,10 @@ async def test_audit_webhook(
                 else stored_headers
             )
             updates["audit_webhook_custom_header_patch"] = None
-        if needs_stored_payload:
+        if needs_stored_payload and same_target:
             updates["audit_webhook_custom_payload"] = stored_payload
-        resolved = params.model_copy(update=updates)
+        if updates:
+            resolved = params.model_copy(update=updates)
     try:
         return await AuditService.probe_webhook(
             sink="platform",

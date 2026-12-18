@@ -146,11 +146,17 @@ class AdminSettingsService(BasePlatformService):
 
     async def get_stored_audit_webhook_secrets(
         self,
-    ) -> tuple[dict[str, str] | None, bool, dict[str, Any] | None]:
-        """Return decrypted platform audit webhook headers, status, and custom payload."""
+    ) -> tuple[str | None, dict[str, str] | None, bool, dict[str, Any] | None]:
+        """Return stored webhook URL, decrypted headers, status, and custom payload."""
         settings, failed = await self._get_settings_with_decryption_fallback(
-            {"audit_webhook_custom_headers", "audit_webhook_custom_payload"}
+            {
+                "audit_webhook_url",
+                "audit_webhook_custom_headers",
+                "audit_webhook_custom_payload",
+            }
         )
+        raw_url = settings.get("audit_webhook_url")
+        stored_url = raw_url.strip() if isinstance(raw_url, str) else None
         raw_headers = settings.get("audit_webhook_custom_headers")
         headers = (
             {
@@ -163,13 +169,13 @@ class AdminSettingsService(BasePlatformService):
         )
         raw_payload = settings.get("audit_webhook_custom_payload")
         payload = raw_payload if isinstance(raw_payload, dict) else None
-        return headers, "audit_webhook_custom_headers" in failed, payload
+        return stored_url, headers, "audit_webhook_custom_headers" in failed, payload
 
     async def get_stored_audit_webhook_headers(
         self,
     ) -> tuple[dict[str, str] | None, bool]:
         """Return decrypted platform audit webhook headers and decryption status."""
-        headers, failed, _ = await self.get_stored_audit_webhook_secrets()
+        _, headers, failed, _ = await self.get_stored_audit_webhook_secrets()
         return headers, failed
 
     async def get_audit_settings(self) -> PlatformAuditSettingsRead:

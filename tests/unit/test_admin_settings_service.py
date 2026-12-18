@@ -109,7 +109,7 @@ async def test_platform_audit_settings_encrypt_sensitive_values(
     assert settings.audit_webhook_verify_ssl is False
     clear_audit_cache.assert_called_once_with()
 
-    _, _, stored_payload = await service.get_stored_audit_webhook_secrets()
+    _, _, _, stored_payload = await service.get_stored_audit_webhook_secrets()
     assert stored_payload == custom_payload
 
     rows = (await session.execute(select(PlatformSetting))).scalars().all()
