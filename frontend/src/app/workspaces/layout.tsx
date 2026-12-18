@@ -372,7 +372,7 @@ function WorkspaceChildrenContent({
           <CaseSelectionProvider>
             <div className="flex h-full flex-1 flex-col">
               <ControlsHeader />
-              <div className="flex-1 overflow-y-scroll">{children}</div>
+              <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
             </div>
           </CaseSelectionProvider>
         </SidebarInset>
