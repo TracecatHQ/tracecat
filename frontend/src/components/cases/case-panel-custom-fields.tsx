@@ -230,10 +230,10 @@ function LongTextCustomField({
               collisionPadding={8}
               className="w-96 max-w-[calc(100vw-2rem)] p-3 text-xs"
             >
-              <div className="max-h-72 overflow-y-auto">
+              <div className="overflow-hidden break-words">
                 <Response
                   controls={false}
-                  className="text-xs leading-relaxed [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:text-xs [&_h2]:font-semibold [&_h3]:text-xs [&_h3]:font-semibold [&_ol]:my-1 [&_p]:my-1 [&_pre]:my-1.5 [&_pre]:text-[11px] [&_ul]:my-1"
+                  className="text-xs leading-relaxed [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:text-xs [&_h2]:font-semibold [&_h3]:text-xs [&_h3]:font-semibold [&_ol]:my-1 [&_p]:my-1 [&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:whitespace-pre-wrap [&_pre]:text-[11px] [&_ul]:my-1"
                 >
                   {previewResult.preview}
                 </Response>
