@@ -129,7 +129,7 @@ export function CaseViewMenu({
     }
     if (viewId !== active.viewId) {
       active.selectView(viewId)
-    } else if (controls.isModified) {
+    } else {
       controls.reset()
     }
   }

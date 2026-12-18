@@ -120,7 +120,7 @@ describe("CaseViewMenu", () => {
     expect(controls.selectAllCases).toHaveBeenCalledTimes(1)
   })
 
-  it("resets a modified active view when re-selected from the menu", async () => {
+  it("resets the active view when re-selected from the menu", async () => {
     const user = userEvent.setup()
     const { controls } = renderMenu(
       createControls({
@@ -132,7 +132,7 @@ describe("CaseViewMenu", () => {
           isError: false,
           selectView: jest.fn(),
         },
-        isModified: true,
+        isModified: false,
       })
     )
 
