@@ -225,6 +225,12 @@ def workspace_manifest_from_json(content: str) -> WorkspaceManifest:
             "Pull no longer supports versions/ repositories; run a new Push "
             "from an updated Tracecat instance to reconcile it."
         )
+    strip_legacy_case_types_from_manifest(raw)
+    return WorkspaceManifest.model_validate(raw)
+
+
+def strip_legacy_case_types_from_manifest(raw: dict[str, object]) -> None:
+    """Remove retired Case Types metadata from a serialized manifest."""
     if isinstance(resources := raw.get("resources"), dict):
         resources.pop("case_types", None)
     if isinstance(package := raw.get("package"), dict):
@@ -238,7 +244,6 @@ def workspace_manifest_from_json(content: str) -> WorkspaceManifest:
                         and entry.get("resource_type") == "case_type"
                     )
                 ]
-    return WorkspaceManifest.model_validate(raw)
 
 
 def manifest_resource_roots(manifest: WorkspaceManifest) -> tuple[str, ...]:
