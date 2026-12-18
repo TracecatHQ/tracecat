@@ -9,7 +9,11 @@ import type {
 } from "@/client"
 import { normalizeVisibleColumnIds } from "@/hooks/use-case-column-visibility"
 import { useCaseView, useCaseViewMutations } from "@/hooks/use-case-views"
-import type { UseCasesResult } from "@/hooks/use-cases"
+import {
+  clearPersistedCasesFilterState,
+  type UseCasesResult,
+} from "@/hooks/use-cases"
+import { DEFAULT_CASES_FILTERS } from "@/lib/case-query"
 import {
   type CaseViewFilters,
   columnsEqual,
@@ -190,6 +194,8 @@ export interface CaseViewControls {
   save: () => Promise<void>
   saveAsNew: (name: string, visibility: CaseViewVisibility) => Promise<void>
   reset: () => void
+  /** Open the built-in "All cases" view and restore its default filters. */
+  selectAllCases: () => void
   isSaving: boolean
   /** Why the current search cannot be saved, or null when it can. */
   saveBlockedReason: string | null
@@ -327,12 +333,22 @@ export function useCaseViewControls({
     resetLayout()
   }, [mapped, replaceFilters, resetColumns, resetLayout])
 
+  const selectAllCases = useCallback(() => {
+    clearPersistedCasesFilterState(workspaceId)
+    if (active.viewId === null) {
+      replaceFilters(DEFAULT_CASES_FILTERS, { resetPagination: true })
+      return
+    }
+    active.selectView(null)
+  }, [workspaceId, active, replaceFilters])
+
   return {
     active,
     isModified,
     save,
     saveAsNew,
     reset,
+    selectAllCases,
     isSaving: createView.isPending || updateView.isPending,
     saveBlockedReason,
   }

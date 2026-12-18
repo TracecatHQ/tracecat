@@ -328,6 +328,18 @@ function persistCasesFilterState(
   }
 }
 
+/** Remove the workspace's saved personal case filters from browser storage. */
+export function clearPersistedCasesFilterState(workspaceId: string): void {
+  if (typeof window === "undefined") {
+    return
+  }
+  try {
+    window.localStorage.removeItem(getCasesFilterStorageKey(workspaceId))
+  } catch (error) {
+    console.error(error)
+  }
+}
+
 function serializePersistedCasesFilters(
   filters: UseCasesFilters
 ): PersistedCasesFilters {
