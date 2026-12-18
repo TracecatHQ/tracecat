@@ -111,7 +111,7 @@ import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 import { ResetWorkflowRunDialog } from "./reset-workflow-run-dialog"
-import { WorkflowRunItem } from "./workflow-run-item"
+import { WorkflowRunItem, WorkflowRunsColumnHeader } from "./workflow-run-item"
 
 type RunStatus = WorkflowExecutionReadMinimal["status"]
 type GroupStatus = RunStatus | "UNKNOWN"
@@ -1907,20 +1907,23 @@ function WorkflowRunsList({
             description="Runs that match your search and filters show up here."
           />
         ) : (
-          sortedRuns.map((run) => (
-            <WorkflowRunItem
-              key={run.id}
-              run={run}
-              checked={selectedExecutionIds.has(run.id)}
-              onCheckedChange={(checked) =>
-                handleToggleRunSelection(run.id, checked)
-              }
-              onCancel={handleCancelRun}
-              onTerminate={handleTerminateRun}
-              onReset={openSingleResetDialog}
-              columns={columns}
-            />
-          ))
+          <>
+            <WorkflowRunsColumnHeader columns={columns} />
+            {sortedRuns.map((run) => (
+              <WorkflowRunItem
+                key={run.id}
+                run={run}
+                checked={selectedExecutionIds.has(run.id)}
+                onCheckedChange={(checked) =>
+                  handleToggleRunSelection(run.id, checked)
+                }
+                onCancel={handleCancelRun}
+                onTerminate={handleTerminateRun}
+                onReset={openSingleResetDialog}
+                columns={columns}
+              />
+            ))}
+          </>
         )}
       </div>
 

@@ -1,17 +1,9 @@
 "use client"
 
-import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { format, formatDistanceToNow } from "date-fns"
-import {
-  CircleCheck,
-  CircleDot,
-  CircleHelpIcon,
-  Clock3,
-  FlagTriangleRight,
-} from "lucide-react"
+import { format } from "date-fns"
+import { CircleHelpIcon } from "lucide-react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { type CSSProperties, useState } from "react"
 import type {
   TriggerType,
   WorkflowExecutionReadMinimal,
@@ -29,11 +21,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   RowMenu,
+  RowMenuButton,
   RowMenuContent,
   RowMenuItem,
   RowMenuSeparator,
@@ -56,7 +46,67 @@ export const RUN_COLUMN_IDS = [
   "close_time",
   "duration",
 ] as const
+/** Identifier persisted in the Display picker and saved views. */
 export type RunColumnId = (typeof RUN_COLUMN_IDS)[number]
+
+const RUN_TABLE_COLUMNS = [
+  { id: "trigger", label: "Trigger", width: 11 },
+  { id: "duration", label: "Duration", width: 10 },
+  { id: "start_time", label: "Started", width: 8 },
+  { id: "close_time", label: "Ended", width: 8 },
+] as const
+
+const RUN_GRID_CLASS = "grid items-center gap-2 pl-[18px] pr-3"
+const WORKFLOW_MIN_WIDTH_REM = 15.25
+const ACTIONS_WIDTH_REM = 2
+const HORIZONTAL_PADDING_REM = 1.875
+
+function getVisibleRunColumns(columns: readonly RunColumnId[]) {
+  return RUN_TABLE_COLUMNS.filter(({ id }) => columns.includes(id))
+}
+
+function runGridStyle(
+  columns: ReturnType<typeof getVisibleRunColumns>
+): CSSProperties {
+  const fixedWidths = columns.map(({ width }) => width)
+  const minWidth =
+    WORKFLOW_MIN_WIDTH_REM +
+    ACTIONS_WIDTH_REM +
+    HORIZONTAL_PADDING_REM +
+    fixedWidths.reduce((sum, width) => sum + width, 0) +
+    (columns.length + 1) * 0.5
+  return {
+    gridTemplateColumns: [
+      `minmax(${WORKFLOW_MIN_WIDTH_REM}rem,1fr)`,
+      ...fixedWidths.map((width) => `${width}rem`),
+      `${ACTIONS_WIDTH_REM}rem`,
+    ].join(" "),
+    minWidth: `${minWidth}rem`,
+  }
+}
+
+/** Column labels for both workflow and response run lists. */
+export function WorkflowRunsColumnHeader({
+  columns,
+}: {
+  columns: readonly RunColumnId[]
+}) {
+  const visibleColumns = getVisibleRunColumns(columns)
+  return (
+    <div
+      style={runGridStyle(visibleColumns)}
+      className={cn(
+        RUN_GRID_CLASS,
+        "sticky top-0 z-20 h-9 border-b bg-background text-xs font-medium text-muted-foreground"
+      )}
+    >
+      <span>Workflow</span>
+      {visibleColumns.map(({ id, label }) => (
+        <span key={id}>{label}</span>
+      ))}
+    </div>
+  )
+}
 
 /** Keep only known run columns, in display order. */
 export function normalizeRunColumns(
@@ -72,6 +122,7 @@ export const TRIGGER_LABELS: Partial<Record<TriggerType, string>> = {
   scheduled: "Schedule",
   webhook: "Webhook",
   case: "Case",
+  form: "Form",
 }
 
 function getDurationLabel(run: WorkflowRunReadMinimal): string | null {
@@ -111,14 +162,29 @@ const SUPPORTED_STATUS_ICONS = new Set<WorkflowExecutionReadMinimal["status"]>([
   "TIMED_OUT",
 ])
 
-function getRelativeDateLabel(dateValue: string): string {
-  const timestamp = new Date(dateValue).getTime()
-  if (Number.isNaN(timestamp)) {
-    return "-"
-  }
-  return formatDistanceToNow(new Date(dateValue), { addSuffix: true })
+function TimestampCell({ value, label }: { value: string; label: string }) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return <span>—</span>
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span>
+          {format(
+            date,
+            date.getFullYear() === new Date().getFullYear()
+              ? "MMM d, HH:mm"
+              : "MMM d, yyyy"
+          )}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        {label}: {date.toLocaleString()}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
+/** A workflow run link with independently actionable selection and menus. */
 export function WorkflowRunItem({
   run,
   checked,
@@ -128,8 +194,6 @@ export function WorkflowRunItem({
   onReset,
   columns = RUN_COLUMN_IDS,
 }: WorkflowRunItemProps) {
-  const durationLabel = getDurationLabel(run)
-  const router = useRouter()
   const workspaceId = useWorkspaceId()
   const [terminateConfirmOpen, setTerminateConfirmOpen] = useState(false)
   let executionSuffix: string | null = null
@@ -155,140 +219,93 @@ export function WorkflowRunItem({
     <CircleHelpIcon className="size-4 text-muted-foreground" />
   )
   const isRunning = run.status === "RUNNING"
+  const visibleColumns = getVisibleRunColumns(columns)
+  const gridStyle = runGridStyle(visibleColumns)
+  const gridClass = cn(RUN_GRID_CLASS, "py-2 text-xs")
+  const openLabel = isRunning ? "Open" : "—"
+
+  const workflowTitle = (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="truncate">
+        {run.workflow_title ?? "Unknown workflow"}
+      </span>
+      {run.workflow_alias && columns.includes("alias") && (
+        <span className="max-w-[50%] shrink-0 truncate text-muted-foreground">
+          @{run.workflow_alias}
+        </span>
+      )}
+    </span>
+  )
+  const cells = {
+    trigger: TRIGGER_LABELS[run.trigger_type] ?? run.trigger_type,
+    duration: getDurationLabel(run) ?? "—",
+    start_time: <TimestampCell value={run.start_time} label="Started" />,
+    close_time: run.close_time ? (
+      <TimestampCell value={run.close_time} label="Ended" />
+    ) : (
+      openLabel
+    ),
+  }
+  const rowCells = (
+    <>
+      <div className="flex min-w-0 items-center gap-2 pl-7">
+        <span className="flex size-5 shrink-0 items-center justify-center">
+          {statusIcon}
+        </span>
+        {workflowId ? (
+          <Tooltip>
+            <TooltipTrigger asChild>{workflowTitle}</TooltipTrigger>
+            <TooltipContent>Workflow ID: {workflowId}</TooltipContent>
+          </Tooltip>
+        ) : (
+          workflowTitle
+        )}
+      </div>
+      {visibleColumns.map(({ id }) => (
+        <span key={id} className="truncate text-muted-foreground">
+          {cells[id]}
+        </span>
+      ))}
+    </>
+  )
 
   return (
     <RowMenuTarget>
       <div
         className={cn(
-          "group/item flex w-full items-center gap-2 border-b border-border/50 py-2 pl-3 pr-3 text-left transition-colors",
+          "group/item relative border-b border-border/50 transition-colors",
           "hover:bg-muted/50",
-          checked && "bg-muted/30",
-          detailPath && "cursor-pointer"
+          checked && "bg-muted hover:bg-muted"
         )}
-        onClick={() => {
-          if (detailPath) {
-            router.push(detailPath)
-          }
-        }}
+        style={{ minWidth: gridStyle.minWidth }}
       >
-        <ListSelectionCheckbox
-          className={cn(
-            !checked &&
-              "opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100"
-          )}
-          onClick={(event) => event.stopPropagation()}
-          checked={checked}
-          onCheckedChange={(next) => onCheckedChange(next === true)}
-          aria-label={`Select run ${run.id}`}
-        />
-
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {statusIcon}
-            {workflowId ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-xs font-medium">
-                      {run.workflow_title ?? "Unknown workflow"}
-                    </span>
-                    {run.workflow_alias && columns.includes("alias") ? (
-                      <span className="truncate text-[10px] text-muted-foreground">
-                        @{run.workflow_alias}
-                      </span>
-                    ) : null}
-                  </div>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <span>Workflow ID: {workflowId}</span>
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-xs font-medium">
-                  {run.workflow_title ?? "Unknown workflow"}
-                </span>
-                {run.workflow_alias && columns.includes("alias") ? (
-                  <span className="truncate text-[10px] text-muted-foreground">
-                    @{run.workflow_alias}
-                  </span>
-                ) : null}
-              </div>
-            )}
+        {detailPath ? (
+          <Link href={detailPath} style={gridStyle} className={gridClass}>
+            {rowCells}
+          </Link>
+        ) : (
+          <div style={gridStyle} className={gridClass}>
+            {rowCells}
           </div>
-
-          <div className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
-            {columns.includes("trigger") && (
-              <Badge
-                variant="secondary"
-                className="h-5 px-2 text-[10px] font-normal"
-              >
-                {TRIGGER_LABELS[run.trigger_type] ?? run.trigger_type}
-              </Badge>
+        )}
+        <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center">
+          <ListSelectionCheckbox
+            className={cn(
+              "pointer-events-auto",
+              !checked &&
+                "opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100"
             )}
-            {columns.includes("duration") && durationLabel && (
-              <Badge
-                variant="secondary"
-                className="h-5 px-2 text-[10px] font-normal"
-              >
-                <Clock3 className="mr-1 size-3" />
-                {durationLabel}
-              </Badge>
-            )}
-            {columns.includes("start_time") && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Badge
-                    variant="secondary"
-                    className="h-5 cursor-default px-2 text-[10px] font-normal"
-                  >
-                    <FlagTriangleRight className="mr-1 size-3" />
-                    {getRelativeDateLabel(run.start_time)}
-                  </Badge>
-                </TooltipTrigger>
-                <TooltipContent>
-                  Started {format(new Date(run.start_time), "PPpp")}
-                </TooltipContent>
-              </Tooltip>
-            )}
-            {!columns.includes("close_time") ? null : run.close_time ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Badge
-                    variant="secondary"
-                    className="h-5 cursor-default px-2 text-[10px] font-normal"
-                  >
-                    <CircleCheck className="mr-1 size-3" />
-                    {getRelativeDateLabel(run.close_time)}
-                  </Badge>
-                </TooltipTrigger>
-                <TooltipContent>
-                  Ended {format(new Date(run.close_time), "PPpp")}
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              <Badge
-                variant="secondary"
-                className="h-5 px-2 text-[10px] font-normal"
-              >
-                <CircleDot className="mr-1 size-3" />
-                Open
-              </Badge>
-            )}
-          </div>
+            checked={checked}
+            onCheckedChange={(next) => onCheckedChange(next === true)}
+            aria-label={`Select run ${run.id}`}
+          />
         </div>
 
         <RowMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              className="size-7 shrink-0 p-0 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <span className="sr-only">Open run actions</span>
-              <DotsHorizontalIcon className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
+          <RowMenuButton
+            label="Open run actions"
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          />
           <RowMenuContent align="end">
             {workflowPath ? (
               <RowMenuItem asChild className="text-xs">
