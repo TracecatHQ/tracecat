@@ -655,6 +655,7 @@ export function CasePanelView({
             "[@container(max-width:360px)]:px-0 [@container(max-width:360px)]:text-left"
         )}
         onRowClick={handlePanelFieldRowClick}
+        hoverSide={canDock ? "left" : "bottom"}
       />
     </>
   )

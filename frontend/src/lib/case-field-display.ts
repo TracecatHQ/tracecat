@@ -3,6 +3,46 @@ import { slugify } from "@/lib/utils"
 
 export const MAX_CASE_FIELD_FRACTION_DIGITS = 6
 export const MAX_CASE_FIELD_REFERENCE_LENGTH = 100
+export const LONG_TEXT_PREVIEW_MAX_CHARS = 500
+
+/**
+ * Truncate a markdown long-text custom field value for hover-card previews.
+ * Prefers breaking on a word boundary near `maxChars` and closes any unclosed
+ * fenced code block so the markdown renderer does not leave a dangling fence.
+ */
+export function truncateLongTextPreview(
+  value: string,
+  maxChars = LONG_TEXT_PREVIEW_MAX_CHARS
+): { preview: string; truncated: boolean } {
+  const trimmed = value.trim()
+  if (trimmed.length <= maxChars) {
+    return { preview: trimmed, truncated: false }
+  }
+
+  const hardSlice = trimmed.slice(0, maxChars)
+  const minBoundary = Math.floor(maxChars * 0.7)
+  let breakIndex = -1
+  for (let i = hardSlice.length - 1; i >= minBoundary; i -= 1) {
+    if (/\s/.test(hardSlice[i] ?? "")) {
+      breakIndex = i
+      break
+    }
+  }
+
+  let preview = (
+    breakIndex >= minBoundary ? hardSlice.slice(0, breakIndex) : hardSlice
+  ).trimEnd()
+
+  const fenceMatches = preview.match(/^```/gm)
+  const hasUnclosedFence = (fenceMatches?.length ?? 0) % 2 === 1
+  if (hasUnclosedFence) {
+    preview = `${preview}\n\`\`\``
+  } else {
+    preview = `${preview}…`
+  }
+
+  return { preview, truncated: true }
+}
 
 /**
  * Derive the snake_case API reference used to store and address a case field.

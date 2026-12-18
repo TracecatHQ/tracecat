@@ -20,6 +20,7 @@ interface CasePanelFieldsGroupProps {
   controlClassName: string
   inputClassName?: string
   onRowClick: (event: React.MouseEvent<HTMLDivElement>) => void
+  hoverSide?: "left" | "bottom"
 }
 
 /**
@@ -38,6 +39,7 @@ export function CasePanelFieldsGroup({
   controlClassName,
   inputClassName,
   onRowClick,
+  hoverSide = "left",
 }: CasePanelFieldsGroupProps) {
   return (
     // mt-4 opens the section gap after Properties in both the docked rail and
@@ -69,6 +71,7 @@ export function CasePanelFieldsGroup({
                         updateCase={updateCase}
                         formClassName="w-full min-w-0 max-w-full"
                         inputClassName={inputClassName}
+                        hoverSide={hoverSide}
                       />
                     </div>
                   </div>

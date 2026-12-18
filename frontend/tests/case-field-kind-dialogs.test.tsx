@@ -205,3 +205,13 @@ describe("saving", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })
+
+describe("LongTextFieldDialog sizing", () => {
+  it("uses xl panel height and max-w-5xl width matching diff viewers", () => {
+    renderLongTextDialog(jest.fn())
+
+    const dialog = screen.getByRole("dialog")
+    expect(dialog.className).toContain("max-w-5xl")
+    expect(dialog.className).toContain("840px")
+  })
+})

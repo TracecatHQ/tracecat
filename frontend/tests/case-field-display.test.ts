@@ -4,6 +4,7 @@ import {
   getCaseFieldEditorValue,
   isCustomFieldValueEmpty,
   orderCustomFieldsForDisplay,
+  truncateLongTextPreview,
 } from "@/lib/case-field-display"
 
 describe("case field display formatting", () => {
@@ -109,5 +110,28 @@ describe("orderCustomFieldsForDisplay", () => {
       "ws",
       "obj",
     ])
+  })
+})
+
+describe("truncateLongTextPreview", () => {
+  it("returns short values unchanged", () => {
+    expect(truncateLongTextPreview("  **Summary:** All clear  ", 100)).toEqual({
+      preview: "**Summary:** All clear",
+      truncated: false,
+    })
+  })
+
+  it("truncates long text on a word boundary and appends an ellipsis", () => {
+    const text = "alpha beta gamma delta epsilon zeta"
+    const result = truncateLongTextPreview(text, 20)
+    expect(result.truncated).toBe(true)
+    expect(result.preview).toBe("alpha beta gamma…")
+  })
+
+  it("closes an unclosed fenced code block when truncating mid-block", () => {
+    const text = '```json\n{"status": "ok", "detail": "long value here"}\n```'
+    const result = truncateLongTextPreview(text, 30)
+    expect(result.truncated).toBe(true)
+    expect(result.preview.endsWith("\n```")).toBe(true)
   })
 })

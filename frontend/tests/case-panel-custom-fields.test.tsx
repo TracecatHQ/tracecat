@@ -324,3 +324,70 @@ describe("MULTI_SELECT toggling", () => {
     expect(updateCase).toHaveBeenCalledWith({ fields: { tactics: null } })
   })
 })
+
+describe("LONG_TEXT hover card preview", () => {
+  it("renders a markdown preview on hover and closes it when opening the dialog", async () => {
+    const user = userEvent.setup()
+    renderField(
+      makeField({
+        id: "closing_notes",
+        display_name: "Closing notes",
+        type: "TEXT",
+        kind: "LONG_TEXT",
+        value: "**Root cause:** False positive alert.",
+      })
+    )
+
+    const trigger = screen.getByRole("button", { name: "Expand" })
+    await user.hover(trigger)
+
+    expect(
+      await screen.findByText("**Root cause:** False positive alert.")
+    ).toBeInTheDocument()
+
+    await user.click(trigger)
+    expect(await screen.findByRole("dialog")).toBeInTheDocument()
+    expect(
+      screen.queryByText("**Root cause:** False positive alert.")
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows a truncation notice when the value exceeds the preview cap", async () => {
+    const user = userEvent.setup()
+    const longValue = `${"Investigation findings ".repeat(35)}end`
+    renderField(
+      makeField({
+        id: "closing_notes",
+        display_name: "Closing notes",
+        type: "TEXT",
+        kind: "LONG_TEXT",
+        value: longValue,
+      })
+    )
+
+    await user.hover(screen.getByRole("button", { name: "Expand" }))
+
+    expect(
+      await screen.findByText(/Click to view full text/i)
+    ).toBeInTheDocument()
+  })
+
+  it("renders Add... with no hover card when empty or whitespace", async () => {
+    const user = userEvent.setup()
+    renderField(
+      makeField({
+        id: "closing_notes",
+        display_name: "Closing notes",
+        type: "TEXT",
+        kind: "LONG_TEXT",
+        value: "   ",
+      })
+    )
+
+    const trigger = screen.getByRole("button", { name: "Add..." })
+    await user.hover(trigger)
+    expect(
+      screen.queryByText(/Click to view full text/i)
+    ).not.toBeInTheDocument()
+  })
+})
