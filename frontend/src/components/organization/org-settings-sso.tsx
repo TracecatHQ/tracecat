@@ -1,43 +1,25 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
-import { AlertTriangleIcon } from "lucide-react"
-import { useForm } from "react-hook-form"
 import { z } from "zod"
 import type { SAMLSettingsUpdate } from "@/client"
 import { CopyButton } from "@/components/copy-button"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { AlertNotification } from "@/components/notifications"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  SETTINGS_ROW_CLASS_NAME,
   SettingsCard,
+  SettingsRow,
 } from "@/components/settings/settings-layout"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { toast } from "@/components/ui/use-toast"
 import { useOrgDomains } from "@/hooks/use-org-domains"
 import { useAppInfo, useOrgSamlSettings } from "@/lib/hooks"
 
-const ssoFormSchema = z.object({
-  saml_enabled: z.boolean(),
-  saml_enforced: z.boolean(),
-  saml_idp_metadata_url: z.string().url().nullish(),
-  saml_sp_acs_url: z.string().url().nullish(),
-})
+const urlSchema = z.string().url()
 
-type SsoFormValues = z.infer<typeof ssoFormSchema>
-
+/** Organization SAML single sign-on configuration. */
 export function OrgSettingsSsoForm() {
   const { appInfo } = useAppInfo()
   const { domains } = useOrgDomains()
@@ -48,198 +30,124 @@ export function OrgSettingsSsoForm() {
     updateSamlSettings,
     updateSamlSettingsIsPending,
   } = useOrgSamlSettings()
-  const methods = useForm<SsoFormValues>({
-    resolver: zodResolver(ssoFormSchema),
-    values: {
-      saml_enabled: samlSettings?.saml_enabled ?? false,
-      saml_enforced: samlSettings?.saml_enforced ?? false,
-      saml_idp_metadata_url: samlSettings?.saml_idp_metadata_url,
-      saml_sp_acs_url: samlSettings?.saml_sp_acs_url,
-    },
-  })
-
-  const isSamlAllowed = appInfo?.auth_allowed_types.includes("saml")
-  const requiresDomainGuard = appInfo?.ee_multi_tenant ?? false
-  const hasActiveDomains = Boolean(domains?.some((domain) => domain.is_active))
-  const samlEnabled = methods.watch("saml_enabled")
-
-  const canEnableSaml = !requiresDomainGuard || hasActiveDomains
-  const onSubmit = async (data: SsoFormValues) => {
-    if (requiresDomainGuard && !hasActiveDomains && data.saml_enabled) {
-      console.error(
-        "Refusing to enable SAML without at least one active org domain in multi-tenant mode"
-      )
-      return
-    }
-    const conditional: Partial<SAMLSettingsUpdate> = {}
-    if (isSamlAllowed) {
-      conditional.saml_enabled = data.saml_enabled
-      conditional.saml_enforced = data.saml_enabled && data.saml_enforced
-    }
-    try {
-      await updateSamlSettings({
-        requestBody: {
-          saml_idp_metadata_url: data.saml_idp_metadata_url,
-          ...conditional,
-        },
-      })
-    } catch (error) {
-      console.error("Failed to update SAML settings", error)
-    }
-  }
 
   if (samlSettingsIsLoading) {
     return <CenteredSpinner />
   }
   if (samlSettingsError || !samlSettings) {
     return (
-      <AlertNotification
-        level="error"
-        message={`Error loading SAML settings: ${samlSettingsError?.message || "Unknown error"}`}
-      />
+      <p role="alert" className="text-sm text-destructive">
+        Could not load SAML settings.
+      </p>
     )
   }
 
-  const failedKeys = samlSettings.decryption_failed_keys ?? []
+  const isSamlAllowed = appInfo?.auth_allowed_types.includes("saml") ?? false
+  const canEnableSaml =
+    !appInfo?.ee_multi_tenant ||
+    Boolean(domains?.some((domain) => domain.is_active))
+  const samlEnabled = samlSettings.saml_enabled
+  const samlEnforced = samlSettings.saml_enforced
+  const metadataUrlFailed = samlSettings.decryption_failed_keys?.includes(
+    "saml_idp_metadata_url"
+  )
+  const acsUrl = samlSettings.saml_sp_acs_url
+
+  function saveSwitch(requestBody: SAMLSettingsUpdate) {
+    void updateSamlSettings({ requestBody }).catch(() => undefined)
+  }
+
+  function showDomainError() {
+    toast({
+      title: "Verify a domain before enabling SAML SSO.",
+      variant: "destructive",
+    })
+  }
 
   return (
-    <Form {...methods}>
-      <form onSubmit={methods.handleSubmit(onSubmit)} className="space-y-3">
-        {failedKeys.length > 0 && (
-          <Alert>
-            <AlertTriangleIcon className="size-4 !text-destructive" />
-            <AlertTitle className="text-destructive">
-              Unable to decrypt organization settings
-            </AlertTitle>
-            <AlertDescription>
-              Some encrypted values could not be decrypted for{" "}
-              {failedKeys.join(", ")}. Please reconfigure and save these
-              settings again.
-            </AlertDescription>
-          </Alert>
+    <SettingsCard>
+      <SettingsRow
+        label={<Label htmlFor="saml-enabled">Enable SAML SSO</Label>}
+        description="Allow members to sign in with SAML."
+      >
+        <Switch
+          id="saml-enabled"
+          checked={samlEnabled}
+          disabled={!isSamlAllowed || updateSamlSettingsIsPending}
+          onCheckedChange={(checked) => {
+            if (checked === samlEnabled) return
+            if (checked && !canEnableSaml) {
+              showDomainError()
+              return
+            }
+            saveSwitch(
+              checked
+                ? { saml_enabled: true }
+                : { saml_enabled: false, saml_enforced: false }
+            )
+          }}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label={<Label htmlFor="saml-enforced">Enforce SAML SSO</Label>}
+        description="Require SAML sign-in for members on matching domains."
+      >
+        <Switch
+          id="saml-enforced"
+          checked={samlEnforced}
+          disabled={
+            !isSamlAllowed || !samlEnabled || updateSamlSettingsIsPending
+          }
+          onCheckedChange={(checked) => {
+            if (checked === samlEnforced) return
+            if (checked && !canEnableSaml) {
+              showDomainError()
+              return
+            }
+            saveSwitch({ saml_enforced: checked })
+          }}
+        />
+      </SettingsRow>
+      <div className="flex flex-col gap-2 px-4 py-3">
+        <Label htmlFor="saml-metadata-url">IdP metadata URL</Label>
+        <AutoSaveInput
+          id="saml-metadata-url"
+          type="url"
+          placeholder="https://provider.example.com/saml/metadata"
+          value={samlSettings.saml_idp_metadata_url ?? ""}
+          normalize={(value) => value.trim()}
+          validate={(value) =>
+            value && !urlSchema.safeParse(value).success
+              ? "Enter a valid URL."
+              : undefined
+          }
+          aria-describedby={
+            metadataUrlFailed ? "saml-metadata-error" : undefined
+          }
+          aria-invalid={metadataUrlFailed}
+          onSave={async (value) => {
+            await updateSamlSettings({
+              requestBody: { saml_idp_metadata_url: value || null },
+            })
+          }}
+        />
+        {metadataUrlFailed && (
+          <p id="saml-metadata-error" className="text-xs text-destructive">
+            Could not read the saved URL. Enter it again to restore it.
+          </p>
         )}
-        {requiresDomainGuard && !hasActiveDomains && (
-          <Alert>
-            <AlertTriangleIcon className="size-4 !text-destructive" />
-            <AlertTitle className="text-destructive">
-              Domain guardrail required
-            </AlertTitle>
-            <AlertDescription>
-              Domain allowlist must be configured to enable SAML SSO. Contact a
-              Tracecat platform admin to set this up for your organization.
-            </AlertDescription>
-          </Alert>
-        )}
-        <SettingsCard>
-          <FormField
-            control={methods.control}
-            name="saml_enabled"
-            render={({ field }) => (
-              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
-                <div className="space-y-0.5">
-                  <FormLabel>Enable SAML SSO</FormLabel>
-                  <FormDescription>
-                    Enable SAML SSO for your organization.
-                  </FormDescription>
-                </div>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                    disabled={!canEnableSaml && !field.value}
-                  />
-                </FormControl>
-              </FormItem>
+      </div>
+      <div className="flex flex-col gap-2 px-4 py-3">
+        <div className="flex items-center justify-between">
+          <Label htmlFor="saml-acs-url">Service provider ACS URL</Label>
+          <TooltipProvider>
+            {acsUrl && (
+              <CopyButton value={acsUrl} toastMessage="ACS URL copied" />
             )}
-          />
-          <FormField
-            control={methods.control}
-            name="saml_enforced"
-            render={({ field }) => (
-              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
-                <div className="space-y-0.5">
-                  <FormLabel>Enforce SAML SSO</FormLabel>
-                  <FormDescription>
-                    When enabled, users in this organization must authenticate
-                    via SAML. Password login will be disabled for matching email
-                    domains.
-                  </FormDescription>
-                </div>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                    disabled={(!canEnableSaml && !field.value) || !samlEnabled}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={methods.control}
-            name="saml_idp_metadata_url"
-            render={({ field }) => (
-              <FormItem className="space-y-2 px-4 py-3">
-                <FormLabel>IdP metadata URL</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="https://tenant.provider.com/app/hash/sso/saml/metadata"
-                    {...field}
-                    value={field.value ?? ""}
-                  />
-                </FormControl>
-                <FormDescription>
-                  This is the Metadata URL from your IdP.
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          {/* NOTE: This is read only, set by the platform */}
-          <FormField
-            control={methods.control}
-            name="saml_sp_acs_url"
-            render={({ field }) => (
-              <FormItem className="flex flex-col space-y-2 px-4 py-3">
-                <FormLabel className="flex items-center gap-2">
-                  <span>Service provider ACS URL</span>
-                  <TooltipProvider>
-                    {field.value && (
-                      <CopyButton
-                        value={field.value}
-                        toastMessage="Copied Service provider ACS URL to clipboard"
-                      />
-                    )}
-                  </TooltipProvider>
-                </FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder="http://localhost/auth/saml/acs"
-                    {...field}
-                    value={field.value ?? ""}
-                    disabled
-                  />
-                </FormControl>
-                <FormDescription>
-                  This is the endpoint where the Service Provider receives and
-                  processes SAML assertions from the IdP after successful
-                  authentication.
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </SettingsCard>
-        <div className="flex justify-end">
-          <Button
-            type="submit"
-            size="sm"
-            disabled={updateSamlSettingsIsPending}
-          >
-            Update SSO settings
-          </Button>
+          </TooltipProvider>
         </div>
-      </form>
-    </Form>
+        <Input id="saml-acs-url" value={acsUrl ?? ""} readOnly />
+      </div>
+    </SettingsCard>
   )
 }

@@ -1,23 +1,17 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
 import { ImageIcon } from "lucide-react"
-import { type ChangeEvent, useRef } from "react"
-import { useForm } from "react-hook-form"
-import { z } from "zod"
+import { type ChangeEvent, useEffect, useId, useRef } from "react"
 import type { BrandingSettingsUpdate } from "@/client"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { AlertNotification } from "@/components/notifications"
-import { Button } from "@/components/ui/button"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
+import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import { useOrgBrandingSettings } from "@/hooks/use-branding"
@@ -31,79 +25,82 @@ import { cn } from "@/lib/utils"
 const LOGO_MAX_BYTES = 256 * 1024
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"]
 
-const hexColor = z
-  .string()
-  .refine((value) => value === "" || HEX_COLOR_PATTERN.test(value))
-
-/** Keep up to six hex digits and store them with a leading `#`. */
-function normalizeHexInput(raw: string): string {
-  const digits = raw.replace(/[^0-9a-fA-F]/g, "").slice(0, 6)
-  return digits ? `#${digits}` : ""
-}
-
-const brandingFormSchema = z.object({
-  branding_logo: z.string().nullable(),
-  branding_primary_color_light: hexColor,
-  branding_primary_color_dark: hexColor,
-  branding_terms_enabled: z.boolean(),
-})
-
-type BrandingFormValues = z.infer<typeof brandingFormSchema>
-
-function previewColor(value: string): string {
-  return HEX_COLOR_PATTERN.test(value) ? value : DEFAULT_PRIMARY_COLOR
-}
-
 function ColorField({
-  form,
-  name,
+  value,
   label,
   description,
+  disabled,
+  onSave,
 }: {
-  form: ReturnType<typeof useForm<BrandingFormValues>>
-  name: "branding_primary_color_light" | "branding_primary_color_dark"
+  value: string | null | undefined
   label: string
   description: string
+  disabled: boolean
+  onSave: (value: string | null) => Promise<void>
 }) {
+  const id = useId()
+  const pickerRef = useRef<HTMLInputElement>(null)
+  const savedColor = value || DEFAULT_PRIMARY_COLOR
+
+  useEffect(() => {
+    const picker = pickerRef.current
+    if (!picker) return
+
+    async function saveColor(event: Event) {
+      const control = event.currentTarget
+      if (
+        !(control instanceof HTMLInputElement) ||
+        control.value === savedColor.toLowerCase()
+      )
+        return
+      try {
+        await onSave(control.value)
+      } catch {
+        control.value = savedColor
+      }
+    }
+
+    picker.addEventListener("change", saveColor)
+    return () => picker.removeEventListener("change", saveColor)
+  }, [onSave, savedColor])
+
   return (
-    <FormField
-      control={form.control}
-      name={name}
-      render={({ field }) => (
-        <FormItem className="flex flex-row items-center justify-between gap-6 px-4 py-3">
-          <div className="space-y-0.5">
-            <FormLabel className="text-foreground">{label}</FormLabel>
-            <FormDescription>{description}</FormDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className="size-5 shrink-0 rounded-full border"
-              style={{ backgroundColor: previewColor(field.value) }}
-              aria-hidden
-            />
-            <div className="flex h-8 w-28 items-center rounded-md border border-input pl-3 font-mono text-xs focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring">
-              <span className="text-muted-foreground" aria-hidden>
-                #
-              </span>
-              <FormControl>
-                <Input
-                  {...field}
-                  value={field.value.replace(/^#/, "")}
-                  onChange={(event) =>
-                    field.onChange(normalizeHexInput(event.target.value))
-                  }
-                  maxLength={7}
-                  placeholder={DEFAULT_PRIMARY_COLOR.slice(1)}
-                  spellCheck={false}
-                  autoComplete="off"
-                  className="h-full border-0 pl-0.5 font-mono text-xs focus-visible:ring-0"
-                />
-              </FormControl>
-            </div>
-          </div>
-        </FormItem>
-      )}
-    />
+    <SettingsRow
+      label={<Label htmlFor={id}>{label}</Label>}
+      description={description}
+    >
+      <div className="flex items-start gap-2">
+        <input
+          key={savedColor}
+          ref={pickerRef}
+          type="color"
+          aria-label={`Pick a color for ${label.toLowerCase()}`}
+          defaultValue={savedColor}
+          disabled={disabled}
+          className="size-9 cursor-pointer rounded-md border border-input bg-transparent p-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed"
+        />
+        <div className="w-24">
+          <AutoSaveInput
+            id={id}
+            value={value ?? ""}
+            normalize={(raw) => {
+              const hex = raw.trim().replace(/^#/, "").toLowerCase()
+              return hex ? `#${hex}` : ""
+            }}
+            validate={(hex) =>
+              hex && !HEX_COLOR_PATTERN.test(hex)
+                ? "Enter six hex digits."
+                : undefined
+            }
+            placeholder={DEFAULT_PRIMARY_COLOR}
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono"
+            onSave={async (hex) => onSave(hex || null)}
+          />
+        </div>
+      </div>
+    </SettingsRow>
   )
 }
 
@@ -161,7 +158,7 @@ function BrandingPreview({
   )
 }
 
-/** Organization branding form: logo, primary colors, and terms notice. */
+/** Organization branding settings: logo, primary colors, and terms notice. */
 export function OrgSettingsBrandingForm() {
   const {
     brandingSettings,
@@ -172,36 +169,24 @@ export function OrgSettingsBrandingForm() {
   } = useOrgBrandingSettings()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const form = useForm<BrandingFormValues>({
-    resolver: zodResolver(brandingFormSchema),
-    values: {
-      branding_logo: brandingSettings?.branding_logo ?? null,
-      branding_primary_color_light:
-        brandingSettings?.branding_primary_color_light ?? "",
-      branding_primary_color_dark:
-        brandingSettings?.branding_primary_color_dark ?? "",
-      branding_terms_enabled: brandingSettings?.branding_terms_enabled ?? true,
-    },
-  })
-  const logo = form.watch("branding_logo")
-  const rawLightColor = form.watch("branding_primary_color_light")
-  const rawDarkColor = form.watch("branding_primary_color_dark")
-  const lightColor = previewColor(rawLightColor)
-  const darkColor = previewColor(rawDarkColor)
-  const colorsComplete = [rawLightColor, rawDarkColor].every(
-    (value) => value === "" || HEX_COLOR_PATTERN.test(value)
-  )
+  async function save(update: BrandingSettingsUpdate) {
+    try {
+      await updateBrandingSettings(update)
+    } catch (error) {
+      toast({ title: "Could not update branding", variant: "destructive" })
+      throw error
+    }
+  }
 
   function handleLogoChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ""
-    if (!file) {
-      return
-    }
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ""
+    if (!file) return
     if (!LOGO_TYPES.includes(file.type)) {
       toast({
         title: "Unsupported file",
         description: "Upload a PNG, JPEG, WebP, or SVG image.",
+        variant: "destructive",
       })
       return
     }
@@ -209,44 +194,19 @@ export function OrgSettingsBrandingForm() {
       toast({
         title: "Logo too large",
         description: "Logos must be 256 KB or smaller.",
+        variant: "destructive",
       })
       return
     }
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result === "string") {
-        form.setValue("branding_logo", reader.result, { shouldDirty: true })
+        void save({ branding_logo: reader.result }).catch(() => undefined)
       }
     }
+    reader.onerror = () =>
+      toast({ title: "Could not read the logo", variant: "destructive" })
     reader.readAsDataURL(file)
-  }
-
-  async function onSubmit(data: BrandingFormValues) {
-    try {
-      const dirty = form.formState.dirtyFields
-      const update: BrandingSettingsUpdate = {}
-      if (dirty.branding_logo) {
-        update.branding_logo = data.branding_logo
-      }
-      if (dirty.branding_primary_color_light) {
-        update.branding_primary_color_light =
-          data.branding_primary_color_light || null
-      }
-      if (dirty.branding_primary_color_dark) {
-        update.branding_primary_color_dark =
-          data.branding_primary_color_dark || null
-      }
-      if (dirty.branding_terms_enabled) {
-        update.branding_terms_enabled = data.branding_terms_enabled
-      }
-      await updateBrandingSettings(update)
-      toast({ title: "Branding saved" })
-    } catch {
-      toast({
-        title: "Failed to save branding",
-        description: "Check the logo and colors and try again.",
-      })
-    }
   }
 
   if (brandingSettingsIsLoading) {
@@ -254,59 +214,62 @@ export function OrgSettingsBrandingForm() {
   }
   if (brandingSettingsError || !brandingSettings) {
     return (
-      <AlertNotification
-        level="error"
-        message={`Error loading branding settings: ${brandingSettingsError?.message || "Unknown error"}`}
-      />
+      <p role="alert" className="text-sm text-destructive">
+        Could not load branding settings.
+      </p>
     )
   }
 
+  const logo = brandingSettings.branding_logo ?? null
+  const lightColor = brandingSettings.branding_primary_color_light
+  const darkColor = brandingSettings.branding_primary_color_dark
+  const terms = brandingSettings.branding_terms_enabled ?? true
+  const pending = updateBrandingSettingsIsPending
+
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-        <section className="space-y-3">
-          <h3 className="text-sm font-medium">Logo</h3>
-          <div className="flex items-center justify-between gap-6 rounded-lg border px-4 py-3">
-            <div className="flex items-center gap-4">
-              <div className="flex size-12 items-center justify-center rounded-md border bg-muted/40">
+    <>
+      <SettingsSection title="Logo">
+        <SettingsCard>
+          <SettingsRow
+            label={
+              <div className="flex items-center gap-3">
                 {logo ? (
                   <img
                     src={logo}
                     alt="Organization logo"
-                    className="max-h-10 max-w-10 object-contain"
+                    className="size-9 object-contain"
                   />
                 ) : (
-                  <ImageIcon className="size-4 text-muted-foreground" />
+                  <ImageIcon
+                    aria-hidden
+                    className="size-4 text-muted-foreground"
+                  />
                 )}
+                <span>Organization logo</span>
               </div>
-              <div className="space-y-0.5">
-                <p className="text-sm font-medium">Organization logo</p>
-                <p className="text-sm text-muted-foreground">
-                  Shown on sign-in and sign-up in place of the Tracecat logo.
-                  PNG, JPEG, WebP, or SVG, up to 256 KB.
-                </p>
-              </div>
-            </div>
+            }
+            description="PNG, JPEG, WebP or SVG, up to 256 KB."
+          >
             <div className="flex items-center gap-2">
               {logo && (
                 <Button
-                  type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={pending}
                   onClick={() =>
-                    form.setValue("branding_logo", null, { shouldDirty: true })
+                    void save({ branding_logo: null }).catch(() => undefined)
                   }
                 >
                   Remove
                 </Button>
               )}
               <Button
-                type="button"
                 variant="outline"
                 size="sm"
+                disabled={pending}
                 onClick={() => fileInputRef.current?.click()}
               >
-                Upload
+                Upload logo
               </Button>
               <input
                 ref={fileInputRef}
@@ -316,68 +279,64 @@ export function OrgSettingsBrandingForm() {
                 onChange={handleLogoChange}
               />
             </div>
-          </div>
-        </section>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
-        <section className="space-y-3">
-          <h3 className="text-sm font-medium">Primary color</h3>
-          <div className="divide-y rounded-lg border">
-            <ColorField
-              form={form}
-              name="branding_primary_color_light"
-              label="Light mode"
-              description="Buttons, links, and focus rings in light mode."
-            />
-            <ColorField
-              form={form}
-              name="branding_primary_color_dark"
-              label="Dark mode"
-              description="Buttons, links, and focus rings in dark mode."
-            />
-          </div>
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <BrandingPreview mode="light" color={lightColor} logo={logo} />
-            <BrandingPreview mode="dark" color={darkColor} logo={logo} />
-          </div>
-        </section>
-
-        <section className="space-y-3">
-          <h3 className="text-sm font-medium">Sign-in page</h3>
-          <FormField
-            control={form.control}
-            name="branding_terms_enabled"
-            render={({ field }) => (
-              <FormItem className="flex flex-row items-center justify-between rounded-lg border px-4 py-3">
-                <div className="space-y-0.5">
-                  <FormLabel>Show terms and privacy</FormLabel>
-                  <FormDescription>
-                    Show the Terms of Service and Privacy Policy notice on
-                    sign-in and sign-up.
-                  </FormDescription>
-                </div>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
+      <SettingsSection title="Primary color">
+        <SettingsCard>
+          <ColorField
+            value={lightColor}
+            label="Light mode"
+            description="Buttons, links and focus rings in light mode."
+            disabled={pending}
+            onSave={(color) => save({ branding_primary_color_light: color })}
           />
-        </section>
+          <ColorField
+            value={darkColor}
+            label="Dark mode"
+            description="Buttons, links and focus rings in dark mode."
+            disabled={pending}
+            onSave={(color) => save({ branding_primary_color_dark: color })}
+          />
+        </SettingsCard>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <BrandingPreview
+            mode="light"
+            color={lightColor || DEFAULT_PRIMARY_COLOR}
+            logo={logo}
+          />
+          <BrandingPreview
+            mode="dark"
+            color={darkColor || DEFAULT_PRIMARY_COLOR}
+            logo={logo}
+          />
+        </div>
+      </SettingsSection>
 
-        <Button
-          type="submit"
-          size="sm"
-          disabled={
-            updateBrandingSettingsIsPending ||
-            !form.formState.isDirty ||
-            !colorsComplete
-          }
-        >
-          {updateBrandingSettingsIsPending ? "Saving..." : "Save changes"}
-        </Button>
-      </form>
-    </Form>
+      <SettingsSection title="Sign-in page">
+        <SettingsCard>
+          <SettingsRow
+            label={
+              <Label htmlFor="branding-terms">Show terms and privacy</Label>
+            }
+            description="Show the terms and privacy notice on sign-in and sign-up."
+          >
+            <Switch
+              id="branding-terms"
+              checked={terms}
+              disabled={pending}
+              onCheckedChange={(checked) => {
+                if (checked !== terms) {
+                  void save({ branding_terms_enabled: checked }).catch(
+                    () => undefined
+                  )
+                }
+              }}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+    </>
   )
 }

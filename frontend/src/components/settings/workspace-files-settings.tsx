@@ -1,26 +1,15 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
-import { RefreshCwIcon } from "lucide-react"
-import { useState } from "react"
-import { useForm } from "react-hook-form"
+import { X } from "lucide-react"
 import { z } from "zod"
 import type { WorkspaceRead } from "@/client"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  SETTINGS_ROW_CLASS_NAME,
   SettingsCard,
+  SettingsRow,
 } from "@/components/settings/settings-layout"
-import { CustomTagInput } from "@/components/tags-input"
 import { Button } from "@/components/ui/button"
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form"
+import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useWorkspaceSettings } from "@/lib/hooks"
 
@@ -74,183 +63,151 @@ export function buildFilesSettingsUpdate(
   }
 }
 
+type AttachmentListKey =
+  | "allowed_attachment_extensions"
+  | "allowed_attachment_mime_types"
+
+function AttachmentList({
+  name,
+  label,
+  placeholder,
+  values,
+  disabled,
+  onSave,
+}: {
+  name: AttachmentListKey
+  label: string
+  placeholder: string
+  values: string[] | null | undefined
+  disabled: boolean
+  onSave: (values: string[] | null) => Promise<void>
+}) {
+  async function saveList(next: string[] | null) {
+    const parsed = filesSettingsSchema.parse({
+      [name]: next?.map((text) => ({ id: text, text })),
+    })
+    await onSave(buildFilesSettingsUpdate(parsed)[name] ?? null)
+  }
+
+  return (
+    <div className="flex flex-col gap-2 px-4 py-3">
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor={name}>{label}</Label>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={disabled || !values?.length}
+          onClick={() => void saveList(null).catch(() => undefined)}
+        >
+          Reset to default
+        </Button>
+      </div>
+      {values && values.length > 0 ? (
+        <ul aria-label={label} className="flex flex-wrap gap-1.5">
+          {values.map((value) => (
+            <li
+              key={value}
+              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+            >
+              {value}
+              <button
+                type="button"
+                aria-label={`Remove ${value}`}
+                disabled={disabled}
+                onClick={() =>
+                  void saveList(values.filter((item) => item !== value)).catch(
+                    () => undefined
+                  )
+                }
+                className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-muted-foreground">Using the default list.</p>
+      )}
+      <AutoSaveInput
+        id={name}
+        value=""
+        normalize={(value) => value.trim()}
+        placeholder={placeholder}
+        readOnly={disabled}
+        onSave={async (value) => {
+          const next = values ?? []
+          if (!next.includes(value)) {
+            await saveList([...next, value])
+          }
+          return ""
+        }}
+      />
+    </div>
+  )
+}
+
 interface WorkspaceFilesSettingsProps {
   workspace: WorkspaceRead
 }
 
+/** Controls which file attachments the workspace accepts. */
 export function WorkspaceFilesSettings({
   workspace,
 }: WorkspaceFilesSettingsProps) {
-  const systemDefaultExtensions =
-    workspace.settings?.effective_allowed_attachment_extensions || []
-  const systemDefaultMimeTypes =
-    workspace.settings?.effective_allowed_attachment_mime_types || []
-  const [inheritAttachmentExtensions, setInheritAttachmentExtensions] =
-    useState(false)
-  const [inheritAttachmentMimeTypes, setInheritAttachmentMimeTypes] =
-    useState(false)
-
-  const { updateWorkspace, isUpdating } = useWorkspaceSettings(workspace.id)
-
-  const form = useForm<FilesSettingsForm>({
-    resolver: zodResolver(filesSettingsSchema),
-    mode: "onChange",
-    defaultValues: {
-      allowed_attachment_extensions: workspace.settings
-        ?.allowed_attachment_extensions?.length
-        ? workspace.settings.allowed_attachment_extensions.map(
-            (ext, index) => ({
-              id: `ext-${index}`,
-              text: ext,
-            })
-          )
-        : undefined,
-      allowed_attachment_mime_types: workspace.settings
-        ?.allowed_attachment_mime_types?.length
-        ? workspace.settings.allowed_attachment_mime_types.map(
-            (mime, index) => ({
-              id: `mime-${index}`,
-              text: mime,
-            })
-          )
-        : undefined,
-      validate_attachment_magic_number:
-        workspace.settings?.validate_attachment_magic_number ?? true,
-    },
-  })
-
-  async function onSubmit(values: FilesSettingsForm) {
-    await updateWorkspace({
-      settings: buildFilesSettingsUpdate(values, {
-        inheritAttachmentExtensions,
-        inheritAttachmentMimeTypes,
-      }),
-    })
-  }
+  const { updateWorkspace, isUpdating } = useWorkspaceSettings(
+    workspace.id,
+    undefined,
+    { quiet: true }
+  )
+  const settings = workspace.settings
+  const validateFileContent = settings?.validate_attachment_magic_number ?? true
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
-        <SettingsCard>
-          <FormField
-            control={form.control}
-            name="allowed_attachment_extensions"
-            render={({ field }) => (
-              <FormItem className="space-y-2 px-4 py-3">
-                <div className="flex items-center justify-between">
-                  <FormLabel>Allowed file extensions</FormLabel>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setInheritAttachmentExtensions(true)
-                      field.onChange(
-                        systemDefaultExtensions.map((ext, index) => ({
-                          id: `ext-default-${index}`,
-                          text: ext,
-                        }))
-                      )
-                    }}
-                    className="h-auto p-1"
-                  >
-                    <RefreshCwIcon className="size-3" />
-                  </Button>
-                </div>
-                <FormControl>
-                  <CustomTagInput
-                    {...field}
-                    placeholder="Enter an extension..."
-                    tags={field.value || []}
-                    setTags={(tags) => {
-                      setInheritAttachmentExtensions(false)
-                      field.onChange(tags)
-                    }}
-                  />
-                </FormControl>
-                <FormDescription>
-                  Add file extensions that users can upload as attachments
-                  (e.g., .pdf, .docx, .png)
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name="allowed_attachment_mime_types"
-            render={({ field }) => (
-              <FormItem className="space-y-2 px-4 py-3">
-                <div className="flex items-center justify-between">
-                  <FormLabel>Allowed MIME types</FormLabel>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setInheritAttachmentMimeTypes(true)
-                      field.onChange(
-                        systemDefaultMimeTypes.map((mime, index) => ({
-                          id: `mime-default-${index}`,
-                          text: mime,
-                        }))
-                      )
-                    }}
-                    className="h-auto p-1"
-                  >
-                    <RefreshCwIcon className="size-3" />
-                  </Button>
-                </div>
-                <FormControl>
-                  <CustomTagInput
-                    {...field}
-                    placeholder="Enter a MIME type..."
-                    tags={field.value || []}
-                    setTags={(tags) => {
-                      setInheritAttachmentMimeTypes(false)
-                      field.onChange(tags)
-                    }}
-                  />
-                </FormControl>
-                <FormDescription>
-                  Add MIME types that are allowed for attachments (e.g.,
-                  application/pdf, image/jpeg)
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name="validate_attachment_magic_number"
-            render={({ field }) => (
-              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
-                <div className="space-y-0.5">
-                  <FormLabel>Validate file content</FormLabel>
-                  <FormDescription>
-                    Verify that uploaded files match their declared type by
-                    checking file signatures. Disabling this may allow malicious
-                    files disguised as other formats.
-                  </FormDescription>
-                </div>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-        </SettingsCard>
-        <div className="flex justify-end">
-          <Button type="submit" disabled={isUpdating} size="sm">
-            {isUpdating ? "Saving..." : "Save"}
-          </Button>
-        </div>
-      </form>
-    </Form>
+    <SettingsCard>
+      <AttachmentList
+        name="allowed_attachment_extensions"
+        label="Allowed file extensions"
+        placeholder="Add an extension, e.g. .pdf"
+        values={settings?.allowed_attachment_extensions}
+        disabled={isUpdating}
+        onSave={async (values) => {
+          await updateWorkspace({
+            settings: { allowed_attachment_extensions: values },
+          })
+        }}
+      />
+      <AttachmentList
+        name="allowed_attachment_mime_types"
+        label="Allowed MIME types"
+        placeholder="Add a MIME type, e.g. application/pdf"
+        values={settings?.allowed_attachment_mime_types}
+        disabled={isUpdating}
+        onSave={async (values) => {
+          await updateWorkspace({
+            settings: { allowed_attachment_mime_types: values },
+          })
+        }}
+      />
+      <SettingsRow
+        label={
+          <Label htmlFor="validate-file-content">Validate file content</Label>
+        }
+        description="Check that uploaded files match their declared type."
+      >
+        <Switch
+          id="validate-file-content"
+          checked={validateFileContent}
+          disabled={isUpdating}
+          onCheckedChange={(checked) => {
+            if (checked !== validateFileContent) {
+              void updateWorkspace({
+                settings: { validate_attachment_magic_number: checked },
+              }).catch(() => undefined)
+            }
+          }}
+        />
+      </SettingsRow>
+    </SettingsCard>
   )
 }

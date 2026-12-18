@@ -1,31 +1,18 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
 import { z } from "zod"
 import type { WorkspaceRead } from "@/client"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  SETTINGS_ROW_CLASS_NAME,
   SettingsCard,
+  SettingsRow,
 } from "@/components/settings/settings-layout"
-import { Button } from "@/components/ui/button"
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { useWorkspaceSettings } from "@/lib/hooks"
 
 export const generalSettingsSchema = z.object({
   name: z.string().trim().min(1, "Workspace name is required"),
 })
-
-type GeneralSettingsForm = z.infer<typeof generalSettingsSchema>
 
 interface WorkspaceGeneralSettingsProps {
   workspace: WorkspaceRead
@@ -34,53 +21,30 @@ interface WorkspaceGeneralSettingsProps {
 export function WorkspaceGeneralSettings({
   workspace,
 }: WorkspaceGeneralSettingsProps) {
-  const { updateWorkspace, isUpdating } = useWorkspaceSettings(workspace.id)
-
-  const form = useForm<GeneralSettingsForm>({
-    resolver: zodResolver(generalSettingsSchema),
-    mode: "onChange",
-    defaultValues: {
-      name: workspace.name,
-    },
+  const { updateWorkspace } = useWorkspaceSettings(workspace.id, undefined, {
+    quiet: true,
   })
 
-  async function onSubmit(values: GeneralSettingsForm) {
-    await updateWorkspace({ name: values.name })
-  }
-
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
-        <SettingsCard>
-          <FormField
-            control={form.control}
-            name="name"
-            render={({ field }) => (
-              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
-                <div className="space-y-0.5">
-                  <FormLabel>Name</FormLabel>
-                  <FormDescription>
-                    Shown in the workspace switcher.
-                  </FormDescription>
-                  <FormMessage />
-                </div>
-                <FormControl>
-                  <Input
-                    {...field}
-                    placeholder="Enter workspace name"
-                    className="w-64"
-                  />
-                </FormControl>
-              </FormItem>
-            )}
+    <SettingsCard>
+      <SettingsRow
+        label={<Label htmlFor="workspace-name">Name</Label>}
+        description="Shown in the workspace switcher."
+      >
+        <div className="w-48 sm:w-64">
+          <AutoSaveInput
+            id="workspace-name"
+            value={workspace.name}
+            normalize={(name) => name.trim()}
+            validate={(name) => {
+              const result = generalSettingsSchema.safeParse({ name })
+              return result.error?.issues[0]?.message
+            }}
+            onSave={async (name) => (await updateWorkspace({ name })).name}
+            placeholder="Enter workspace name"
           />
-        </SettingsCard>
-        <div className="flex justify-end">
-          <Button type="submit" disabled={isUpdating} size="sm">
-            {isUpdating ? "Saving..." : "Save"}
-          </Button>
         </div>
-      </form>
-    </Form>
+      </SettingsRow>
+    </SettingsCard>
   )
 }

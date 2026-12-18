@@ -3252,13 +3252,8 @@ export function useOrgSamlSettings() {
   } = useMutation({
     mutationFn: async (params: SettingsUpdateSamlSettingsData) =>
       await settingsUpdateSamlSettings(params),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["org-saml-settings"] })
-      toast({
-        title: "Updated SAML settings",
-        description: "SAML settings updated successfully.",
-      })
-    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["org-saml-settings"] }),
     onError: (error: TracecatApiError) => {
       switch (error.status) {
         case 403:
@@ -3312,13 +3307,9 @@ export function useOrgAppSettings() {
   } = useMutation({
     mutationFn: async (params: SettingsUpdateAppSettingsData) =>
       await settingsUpdateAppSettings(params),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["org-app-settings"] })
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ["workspace"] })
-      toast({
-        title: "Updated application settings",
-        description: "Application settings updated successfully.",
-      })
+      await queryClient.invalidateQueries({ queryKey: ["org-app-settings"] })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -6537,7 +6528,8 @@ export function useDragDivider({
 
 export function useWorkspaceSettings(
   workspaceId: string,
-  onWorkspaceDeleted?: () => void
+  onWorkspaceDeleted?: () => void,
+  { quiet = false }: { quiet?: boolean } = {}
 ) {
   const queryClient = useQueryClient()
 
@@ -6549,13 +6541,16 @@ export function useWorkspaceSettings(
         requestBody: params,
       })
     },
-    onSuccess: () => {
+    onSuccess: (workspace) => {
+      queryClient.setQueryData(["workspace", workspaceId], workspace)
       queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId] })
       queryClient.invalidateQueries({ queryKey: ["workspaces"] })
-      toast({
-        title: "Workspace updated",
-        description: "Workspace settings updated successfully.",
-      })
+      if (!quiet) {
+        toast({
+          title: "Workspace updated",
+          description: "Workspace settings updated successfully.",
+        })
+      }
     },
     onError: (error) => {
       console.error("Failed to update workspace", error)

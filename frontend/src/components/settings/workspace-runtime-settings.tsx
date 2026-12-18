@@ -1,23 +1,13 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
 import { z } from "zod"
 import type { WorkspaceRead } from "@/client"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  SETTINGS_ROW_CLASS_NAME,
   SettingsCard,
+  SettingsRow,
 } from "@/components/settings/settings-layout"
-import { Button } from "@/components/ui/button"
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useWorkspaceSettings } from "@/lib/hooks"
 
@@ -60,89 +50,70 @@ export function buildRuntimeSettingsUpdate(values: RuntimeSettingsForm) {
 export function WorkspaceRuntimeSettings({
   workspace,
 }: WorkspaceRuntimeSettingsProps) {
-  const { updateWorkspace, isUpdating } = useWorkspaceSettings(workspace.id)
-
-  const form = useForm<RuntimeSettingsForm>({
-    resolver: zodResolver(runtimeSettingsSchema),
-    mode: "onChange",
-    defaultValues: {
-      workflow_unlimited_timeout_enabled:
-        workspace.settings?.workflow_unlimited_timeout_enabled ?? false,
-      workflow_default_timeout_seconds:
-        workspace.settings?.workflow_default_timeout_seconds || undefined,
-    },
-  })
-
-  async function onSubmit(values: RuntimeSettingsForm) {
-    await updateWorkspace({
-      settings: buildRuntimeSettingsUpdate(values),
-    })
-  }
+  const { updateWorkspace, isUpdating } = useWorkspaceSettings(
+    workspace.id,
+    undefined,
+    { quiet: true }
+  )
+  const unlimited =
+    workspace.settings?.workflow_unlimited_timeout_enabled ?? false
+  const timeout = workspace.settings?.workflow_default_timeout_seconds || ""
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
-        <SettingsCard>
-          <FormField
-            control={form.control}
-            name="workflow_unlimited_timeout_enabled"
-            render={({ field }) => (
-              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
-                <div className="space-y-0.5">
-                  <FormLabel>Unlimited workflow timeout</FormLabel>
-                  <FormDescription>
-                    Force all workflows to run indefinitely without timeout
-                    constraints.
-                  </FormDescription>
-                </div>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
+    <SettingsCard>
+      <SettingsRow
+        label={
+          <Label htmlFor="unlimited-timeout">Unlimited workflow timeout</Label>
+        }
+        description="Allow workflows to run without a timeout."
+      >
+        <Switch
+          id="unlimited-timeout"
+          checked={unlimited}
+          disabled={isUpdating}
+          onCheckedChange={(checked) => {
+            if (checked !== unlimited) {
+              void updateWorkspace({
+                settings: { workflow_unlimited_timeout_enabled: checked },
+              }).catch(() => undefined)
+            }
+          }}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label={
+          <Label htmlFor="default-timeout">Default workflow timeout</Label>
+        }
+        description="Default workflow timeout in seconds."
+      >
+        <div className="w-24">
+          <AutoSaveInput
+            id="default-timeout"
+            type="number"
+            min={1}
+            placeholder="300"
+            value={String(timeout)}
+            normalize={(value) => (value === "" ? "" : String(Number(value)))}
+            validate={(value) =>
+              runtimeSettingsSchema.safeParse({
+                workflow_default_timeout_seconds: value
+                  ? Number(value)
+                  : undefined,
+              }).error?.issues[0]?.message
+            }
+            disabled={unlimited}
+            onSave={async (value) => {
+              await updateWorkspace({
+                settings: buildRuntimeSettingsUpdate({
+                  workflow_default_timeout_seconds: value
+                    ? Number(value)
+                    : undefined,
+                }),
+              })
+            }}
           />
-
-          <FormField
-            control={form.control}
-            name="workflow_default_timeout_seconds"
-            render={({ field }) => (
-              <FormItem className={SETTINGS_ROW_CLASS_NAME}>
-                <div className="space-y-0.5">
-                  <FormLabel>Default workflow timeout</FormLabel>
-                  <FormDescription>
-                    Default timeout in seconds for workflows in this workspace.
-                    Disabled if unlimited timeout is enabled.
-                  </FormDescription>
-                </div>
-                <FormControl>
-                  <Input
-                    type="number"
-                    min={1}
-                    placeholder="300"
-                    {...field}
-                    value={field.value ?? ""}
-                    onChange={(e) =>
-                      field.onChange(
-                        e.target.value ? Number(e.target.value) : undefined
-                      )
-                    }
-                    disabled={form.watch("workflow_unlimited_timeout_enabled")}
-                    className="w-24"
-                  />
-                </FormControl>
-              </FormItem>
-            )}
-          />
-        </SettingsCard>
-        <div className="flex justify-end">
-          <Button type="submit" disabled={isUpdating} size="sm">
-            {isUpdating ? "Saving..." : "Save"}
-          </Button>
         </div>
-      </form>
-    </Form>
+      </SettingsRow>
+    </SettingsCard>
   )
 }

@@ -55,7 +55,7 @@ jest.mock("@/components/loading/spinner", () => ({
 }))
 
 jest.mock("@/components/nav/controls-header", () => ({
-  ControlsHeader: () => null,
+  ControlsHeader: () => <header aria-label="Workspace controls" />,
 }))
 
 jest.mock("@/components/nav/dynamic-nav", () => ({
@@ -364,6 +364,21 @@ describe("WorkspaceLayout setup dialog", () => {
     mockFormsAccess = "enabled"
     mockBuiltinContentPackEnabled = true
     mockUseScopeCheck.mockImplementation((scope) => mockScopes[scope] ?? false)
+  })
+
+  it.each([
+    ["/general/cases", true],
+    ["/cases", false],
+    ["/cases/case-1", false],
+  ])("renders the shared header for %s: %s", (suffix, showHeader) => {
+    mockPathname = `/workspaces/workspace-1${suffix}`
+
+    render(<WorkspaceLayout>Workspace content</WorkspaceLayout>)
+
+    expect(screen.getByText("Workspace content")).toBeInTheDocument()
+    expect(!!screen.queryByRole("banner", { name: "Workspace controls" })).toBe(
+      showHeader
+    )
   })
 
   it.each([

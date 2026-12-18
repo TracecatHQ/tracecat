@@ -311,7 +311,9 @@ function WorkspaceChildrenContent({
   }, [intakePath, router])
 
   const isWorkflowBuilder = !!params?.workflowId
-  const isCasesPage = Boolean(pathname?.match(/\/cases(\/|$)/))
+  const casesPath = `/workspaces/${workspaceId}/cases`
+  const isCasesPage =
+    pathname === casesPath || pathname?.startsWith(`${casesPath}/`)
   const isSessionsPage = pathname?.includes("/sessions")
   const isTablesPage = Boolean(pathname?.match(/\/tables(\/|$)/))
   const isSettingsPage = pathname?.includes("/settings")
