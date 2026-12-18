@@ -56,10 +56,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
 import {
   isValidSqlIntegerInput,
   isValidSqlNumericInput,
 } from "@/lib/sql-value-validation"
+
+/**
+ * Text inputs grow with their content and can be dragged taller, from one
+ * input row up to the 400px cap the chat composer uses, so long values such
+ * as closing notes stay visible without scrolling sideways.
+ */
+const CLOSURE_TEXT_FIELD_CLASS =
+  "max-h-[400px] min-h-9 resize-y [field-sizing:content]"
 
 interface CaseClosureDialogProps {
   open: boolean
@@ -344,10 +353,12 @@ function ClosureFieldInput({
       return (
         <div className="space-y-1.5">
           <Label className="text-sm">{field.display_name}</Label>
-          <Input
+          <Textarea
+            rows={1}
             value={typeof value === "string" ? value : ""}
             onChange={(e) => onChange(e.target.value)}
             placeholder={`Enter ${field.display_name}...`}
+            className={CLOSURE_TEXT_FIELD_CLASS}
           />
         </div>
       )
@@ -465,10 +476,12 @@ function ClosureFieldInput({
       return (
         <div className="space-y-1.5">
           <Label className="text-sm">{field.display_name}</Label>
-          <Input
+          <Textarea
+            rows={1}
             value={typeof value === "string" ? value : ""}
             onChange={(e) => onChange(e.target.value)}
             placeholder={`Enter ${field.display_name}...`}
+            className={CLOSURE_TEXT_FIELD_CLASS}
           />
         </div>
       )
