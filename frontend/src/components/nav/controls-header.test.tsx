@@ -183,3 +183,28 @@ describe("ControlsHeader on workspace settings pages", () => {
     expect(screen.getByText("Settings")).toBeInTheDocument()
   })
 })
+
+describe("ControlsHeader on response pages", () => {
+  it("renders Response runs as a top-level Monitor breadcrumb without Cases", () => {
+    mockPathname = "/workspaces/workspace-1/response-runs"
+    scopes = new Set(["case:read", "workflow:read"])
+
+    render(<ControlsHeader />)
+
+    expect(screen.getByText("Response runs")).toBeInTheDocument()
+    expect(screen.queryByText("Cases")).not.toBeInTheDocument()
+  })
+
+  it("keeps Response actions under Cases", () => {
+    mockPathname = "/workspaces/workspace-1/response-actions"
+    scopes = new Set(["case:read"])
+
+    render(<ControlsHeader />)
+
+    expect(screen.getByText("Response actions")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Cases" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/cases"
+    )
+  })
+})

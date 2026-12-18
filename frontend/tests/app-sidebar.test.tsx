@@ -317,9 +317,10 @@ describe("AppSidebar", () => {
     expect(screen.queryByText("Requires upgrade")).not.toBeInTheDocument()
   })
 
-  it("lists Response runs under Cases for users who can read workflows", () => {
+  it("lists Response runs under Monitor alongside Runs and Sessions", () => {
     mockPathname = "/workspaces/workspace-1/response-runs"
     mockScopes = {
+      "agent:read": true,
       "case:read": true,
       "workflow:read": true,
     }
@@ -332,17 +333,43 @@ describe("AppSidebar", () => {
       "/workspaces/workspace-1/response-runs"
     )
     expect(link.closest("[data-active]")).toHaveAttribute("data-active", "true")
+    expect(screen.getByRole("link", { name: "Runs" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Sessions" })).toBeInTheDocument()
     expect(
-      screen.getByRole("link", { name: "Response actions" })
-    ).toBeInTheDocument()
+      screen.queryByRole("link", { name: "Response actions" })
+    ).not.toBeInTheDocument()
   })
 
-  it("hides Response runs from users who cannot read workflows", () => {
+  it("keeps Response actions under Cases without Response runs", () => {
     mockPathname = "/workspaces/workspace-1/response-actions"
-    mockScopes = { "case:read": true }
+    mockScopes = {
+      "case:read": true,
+      "workflow:read": true,
+    }
 
     renderSidebar()
 
+    const link = screen.getByRole("link", { name: "Response actions" })
+    expect(link).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/response-actions"
+    )
+    expect(link.closest("[data-active]")).toHaveAttribute("data-active", "true")
+    expect(
+      screen.queryByRole("link", { name: "Response runs" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("hides Response runs from users who cannot read workflows", () => {
+    mockPathname = "/workspaces/workspace-1/sessions"
+    mockScopes = { "agent:read": true }
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Monitor" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/sessions"
+    )
     expect(
       screen.queryByRole("link", { name: "Response runs" })
     ).not.toBeInTheDocument()

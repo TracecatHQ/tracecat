@@ -1963,8 +1963,7 @@ function CasesListDocumentTitle({ workspaceId }: { workspaceId: string }) {
 function getPageConfig(
   pathname: string,
   workspaceId: string,
-  searchParams: ReturnType<typeof useSearchParams> | null,
-  canViewCases: boolean
+  searchParams: ReturnType<typeof useSearchParams> | null
 ): PageConfig | null {
   const basePath = `/workspaces/${workspaceId}`
 
@@ -2014,10 +2013,6 @@ function getPageConfig(
   if (pagePath.startsWith("/response-runs")) {
     return {
       title: "Response runs",
-      // Members who can read runs but not cases get no link to the cases list.
-      parent: canViewCases
-        ? { label: "Cases", href: `${basePath}/cases` }
-        : { label: "Cases" },
     }
   }
 
@@ -2365,7 +2360,6 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
   const searchParams = useSearchParams()
   const workspaceId = useWorkspaceId()
   const scope = useWorkspaceBreadcrumbScope()
-  const canViewCases = useScopeCheck("case:read") === true
   const pagePath = pathname
     ? pathname.replace(`/workspaces/${workspaceId}`, "") || "/"
     : "/"
@@ -2376,7 +2370,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
   const caseId = isCaseDetail ? isCaseDetail[1] : null
 
   const pageConfig = pathname
-    ? getPageConfig(pathname, workspaceId, searchParams ?? null, canViewCases)
+    ? getPageConfig(pathname, workspaceId, searchParams ?? null)
     : null
   let documentTitle = pageConfig?.documentTitle ?? null
   if (!documentTitle && typeof pageConfig?.title === "string") {

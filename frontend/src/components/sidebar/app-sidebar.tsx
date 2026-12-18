@@ -612,14 +612,6 @@ export function AppSidebar({
           heading: "Response",
         },
         {
-          title: "Response runs",
-          url: `${basePath}/response-runs`,
-          icon: ListVideoIcon,
-          isActive: under("/response-runs"),
-          visible: canViewWorkflows === true,
-          heading: "Response",
-        },
-        {
           title: "Fields",
           url: `${basePath}/cases/custom-fields`,
           icon: BracesIcon,
@@ -686,6 +678,13 @@ export function AppSidebar({
           items: sessionViewItems.length > 0 ? sessionViewItems : undefined,
           badgeCount: pendingApprovalsCount,
           badgeLabel: `${pendingApprovalsCount} pending approval${pendingApprovalsCount === 1 ? "" : "s"}`,
+        },
+        {
+          title: "Response runs",
+          url: `${basePath}/response-runs`,
+          icon: ListVideoIcon,
+          isActive: under("/response-runs"),
+          visible: canViewWorkflows === true,
         },
       ],
     },
