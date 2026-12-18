@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { SettingsModal } from "@/components/settings/settings-modal"
 import type { SettingsSection } from "@/components/settings/settings-modal-context"
@@ -10,18 +10,9 @@ import type { SettingsSection } from "@/components/settings/settings-modal-conte
 const mockSetOpen = jest.fn()
 const mockSetActiveSection = jest.fn()
 const mockLogout = jest.fn()
-const mockUseUserScopes = jest.fn()
-const mockUseWorkspaceManager = jest.fn()
-const mockClearLastWorkspaceId = jest.fn()
-const mockWorkspaceSettingsContainer = jest.fn()
 
-let mockScopes = ["*"]
-let mockContextWorkspaceId: string | undefined = "workspace-123"
-let mockLastWorkspaceId: string | undefined
 let mockOpen = true
 let mockActiveSection: SettingsSection = "profile"
-let mockWorkspaces = [{ id: "workspace-123", name: "Workspace 123" }]
-let mockScopesByWorkspaceId: Record<string, string[]> = {}
 let mockChannelsPreview = false
 
 jest.mock("@/components/settings/settings-modal-context", () => ({
@@ -35,19 +26,6 @@ jest.mock("@/components/settings/settings-modal-context", () => ({
 
 jest.mock("@/components/settings/profile-settings", () => ({
   ProfileSettings: () => <div>Profile content</div>,
-}))
-
-jest.mock("@/components/settings/workspace-settings-container", () => ({
-  WorkspaceSettingsContainer: ({
-    workspaceId,
-    activeSection,
-  }: {
-    workspaceId: string
-    activeSection: SettingsSection
-  }) => {
-    mockWorkspaceSettingsContainer({ workspaceId, activeSection })
-    return <div>Workspace settings content</div>
-  },
 }))
 
 jest.mock("@/components/ui/dialog", () => ({
@@ -102,169 +80,23 @@ jest.mock("@/hooks/use-auth", () => ({
   }),
 }))
 
-jest.mock("@/lib/hooks", () => ({
-  useUserScopes: (workspaceId?: string, options?: { enabled?: boolean }) => {
-    mockUseUserScopes(workspaceId, options)
-    return {
-      userScopes: {
-        scopes:
-          (workspaceId && mockScopesByWorkspaceId[workspaceId]) ?? mockScopes,
-      },
-      isLoading: false,
-    }
-  },
-  useWorkspaceManager: () => {
-    mockUseWorkspaceManager()
-    return {
-      clearLastWorkspaceId: mockClearLastWorkspaceId,
-      getLastWorkspaceId: () => mockLastWorkspaceId,
-      workspaces: mockWorkspaces,
-    }
-  },
-}))
-
-jest.mock("@/providers/workspace-id", () => ({
-  useOptionalWorkspaceId: () => mockContextWorkspaceId,
-}))
-
-describe("SettingsModal workspace navigation", () => {
+describe("SettingsModal navigation", () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    mockScopes = ["*"]
-    mockContextWorkspaceId = "workspace-123"
-    mockLastWorkspaceId = undefined
     mockOpen = true
     mockActiveSection = "profile"
     mockChannelsPreview = false
-    mockWorkspaces = [{ id: "workspace-123", name: "Workspace 123" }]
-    mockScopesByWorkspaceId = {}
   })
 
-  it("shows workspace settings sections for the current writable workspace", () => {
+  it("shows account sections only, with no workspace settings", () => {
     render(<SettingsModal />)
 
-    expect(mockUseUserScopes).toHaveBeenCalledWith("workspace-123", {
-      enabled: true,
-    })
+    expect(screen.getByRole("button", { name: "Profile" })).toBeInTheDocument()
+    expect(screen.queryByText("Workspace")).not.toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "AI models" })
-    ).toBeInTheDocument()
-    // General, Workflows, Cases and Files live on the workspace General page.
-    for (const name of ["General", "Workflows", "Cases", "Files"]) {
-      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
-    }
-    // Git sync lives on its own workspace page, not in settings.
-    expect(
-      screen.queryByRole("button", { name: /git sync/i })
-    ).not.toBeInTheDocument()
-  })
-
-  it("hides workspace settings sections without workspace update access", () => {
-    mockScopes = ["workspace:read"]
-
-    render(<SettingsModal />)
-
-    expect(mockUseUserScopes).toHaveBeenCalledWith("workspace-123", {
-      enabled: true,
-    })
-    expect(
-      screen.queryByRole("button", { name: "General" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Workflows" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Files" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: /git sync/i })
+      screen.queryByRole("button", { name: "AI models" })
     ).not.toBeInTheDocument()
     expect(screen.getByText("Profile content")).toBeInTheDocument()
-  })
-
-  it("falls back to profile-only navigation outside a workspace context", () => {
-    mockContextWorkspaceId = undefined
-    mockWorkspaces = []
-
-    render(<SettingsModal />)
-
-    expect(mockUseUserScopes).toHaveBeenCalledWith(undefined, {
-      enabled: false,
-    })
-    expect(
-      screen.queryByRole("button", { name: "General" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Workflows" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Files" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: /git sync/i })
-    ).not.toBeInTheDocument()
-    expect(screen.getByText("Profile content")).toBeInTheDocument()
-  })
-
-  it("falls back to the first accessible workspace when the last viewed cookie is stale", async () => {
-    mockContextWorkspaceId = undefined
-    mockLastWorkspaceId = "missing-workspace"
-    mockWorkspaces = [
-      { id: "workspace-456", name: "Workspace 456" },
-      { id: "workspace-789", name: "Workspace 789" },
-    ]
-
-    render(<SettingsModal />)
-
-    await waitFor(() => {
-      expect(mockUseUserScopes).toHaveBeenCalledWith("workspace-456", {
-        enabled: true,
-      })
-      expect(mockClearLastWorkspaceId).toHaveBeenCalled()
-      expect(
-        screen.getByRole("button", { name: "AI models" })
-      ).toBeInTheDocument()
-    })
-  })
-
-  it("probes additional workspaces until it finds one with update access", async () => {
-    mockContextWorkspaceId = undefined
-    mockLastWorkspaceId = "workspace-viewer"
-    mockWorkspaces = [
-      { id: "workspace-admin", name: "Zulu workspace" },
-      { id: "workspace-viewer", name: "Alpha workspace" },
-    ]
-    mockScopesByWorkspaceId = {
-      "workspace-admin": ["workspace:update"],
-      "workspace-viewer": ["workspace:read"],
-    }
-
-    render(<SettingsModal />)
-
-    await waitFor(() => {
-      expect(mockUseUserScopes).toHaveBeenCalledWith("workspace-viewer", {
-        enabled: true,
-      })
-      expect(mockUseUserScopes).toHaveBeenCalledWith("workspace-admin", {
-        enabled: true,
-      })
-      expect(
-        screen.getByRole("button", { name: "AI models" })
-      ).toBeInTheDocument()
-    })
-  })
-
-  it("renders workspace settings content for an active workspace section", () => {
-    mockActiveSection = "workspace-models"
-
-    render(<SettingsModal />)
-
-    expect(mockWorkspaceSettingsContainer).toHaveBeenCalledWith({
-      workspaceId: "workspace-123",
-      activeSection: "workspace-models",
-    })
-    expect(screen.getByText("Workspace settings content")).toBeInTheDocument()
-    expect(screen.queryByText("Profile content")).not.toBeInTheDocument()
   })
 
   it("shows linked accounts only with the channels preview", () => {
@@ -289,13 +121,11 @@ describe("SettingsModal workspace navigation", () => {
     expect(screen.getByText("Profile content")).toBeInTheDocument()
   })
 
-  it("does not run workspace hooks while closed", () => {
+  it("renders nothing while closed", () => {
     mockOpen = false
 
     render(<SettingsModal />)
 
-    expect(mockUseWorkspaceManager).not.toHaveBeenCalled()
-    expect(mockUseUserScopes).not.toHaveBeenCalled()
-    expect(mockWorkspaceSettingsContainer).not.toHaveBeenCalled()
+    expect(screen.queryByText("Profile content")).not.toBeInTheDocument()
   })
 })

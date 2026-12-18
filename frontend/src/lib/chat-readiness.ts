@@ -21,13 +21,13 @@ export function getWorkspaceModelNotice(
       return {
         title: "Workspace models disabled",
         message:
-          "The organization disabled every model enabled for this workspace. A workspace admin can choose new ones in workspace AI model settings, or an organization admin can enable more models.",
+          "The organization disabled every model enabled for this workspace. Ask an organization admin to enable more models.",
       }
     case "default_not_enabled":
       return {
         title: "Default model not enabled",
         message:
-          "The organization default model is not enabled for this workspace. A workspace admin can enable it in workspace AI model settings.",
+          "The organization default model is not enabled for this workspace. Ask an organization admin to enable it.",
       }
     default:
       return null

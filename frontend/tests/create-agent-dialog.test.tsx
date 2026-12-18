@@ -15,19 +15,10 @@ const mockMoveAgentPreset = jest.fn()
 const mockOnOpenChange = jest.fn()
 const mockRouterPush = jest.fn()
 const mockRouterReplace = jest.fn()
-const mockSetSettingsOpen = jest.fn()
-const mockSetActiveSection = jest.fn()
 const mockHasEntitlement = jest.fn<boolean, [string]>(() => false)
 
 jest.mock("next/navigation", () => ({
   useRouter: jest.fn(),
-}))
-
-jest.mock("@/components/settings/settings-modal-context", () => ({
-  useSettingsModal: () => ({
-    setOpen: mockSetSettingsOpen,
-    setActiveSection: mockSetActiveSection,
-  }),
 }))
 
 jest.mock("@/components/ui/dialog", () => ({
@@ -316,38 +307,10 @@ describe("CreateAgentDialog", () => {
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument()
   })
 
-  it("opens workspace model settings for a workspace admin when the default is excluded", async () => {
-    const user = userEvent.setup()
+  it("directs users to an organization administrator when the default is excluded", () => {
     setupMocks({
       orgScopes: [],
       workspaceScopes: ["workspace:update"],
-      hasOrgDefault: true,
-      models: catalogModels.filter((model) => model.id !== "catalog-default"),
-    })
-    renderCreateAgentDialog()
-
-    expect(
-      screen.getByRole("heading", { name: "Enable the default model" })
-    ).toBeInTheDocument()
-    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("link", { name: "Configure models" })
-    ).not.toBeInTheDocument()
-
-    await user.click(
-      screen.getByRole("button", { name: "Configure workspace models" })
-    )
-
-    expect(mockOnOpenChange).toHaveBeenCalledWith(false)
-    expect(mockSetActiveSection).toHaveBeenCalledWith("workspace-models")
-    expect(mockSetSettingsOpen).toHaveBeenCalledWith(true)
-    expect(mockCreateAgentPreset).not.toHaveBeenCalled()
-  })
-
-  it("directs non-managers to a workspace administrator when the default is excluded", () => {
-    setupMocks({
-      orgScopes: [],
-      workspaceScopes: ["agent:create"],
       hasOrgDefault: true,
       models: [],
     })
@@ -355,12 +318,9 @@ describe("CreateAgentDialog", () => {
 
     expect(
       screen.getByText(
-        "The organization default model is not enabled for this workspace. Ask a workspace administrator to enable it before creating an agent."
+        "The organization default model is not enabled for this workspace. Ask an organization administrator to enable it before creating an agent."
       )
     ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Configure workspace models" })
-    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole("link", { name: "Configure models" })
     ).not.toBeInTheDocument()
@@ -375,26 +335,6 @@ describe("CreateAgentDialog", () => {
         "Ask an organization administrator to configure a default model before creating an agent."
       )
     ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Configure workspace models" })
-    ).not.toBeInTheDocument()
-  })
-
-  it("hides the workspace settings action until workspace permissions load", () => {
-    setupMocks({ hasOrgDefault: true, models: [] })
-    jest.mocked(useUserScopes).mockImplementation((workspaceId) => ({
-      userScopes: workspaceId ? undefined : { scopes: ["org:update"] },
-      isLoading: Boolean(workspaceId),
-      error: null,
-    }))
-    renderCreateAgentDialog()
-
-    expect(
-      screen.queryByRole("button", { name: "Configure workspace models" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("link", { name: "Configure models" })
-    ).not.toBeInTheDocument()
   })
 
   it("shows a loading state without the create form while model queries load", () => {
