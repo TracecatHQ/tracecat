@@ -106,14 +106,14 @@ export function PlatformRegistryActionConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            {description.replace(/\.$/, "")} (routine changes:{" "}
+            {description} Use{" "}
             <Link
               href={customRegistryHref}
               className="underline underline-offset-4 hover:text-foreground"
             >
               Custom registry
-            </Link>
-            ).
+            </Link>{" "}
+            for routine changes.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

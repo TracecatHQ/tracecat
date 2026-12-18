@@ -44,6 +44,15 @@ test("cancel and confirm keep the action's existing behavior", async () => {
       onConfirm={onConfirm}
     />
   )
+  expect(
+    screen.getByRole("alertdialog", { name: "Sync platform repository?" })
+  ).toHaveAccessibleDescription(
+    "Re-sync the built-in repository from upstream. Use Custom registry for routine changes."
+  )
+  expect(screen.getByRole("link", { name: "Custom registry" })).toHaveAttribute(
+    "href",
+    customRegistryHref
+  )
   await user.click(screen.getByRole("button", { name: "Cancel" }))
   expect(onOpenChange).toHaveBeenCalledWith(false)
   expect(onConfirm).not.toHaveBeenCalled()
