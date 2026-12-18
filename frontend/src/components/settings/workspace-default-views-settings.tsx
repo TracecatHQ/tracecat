@@ -58,7 +58,8 @@ function DefaultViewSelect({
     ...builtins.map((view) => view.id),
     ...shared.map((view) => view.id),
   ])
-  const selectedValue = value && knownIds.has(value) ? value : ALL_VALUE
+  const hasUnknownValue = Boolean(value && !knownIds.has(value))
+  const selectedValue = value ?? ALL_VALUE
 
   return (
     <Select
@@ -76,6 +77,9 @@ function DefaultViewSelect({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={ALL_VALUE}>{allLabel}</SelectItem>
+        {hasUnknownValue && value && (
+          <SelectItem value={value}>Unavailable view</SelectItem>
+        )}
         {builtins.length > 0 && (
           <SelectGroup>
             <SelectLabel>Built-in</SelectLabel>

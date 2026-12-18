@@ -1923,7 +1923,16 @@ async def test_update_workspace_default_views_read_write_and_scope(monkeypatch):
     )
     monkeypatch.setattr(mcp_server, "WorkspaceService", _WorkspaceService)
 
+    # Read fails before touching WorkspaceService when missing workspace:read
+    active_role = viewer_role.model_copy(update={"scopes": frozenset()})
+    with pytest.raises(ToolError, match="Missing required scope: workspace:read"):
+        await _tool(mcp_server.update_workspace_default_views)(
+            workspace_id=str(workspace_id)
+        )
+    assert calls == []
+
     # Read works with workspace:read
+    active_role = viewer_role
     payload = _payload(
         await _tool(mcp_server.update_workspace_default_views)(
             workspace_id=str(workspace_id)

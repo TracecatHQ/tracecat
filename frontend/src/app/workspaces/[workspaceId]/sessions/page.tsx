@@ -41,6 +41,11 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 export default function SessionsPage() {
   const canReadSessions = useScopeCheck("agent:read")
   const workspaceId = useWorkspaceId()
+  const searchParams = useSearchParams()
+  const hasDeepLinkFilter = Boolean(
+    parseSessionsSessionId(searchParams?.get(SESSIONS_SESSION_PARAM) ?? null) ||
+      parseSessionsCaseId(searchParams?.get("caseId") ?? null)
+  )
   const { workspace, workspaceLoading } = useWorkspaceDetails({
     enabled: canReadSessions === true,
   })
@@ -50,8 +55,10 @@ export default function SessionsPage() {
     canReadSessions === true
   )
   const active = useActiveSavedView(lists, {
-    defaultViewId: workspace?.settings?.default_session_view_id ?? null,
-    isDefaultLoading: workspaceLoading,
+    defaultViewId: hasDeepLinkFilter
+      ? null
+      : (workspace?.settings?.default_session_view_id ?? null),
+    isDefaultLoading: !hasDeepLinkFilter && workspaceLoading,
   })
 
   if (!canReadSessions) {

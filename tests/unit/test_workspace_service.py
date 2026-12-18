@@ -684,12 +684,12 @@ class TestWorkspaceService:
         assert updated.settings["default_case_view_id"] == "assigned_to_me"
         assert updated.settings["default_session_view_id"] == "approval_required"
 
-        # Workspace-shared saved view defaults
+        # Workspace-shared saved view defaults (uppercase UUID is normalized)
         updated = await service.update_workspace(
             updated,
             WorkspaceUpdate(
                 settings=WorkspaceSettingsUpdate(
-                    default_case_view_id=str(shared_case_view.id),
+                    default_case_view_id=str(shared_case_view.id).upper(),
                     default_run_view_id=str(shared_run_view.id),
                     default_session_view_id=str(shared_session_view.id),
                 )
@@ -740,7 +740,8 @@ class TestWorkspaceService:
         await session.commit()
 
         with pytest.raises(
-            TracecatValidationError, match="must be shared with the workspace"
+            TracecatValidationError,
+            match="must be a built-in or workspace-shared",
         ):
             await service.update_workspace(
                 svc_workspace,
@@ -763,7 +764,8 @@ class TestWorkspaceService:
             )
 
         with pytest.raises(
-            TracecatValidationError, match="was not found in this workspace"
+            TracecatValidationError,
+            match="must be a built-in or workspace-shared",
         ):
             await service.update_workspace(
                 svc_workspace,

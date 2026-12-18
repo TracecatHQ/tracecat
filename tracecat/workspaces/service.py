@@ -345,22 +345,20 @@ class WorkspaceService(BaseOrgService):
                     raise TracecatValidationError(
                         f"Default {label} view must be a built-in or workspace-shared view in this workspace"
                     ) from exc
-                visibility = await self.session.scalar(
-                    select(model.visibility)
+                existing_view_id = await self.session.scalar(
+                    select(model.id)
                     .where(
                         model.workspace_id == workspace.id,
                         model.id == parsed_view_id,
+                        model.visibility == ViewVisibility.WORKSPACE,
                     )
                     .with_for_update()
                 )
-                if visibility is None:
+                if existing_view_id is None:
                     raise TracecatValidationError(
-                        f"Default {label} view was not found in this workspace"
+                        f"Default {label} view must be a built-in or workspace-shared view in this workspace"
                     )
-                if visibility != ViewVisibility.WORKSPACE:
-                    raise TracecatValidationError(
-                        f"Default {label} view must be shared with the workspace"
-                    )
+                settings_update[key] = str(parsed_view_id)
 
         statement = update(Workspace).where(
             Workspace.organization_id == self.organization_id,
