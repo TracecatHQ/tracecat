@@ -1,8 +1,9 @@
 import { Check, CircleSlash } from "lucide-react"
-import { type CSSProperties, useCallback, useState } from "react"
+import { type CSSProperties, useCallback, useMemo, useState } from "react"
 import { FormProvider, useForm, useFormContext } from "react-hook-form"
 import { z } from "zod"
 import type { CaseFieldRead, CaseUpdate } from "@/client"
+import { Response } from "@/components/ai-elements/response"
 import {
   ExpandFieldCell,
   JsonFieldDialog,
@@ -50,7 +51,10 @@ import {
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { useOverflowBadges } from "@/hooks/use-overflow-badges"
-import { getCaseFieldEditorValue } from "@/lib/case-field-display"
+import {
+  getCaseFieldEditorValue,
+  truncateLongTextPreview,
+} from "@/lib/case-field-display"
 import { cn, linearStyles } from "@/lib/utils"
 
 const customFieldFormSchema = z.object({
@@ -67,6 +71,7 @@ export function CustomField({
   inputStyle,
   onValueChange,
   formClassName,
+  hoverSide = "left",
 }: {
   customField: CaseFieldRead
   updateCase: (caseUpdate: Partial<CaseUpdate>) => Promise<unknown>
@@ -74,11 +79,16 @@ export function CustomField({
   inputStyle?: CSSProperties
   onValueChange?: (id: string, value: unknown) => void
   formClassName?: string
+  hoverSide?: "left" | "bottom"
 }) {
   // Kind-specific fields use dialog-based editing, not inline blur-to-save
   if (customField.kind === "LONG_TEXT") {
     return (
-      <LongTextCustomField customField={customField} updateCase={updateCase} />
+      <LongTextCustomField
+        customField={customField}
+        updateCase={updateCase}
+        hoverSide={hoverSide}
+      />
     )
   }
   if (customField.kind === "URL") {
@@ -160,13 +170,27 @@ function InlineCustomField({
 function LongTextCustomField({
   customField,
   updateCase,
+  hoverSide = "left",
 }: {
   customField: CaseFieldRead
   updateCase: (caseUpdate: Partial<CaseUpdate>) => Promise<unknown>
+  hoverSide?: "left" | "bottom"
 }) {
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [hoverOpen, setHoverOpen] = useState(false)
   const currentValue =
     typeof customField.value === "string" ? customField.value : ""
+  const hasValue = currentValue.trim().length > 0
+
+  const previewResult = useMemo(
+    () => (hasValue ? truncateLongTextPreview(currentValue) : null),
+    [currentValue, hasValue]
+  )
+
+  const handleOpenDialog = useCallback(() => {
+    setHoverOpen(false)
+    setDialogOpen(true)
+  }, [])
 
   const handleSave = useCallback(
     async (value: string) => {
@@ -183,10 +207,47 @@ function LongTextCustomField({
 
   return (
     <>
-      <ExpandFieldCell
-        onClick={() => setDialogOpen(true)}
-        hasValue={currentValue.length > 0}
-      />
+      {hasValue ? (
+        <HoverCard
+          open={hoverOpen && !dialogOpen}
+          onOpenChange={(next) => {
+            if (!dialogOpen) {
+              setHoverOpen(next)
+            }
+          }}
+          openDelay={200}
+          closeDelay={100}
+        >
+          <HoverCardTrigger asChild>
+            <ExpandFieldCell onClick={handleOpenDialog} hasValue={true} />
+          </HoverCardTrigger>
+          {previewResult && (
+            <HoverCardContent
+              side={hoverSide}
+              align={hoverSide === "left" ? "start" : "end"}
+              sideOffset={hoverSide === "left" ? 12 : 4}
+              collisionPadding={8}
+              className="w-96 max-w-[calc(100vw-2rem)] p-3 text-xs"
+            >
+              <div className="overflow-hidden break-words">
+                <Response
+                  controls={false}
+                  className="text-xs leading-relaxed [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:text-xs [&_h2]:font-semibold [&_h3]:text-xs [&_h3]:font-semibold [&_ol]:my-1 [&_p]:my-1 [&_pre]:my-1.5 [&_pre]:overflow-hidden [&_pre]:whitespace-pre-wrap [&_pre]:text-[11px] [&_ul]:my-1"
+                >
+                  {previewResult.preview}
+                </Response>
+              </div>
+              {previewResult.truncated && (
+                <p className="mt-2 border-t pt-1.5 text-[11px] text-muted-foreground">
+                  Preview truncated. Click to view full text.
+                </p>
+              )}
+            </HoverCardContent>
+          )}
+        </HoverCard>
+      ) : (
+        <ExpandFieldCell onClick={handleOpenDialog} hasValue={false} />
+      )}
       <LongTextFieldDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
