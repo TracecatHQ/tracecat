@@ -107,6 +107,7 @@ jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 let workflows: { id: string; title: string; version: number | null }[] = []
 jest.mock("@/lib/hooks", () => ({
   useWorkflowManager: () => ({ workflows, workflowsLoading: false }),
+  useWebhook: () => ({ data: undefined }),
 }))
 let presets: { id: string; name: string; description: string | null }[] = []
 jest.mock("@/hooks/use-agent-presets", () => ({

@@ -232,9 +232,10 @@ export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
         <div className="flex-1 overflow-auto">
           <TabsContent value={TriggerPanelTabs.webhook} className="pb-8">
             <div className="px-4 my-4 space-y-2">
-              <WebhookControls
+              <WebhookSummary
                 webhook={workflow.webhook}
                 workflowId={workflow.id}
+                workflowTitle={workflow.title}
                 readOnly={isReadOnly}
               />
             </div>
@@ -247,8 +248,9 @@ export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
           {caseAddonsEnabled && (
             <TabsContent value={TriggerPanelTabs.caseTriggers} className="pb-8">
               <div className="px-4 my-4 space-y-2">
-                <CaseTriggerControls
+                <CaseTriggerSummary
                   workflowId={workflow.id}
+                  workflowTitle={workflow.title}
                   readOnly={isReadOnly}
                 />
               </div>
@@ -264,6 +266,167 @@ export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
         </div>
       </Tabs>
     </div>
+  )
+}
+
+/** One "label: value" line of a trigger tab's summary. */
+function SummaryRow({
+  label,
+  children,
+}: {
+  label: string
+  children: React.ReactNode
+}) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </>
+  )
+}
+
+function describeWebhookApiKey(webhook: WebhookRead): string {
+  if (!webhook.api_key) {
+    return "None"
+  }
+  const preview = webhook.api_key.preview
+  return webhook.api_key.is_active
+    ? `Active (${preview})`
+    : `Revoked (${preview})`
+}
+
+/**
+ * The Webhook tab: the on/off switch, the URL and a read-only summary. Every
+ * other setting is edited in `WebhookSettingsDialog`.
+ */
+export function WebhookSummary({
+  webhook,
+  workflowId,
+  workflowTitle,
+  readOnly = false,
+}: {
+  webhook: WebhookRead
+  workflowId: string
+  workflowTitle: string
+  /** Lock every webhook setting except the on/off switch. */
+  readOnly?: boolean
+}) {
+  const workspaceId = useWorkspaceId()
+  const { mutateAsync, isPending } = useUpdateWebhook(workspaceId, workflowId)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const online = webhook.status === "online"
+  const methods = [...(webhook.methods ?? ["POST"])].sort().join(", ")
+  const cidrs = webhook.allowlisted_cidrs ?? []
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-1">
+          <Label className="text-xs font-semibold">Enable webhook</Label>
+          <p className="text-xs text-muted-foreground">
+            {online
+              ? "Webhook is currently active and receiving requests"
+              : "Webhook is disabled"}
+          </p>
+        </div>
+        <Switch
+          aria-label="Enable webhook"
+          checked={online}
+          disabled={isPending}
+          onCheckedChange={(checked) =>
+            // useUpdateWebhook reports a failure with a toast.
+            void mutateAsync({ status: checked ? "online" : "offline" }).catch(
+              () => undefined
+            )
+          }
+        />
+      </div>
+      <div className="space-y-2">
+        <Label className="flex items-center gap-2 text-xs font-medium">
+          <span>URL</span>
+          <CopyButton
+            value={webhook.url}
+            toastMessage="Copied URL to clipboard"
+          />
+        </Label>
+        <Input
+          name="url"
+          defaultValue={webhook.url}
+          className="text-xs"
+          readOnly
+          disabled
+        />
+      </div>
+      <dl className="grid grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-xs">
+        <SummaryRow label="Methods">{methods}</SummaryRow>
+        <SummaryRow label="IP allowlist">
+          {cidrs.length > 0 ? (
+            <span className="font-mono">{cidrs.join(", ")}</span>
+          ) : (
+            "Any IP"
+          )}
+        </SummaryRow>
+        <SummaryRow label="Request headers">
+          {webhook.include_headers ? "Included" : "Body only"}
+        </SummaryRow>
+        <SummaryRow label="API key">
+          {describeWebhookApiKey(webhook)}
+        </SummaryRow>
+      </dl>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => setDialogOpen(true)}
+      >
+        {readOnly ? "View settings" : "Edit settings"}
+      </Button>
+      <WebhookSettingsDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        workflowTitle={workflowTitle}
+        workflowId={workflowId}
+        webhook={webhook}
+        readOnly={readOnly}
+      />
+    </div>
+  )
+}
+
+/** A workflow's webhook settings: methods, allowlist, payload and API key. */
+export function WebhookSettingsDialog({
+  open,
+  onOpenChange,
+  workflowTitle,
+  workflowId,
+  webhook,
+  readOnly = false,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  workflowTitle: string
+  workflowId: string
+  webhook: WebhookRead
+  readOnly?: boolean
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Webhook settings</DialogTitle>
+          <DialogDescription>{workflowTitle}</DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {open ? (
+            <WebhookControls
+              webhook={webhook}
+              workflowId={workflowId}
+              readOnly={readOnly}
+            />
+          ) : null}
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -949,6 +1112,120 @@ export function WebhookControls({
           </p>
         ) : null}
       </div>
+    </div>
+  )
+}
+
+/**
+ * The Case triggers tab: the on/off switch and a read-only summary. Events
+ * and tag filters are edited in a dialog holding `CaseTriggerControls`.
+ */
+export function CaseTriggerSummary({
+  workflowId,
+  workflowTitle,
+  readOnly = false,
+}: {
+  workflowId: string
+  workflowTitle: string
+  /** Lock case trigger settings on managed workflows. */
+  readOnly?: boolean
+}) {
+  const workspaceId = useWorkspaceId()
+  const {
+    data: caseTrigger,
+    isLoading,
+    error,
+  } = useCaseTrigger(workspaceId, workflowId)
+  const { mutateAsync: upsertCaseTrigger, isPending } = useUpsertCaseTrigger(
+    workspaceId,
+    workflowId
+  )
+  const [dialogOpen, setDialogOpen] = useState(false)
+
+  if (isLoading) {
+    return <CenteredSpinner />
+  }
+  if (error) {
+    return (
+      <AlertNotification
+        level="error"
+        message="Failed to load case trigger configuration."
+      />
+    )
+  }
+
+  const online = caseTrigger?.status === "online"
+  const eventTypes = caseTrigger?.event_types ?? []
+  const tagFilters = caseTrigger?.tag_filters ?? []
+
+  function setOnline(checked: boolean) {
+    if (checked && eventTypes.length === 0) {
+      toast({
+        title: "Select case events",
+        description: "Choose at least one case event before enabling.",
+        variant: "warning",
+      })
+      setDialogOpen(true)
+      return
+    }
+    // useUpsertCaseTrigger reports a failure with a toast.
+    void upsertCaseTrigger({
+      status: checked ? "online" : "offline",
+      event_types: eventTypes,
+      tag_filters: tagFilters,
+    }).catch(() => undefined)
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-1">
+          <Label className="text-xs font-semibold">Enable case triggers</Label>
+          <p className="text-xs text-muted-foreground">
+            Trigger workflows when selected case events occur.
+          </p>
+        </div>
+        <Switch
+          aria-label="Enable case triggers"
+          checked={online}
+          disabled={isPending || readOnly}
+          onCheckedChange={setOnline}
+        />
+      </div>
+      <dl className="grid grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-xs">
+        <SummaryRow label="Case events">
+          {eventTypes.length > 0
+            ? eventTypes.map((each) => each.replaceAll("_", " ")).join(", ")
+            : "None selected"}
+        </SummaryRow>
+        <SummaryRow label="Tag filters">
+          {tagFilters.length > 0 ? tagFilters.join(", ") : "Any tag"}
+        </SummaryRow>
+      </dl>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => setDialogOpen(true)}
+      >
+        {readOnly ? "View settings" : "Edit settings"}
+      </Button>
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>Case trigger settings</DialogTitle>
+            <DialogDescription>{workflowTitle}</DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            {dialogOpen ? (
+              <CaseTriggerControls
+                workflowId={workflowId}
+                readOnly={readOnly}
+              />
+            ) : null}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
