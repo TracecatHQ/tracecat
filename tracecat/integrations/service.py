@@ -4336,11 +4336,20 @@ class IntegrationService(BaseWorkspaceService):
         reusable = existing if can_reuse_stored_secrets else None
 
         if params.custom_header_patch is not None:
+            switching_custom_to_oauth = (
+                reusable is not None
+                and reusable.auth_type == MCPAuthType.CUSTOM
+                and params.auth_type == MCPAuthType.OAUTH2
+            )
             try:
                 merged_credentials = self._resolve_mcp_header_patch(
                     params.custom_header_patch,
                     stored=reusable
-                    if reusable is not None and reusable.server_type == "http"
+                    if (
+                        reusable is not None
+                        and reusable.server_type == "http"
+                        and not switching_custom_to_oauth
+                    )
                     else None,
                 )
             except ValueError as e:
