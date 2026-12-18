@@ -317,7 +317,7 @@ describe("AppSidebar", () => {
     expect(screen.queryByText("Requires upgrade")).not.toBeInTheDocument()
   })
 
-  it("lists Response runs under Monitor alongside Runs and Sessions", () => {
+  it("lists Responses under Monitor alongside Runs and Sessions", () => {
     mockPathname = "/workspaces/workspace-1/response-runs"
     mockScopes = {
       "agent:read": true,
@@ -327,7 +327,7 @@ describe("AppSidebar", () => {
 
     renderSidebar()
 
-    const link = screen.getByRole("link", { name: "Response runs" })
+    const link = screen.getByRole("link", { name: "Responses" })
     expect(link).toHaveAttribute(
       "href",
       "/workspaces/workspace-1/response-runs"
@@ -340,7 +340,7 @@ describe("AppSidebar", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("keeps Response actions under Cases without Response runs", () => {
+  it("keeps Response actions under Cases without Responses", () => {
     mockPathname = "/workspaces/workspace-1/response-actions"
     mockScopes = {
       "case:read": true,
@@ -356,11 +356,11 @@ describe("AppSidebar", () => {
     )
     expect(link.closest("[data-active]")).toHaveAttribute("data-active", "true")
     expect(
-      screen.queryByRole("link", { name: "Response runs" })
+      screen.queryByRole("link", { name: "Responses" })
     ).not.toBeInTheDocument()
   })
 
-  it("hides Response runs from users who cannot read workflows", () => {
+  it("hides Responses from users who cannot read workflows", () => {
     mockPathname = "/workspaces/workspace-1/sessions"
     mockScopes = { "agent:read": true }
 
@@ -371,7 +371,7 @@ describe("AppSidebar", () => {
       "/workspaces/workspace-1/sessions"
     )
     expect(
-      screen.queryByRole("link", { name: "Response runs" })
+      screen.queryByRole("link", { name: "Responses" })
     ).not.toBeInTheDocument()
   })
 

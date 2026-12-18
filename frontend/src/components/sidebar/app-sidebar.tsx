@@ -680,7 +680,7 @@ export function AppSidebar({
           badgeLabel: `${pendingApprovalsCount} pending approval${pendingApprovalsCount === 1 ? "" : "s"}`,
         },
         {
-          title: "Response runs",
+          title: "Responses",
           url: `${basePath}/response-runs`,
           icon: ListVideoIcon,
           isActive: under("/response-runs"),
