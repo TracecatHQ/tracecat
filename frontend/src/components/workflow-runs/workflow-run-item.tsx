@@ -9,7 +9,7 @@ import type {
   WorkflowExecutionReadMinimal,
   WorkflowRunReadMinimal,
 } from "@/client"
-import { WorkflowExecutionStatusIcon } from "@/components/executions/nav"
+import { getExecutionStatusIcon } from "@/components/executions/nav"
 import { ListSelectionCheckbox } from "@/components/page-toolbar"
 import {
   AlertDialog,
@@ -35,7 +35,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { parseExecutionId } from "@/lib/event-history"
-import { cn } from "@/lib/utils"
+import { capitalizeFirst, cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /** Optional columns of a run row, in display order. */
@@ -122,7 +122,6 @@ export const TRIGGER_LABELS: Partial<Record<TriggerType, string>> = {
   scheduled: "Schedule",
   webhook: "Webhook",
   case: "Case",
-  form: "Form",
 }
 
 function getDurationLabel(run: WorkflowRunReadMinimal): string | null {
@@ -213,8 +212,18 @@ export function WorkflowRunItem({
     ? `/workspaces/${workspaceId}/workflows/${workflowId}`
     : null
 
+  const statusLabel = capitalizeFirst(
+    run.status.toLowerCase().replaceAll("_", " ")
+  )
   const statusIcon = SUPPORTED_STATUS_ICONS.has(run.status) ? (
-    <WorkflowExecutionStatusIcon status={run.status} className="size-4" />
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span role="img" aria-label={statusLabel} className="inline-flex">
+          {getExecutionStatusIcon(run.status, "size-4")}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{statusLabel}</TooltipContent>
+    </Tooltip>
   ) : (
     <CircleHelpIcon className="size-4 text-muted-foreground" />
   )
@@ -237,7 +246,9 @@ export function WorkflowRunItem({
     </span>
   )
   const cells = {
-    trigger: TRIGGER_LABELS[run.trigger_type] ?? run.trigger_type,
+    trigger:
+      TRIGGER_LABELS[run.trigger_type] ??
+      capitalizeFirst(run.trigger_type.replaceAll("_", " ")),
     duration: getDurationLabel(run) ?? "—",
     start_time: <TimestampCell value={run.start_time} label="Started" />,
     close_time: run.close_time ? (

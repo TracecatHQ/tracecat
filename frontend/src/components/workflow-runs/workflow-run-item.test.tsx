@@ -98,6 +98,7 @@ describe("WorkflowRunItem", () => {
     })
 
     expect(screen.getByRole("link")).toHaveTextContent("Triage alert—Open")
+    expect(screen.getByRole("img", { name: "Running" })).toBeInTheDocument()
   })
 })
 
