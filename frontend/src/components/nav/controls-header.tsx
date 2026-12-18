@@ -1,28 +1,15 @@
 "use client"
 
 import {
-  AlertTriangle,
-  Check,
   ChevronDown,
   ExternalLinkIcon,
-  FileText,
   FileUpIcon,
-  Flag,
-  Flame,
   FolderIcon,
-  ListIcon,
-  ListTreeIcon,
   LockKeyhole,
-  MessageSquare,
   MousePointerClickIcon,
   PanelRight,
   Plus,
   Sparkles,
-  TagsIcon,
-  Trash2,
-  UngroupIcon,
-  User,
-  X,
 } from "lucide-react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
@@ -49,7 +36,6 @@ import { AddCaseTag } from "@/components/cases/add-case-tag"
 import { AddCaseType } from "@/components/cases/add-case-type"
 import { AddCustomField } from "@/components/cases/add-custom-field"
 import {
-  getCategoryTextClass,
   PRIORITIES,
   SEVERITIES,
   STATUSES,
@@ -66,13 +52,16 @@ import {
   CasesViewToggle,
 } from "@/components/cases/cases-view-toggle"
 import { RetitleBrokenChatsButton } from "@/components/chat/retitle-broken-chats-button"
+import {
+  type BulkAction,
+  BulkActionsPalette,
+} from "@/components/command-palette/bulk-actions-palette"
 import { AddWorkflowTag } from "@/components/dashboard/add-workflow-tag"
 import { CreateWorkflowButton } from "@/components/dashboard/create-workflow-button"
 import {
   WorkflowsCatalogViewMode,
   WorkflowsCatalogViewToggle,
 } from "@/components/dashboard/workflows-catalog-view-toggle"
-import { DynamicLucideIcon } from "@/components/dynamic-lucide-icon"
 import { FormViewToggle } from "@/components/forms/form-view-toggle"
 import { CreateFormDialog } from "@/components/forms/forms-dashboard"
 import { CreateCustomProviderDialog } from "@/components/integrations/create-custom-provider-dialog"
@@ -91,7 +80,6 @@ import {
 } from "@/components/skills/skills-catalog-view-toggle"
 import { SkillFolderCreateDialog } from "@/components/skills/skills-dashboard"
 import { SkillsDetailActions } from "@/components/skills/skills-detail-actions"
-import { TableSelectionCount } from "@/components/tables/ag-grid-bulk-actions"
 import { TableActionsButton } from "@/components/tables/table-actions-button"
 import { CreateTableDialog } from "@/components/tables/table-create-dialog"
 import {
@@ -139,7 +127,6 @@ import {
   BreadcrumbPage,
 } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
-import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group"
 import {
   Dialog,
   DialogBody,
@@ -154,10 +141,6 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Kbd } from "@/components/ui/kbd"
@@ -205,7 +188,6 @@ import {
   useGetCase,
   useGetTable,
 } from "@/lib/hooks"
-import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface PageConfig {
@@ -1167,17 +1149,136 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
     isAddingComments ||
     isAppending ||
     Boolean(isChangingParent)
-  const canUpdate = Boolean(bulkUpdateSelectedCases) && !isBusy
   const canChangeParent = Boolean(setParentForSelectedCases) && !isBusy
   const pluralisedCases = `${selectedCount} case${selectedCount === 1 ? "" : "s"}`
-  const canApplyTags = !isBusy && caseTags && caseTags.length > 0
+  const updateCases = (
+    fields: Parameters<NonNullable<typeof bulkUpdateSelectedCases>>[0],
+    successTitle: string
+  ) =>
+    bulkUpdateSelectedCases?.(fields, {
+      successTitle,
+      successDescription: `Applied to ${pluralisedCases}.`,
+    })
 
-  const handleClearSelection = () => {
-    if (isBusy) {
-      return
-    }
-    clearSelection?.()
-  }
+  const actions: BulkAction[] = [
+    ...statusOptions.map((status) => ({
+      label: `Status: ${status.label}`,
+      run: () => {
+        if (
+          caseAddonsEnabled &&
+          (status.value === "closed" || status.value === "resolved") &&
+          (caseFieldDefinitions?.some(
+            (field) => !field.reserved && field.required_on_closure
+          ) ||
+            dropdownDefinitions?.some(
+              (definition) => definition.required_on_closure
+            ))
+        ) {
+          setClosureDialog({ open: true, targetStatus: status.value })
+          return
+        }
+        return updateCases(
+          { status: status.value },
+          `Status set to ${status.label}`
+        )
+      },
+    })),
+    ...priorityOptions.map((priority) => ({
+      label: `Priority: ${priority.label}`,
+      run: () =>
+        updateCases(
+          { priority: priority.value },
+          `Priority set to ${priority.label}`
+        ),
+    })),
+    ...severityOptions.map((severity) => ({
+      label: `Severity: ${severity.label}`,
+      run: () =>
+        updateCases(
+          { severity: severity.value },
+          `Severity set to ${severity.label}`
+        ),
+    })),
+    ...(caseAddonsEnabled && !dropdownDefinitionsIsLoading
+      ? (dropdownDefinitions ?? []).flatMap((definition) => [
+          {
+            id: `${definition.id}:none`,
+            label: `${definition.name}: None`,
+            run: () =>
+              updateCases(
+                {
+                  dropdown_values: [
+                    { definition_id: definition.id, option_id: null },
+                  ],
+                },
+                `${definition.name} cleared`
+              ),
+          },
+          ...(definition.options ?? []).map((option) => ({
+            id: `${definition.id}:${option.id}`,
+            label: `${definition.name}: ${option.label}`,
+            run: () =>
+              updateCases(
+                {
+                  dropdown_values: [
+                    { definition_id: definition.id, option_id: option.id },
+                  ],
+                },
+                `${definition.name} set to ${option.label}`
+              ),
+          })),
+        ])
+      : []),
+    ...(!membersLoading
+      ? assigneeOptions.map((assignee) => ({
+          id: `assignee:${assignee.value}`,
+          label: `Assign to: ${assignee.label}`,
+          run: () =>
+            updateCases(
+              {
+                assignee_id:
+                  assignee.value === UNASSIGNED ? null : assignee.value,
+              },
+              assignee.value === UNASSIGNED
+                ? "Cases unassigned"
+                : `Assigned to ${assignee.label}`
+            ),
+        }))
+      : []),
+    ...(!caseTagsIsLoading
+      ? (caseTags ?? []).map((tag) => ({
+          id: `tag:${tag.id}`,
+          label: `Tag: ${tag.name}`,
+          selected: selectedTagIds.has(tag.id),
+          keepOpen: true,
+          run: () => handleToggleTagSelection(tag.id),
+        }))
+      : []),
+    {
+      id: "apply-tags",
+      label: `Apply tags (${selectedTagIds.size})`,
+      disabled: selectedTagIds.size === 0 || !caseTags?.length,
+      run: handleApplyTags,
+    },
+    {
+      label: "Group case",
+      disabled: !canChangeParent,
+      run: () => setParentPickerOpen(true),
+    },
+    {
+      label: "Ungroup case",
+      disabled: !canChangeParent,
+      run: () => setParentForSelectedCases?.(null),
+    },
+    { label: "Add comment", run: () => setCommentDialogOpen(true) },
+    { label: "Append to description", run: () => setAppendDialogOpen(true) },
+    {
+      label: "Delete",
+      disabled: !deleteSelected,
+      destructive: true,
+      run: () => setConfirmDeleteOpen(true),
+    },
+  ]
 
   const handleDelete = async () => {
     if (!deleteSelected) {
@@ -1189,496 +1290,14 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
 
   return (
     <>
-      <ButtonGroup className="max-w-full">
-        <ButtonGroupText className="h-7 px-4 text-xs">
-          <span className="font-medium">{selectedCount}</span>
-          <span>selected {selectedCount === 1 ? "case" : "cases"}</span>
-          {clearSelection && (
-            <button
-              type="button"
-              onClick={handleClearSelection}
-              disabled={isBusy}
-              className={cn(
-                "ml-1 flex size-5 items-center justify-center rounded-full border border-border text-muted-foreground transition hover:bg-muted",
-                isBusy && "cursor-not-allowed opacity-60 hover:bg-transparent"
-              )}
-              aria-label="Clear case selection"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </ButtonGroupText>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 px-3 text-xs font-medium"
-              disabled={isBusy || !bulkUpdateSelectedCases}
-            >
-              {isBusy && <Spinner className="mr-2 size-3" />}
-              Actions
-              <ChevronDown className="ml-1 size-3" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="center" className="w-44">
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
-                <span className="flex items-center gap-2">
-                  <Flag className="size-3 text-muted-foreground" aria-hidden />
-                  <span>Status</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-48">
-                {statusOptions.map((status) => (
-                  <DropdownMenuItem
-                    key={status.value}
-                    disabled={!canUpdate}
-                    className="flex items-center gap-2"
-                    onSelect={async () => {
-                      if (!bulkUpdateSelectedCases) {
-                        return
-                      }
-                      // Intercept closed/resolved for closure requirements
-                      if (
-                        caseAddonsEnabled &&
-                        (status.value === "closed" ||
-                          status.value === "resolved")
-                      ) {
-                        const reqFields =
-                          caseFieldDefinitions?.filter(
-                            (f) => !f.reserved && f.required_on_closure
-                          ) ?? []
-                        const reqDropdowns =
-                          dropdownDefinitions?.filter(
-                            (d) => d.required_on_closure
-                          ) ?? []
-                        if (reqFields.length > 0 || reqDropdowns.length > 0) {
-                          setClosureDialog({
-                            open: true,
-                            targetStatus: status.value,
-                          })
-                          return
-                        }
-                      }
-                      await bulkUpdateSelectedCases(
-                        { status: status.value },
-                        {
-                          successTitle: `Status set to ${status.label}`,
-                          successDescription: `Applied to ${pluralisedCases}.`,
-                        }
-                      )
-                    }}
-                  >
-                    {status.icon && (
-                      <status.icon
-                        className={cn(
-                          "size-3",
-                          getCategoryTextClass(status.color)
-                        )}
-                        aria-hidden
-                      />
-                    )}
-                    <span>{status.label}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
-                <span className="flex items-center gap-2">
-                  <AlertTriangle
-                    className="size-3 text-muted-foreground"
-                    aria-hidden
-                  />
-                  <span>Priority</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-48">
-                {priorityOptions.map((priority) => (
-                  <DropdownMenuItem
-                    key={priority.value}
-                    disabled={!canUpdate}
-                    className="flex items-center gap-2"
-                    onSelect={async () => {
-                      if (!bulkUpdateSelectedCases) {
-                        return
-                      }
-                      await bulkUpdateSelectedCases(
-                        { priority: priority.value },
-                        {
-                          successTitle: `Priority set to ${priority.label}`,
-                          successDescription: `Applied to ${pluralisedCases}.`,
-                        }
-                      )
-                    }}
-                  >
-                    {priority.icon && (
-                      <priority.icon
-                        className={cn(
-                          "size-3",
-                          getCategoryTextClass(priority.color)
-                        )}
-                        aria-hidden
-                      />
-                    )}
-                    <span>{priority.label}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
-                <span className="flex items-center gap-2">
-                  <Flame className="size-3 text-muted-foreground" aria-hidden />
-                  <span>Severity</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-48">
-                {severityOptions.map((severity) => (
-                  <DropdownMenuItem
-                    key={severity.value}
-                    disabled={!canUpdate}
-                    className="flex items-center gap-2"
-                    onSelect={async () => {
-                      if (!bulkUpdateSelectedCases) {
-                        return
-                      }
-                      await bulkUpdateSelectedCases(
-                        { severity: severity.value },
-                        {
-                          successTitle: `Severity set to ${severity.label}`,
-                          successDescription: `Applied to ${pluralisedCases}.`,
-                        }
-                      )
-                    }}
-                  >
-                    {severity.icon && (
-                      <severity.icon
-                        className={cn(
-                          "size-3",
-                          getCategoryTextClass(severity.color)
-                        )}
-                        aria-hidden
-                      />
-                    )}
-                    <span>{severity.label}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            {caseAddonsEnabled && dropdownDefinitionsIsLoading && (
-              <DropdownMenuItem disabled>
-                <Spinner className="mr-2 size-3" /> Loading dropdowns...
-              </DropdownMenuItem>
-            )}
-            {caseAddonsEnabled &&
-              !dropdownDefinitionsIsLoading &&
-              dropdownDefinitions?.map((definition) => (
-                <DropdownMenuSub key={definition.id}>
-                  <DropdownMenuSubTrigger disabled={!canUpdate}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0">
-                        {definition.icon_name ? (
-                          <DynamicLucideIcon
-                            name={definition.icon_name}
-                            className="size-3 text-muted-foreground"
-                            fallback={
-                              <ListIcon className="size-3 text-muted-foreground" />
-                            }
-                          />
-                        ) : (
-                          <ListIcon className="size-3 text-muted-foreground" />
-                        )}
-                      </span>
-                      <span className="truncate" title={definition.name}>
-                        {definition.name}
-                      </span>
-                    </span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="w-48">
-                    <DropdownMenuItem
-                      disabled={!canUpdate}
-                      className="flex items-center gap-2"
-                      onSelect={async () => {
-                        if (!bulkUpdateSelectedCases) return
-                        await bulkUpdateSelectedCases(
-                          {
-                            dropdown_values: [
-                              {
-                                definition_id: definition.id,
-                                option_id: null,
-                              },
-                            ],
-                          },
-                          {
-                            successTitle: `${definition.name} cleared`,
-                            successDescription: `Applied to ${pluralisedCases}.`,
-                          }
-                        )
-                      }}
-                    >
-                      <span className="text-muted-foreground">None</span>
-                    </DropdownMenuItem>
-                    {definition.options?.map((opt) => {
-                      const optionStyle = opt.color
-                        ? ({ color: opt.color } as React.CSSProperties)
-                        : undefined
-                      return (
-                        <DropdownMenuItem
-                          key={opt.id}
-                          disabled={!canUpdate}
-                          className="flex items-center gap-2"
-                          onSelect={async () => {
-                            if (!bulkUpdateSelectedCases) return
-                            await bulkUpdateSelectedCases(
-                              {
-                                dropdown_values: [
-                                  {
-                                    definition_id: definition.id,
-                                    option_id: opt.id,
-                                  },
-                                ],
-                              },
-                              {
-                                successTitle: `${definition.name} set to ${opt.label}`,
-                                successDescription: `Applied to ${pluralisedCases}.`,
-                              }
-                            )
-                          }}
-                        >
-                          {opt.icon_name ? (
-                            <DynamicLucideIcon
-                              name={opt.icon_name}
-                              className="size-3"
-                              style={optionStyle}
-                              fallback={
-                                <span
-                                  className="size-3 shrink-0 rounded-full bg-muted-foreground/40"
-                                  style={optionStyle}
-                                />
-                              }
-                            />
-                          ) : opt.color ? (
-                            <span
-                              className="size-3 shrink-0 rounded-full"
-                              style={{ backgroundColor: opt.color }}
-                            />
-                          ) : null}
-                          <span style={optionStyle}>{opt.label}</span>
-                        </DropdownMenuItem>
-                      )
-                    })}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              ))}
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canUpdate}>
-                <span className="flex items-center gap-2">
-                  <User className="size-3 text-muted-foreground" aria-hidden />
-                  <span>Assign to</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
-                {membersLoading && (
-                  <DropdownMenuItem disabled>
-                    <Spinner className="mr-2 size-3" /> Loading assignees...
-                  </DropdownMenuItem>
-                )}
-                {!membersLoading && assigneeOptions.length <= 1 && (
-                  <DropdownMenuItem disabled>No members found</DropdownMenuItem>
-                )}
-                {!membersLoading &&
-                  assigneeOptions.map((assignee) => (
-                    <DropdownMenuItem
-                      key={assignee.value}
-                      disabled={!canUpdate}
-                      onSelect={async () => {
-                        if (!bulkUpdateSelectedCases) {
-                          return
-                        }
-                        const isUnassigned = assignee.value === UNASSIGNED
-                        await bulkUpdateSelectedCases(
-                          { assignee_id: isUnassigned ? null : assignee.value },
-                          {
-                            successTitle: isUnassigned
-                              ? "Cases unassigned"
-                              : `Assigned to ${assignee.label}`,
-                            successDescription: `Applied to ${pluralisedCases}.`,
-                          }
-                        )
-                      }}
-                    >
-                      {assignee.label}
-                    </DropdownMenuItem>
-                  ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={!canApplyTags}>
-                <span className="flex items-center gap-2">
-                  <TagsIcon
-                    className="size-3 text-muted-foreground"
-                    aria-hidden
-                  />
-                  <span>Apply tags</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
-                {caseTagsIsLoading && (
-                  <DropdownMenuItem disabled>
-                    <Spinner className="mr-2 size-3" /> Loading tags...
-                  </DropdownMenuItem>
-                )}
-                {!caseTagsIsLoading && (!caseTags || caseTags.length === 0) && (
-                  <DropdownMenuItem disabled>
-                    No tags available
-                  </DropdownMenuItem>
-                )}
-                {!caseTagsIsLoading && caseTags && caseTags.length > 0 && (
-                  <>
-                    <div className="max-h-48 overflow-y-auto">
-                      {caseTags.map((tag) => {
-                        const isSelected = selectedTagIds.has(tag.id)
-                        return (
-                          <DropdownMenuItem
-                            key={tag.id}
-                            disabled={isBusy}
-                            className="flex items-center gap-2"
-                            onSelect={(e) => {
-                              e.preventDefault()
-                              handleToggleTagSelection(tag.id)
-                            }}
-                          >
-                            <div
-                              className={cn(
-                                "flex size-4 shrink-0 items-center justify-center rounded-sm border",
-                                isSelected
-                                  ? "border-primary bg-primary text-primary-foreground"
-                                  : "border-muted-foreground/40"
-                              )}
-                            >
-                              {isSelected && (
-                                <Check className="size-3" aria-hidden />
-                              )}
-                            </div>
-                            <div
-                              className="size-2 shrink-0 rounded-full"
-                              style={{
-                                backgroundColor: tag.color || undefined,
-                              }}
-                            />
-                            <span className="truncate">{tag.name}</span>
-                          </DropdownMenuItem>
-                        )
-                      })}
-                    </div>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      disabled={selectedTagIds.size === 0 || isBusy}
-                      className="justify-center font-medium"
-                      onSelect={async (e) => {
-                        e.preventDefault()
-                        await handleApplyTags()
-                      }}
-                    >
-                      {isApplyingTags ? (
-                        <>
-                          <Spinner className="mr-2 size-3" />
-                          Applying...
-                        </>
-                      ) : (
-                        <>
-                          Apply{" "}
-                          {selectedTagIds.size > 0 &&
-                            `(${selectedTagIds.size})`}
-                        </>
-                      )}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={!canChangeParent}
-              onSelect={(event) => {
-                event.preventDefault()
-                setParentPickerOpen(true)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <ListTreeIcon
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Group case</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!canChangeParent}
-              onSelect={async () => {
-                await setParentForSelectedCases?.(null)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <UngroupIcon
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Ungroup case</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={isBusy}
-              onSelect={(event) => {
-                event.preventDefault()
-                setCommentDialogOpen(true)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <MessageSquare
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Add comment</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={isBusy}
-              onSelect={(event) => {
-                event.preventDefault()
-                setAppendDialogOpen(true)
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <FileText
-                  className="size-3 text-muted-foreground"
-                  aria-hidden
-                />
-                <span>Append to description</span>
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              disabled={!deleteSelected || isBusy}
-              onSelect={(event) => {
-                event.preventDefault()
-                if (deleteSelected) {
-                  setConfirmDeleteOpen(true)
-                }
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <Trash2 className="size-3" aria-hidden />
-                <span>Delete</span>
-              </span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </ButtonGroup>
+      <BulkActionsPalette
+        count={selectedCount}
+        countLabel={`${selectedCount} selected ${selectedCount === 1 ? "case" : "cases"}`}
+        clear={clearSelection}
+        clearLabel="Clear case selection"
+        busy={isBusy}
+        actions={bulkUpdateSelectedCases ? actions : []}
+      />
       <CasePickerDialog
         open={Boolean(setParentForSelectedCases) && parentPickerOpen}
         onOpenChange={setParentPickerOpen}
@@ -2271,7 +1890,6 @@ function TableDetailsActions({ tableId }: { tableId: string }) {
         branchSlug="tables"
         resources={["table"]}
       />
-      <TableSelectionCount />
       <TableActionsButton />
     </>
   )

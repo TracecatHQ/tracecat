@@ -24,7 +24,7 @@ import { CaseEditRowDialog } from "@/components/cases/case-edit-row-dialog"
 import { CaseInsertRowDialog } from "@/components/cases/case-insert-row-dialog"
 import { buildRelatedCasesColumnDef } from "@/components/cases/case-related-cases-cell"
 import { TASK_ICON_TRIGGER_CLASS } from "@/components/cases/case-task-fields"
-import { Spinner } from "@/components/loading/spinner"
+import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
 import { AgGridPagination } from "@/components/tables/ag-grid-pagination"
 import {
   GRID_ROW_ACTIONS_COLUMN,
@@ -553,26 +553,15 @@ export function CaseLinkedTable({
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {canUpdate && selectedCount > 0 && (
-          <>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {selectedCount} selected
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-              disabled={unlinkCaseRowsIsPending}
-              onClick={handleUnlink}
-            >
-              {unlinkCaseRowsIsPending ? (
-                <Spinner className="mr-1 size-3" />
-              ) : (
-                <Unlink2 className="mr-1 size-3" />
-              )}
-              Unlink
-            </Button>
-          </>
+        {canUpdate && (
+          <BulkActionsPalette
+            count={selectedCount}
+            clear={() => setSelectedRowIds(new Set())}
+            busy={unlinkCaseRowsIsPending}
+            actions={[
+              { label: "Unlink", destructive: true, run: handleUnlink },
+            ]}
+          />
         )}
         {canLink && (
           <Button

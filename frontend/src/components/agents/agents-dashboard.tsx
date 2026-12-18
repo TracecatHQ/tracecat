@@ -160,6 +160,7 @@ import {
   useSetDefaultAgent,
   useUpdateAgentPreset,
 } from "@/hooks/use-agent-presets"
+import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
@@ -1715,6 +1716,7 @@ const AgentToolSources = memo(function AgentToolSources({
 
 function AgentCatalogRow({
   item,
+  selection,
   onOpenPreset,
   onOpenFolder,
   setSelectedItem,
@@ -1733,6 +1735,7 @@ function AgentCatalogRow({
   slackPlacements,
 }: {
   item: AgentDirectoryItem
+  selection?: React.ReactNode
   mcpBySlug: McpIntegrationsBySlug
   workflows: AgentWorkflowRef[]
   slackPlacements: SlackPlacement[]
@@ -1813,6 +1816,7 @@ function AgentCatalogRow({
           isContextMenuOpen && "bg-muted/70"
         )}
       >
+        {selection}
         <button
           type="button"
           onClick={() => onOpenPreset(item.id)}
@@ -2427,6 +2431,20 @@ export function AgentsDashboard() {
     (flatCatalog ? presetsIsLoading : directoryItemsIsLoading)
   const error =
     (flatCatalog ? presetsError : directoryItemsError) ?? workflowFilterError
+  const { isManaged, isLoading: managedLoading } = useManagedResources()
+  const { deleteAgentPreset } = useDeleteAgentPreset(workspaceId)
+  const bulk = useBulkDeleteSelection({
+    noun: "agent",
+    eligibleIds:
+      canDeleteAgent && !managedLoading
+        ? visibleItems.flatMap((item) =>
+            item.type === "preset" && !isManaged("agent_preset", item.id)
+              ? [item.id]
+              : []
+          )
+        : [],
+    remove: (presetId) => deleteAgentPreset({ presetId }),
+  })
 
   return (
     <TooltipProvider>
@@ -2449,6 +2467,7 @@ export function AgentsDashboard() {
           workflowEmptyMessage={workflowEmptyMessage}
         />
 
+        {bulk.controls}
         <div className="min-h-0 flex-1 overflow-auto">
           {isLoading ? (
             <div className="flex h-full items-center justify-center">
@@ -2484,6 +2503,11 @@ export function AgentsDashboard() {
                 <AgentCatalogRow
                   key={`${item.type}-${item.id}`}
                   item={item}
+                  selection={
+                    item.type === "preset"
+                      ? bulk.rowCheckbox(item.id, item.name)
+                      : undefined
+                  }
                   mcpBySlug={mcpBySlug}
                   workflows={workflowsByPreset.get(item.id) ?? NO_WORKFLOWS}
                   slackPlacements={

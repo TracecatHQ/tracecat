@@ -37,6 +37,7 @@ import {
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
 import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
+import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
 import type { FilterMode } from "@/components/filters/filter-multi-select"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
@@ -1872,48 +1873,25 @@ function WorkflowRunsList({
               showLabel={!hasFilterChips}
             />
 
-            {selectedCount > 0 ? (
-              <>
-                <button
-                  type="button"
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                    "border-orange-500/40 bg-orange-500/10 text-orange-700 hover:bg-orange-500/15 dark:text-orange-300",
-                    "disabled:cursor-not-allowed disabled:opacity-50"
-                  )}
-                  disabled={selectedRunningCount === 0 || isMutating}
-                  onClick={() => setBulkCancelConfirmOpen(true)}
-                >
-                  Cancel selected ({selectedRunningCount})
-                </button>
-
-                <button
-                  type="button"
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                    "border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300",
-                    "disabled:cursor-not-allowed disabled:opacity-50"
-                  )}
-                  disabled={selectedRunningCount === 0 || isMutating}
-                  onClick={() => setBulkTerminateConfirmOpen(true)}
-                >
-                  Terminate selected ({selectedRunningCount})
-                </button>
-
-                <button
-                  type="button"
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                    "border-blue-500/40 bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 dark:text-blue-300",
-                    "disabled:cursor-not-allowed disabled:opacity-50"
-                  )}
-                  disabled={isMutating}
-                  onClick={openBulkResetDialog}
-                >
-                  Reset selected ({selectedCount})
-                </button>
-              </>
-            ) : null}
+            <BulkActionsPalette
+              count={selectedCount}
+              clear={() => setSelectedExecutionIds(new Set())}
+              busy={isMutating}
+              actions={[
+                {
+                  label: `Cancel running runs (${selectedRunningCount})`,
+                  disabled: !selectedRunningCount,
+                  run: () => setBulkCancelConfirmOpen(true),
+                },
+                {
+                  label: `Terminate running runs (${selectedRunningCount})`,
+                  disabled: !selectedRunningCount,
+                  destructive: true,
+                  run: () => setBulkTerminateConfirmOpen(true),
+                },
+                { label: "Reset selected runs", run: openBulkResetDialog },
+              ]}
+            />
           </fieldset>
         </>
       </PageFilterBar>

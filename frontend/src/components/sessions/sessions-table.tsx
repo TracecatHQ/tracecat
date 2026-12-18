@@ -140,8 +140,13 @@ const COLUMN_WIDTH_REM: Record<SessionColumnId, number> = {
 // The title column keeps a min width so it cannot be crushed to nothing. With
 // the fixed columns this gives the grid a natural minimum width, which the
 // outer wrapper scrolls horizontally once the side pane narrows the inset.
-function gridStyle(columns: SessionColumnId[], showActions: boolean) {
+function gridStyle(
+  columns: SessionColumnId[],
+  showActions: boolean,
+  showSelection = false
+) {
   const tracks = [
+    ...(showSelection ? ["1rem"] : []),
     "1.25rem",
     "minmax(12rem,1fr)",
     ...columns.map((column) => `${COLUMN_WIDTH_REM[column]}rem`),
@@ -151,6 +156,7 @@ function gridStyle(columns: SessionColumnId[], showActions: boolean) {
     13.25 +
     columns.reduce((sum, column) => sum + COLUMN_WIDTH_REM[column], 0) +
     (showActions ? 2 : 0) +
+    (showSelection ? 1 : 0) +
     (tracks.length - 1) * 0.5
   return {
     gridTemplateColumns: tracks.join(" "),
@@ -435,6 +441,8 @@ interface SessionRowProps {
   isSelected: boolean
   isDeleting: boolean
   showActions: boolean
+  showSelection?: boolean
+  selection?: React.ReactNode
   onSelect: (id: string) => void
   onRequestDelete?: (id: string) => void
 }
@@ -445,6 +453,8 @@ function SessionRow({
   isSelected,
   isDeleting,
   showActions,
+  showSelection,
+  selection,
   onSelect,
   onRequestDelete,
 }: SessionRowProps) {
@@ -509,13 +519,14 @@ function SessionRow({
         role="button"
         tabIndex={0}
         data-status={session.statusGroup}
-        style={gridStyle(columns, showActions)}
+        style={gridStyle(columns, showActions, showSelection)}
         className={cn(
           "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-4 pr-3 transition-colors",
           "hover:bg-muted/50",
           isSelected && "bg-muted hover:bg-muted"
         )}
       >
+        {showSelection && <div>{selection}</div>}
         <SessionStatusIcon status={session.statusGroup} />
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-xs">{getDisplayName(session)}</span>
@@ -559,6 +570,7 @@ interface SessionsTableProps {
   onLoadMore: () => void
   onSelect: (id: string) => void
   onDelete?: (id: string) => void
+  renderSelection?: (session: SessionListItem) => React.ReactNode
 }
 
 /**
@@ -579,10 +591,11 @@ export function SessionsTable({
   onLoadMore,
   onSelect,
   onDelete,
+  renderSelection,
 }: SessionsTableProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const showActions = Boolean(onDelete)
-  const style = gridStyle(columns, showActions)
+  const style = gridStyle(columns, showActions, Boolean(renderSelection))
 
   return (
     // Horizontal scroll lives on the outer column so the header and the
@@ -592,6 +605,7 @@ export function SessionsTable({
         style={style}
         className="grid h-9 shrink-0 items-center gap-2 border-b pl-4 pr-3"
       >
+        {renderSelection && <span />}
         <span>
           <span className="sr-only">Status</span>
         </span>
@@ -621,6 +635,8 @@ export function SessionsTable({
             isSelected={selectedId === session.id}
             isDeleting={deletingId === session.id}
             showActions={showActions}
+            showSelection={Boolean(renderSelection)}
+            selection={renderSelection?.(session)}
             onSelect={onSelect}
             onRequestDelete={
               onDelete && session.statusGroup === "approval_required"

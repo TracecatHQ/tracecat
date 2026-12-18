@@ -7,6 +7,7 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { SessionsHeader } from "@/components/sessions/sessions-header"
 import { SessionsTable } from "@/components/sessions/sessions-table"
 import { toast } from "@/components/ui/use-toast"
+import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 import { type UseSessionsResult, useDeleteApproval } from "@/hooks/use-sessions"
 import type {
   SessionColumnId,
@@ -70,6 +71,18 @@ export function SessionsLayout({
     isPending: isDeletePending,
   } = useDeleteApproval()
   const deletingId = isDeletePending ? (variables ?? null) : null
+  const bulk = useBulkDeleteSelection({
+    noun: "approval",
+    eligibleIds: canDeleteApproval
+      ? sessions
+          .filter((item) => item.statusGroup === "approval_required")
+          .map((item) => item.id)
+      : [],
+    remove: async (id) => {
+      await deleteApproval(id)
+      if (selectedIdRef.current === id) setSelectedId(null)
+    },
+  })
 
   // Always reflects the current selectedId without closing over a stale value.
   const selectedIdRef = useRef(selectedId)
@@ -129,6 +142,11 @@ export function SessionsLayout({
         onLoadMore={list.loadMore}
         onSelect={setSelectedId}
         onDelete={canDeleteApproval ? handleDeleteItem : undefined}
+        renderSelection={
+          canDeleteApproval
+            ? (session) => bulk.rowCheckbox(session.id, `session ${session.id}`)
+            : undefined
+        }
       />
     )
   }
@@ -156,6 +174,7 @@ export function SessionsLayout({
         viewPanel={viewPanel}
         viewActions={viewActions}
       />
+      {bulk.controls}
       <div className="min-h-0 flex-1">{content}</div>
     </div>
   )

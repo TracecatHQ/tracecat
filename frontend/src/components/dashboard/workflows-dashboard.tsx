@@ -80,8 +80,10 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useWorkflowsPagination } from "@/hooks/pagination/use-workflows-pagination"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
+import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
+import { useManagedResources } from "@/hooks/use-managed-resources"
 import {
   type DirectoryItem,
   useFolders,
@@ -719,6 +721,7 @@ function compareItemsBySort(
 
 function WorkflowsListRow({
   item,
+  selection,
   onOpenWorkflow,
   onOpenFolder,
   onDuplicateWorkflow,
@@ -732,6 +735,7 @@ function WorkflowsListRow({
   onWorkflowContextMenuOpen,
 }: {
   item: DirectoryItem
+  selection?: React.ReactNode
   onOpenWorkflow: (workflowId: string) => void
   onOpenFolder: (path: string) => void
   onDuplicateWorkflow: (item: WorkflowDirectoryItem) => void
@@ -801,6 +805,7 @@ function WorkflowsListRow({
           isContextMenuOpen && "bg-muted/70"
         )}
       >
+        {selection}
         <button
           type="button"
           onClick={() => onOpenWorkflow(item.id)}
@@ -858,6 +863,8 @@ export function WorkflowsDashboard() {
   const workspaceId = useWorkspaceId()
   const builtinPackEnabled = useBuiltinContentPackEnabled()
   const canReadAgents = useScopeCheck("agent:read") === true
+  const canDeleteWorkflows = useScopeCheck("workflow:delete") === true
+  const { isManaged, isLoading: managedLoading } = useManagedResources()
   const { contentPack } = useContentPack(workspaceId, {
     enabled: builtinPackEnabled && canReadAgents,
   })
@@ -896,12 +903,10 @@ export function WorkflowsDashboard() {
   const [selectedFolder, setSelectedFolder] =
     useState<FolderDirectoryItem | null>(null)
 
-  const { createWorkflow, moveWorkflow, addWorkflowTag } = useWorkflowManager(
-    undefined,
-    {
+  const { createWorkflow, moveWorkflow, addWorkflowTag, deleteWorkflow } =
+    useWorkflowManager(undefined, {
       listEnabled: false,
-    }
-  )
+    })
   const { folders, foldersIsLoading } = useFolders(workspaceId, {
     enabled: view === "list",
   })
@@ -1270,6 +1275,19 @@ export function WorkflowsDashboard() {
     })
   }
 
+  const bulk = useBulkDeleteSelection({
+    noun: "workflow",
+    eligibleIds:
+      canDeleteWorkflows && !managedLoading
+        ? visibleItems.flatMap((item) =>
+            item.type === "workflow" && !isManaged("workflow", item.id)
+              ? [item.id]
+              : []
+          )
+        : [],
+    remove: deleteWorkflow,
+  })
+
   return (
     <DeleteWorkflowAlertDialog
       selectedWorkflow={selectedWorkflow}
@@ -1305,6 +1323,7 @@ export function WorkflowsDashboard() {
             isPaginationLoading={isLoading}
           />
 
+          {bulk.controls}
           <div className="min-h-0 flex-1 overflow-auto">
             {isLoading ? (
               <div className="flex h-full items-center justify-center">
@@ -1340,6 +1359,11 @@ export function WorkflowsDashboard() {
                   <WorkflowsListRow
                     key={`${item.type}-${item.id}`}
                     item={item}
+                    selection={
+                      item.type === "workflow"
+                        ? bulk.rowCheckbox(item.id, item.title)
+                        : undefined
+                    }
                     contentPack={readinessContentPack}
                     availableTags={tags}
                     areTagsLoading={tagsIsLoading}

@@ -77,6 +77,7 @@ import {
 } from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
+import { useBulkDeleteSelection } from "@/hooks/use-bulk-delete-selection"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import {
@@ -728,6 +729,7 @@ function SkillContextActions({
 
 function SkillCatalogRow({
   item,
+  selection,
   onOpenSkill,
   onOpenFolder,
   setSelectedItem,
@@ -741,6 +743,7 @@ function SkillCatalogRow({
   gridTemplateColumns,
 }: {
   item: SkillDirectoryEntry
+  selection?: React.ReactNode
   onOpenSkill: (skillId: string) => void
   onOpenFolder: (path: string) => void
   setSelectedItem: (item: SkillDirectoryEntry) => void
@@ -755,7 +758,7 @@ function SkillCatalogRow({
 }) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const rowClassName = cn(
-    "group/row grid items-center gap-x-3 border-b border-border/50 px-3 hover:bg-muted/50",
+    "group/row relative grid items-center gap-x-3 border-b border-border/50 px-3 hover:bg-muted/50",
     contextMenuOpen && "bg-muted/70"
   )
 
@@ -811,12 +814,14 @@ function SkillCatalogRow({
   return (
     <RowMenuTarget onOpenChange={setContextMenuOpen}>
       <div role="row" className={rowClassName} style={{ gridTemplateColumns }}>
+        {selection && <div className="absolute left-3 z-10">{selection}</div>}
         <button
           type="button"
           onClick={() => onOpenSkill(item.id)}
           className={cn(
             readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
-            "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
+            "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs",
+            selection && "[&>span:first-child]:pl-6"
           )}
           style={{ gridTemplateColumns: "subgrid" }}
         >
@@ -937,6 +942,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
     enabled: organizationEnabled,
   })
   const { deleteSkill, deleteSkillPending } = useDeleteSkill(workspaceId)
+  const { isManaged, isLoading: managedLoading } = useManagedResources()
 
   const [searchQuery, setSearchQuery] = useState("")
   const [sortBy, setSortBy] = useState<SkillsSortValue>(DEFAULT_SKILL_SORT)
@@ -1102,6 +1108,19 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
     }
   }
 
+  const bulk = useBulkDeleteSelection({
+    noun: "skill",
+    eligibleIds:
+      canDeleteSkill && !managedLoading
+        ? visibleItems.flatMap((item) =>
+            item.type === "skill" && !isManaged("skill", item.id)
+              ? [item.id]
+              : []
+          )
+        : [],
+    remove: (skillId) => deleteSkill({ skillId }),
+  })
+
   return (
     <div className="flex size-full flex-col overflow-hidden">
       <SkillsHeader
@@ -1123,6 +1142,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
         onNextPage={() => setPage((current) => Math.min(maxPage, current + 1))}
         isPaginationLoading={isLoading}
       />
+      {bulk.controls}
       <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (
           <div className="flex h-full items-center justify-center">
@@ -1174,6 +1194,11 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
               <SkillCatalogRow
                 key={`${item.type}-${item.id}`}
                 item={item}
+                selection={
+                  item.type === "skill"
+                    ? bulk.rowCheckbox(item.id, item.name)
+                    : undefined
+                }
                 onOpenSkill={handleOpenSkill}
                 onOpenFolder={handleOpenFolder}
                 setSelectedItem={setSelectedItem}

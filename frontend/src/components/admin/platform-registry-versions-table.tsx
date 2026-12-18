@@ -1,13 +1,14 @@
 "use client"
 
 import type { Row } from "@tanstack/react-table"
-import { CheckIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import { CheckIcon, Trash2Icon } from "lucide-react"
 import { useCallback, useState } from "react"
 import type { tracecat__admin__registry__schemas__RegistryVersionRead } from "@/client"
 import {
   PlatformRegistryActionConfirmDialog,
   PlatformRegistryBreakGlassNotice,
 } from "@/components/admin/platform-registry-break-glass-dialog"
+import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
 import {
   DataTable,
   DataTableColumnHeader,
@@ -15,7 +16,6 @@ import {
 } from "@/components/data-table"
 import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   RowMenu,
@@ -179,16 +179,20 @@ export function PlatformRegistryVersionsTable() {
     <div>
       <PlatformRegistryBreakGlassNotice customRegistryHref="/organization/settings/custom-registry/versions" />
       <HeaderActionsPortal>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 bg-background text-xs"
-          onClick={() => setConfirmBackfillOpen(true)}
-          disabled={selectedVersions.length === 0 || backfillArtifactsPending}
-        >
-          <RefreshCwIcon className="mr-1 size-3.5" />
-          {backfillArtifactsPending ? "Starting..." : "Backfill artifacts"}
-        </Button>
+        <BulkActionsPalette
+          count={selectedVersions.length}
+          clear={() => {
+            setSelectedVersions([])
+            setClearSelectionTrigger((value) => value + 1)
+          }}
+          busy={backfillArtifactsPending}
+          actions={[
+            {
+              label: "Backfill artifacts",
+              run: () => setConfirmBackfillOpen(true),
+            },
+          ]}
+        />
       </HeaderActionsPortal>
       <DataTable
         data={versions ?? []}
