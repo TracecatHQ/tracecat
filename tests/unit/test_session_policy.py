@@ -156,14 +156,35 @@ async def test_lookup_failure_does_not_fall_back_to_platform_max_age(
 
 
 @pytest.mark.anyio
-async def test_session_exceeds_org_max_age(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        session_policy,
-        "_org_session_max_age_seconds",
-        AsyncMock(return_value=3600),
-    )
+async def test_session_exceeds_org_max_age(
+    member: tuple[uuid.UUID, list[uuid.UUID]],
+) -> None:
+    user_id, (org_a, _, _) = member
+    await _set_max_age(org_a, 3600)
     now = datetime.now(UTC)
-    young = MagicMock(user_id=uuid.uuid4(), created_at=now - timedelta(minutes=59))
-    old = MagicMock(user_id=uuid.uuid4(), created_at=now - timedelta(minutes=61))
+    young = MagicMock(user_id=user_id, created_at=now - timedelta(minutes=59))
+    old = MagicMock(user_id=user_id, created_at=now - timedelta(minutes=61))
     assert await session_policy.session_exceeds_org_max_age(young) is False
     assert await session_policy.session_exceeds_org_max_age(old) is True
+
+
+@pytest.mark.anyio
+async def test_stale_cached_limit_does_not_reject_a_session(
+    member: tuple[uuid.UUID, list[uuid.UUID]],
+) -> None:
+    user_id, (org_a, _, _) = member
+    await _set_max_age(org_a, 3600)
+    old = MagicMock(user_id=user_id, created_at=datetime.now(UTC) - timedelta(hours=2))
+    assert await session_policy.session_exceeds_org_max_age(old) is True
+
+    # Another process removes the limit; this one still has it cached.
+    async with get_async_session_bypass_rls_context_manager() as session:
+        await session.execute(
+            delete(OrganizationSetting).where(
+                OrganizationSetting.organization_id == org_a,
+                OrganizationSetting.key == ORG_SESSION_MAX_AGE_KEY,
+            )
+        )
+        await session.commit()
+    assert await session_policy.effective_session_max_age_seconds(user_id) == 3600
+    assert await session_policy.session_exceeds_org_max_age(old) is False

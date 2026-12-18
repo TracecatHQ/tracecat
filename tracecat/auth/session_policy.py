@@ -85,7 +85,24 @@ async def effective_session_max_age_seconds(user_id: uuid.UUID) -> int:
     return min(platform_max_age, org_max_age)
 
 
+def _is_older_than(access_token: AccessToken, max_age_seconds: int) -> bool:
+    return access_token.created_at < datetime.now(UTC) - timedelta(
+        seconds=max_age_seconds
+    )
+
+
 async def session_exceeds_org_max_age(access_token: AccessToken) -> bool:
-    """Whether the session is older than its user's organizations allow."""
-    max_age = await effective_session_max_age_seconds(access_token.user_id)
-    return access_token.created_at < datetime.now(UTC) - timedelta(seconds=max_age)
+    """Whether the session is older than its user's organizations allow.
+
+    Callers revoke a session that is over the limit, so a cached limit is
+    re-read before it rejects one: another process may have raised it.
+    """
+    user_id = access_token.user_id
+    if not _is_older_than(
+        access_token, await effective_session_max_age_seconds(user_id)
+    ):
+        return False
+    _org_session_max_age_seconds.cache_invalidate(user_id)
+    return _is_older_than(
+        access_token, await effective_session_max_age_seconds(user_id)
+    )
