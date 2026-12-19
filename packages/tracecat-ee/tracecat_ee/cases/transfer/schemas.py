@@ -113,10 +113,19 @@ class CaseExportDownload(Schema):
 
 
 class CaseImportUploadRead(Schema):
-    """An uploaded bundle, ready to be imported."""
+    """Where to send a bundle so it can be imported.
+
+    The bundle goes straight to object storage, not through the API.
+    """
 
     upload_id: uuid.UUID
-    size: int
+    upload_url: str = Field(..., description="Short-lived link to send the bundle to.")
+    method: Literal["PUT"] = Field(default="PUT")
+    headers: dict[str, str] = Field(
+        ..., description="Headers the upload request must carry."
+    )
+    expires_in: int = Field(..., description="Seconds until the link stops working.")
+    max_bytes: int = Field(..., description="Largest bundle an import accepts.")
 
 
 class CaseImportJobCreate(Schema):

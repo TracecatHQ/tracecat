@@ -4398,11 +4398,31 @@ export type CaseImportReport = {
 }
 
 /**
- * An uploaded bundle, ready to be imported.
+ * Where to send a bundle so it can be imported.
+ *
+ * The bundle goes straight to object storage, not through the API.
  */
 export type CaseImportUploadRead = {
   upload_id: string
-  size: number
+  /**
+   * Short-lived link to send the bundle to.
+   */
+  upload_url: string
+  method?: "PUT"
+  /**
+   * Headers the upload request must carry.
+   */
+  headers: {
+    [key: string]: string
+  }
+  /**
+   * Seconds until the link stops working.
+   */
+  expires_in: number
+  /**
+   * Largest bundle an import accepts.
+   */
+  max_bytes: number
 }
 
 /**
@@ -22997,12 +23017,11 @@ export type CasesGetCaseExportDownloadData = {
 
 export type CasesGetCaseExportDownloadResponse = CaseExportDownload
 
-export type CasesUploadCaseImportBundleData = {
-  requestBody: Blob | File
+export type CasesCreateCaseImportUploadData = {
   workspaceId: string
 }
 
-export type CasesUploadCaseImportBundleResponse = CaseImportUploadRead
+export type CasesCreateCaseImportUploadResponse = CaseImportUploadRead
 
 export type CasesCreateCaseImportJobData = {
   requestBody: CaseImportJobCreate
@@ -31601,16 +31620,12 @@ export type $OpenApiTs = {
   }
   "/workspaces/{workspace_id}/cases/import-uploads": {
     post: {
-      req: CasesUploadCaseImportBundleData
+      req: CasesCreateCaseImportUploadData
       res: {
         /**
          * Successful Response
          */
         201: CaseImportUploadRead
-        /**
-         * Bad Request
-         */
-        400: CaseTransferError
         /**
          * Forbidden
          */

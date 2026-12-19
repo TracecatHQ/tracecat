@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import tempfile
 import uuid
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import cast
 
 from pydantic import JsonValue, TypeAdapter
@@ -19,7 +16,7 @@ from tracecat.audit.logger import emit_audit_event
 from tracecat.auth.types import Role
 from tracecat.db.models import CaseTransferJob
 from tracecat.dsl.client import get_temporal_client
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import TracecatNotFoundError
 from tracecat.pagination import Page, PageParams, paginate
 from tracecat.service import BaseWorkspaceService, requires_entitlement
 from tracecat.storage import blob
@@ -53,6 +50,9 @@ from tracecat_ee.cases.transfer.types import (
 from tracecat_ee.cases.transfer.workflows import CaseTransferWorkflow
 
 _DOWNLOAD_LINK_SECONDS = 300
+# Long enough to send a bundle at the size limit over a slow link.
+_UPLOAD_LINK_SECONDS = 3600
+_BUNDLE_CONTENT_TYPE = "application/zip"
 _ACTIVE: frozenset[str] = frozenset({"queued", "running", "undoing"})
 _JSON = TypeAdapter(dict[str, JsonValue])
 
@@ -259,34 +259,27 @@ class CaseTransferService(BaseWorkspaceService):
     # Import
 
     @requires_entitlement(Entitlement.CASE_IMPORT_EXPORT)
-    async def store_upload(self, chunks: AsyncIterator[bytes]) -> CaseImportUploadRead:
-        """Stream an uploaded bundle to object storage without holding it in memory.
+    async def create_upload(self) -> CaseImportUploadRead:
+        """Reserve an upload and return the link to send the bundle to.
 
-        Raises:
-            TracecatValidationError: If the upload is empty or over the size limit.
+        The bundle never passes through the API. Its size is checked when the
+        import job reads it.
         """
         upload_id = uuid.uuid4()
-        limit = config.TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES
-        size = 0
-        with tempfile.TemporaryDirectory(prefix="case-import-upload-") as directory:
-            path = Path(directory) / "bundle.zip"
-            with path.open("wb") as file:
-                async for chunk in chunks:
-                    size += len(chunk)
-                    if size > limit:
-                        raise TracecatValidationError(
-                            "The bundle is larger than the import limit"
-                        )
-                    file.write(chunk)
-            if size == 0:
-                raise TracecatValidationError("The upload is empty")
-            await blob.upload_file_from_path(
-                path,
-                upload_key(self.workspace_id, upload_id),
-                transfer_bucket(),
-                "application/zip",
-            )
-        return CaseImportUploadRead(upload_id=upload_id, size=size)
+        url = await blob.generate_presigned_upload_url(
+            upload_key(self.workspace_id, upload_id),
+            transfer_bucket(),
+            expiry=_UPLOAD_LINK_SECONDS,
+            content_type=_BUNDLE_CONTENT_TYPE,
+            redact_log_identifiers=True,
+        )
+        return CaseImportUploadRead(
+            upload_id=upload_id,
+            upload_url=url,
+            headers={"Content-Type": _BUNDLE_CONTENT_TYPE},
+            expires_in=_UPLOAD_LINK_SECONDS,
+            max_bytes=config.TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES,
+        )
 
     @requires_entitlement(Entitlement.CASE_IMPORT_EXPORT)
     async def create_import(self, params: CaseImportJobCreate) -> CaseImportJobRead:

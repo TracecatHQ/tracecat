@@ -3,14 +3,14 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.auth.schemas import ScopeDeniedResponse
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import TracecatNotFoundError
 from tracecat.pagination import Page, PageParams, PaginationError
 from tracecat_ee.cases.transfer.schemas import (
     CaseExportDownload,
@@ -110,28 +110,13 @@ async def get_case_export_download(
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
-@router.post(
-    "/import-uploads",
-    status_code=status.HTTP_201_CREATED,
-    responses={400: {"model": CaseTransferError}},
-    openapi_extra={
-        "requestBody": {
-            "required": True,
-            "content": {
-                "application/zip": {"schema": {"type": "string", "format": "binary"}}
-            },
-        }
-    },
-)
+@router.post("/import-uploads", status_code=status.HTTP_201_CREATED)
 @require_scope("case:import")
-async def upload_case_import_bundle(
-    *, role: WorkspaceActorRouteRole, session: AsyncDBSession, request: Request
+async def create_case_import_upload(
+    *, role: WorkspaceActorRouteRole, session: AsyncDBSession
 ) -> CaseImportUploadRead:
-    """Upload a bundle as the raw request body; it is stored, not parsed, here."""
-    try:
-        return await CaseTransferService(session, role).store_upload(request.stream())
-    except TracecatValidationError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    """Get a short-lived link to upload a bundle straight to object storage."""
+    return await CaseTransferService(session, role).create_upload()
 
 
 @router.post("/import-jobs", status_code=status.HTTP_202_ACCEPTED, responses=_ERRORS)

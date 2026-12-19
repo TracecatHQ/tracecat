@@ -176,13 +176,18 @@ class CaseExporter(BaseWorkspaceService):
         state.cases += len(cases)
         ids = [row["id"] for row in cases if isinstance(row["id"], uuid.UUID)]
 
-        fields = await CaseFieldsService(self.session, self.role).batch_get_all_fields(
-            ids
-        )
+        fields_service = CaseFieldsService(self.session, self.role)
+        fields = await fields_service.batch_get_all_fields(ids)
+        field_times = await fields_service.batch_get_row_timestamps(ids)
         writer.write(
             t.CASE_FIELD_VALUES.name,
             [
-                {"case_id": case_id, "values": values}
+                {
+                    "case_id": case_id,
+                    "values": values,
+                    "created_at": field_times[case_id][0],
+                    "updated_at": field_times[case_id][1],
+                }
                 for case_id, values in fields.items()
                 if values
             ],

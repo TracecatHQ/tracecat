@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import select
@@ -23,6 +24,8 @@ from tracecat_ee.cases.transfer.schemas import (
     CaseImportJobCreate,
     CaseImportReport,
 )
+from tracecat_ee.cases.transfer.service import CaseTransferService
+from tracecat_ee.cases.transfer.storage import transfer_bucket, upload_key
 from tracecat_ee.cases.transfer.types import BUNDLE_SCHEMA_VERSION, BundleError
 
 from tracecat.agent.session.types import AgentSessionEntity
@@ -69,6 +72,7 @@ from tracecat.db.models import (
     User,
     Workspace,
 )
+from tracecat.storage import blob
 from tracecat.tables.enums import SqlType
 from tracecat.workspace_sync.enums import SyncResourceType
 
@@ -631,6 +635,16 @@ async def test_import_creates_missing_field_and_dropdown(
     typed_case: Case,
     tmp_path: Path,
 ) -> None:
+    source_fields = CaseFieldsService(session, svc_role)
+    field_times = (
+        datetime(2021, 3, 4, 5, 6, 7, 891, UTC),
+        datetime(2022, 1, 2, tzinfo=UTC),
+    )
+    await source_fields.set_row_timestamps(
+        await source_fields.ensure_workspace_row(typed_case.id),
+        created_at=field_times[0],
+        updated_at=field_times[1],
+    )
     bundle = await _export(session, svc_role, tmp_path)
     work = tmp_path / "import"
     work.mkdir()
@@ -654,6 +668,8 @@ async def test_import_creates_missing_field_and_dropdown(
     assert case.id.version == 4
     values = await fields.batch_get_all_fields([case.id])
     assert values[case.id]["asset"] == "host-1"
+    times = await fields.batch_get_row_timestamps([case.id])
+    assert times[case.id] == field_times
     source = await CaseFieldsService(session, svc_role).list_field_definitions()
     created_fields = await fields.list_field_definitions()
     assert [
@@ -863,3 +879,33 @@ async def test_reimport_matches_a_renamed_dropdown_and_skips_a_managed_one(
         )
     )
     assert remaining.all() == []
+
+
+@pytest.mark.usefixtures("workflow_bucket")
+async def test_upload_link_takes_the_bundle_straight_to_storage(
+    session: AsyncSession,
+    svc_role: Role,
+    bundle: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def entitled(*args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(CaseTransferService, "require_entitlement", entitled)
+    upload = await CaseTransferService(session, svc_role).create_upload()
+
+    async with httpx.AsyncClient() as client:
+        unsigned_type = await client.put(
+            upload.upload_url,
+            content=b"x",
+            headers={"Content-Type": "text/plain"},
+        )
+        response = await client.put(
+            upload.upload_url, content=bundle.read_bytes(), headers=upload.headers
+        )
+
+    assert unsigned_type.status_code == 403
+    assert response.status_code == 200
+    assert svc_role.workspace_id is not None
+    key = upload_key(svc_role.workspace_id, upload.upload_id)
+    assert await blob.download_file(key, transfer_bucket()) == bundle.read_bytes()

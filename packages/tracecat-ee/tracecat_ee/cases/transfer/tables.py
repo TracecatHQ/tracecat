@@ -31,7 +31,7 @@ CASES = TableSpec(
 )
 CASE_FIELD_VALUES = TableSpec(
     "case_field_values",
-    (Column("case_id", "uuid", "local"), Column("values", "json")),
+    (Column("case_id", "uuid", "local"), Column("values", "json"), *_TIMESTAMPS),
 )
 CASE_TAGS = TableSpec(
     "case_tags",

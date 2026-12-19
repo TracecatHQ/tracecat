@@ -527,6 +527,8 @@ import type {
   CasesCreateCaseExportJobResponse,
   CasesCreateCaseImportJobData,
   CasesCreateCaseImportJobResponse,
+  CasesCreateCaseImportUploadData,
+  CasesCreateCaseImportUploadResponse,
   CasesCreateCaseResponse,
   CasesCreateCommentData,
   CasesCreateCommentResponse,
@@ -612,8 +614,6 @@ import type {
   CasesUpdateFieldResponse,
   CasesUpdateTaskData,
   CasesUpdateTaskResponse,
-  CasesUploadCaseImportBundleData,
-  CasesUploadCaseImportBundleResponse,
   CaseTagsCreateCaseTagData,
   CaseTagsCreateCaseTagResponse,
   CaseTagsDeleteCaseTagData,
@@ -9167,27 +9167,23 @@ export const casesGetCaseExportDownload = (
 }
 
 /**
- * Upload Case Import Bundle
- * Upload a bundle as the raw request body; it is stored, not parsed, here.
+ * Create Case Import Upload
+ * Get a short-lived link to upload a bundle straight to object storage.
  * @param data The data for the request.
  * @param data.workspaceId
- * @param data.requestBody
  * @returns CaseImportUploadRead Successful Response
  * @throws ApiError
  */
-export const casesUploadCaseImportBundle = (
-  data: CasesUploadCaseImportBundleData
-): CancelablePromise<CasesUploadCaseImportBundleResponse> => {
+export const casesCreateCaseImportUpload = (
+  data: CasesCreateCaseImportUploadData
+): CancelablePromise<CasesCreateCaseImportUploadResponse> => {
   return __request(OpenAPI, {
     method: "POST",
     url: "/workspaces/{workspace_id}/cases/import-uploads",
     path: {
       workspace_id: data.workspaceId,
     },
-    body: data.requestBody,
-    mediaType: "application/zip",
     errors: {
-      400: "Bad Request",
       403: "Forbidden",
       404: "Not Found",
       422: "Validation Error",

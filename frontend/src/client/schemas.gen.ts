@@ -14828,15 +14828,42 @@ export const $CaseImportUploadRead = {
       format: "uuid",
       title: "Upload Id",
     },
-    size: {
+    upload_url: {
+      type: "string",
+      title: "Upload Url",
+      description: "Short-lived link to send the bundle to.",
+    },
+    method: {
+      type: "string",
+      const: "PUT",
+      title: "Method",
+      default: "PUT",
+    },
+    headers: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Headers",
+      description: "Headers the upload request must carry.",
+    },
+    expires_in: {
       type: "integer",
-      title: "Size",
+      title: "Expires In",
+      description: "Seconds until the link stops working.",
+    },
+    max_bytes: {
+      type: "integer",
+      title: "Max Bytes",
+      description: "Largest bundle an import accepts.",
     },
   },
   type: "object",
-  required: ["upload_id", "size"],
+  required: ["upload_id", "upload_url", "headers", "expires_in", "max_bytes"],
   title: "CaseImportUploadRead",
-  description: "An uploaded bundle, ready to be imported.",
+  description: `Where to send a bundle so it can be imported.
+
+The bundle goes straight to object storage, not through the API.`,
 } as const
 
 export const $CaseLinkedTableRead = {

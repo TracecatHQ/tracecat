@@ -7,11 +7,11 @@ import {
   type CaseImportJobRead,
   casesCreateCaseExportJob,
   casesCreateCaseImportJob,
+  casesCreateCaseImportUpload,
   casesGetCaseExportDownload,
   casesListCaseExportJobs,
   casesListCaseImportJobs,
   casesUndoCaseImportJob,
-  casesUploadCaseImportBundle,
   type TransferStatus,
 } from "@/client"
 import { retryHandler, type TracecatApiError } from "@/lib/errors"
@@ -104,8 +104,22 @@ export function useCaseImportJobs(workspaceId: string, enabled = true) {
     refetchInterval: (query) => pollWhileActive(query.state.data),
   })
   const { mutateAsync: uploadBundle, isPending: uploadPending } = useMutation({
-    mutationFn: (file: File) =>
-      casesUploadCaseImportBundle({ workspaceId, requestBody: file }),
+    mutationFn: async (file: File) => {
+      const upload = await casesCreateCaseImportUpload({ workspaceId })
+      if (file.size > upload.max_bytes) {
+        throw new Error("The bundle is larger than the import limit")
+      }
+      // The bundle goes straight to object storage, not through the API.
+      const response = await fetch(upload.upload_url, {
+        method: upload.method ?? "PUT",
+        headers: upload.headers,
+        body: file,
+      })
+      if (!response.ok) {
+        throw new Error(`Upload failed with ${response.status}`)
+      }
+      return upload
+    },
   })
   const { mutateAsync: createImport, isPending: createImportPending } =
     useMutation<CaseImportJobRead, TracecatApiError, CaseImportJobCreate>({

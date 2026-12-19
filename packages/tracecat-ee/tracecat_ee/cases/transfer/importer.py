@@ -619,6 +619,11 @@ class CaseImporter(BaseWorkspaceService):
                             self._new_id(row["case_id"])
                         )
                         await fields.editor.update_row(row_id=row_id, data=normalized)
+                        await fields.set_row_timestamps(
+                            row_id,
+                            created_at=row["created_at"],
+                            updated_at=row["updated_at"],
+                        )
                 except (TracecatException, ValueError, StatementError):
                     self._issues.add(
                         "field_value_rejected",

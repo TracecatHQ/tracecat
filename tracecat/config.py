@@ -2031,10 +2031,11 @@ TRACECAT__CASE_TRANSFER_MAX_CASES = int(
 of being cut short; split it into several jobs by creation date."""
 
 TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES = int(
-    os.environ.get("TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES") or 10 * 1024**3
+    os.environ.get("TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES") or 5 * 1024**3
 )
 """Largest case bundle, in bytes, that is written or accepted. The background
-worker holds one bundle on local disk while a job runs."""
+worker holds one bundle on local disk while a job runs. A bundle is uploaded
+in one request, which S3 caps at 5 GiB."""
 
 TRACECAT__MAX_ATTACHMENT_SIZE_BYTES = int(
     os.environ.get("TRACECAT__MAX_ATTACHMENT_SIZE_BYTES") or 20 * 1024 * 1024
