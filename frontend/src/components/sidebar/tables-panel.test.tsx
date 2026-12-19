@@ -369,6 +369,41 @@ describe("TablesPanel", () => {
     ).toBeInTheDocument()
   })
 
+  it("expands folders containing the active table route", () => {
+    mockFolders = [
+      makeFolder("folder-intel", "intel", "/intel/"),
+      makeFolder("folder-feeds", "feeds", "/intel/feeds/"),
+    ]
+    listTablesResult = {
+      tables: [
+        {
+          id: "tbl-nested",
+          name: "nested_table",
+          folder_id: "folder-feeds",
+          column_count: 1,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+      tablesIsLoading: false,
+      tablesError: null,
+    }
+    pathname = "/workspaces/workspace-1/tables/tbl-nested"
+
+    renderPanel()
+
+    expect(
+      screen.getByRole("button", { name: "Toggle intel folder" })
+    ).toHaveAttribute("aria-expanded", "true")
+    expect(
+      screen.getByRole("button", { name: "Toggle feeds folder" })
+    ).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("link", { name: /nested_table/ })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+  })
+
   it("shows a flat table list while searching", () => {
     setFolderTreeFixtures()
     renderPanel()

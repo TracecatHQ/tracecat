@@ -14,7 +14,7 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { type ReactNode, useMemo, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
 import type {
   TableFolderDirectoryItem,
   TableFolderRead,
@@ -639,6 +639,42 @@ export function TablesPanel({
     () => new Map(folders.map((folder) => [folder.path, folder])),
     [folders]
   )
+
+  useEffect(() => {
+    const activeTable = tables?.find((table) => table.id === activeTableId)
+    if (!activeTable?.folder_id) return
+
+    const activeFolder = folders.find(
+      (folder) => folder.id === activeTable.folder_id
+    )
+    if (!activeFolder) return
+
+    const ancestorFolderIds = new Set<string>()
+    let folderPath: string | undefined = activeFolder.path
+    while (folderPath) {
+      const folder = foldersByPath.get(folderPath)
+      if (!folder) break
+
+      ancestorFolderIds.add(folder.id)
+      const parentSegments = folder.path.split("/").filter(Boolean)
+      parentSegments.pop()
+      folderPath =
+        parentSegments.length > 0 ? `/${parentSegments.join("/")}/` : undefined
+    }
+
+    setOpenFolderIds((prev) => {
+      for (const folderId of ancestorFolderIds) {
+        if (!prev.has(folderId)) {
+          const next = new Set(prev)
+          for (const id of ancestorFolderIds) {
+            next.add(id)
+          }
+          return next
+        }
+      }
+      return prev
+    })
+  }, [activeTableId, folders, foldersByPath, tables])
 
   const tablesByFolderId = useMemo(() => {
     const grouped = new Map<string | null, TableReadMinimal[]>()
