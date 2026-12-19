@@ -319,6 +319,10 @@ async def test_undo_deletes_only_the_cases_the_import_created(
     assert deleted == 1
     assert await _cases(session, target_role) == []
     assert [case.id for case in await _cases(session, svc_role)] == [source_case.id]
+    left = await session.scalars(
+        select(ChangeSet.id).where(ChangeSet.workspace_id == target_role.workspace_id)
+    )
+    assert left.all() == []
     assert await undo_import(session, target_role.workspace_id, job_id) == 0
 
 

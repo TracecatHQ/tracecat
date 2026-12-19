@@ -69,6 +69,7 @@ from tracecat.agent.session.search_schemas import (
 )
 from tracecat.agent.session.service import (
     AgentSessionService,
+    ImportedSessionReadOnlyError,
     SessionAwaitingApprovalsError,
     SubagentSessionReadOnlyError,
 )
@@ -1400,7 +1401,7 @@ async def fork_session(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    except TracecatValidationError as e:
+    except (ImportedSessionReadOnlyError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),

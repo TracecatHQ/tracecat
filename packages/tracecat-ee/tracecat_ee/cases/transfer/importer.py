@@ -1058,17 +1058,24 @@ async def undo_import(
             AgentSession.imported_at.is_not(None),
         )
     )
-    await session.execute(
-        sa.delete(CaseEventChange).where(
-            CaseEventChange.workspace_id == workspace_id,
-            CaseEventChange.case_id.in_(case_ids),
+    change_set_ids: set[uuid.UUID] = set()
+    for model in (CaseEventChange, CaseEvent):
+        deleted = await session.scalars(
+            sa.delete(model)
+            .where(model.workspace_id == workspace_id, model.case_id.in_(case_ids))
+            .returning(model.change_set_id)
         )
-    )
-    await session.execute(
-        sa.delete(CaseEvent).where(
-            CaseEvent.workspace_id == workspace_id, CaseEvent.case_id.in_(case_ids)
+        change_set_ids.update(item for item in deleted.all() if item is not None)
+    if change_set_ids:
+        # Change sets go with the activity, unless a kept case still uses one.
+        await session.execute(
+            sa.delete(ChangeSet).where(
+                ChangeSet.workspace_id == workspace_id,
+                ChangeSet.id.in_(change_set_ids),
+                ~sa.exists().where(CaseEvent.change_set_id == ChangeSet.id),
+                ~sa.exists().where(CaseEventChange.change_set_id == ChangeSet.id),
+            )
         )
-    )
     # Children before parents, so a parent's delete never orphans a kept case.
     await session.execute(
         sa.update(_CASE)

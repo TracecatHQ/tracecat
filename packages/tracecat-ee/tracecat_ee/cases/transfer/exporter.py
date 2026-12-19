@@ -255,7 +255,7 @@ class CaseExporter(BaseWorkspaceService):
                 CaseEvent.updated_at,
             )
             .where(CaseEvent.workspace_id == ws, CaseEvent.case_id.in_(ids))
-            .order_by(CaseEvent.case_id, CaseEvent.created_at, CaseEvent.id),
+            .order_by(CaseEvent.case_id, CaseEvent.created_at, CaseEvent.surrogate_id),
             state,
         )
         changes = await self._write(
@@ -275,7 +275,9 @@ class CaseExporter(BaseWorkspaceService):
             )
             .where(CaseEventChange.workspace_id == ws, CaseEventChange.case_id.in_(ids))
             .order_by(
-                CaseEventChange.case_id, CaseEventChange.created_at, CaseEventChange.id
+                CaseEventChange.case_id,
+                CaseEventChange.created_at,
+                CaseEventChange.id,
             ),
             state,
         )
@@ -319,7 +321,9 @@ class CaseExporter(BaseWorkspaceService):
                 CaseComment.updated_at,
             )
             .where(CaseComment.workspace_id == ws, CaseComment.case_id.in_(ids))
-            .order_by(CaseComment.case_id, CaseComment.created_at, CaseComment.id),
+            .order_by(
+                CaseComment.case_id, CaseComment.created_at, CaseComment.surrogate_id
+            ),
             state,
         )
         await self._write(
@@ -363,7 +367,7 @@ class CaseExporter(BaseWorkspaceService):
             )
             .outerjoin(ResponseAction, ResponseAction.id == CaseTask.response_action_id)
             .where(CaseTask.workspace_id == ws, CaseTask.case_id.in_(ids))
-            .order_by(CaseTask.case_id, CaseTask.created_at, CaseTask.id),
+            .order_by(CaseTask.case_id, CaseTask.created_at, CaseTask.surrogate_id),
             state,
         )
         await self._write(
@@ -381,7 +385,9 @@ class CaseExporter(BaseWorkspaceService):
             )
             .join(CaseTask, CaseTask.id == CaseTaskRun.task_id)
             .where(CaseTaskRun.workspace_id == ws, CaseTask.case_id.in_(ids))
-            .order_by(CaseTask.case_id, CaseTaskRun.created_at, CaseTaskRun.id),
+            .order_by(
+                CaseTask.case_id, CaseTaskRun.created_at, CaseTaskRun.surrogate_id
+            ),
             state,
         )
         attachments = await self._write(
