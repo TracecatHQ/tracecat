@@ -822,7 +822,7 @@ async def test_workflow_env_urls(
         "https://app.example.com/",
     )
     test_name = test_workflow_env_urls.__name__
-    wf_exec_id = generate_test_exec_id(test_name)
+    wf_exec_id = generate_test_exec_id("testWorkflowEnvUrls")
     child_dsl = DSLInput(
         title=f"{test_name}:child",
         description="Return Tracecat URLs from ENV",
