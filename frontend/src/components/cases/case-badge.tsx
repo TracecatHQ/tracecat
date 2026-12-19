@@ -1,5 +1,4 @@
 import { CircleIcon, type LucideIcon } from "lucide-react"
-import type { PropsWithChildren } from "react"
 import * as React from "react"
 import type {
   CasePriority,
@@ -12,8 +11,8 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
 type CaseBadgeValue = CaseStatus | CasePriority | CaseSeverity | CaseVerdict
-export interface CaseBadgeProps<T extends CaseBadgeValue>
-  extends PropsWithChildren<React.HTMLAttributes<HTMLElement>> {
+export interface CaseBadgeProps<T extends CaseBadgeValue = CaseBadgeValue>
+  extends React.HTMLAttributes<HTMLDivElement> {
   value: T
   label: string
   icon: LucideIcon
@@ -22,30 +21,44 @@ export interface CaseBadgeProps<T extends CaseBadgeValue>
 
 const defaultColor = "border-border bg-muted text-muted-foreground"
 
-export function CaseBadge<T extends CaseBadgeValue>({
-  label,
-  icon: Icon,
-  className,
-  color,
-}: CaseBadgeProps<T>) {
-  return (
-    <Badge
-      variant="outline"
-      className={cn(
-        defaultColor,
-        "items-center gap-1 border-0 leading-tight",
-        color,
-        className
-      )}
-    >
-      <Icon
-        className="stroke-inherit/5 size-[0.9em] flex-none"
-        strokeWidth={3}
-      />
-      <span>{label}</span>
-    </Badge>
-  )
-}
+/** Badge for built-in case categories (status, priority, severity, verdict). */
+export const CaseBadge = React.forwardRef<HTMLDivElement, CaseBadgeProps>(
+  (
+    {
+      value: _value,
+      children: _children,
+      label,
+      icon: Icon,
+      className,
+      color,
+      ...props
+    },
+    ref
+  ) => {
+    return (
+      <Badge
+        ref={ref}
+        variant="outline"
+        // Keep passing DOM props through to the underlying Badge so wrappers like
+        // Radix TooltipTrigger(asChild) can attach their hover/focus handlers.
+        className={cn(
+          defaultColor,
+          "items-center gap-1 border-0 leading-tight",
+          color,
+          className
+        )}
+        {...props}
+      >
+        <Icon
+          className="stroke-inherit/5 size-[0.9em] flex-none"
+          strokeWidth={3}
+        />
+        <span>{label}</span>
+      </Badge>
+    )
+  }
+)
+CaseBadge.displayName = "CaseBadge"
 
 /**
  * A faint fill for a badge drawn in `color`. Works for any CSS color, not only
