@@ -59,8 +59,11 @@ from tracecat.db.models import (
     OrganizationMembership,
     ResponseAction,
     Table,
+    TableRowChange,
+    TableSchemaEvent,
     User,
     Workflow,
+    WorkflowEvent,
     Workspace,
 )
 from tracecat.exceptions import TracecatException
@@ -568,7 +571,11 @@ class CaseImporter(BaseWorkspaceService):
         workflows = await self._ids_in_workspace(Workflow)
         if self._reader.has_table(t.AGENT_SESSIONS.name):
             self._bundle_sessions = {
-                row["id"] for batch in self._owned(t.AGENT_SESSIONS) for row in batch
+                row["id"]
+                for batch in self._reader.read(t.AGENT_SESSIONS.name)
+                for row in batch
+                # Chats of cases an earlier run imported are here as well.
+                if row["case_id"] in self._bundle_cases
             }
         for batch in self._reader.read(t.CHANGE_SETS.name):
             if self._dry or not batch:
@@ -1066,14 +1073,23 @@ async def undo_import(
             .returning(model.change_set_id)
         )
         change_set_ids.update(item for item in deleted.all() if item is not None)
-    if change_set_ids:
-        # Change sets go with the activity, unless a kept case still uses one.
+    users = (
+        CaseEvent,
+        CaseEventChange,
+        WorkflowEvent,
+        TableRowChange,
+        TableSchemaEvent,
+    )
+    for chunk in _chunks(list(change_set_ids), _ID_CHUNK):
+        # Change sets go with the activity, unless other history still uses one.
         await session.execute(
             sa.delete(ChangeSet).where(
                 ChangeSet.workspace_id == workspace_id,
-                ChangeSet.id.in_(change_set_ids),
-                ~sa.exists().where(CaseEvent.change_set_id == ChangeSet.id),
-                ~sa.exists().where(CaseEventChange.change_set_id == ChangeSet.id),
+                ChangeSet.id.in_(chunk),
+                *(
+                    ~sa.exists().where(model.change_set_id == ChangeSet.id)
+                    for model in users
+                ),
             )
         )
     # Children before parents, so a parent's delete never orphans a kept case.
