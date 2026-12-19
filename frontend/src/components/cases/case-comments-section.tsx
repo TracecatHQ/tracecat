@@ -670,10 +670,17 @@ export function CaseCommentThreadPanel({
               <span className="shrink-0">{formatReplyCount(replyCount)}</span>
               <div className="h-px flex-1 bg-border/60" />
             </div>
-            <div className="divide-y divide-border/60">
-              {replies.map((reply) => (
-                <div key={reply.id} className="px-4 py-4">
+            <div className="space-y-4 px-4 py-3">
+              {replies.map((reply) => {
+                const isSelfReply =
+                  !reply.is_deleted &&
+                  !reply.agent &&
+                  !reply.workflow &&
+                  currentUser?.id != null &&
+                  reply.user?.id === currentUser.id
+                return (
                   <CommentRow
+                    key={reply.id}
                     caseId={caseId}
                     workspaceId={workspaceId}
                     comment={reply}
@@ -681,9 +688,10 @@ export function CaseCommentThreadPanel({
                     isEditing={editingCommentId === reply.id}
                     onEdit={() => setEditingCommentId(reply.id)}
                     onStopEditing={() => setEditingCommentId(null)}
+                    layout={isSelfReply ? "chat-end" : "chat-start"}
                   />
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         ) : null}
@@ -735,6 +743,7 @@ export function CaseCommentThreadPanel({
             parentId={thread.comment.id}
             placeholder="Reply to thread..."
             autoFocus
+            constrainHeight
             onSubmitted={handleReplySubmitted}
           />
         </div>
@@ -752,6 +761,7 @@ function CommentRow({
   onEdit,
   onStopEditing,
   headerActions,
+  layout = "default",
 }: {
   caseId: string
   workspaceId: string
@@ -761,6 +771,7 @@ function CommentRow({
   onEdit: () => void
   onStopEditing: () => void
   headerActions?: React.ReactNode
+  layout?: "default" | "chat-start" | "chat-end"
 }) {
   const user = getCommentUser(comment)
   const isWorkflowComment = !!comment.workflow
@@ -828,11 +839,33 @@ function CommentRow({
     )
   }
 
+  const isChatLayout = layout !== "default"
+  const isChatEnd = layout === "chat-end"
+  const body = renderBody()
+
   return (
     <RowMenuTarget>
-      <div className="group space-y-3">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
+      <div
+        data-comment-align={isChatLayout ? layout : undefined}
+        className={cn(
+          "group",
+          isChatLayout
+            ? cn(
+                "flex flex-col gap-1.5",
+                isChatEnd ? "items-end" : "items-start"
+              )
+            : "space-y-3"
+        )}
+      >
+        <div
+          className={cn(
+            "flex w-full items-start gap-3",
+            isChatEnd && "flex-row-reverse"
+          )}
+        >
+          <div
+            className={cn("min-w-0 flex-1", isChatEnd && "flex justify-end")}
+          >
             {comment.is_deleted ? null : comment.agent ? (
               <CaseCommentAgentAttribution attribution={comment.agent} />
             ) : isWorkflowComment && comment.workflow ? (
@@ -865,7 +898,12 @@ function CommentRow({
                 ) : null}
               </div>
             ) : (
-              <div className="flex min-w-0 items-center gap-2">
+              <div
+                className={cn(
+                  "flex min-w-0 items-center gap-2",
+                  isChatEnd && "flex-row-reverse"
+                )}
+              >
                 <CaseUserAvatar user={user} size="sm" />
                 <span className="truncate text-sm font-medium text-foreground">
                   {user.getDisplayName()}
@@ -874,7 +912,12 @@ function CommentRow({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-1 text-sm text-muted-foreground",
+              isChatEnd && "flex-row-reverse"
+            )}
+          >
             <CaseEventTimestamp
               createdAt={comment.created_at}
               lastEditedAt={comment.last_edited_at}
@@ -897,7 +940,20 @@ function CommentRow({
           </div>
         </div>
 
-        {renderBody()}
+        {body ? (
+          isChatLayout && !isEditing ? (
+            <div
+              className={cn(
+                "max-w-[90%] rounded-lg border border-border/60 px-3.5 py-2.5",
+                isChatEnd ? "bg-muted/60" : "bg-background"
+              )}
+            >
+              {body}
+            </div>
+          ) : (
+            <div className={cn(isChatLayout && "w-full")}>{body}</div>
+          )
+        ) : null}
         {!comment.is_deleted ? (
           <CaseCommentAgentInvocationList mentions={comment.mentions} />
         ) : null}
@@ -947,6 +1003,7 @@ function CommentComposer({
   mode = "default",
   onSubmitted,
   autoFocus = false,
+  constrainHeight = false,
 }: {
   caseId: string
   workspaceId: string
@@ -955,6 +1012,7 @@ function CommentComposer({
   mode?: "default" | "inline"
   onSubmitted?: () => void
   autoFocus?: boolean
+  constrainHeight?: boolean
 }) {
   const { createComment, createCommentIsPending } = useCreateCaseComment({
     caseId,
@@ -1076,7 +1134,9 @@ function CommentComposer({
             control={form.control}
             name="content"
             render={({ field }) => (
-              <FormItem>
+              <FormItem
+                className={cn(constrainHeight && "max-h-48 overflow-y-auto")}
+              >
                 <MentionPopover
                   open={mentions.isOpen}
                   kind={mentions.kind}

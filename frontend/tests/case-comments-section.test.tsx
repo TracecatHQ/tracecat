@@ -630,6 +630,54 @@ describe("CommentSection", () => {
     expect(screen.queryByLabelText("Comment thread")).not.toBeInTheDocument()
   })
 
+  it("aligns current user replies right and other users left in the thread panel", () => {
+    const [firstThread] = createThreadFixtures()
+    const replyFromOther = firstThread!.replies![0]!
+    mockUseCaseCommentThreads.mockReturnValue({
+      caseCommentThreads: [
+        {
+          ...firstThread!,
+          reply_count: 2,
+          replies: [
+            replyFromOther,
+            {
+              ...replyFromOther,
+              id: "comment-reply-self",
+              content: "My own reply",
+              user: {
+                id: "user-1",
+                email: "owner@example.com",
+                first_name: "Owner",
+                last_name: "User",
+                is_active: true,
+                is_superuser: false,
+                is_verified: true,
+                role: "admin",
+                settings: {},
+              },
+            },
+          ],
+        },
+      ],
+      caseCommentThreadsIsLoading: false,
+      caseCommentThreadsError: null,
+    })
+
+    renderCommentSection()
+    fireEvent.click(screen.getByRole("button", { name: "2 replies" }))
+
+    const panel = screen.getByLabelText("Comment thread")
+    const otherReplyEl = within(panel)
+      .getByText("Reply one")
+      .closest("[data-comment-align]")
+    const selfReplyEl = within(panel)
+      .getByText("My own reply")
+      .closest("[data-comment-align]")
+
+    expect(otherReplyEl).toHaveAttribute("data-comment-align", "chat-start")
+    expect(selfReplyEl).toHaveAttribute("data-comment-align", "chat-end")
+  })
+
   it("shows reply action only for active top-level comments and hides controls on tombstones", () => {
     mockUseScopeCheck.mockImplementation((scope) => scope !== "case:delete")
     renderCommentSection()
