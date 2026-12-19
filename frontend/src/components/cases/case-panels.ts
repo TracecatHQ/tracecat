@@ -2,13 +2,13 @@ import {
   Activity,
   AlignLeft,
   Braces,
+  Info,
   ListChecks,
   ListTree,
   type LucideIcon,
   MessageSquare,
   MousePointerClick,
   Paperclip,
-  SlidersHorizontal,
   Table2,
 } from "lucide-react"
 
@@ -70,7 +70,7 @@ export const CASE_PROPERTIES_PANEL: CaseActivePanelDefinition<CasePropertiesPane
   {
     key: CASE_PROPERTIES_PANEL_KEY,
     label: "Properties",
-    icon: SlidersHorizontal,
+    icon: Info,
     shortcut: 0,
   }
 
