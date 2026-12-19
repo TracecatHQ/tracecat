@@ -84,3 +84,14 @@ describe("CaseSidePanel arrow navigation", () => {
     expect(onCaseChange).not.toHaveBeenCalled()
   })
 })
+
+describe("CaseSidePanel header actions", () => {
+  it("links to the full case page in a new tab", () => {
+    renderPanel("case-2")
+
+    const link = screen.getByRole("link", { name: "Open in new tab" })
+    expect(link).toHaveAttribute("href", "/workspaces/workspace-1/cases/case-2")
+    expect(link).toHaveAttribute("target", "_blank")
+    expect(link).toHaveAttribute("rel", "noopener noreferrer")
+  })
+})
