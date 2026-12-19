@@ -195,16 +195,13 @@ describe("ControlsHeader on response pages", () => {
     expect(screen.queryByText("Cases")).not.toBeInTheDocument()
   })
 
-  it("keeps Response actions under Cases", () => {
+  it("renders Response actions as a top-level Automate breadcrumb without Cases", () => {
     mockPathname = "/workspaces/workspace-1/response-actions"
     scopes = new Set(["case:read"])
 
     render(<ControlsHeader />)
 
     expect(screen.getByText("Response actions")).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Cases" })).toHaveAttribute(
-      "href",
-      "/workspaces/workspace-1/cases"
-    )
+    expect(screen.queryByText("Cases")).not.toBeInTheDocument()
   })
 })

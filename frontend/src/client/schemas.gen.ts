@@ -50772,6 +50772,11 @@ export const $TableReadMinimal = {
       ],
       title: "Folder Id",
     },
+    column_count: {
+      type: "integer",
+      title: "Column Count",
+      default: 0,
+    },
     created_at: {
       type: "string",
       format: "date-time",

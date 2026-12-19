@@ -16051,6 +16051,7 @@ export type TableReadMinimal = {
   id: string
   name: string
   folder_id?: string | null
+  column_count?: number
   created_at: string
   updated_at: string
 }

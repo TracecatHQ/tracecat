@@ -3779,6 +3779,9 @@ export function useDeleteColumn() {
       await tablesDeleteColumn(params),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({
+        queryKey: ["tables", variables.workspaceId],
+      })
+      queryClient.invalidateQueries({
         queryKey: ["rows", variables.tableId],
       })
       invalidateTableDetailQuery(
