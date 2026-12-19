@@ -5,14 +5,17 @@ import type { Editor } from "@tiptap/react"
 import {
   AlertCircle,
   ArrowUpIcon,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   CircleCheckIcon,
   ClockIcon,
   LinkIcon,
+  MessageSquare,
   MoreHorizontal,
+  MousePointerClickIcon,
   PencilIcon,
   Trash2Icon,
+  WorkflowIcon,
+  X,
   XCircleIcon,
 } from "lucide-react"
 import Link from "next/link"
@@ -27,6 +30,7 @@ import {
   CaseCommentAgentInvocationList,
 } from "@/components/cases/case-comment-agent"
 import { CaseCommentEditor } from "@/components/cases/case-comment-editor"
+import { useOptionalCaseCommentThread } from "@/components/cases/case-comment-thread-context"
 import { CaseCommentViewer } from "@/components/cases/case-description-editor"
 import {
   CaseEventTimestamp,
@@ -44,8 +48,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Drawer, DrawerContent } from "@/components/ui/drawer"
 import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form"
 import {
@@ -56,6 +62,12 @@ import {
 } from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import { useAuth } from "@/hooks/use-auth"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -161,6 +173,158 @@ function getWorkflowRunPath(
   }
 }
 
+const MAX_THREAD_PARTICIPANT_AVATARS = 5
+
+type ThreadParticipant =
+  | { kind: "user"; key: string; user: User }
+  | { kind: "agent"; key: string; presetName: string }
+  | { kind: "workflow"; key: string; title: string }
+
+function formatReplyCount(count: number): string {
+  return count === 1 ? "1 reply" : `${count} replies`
+}
+
+function getThreadReplyParticipants(
+  replies: CaseCommentRead[]
+): ThreadParticipant[] {
+  const seen = new Set<string>()
+  const participants: ThreadParticipant[] = []
+
+  for (const reply of replies) {
+    if (reply.is_deleted) {
+      continue
+    }
+    if (reply.agent) {
+      const key = `agent:${reply.agent.preset_slug}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        participants.push({
+          kind: "agent",
+          key,
+          presetName: reply.agent.preset_name,
+        })
+      }
+      continue
+    }
+    if (reply.workflow) {
+      const key = `workflow:${reply.workflow.workflow_id ?? reply.workflow.title}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        participants.push({
+          kind: "workflow",
+          key,
+          title: reply.workflow.title,
+        })
+      }
+      continue
+    }
+    const user = getCommentUser(reply)
+    const key = `user:${user.id}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      participants.push({ kind: "user", key, user })
+    }
+  }
+
+  return participants
+}
+
+function ThreadParticipantAvatar({
+  participant,
+}: {
+  participant: ThreadParticipant
+}) {
+  if (participant.kind === "agent") {
+    return (
+      <Avatar aria-hidden="true" className="size-5 rounded-md">
+        <AvatarFallback className="rounded-md bg-muted text-muted-foreground">
+          <MousePointerClickIcon className="size-3" />
+        </AvatarFallback>
+      </Avatar>
+    )
+  }
+  if (participant.kind === "workflow") {
+    return (
+      <Avatar aria-hidden="true" className="size-5 rounded-md">
+        <AvatarFallback className="rounded-md bg-muted text-muted-foreground">
+          <WorkflowIcon className="size-3" />
+        </AvatarFallback>
+      </Avatar>
+    )
+  }
+  const initial = participant.user
+    .getDisplayName()
+    .substring(0, 1)
+    .toUpperCase()
+  return (
+    <Avatar aria-hidden="true" className="size-5 rounded-md">
+      <AvatarFallback className="rounded-md text-[10px] font-medium">
+        {initial}
+      </AvatarFallback>
+    </Avatar>
+  )
+}
+
+function ThreadRepliesBar({
+  replies,
+  replyCount,
+  isActive,
+  onOpen,
+}: {
+  replies: CaseCommentRead[]
+  replyCount: number
+  isActive: boolean
+  onOpen: () => void
+}) {
+  const participants = getThreadReplyParticipants(replies)
+  const visibleParticipants = participants.slice(
+    0,
+    MAX_THREAD_PARTICIPANT_AVATARS
+  )
+  const overflowCount = participants.length - visibleParticipants.length
+
+  return (
+    <div className="pt-2">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-expanded={isActive}
+        className={cn(
+          "group/replies -ml-1.5 inline-flex items-center gap-2 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          isActive && "bg-muted/70"
+        )}
+      >
+        {visibleParticipants.length > 0 ? (
+          <span className="flex items-center gap-1">
+            {visibleParticipants.map((participant) => (
+              <ThreadParticipantAvatar
+                key={participant.key}
+                participant={participant}
+              />
+            ))}
+            {overflowCount > 0 ? (
+              <span className="pl-0.5 text-[11px] text-muted-foreground">
+                +{overflowCount}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+        <span className="font-medium text-primary group-hover/replies:underline">
+          {formatReplyCount(replyCount)}
+        </span>
+        <ChevronRight
+          aria-hidden="true"
+          className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover/replies:opacity-100"
+        />
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Case comment list showing top-level comments with Slack-style thread previews
+ * and a composer for creating new top-level comments.
+ */
 export function CommentSection({
   caseId,
   workspaceId,
@@ -171,6 +335,8 @@ export function CommentSection({
   const { user: currentUser } = useAuth()
   const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
   const repliesEnabled = hasEntitlement("case_addons")
+  const threadContext = useOptionalCaseCommentThread()
+  const [fallbackThreadId, setFallbackThreadId] = useState<string | null>(null)
   const { caseComments, caseCommentsIsLoading, caseCommentsError } =
     useCaseComments({
       caseId,
@@ -187,6 +353,23 @@ export function CommentSection({
     enabled: repliesEnabled,
   })
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
+
+  const activeThreadId = threadContext
+    ? threadContext.activeThreadId
+    : fallbackThreadId
+  const handleOpenThread = useCallback(
+    (threadId: string) => {
+      if (threadContext) {
+        threadContext.openThread(threadId)
+        return
+      }
+      setFallbackThreadId(threadId)
+    },
+    [threadContext]
+  )
+  const handleCloseFallbackThread = useCallback(() => {
+    setFallbackThreadId(null)
+  }, [])
 
   if (
     entitlementsLoading ||
@@ -224,6 +407,8 @@ export function CommentSection({
                 thread={thread}
                 currentUserId={currentUser?.id ?? null}
                 editingCommentId={editingCommentId}
+                isThreadOpen={activeThreadId === thread.comment.id}
+                onOpenThread={handleOpenThread}
                 onEdit={(commentId) => setEditingCommentId(commentId)}
                 onStopEditing={() => setEditingCommentId(null)}
               />
@@ -245,6 +430,29 @@ export function CommentSection({
               ))}
       </div>
       <CommentComposer caseId={caseId} workspaceId={workspaceId} />
+
+      {!threadContext && repliesEnabled ? (
+        <Drawer
+          open={fallbackThreadId !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              handleCloseFallbackThread()
+            }
+          }}
+          swipeDirection="right"
+        >
+          <DrawerContent className="w-full p-0 sm:max-w-md">
+            {fallbackThreadId ? (
+              <CaseCommentThreadPanel
+                caseId={caseId}
+                workspaceId={workspaceId}
+                threadId={fallbackThreadId}
+                onClose={handleCloseFallbackThread}
+              />
+            ) : null}
+          </DrawerContent>
+        </Drawer>
+      ) : null}
     </div>
   )
 }
@@ -268,6 +476,8 @@ function CommentThread({
   thread,
   currentUserId,
   editingCommentId,
+  isThreadOpen,
+  onOpenThread,
   onEdit,
   onStopEditing,
 }: {
@@ -276,91 +486,255 @@ function CommentThread({
   thread: CaseCommentThreadRead
   currentUserId: string | null
   editingCommentId: string | null
+  isThreadOpen: boolean
+  onOpenThread: (threadId: string) => void
   onEdit: (commentId: string) => void
   onStopEditing: () => void
 }) {
   const { comment } = thread
   const replies = thread.replies ?? []
+  const replyCount = thread.reply_count ?? replies.length
   const canReply = !comment.is_deleted
-  const [repliesHidden, setRepliesHidden] = useState(false)
-  const hasReplies = replies.length > 0
+  const hasReplies = replyCount > 0
 
   return (
     <section
       className={cn(
-        "overflow-hidden rounded-lg border border-border/60",
-        INSET_SURFACE
+        "overflow-hidden rounded-lg border border-border/60 px-5 py-4 transition-colors",
+        INSET_SURFACE,
+        isThreadOpen && "border-primary/40"
       )}
     >
-      <div className="px-5 py-4">
-        <CommentRow
-          caseId={caseId}
-          workspaceId={workspaceId}
-          comment={comment}
-          currentUserId={currentUserId}
-          isEditing={editingCommentId === comment.id}
-          onEdit={() => onEdit(comment.id)}
-          onStopEditing={onStopEditing}
-          headerActions={
-            hasReplies ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-6 rounded-md text-muted-foreground hover:text-foreground"
-                onClick={() => setRepliesHidden((hidden) => !hidden)}
-              >
-                {repliesHidden ? (
-                  <ChevronDown className="size-4" />
-                ) : (
-                  <ChevronUp className="size-4" />
-                )}
-                <span className="sr-only">
-                  {repliesHidden ? "Show replies" : "Hide replies"}
-                </span>
-              </Button>
-            ) : null
-          }
+      <CommentRow
+        caseId={caseId}
+        workspaceId={workspaceId}
+        comment={comment}
+        currentUserId={currentUserId}
+        isEditing={editingCommentId === comment.id}
+        onEdit={() => onEdit(comment.id)}
+        onStopEditing={onStopEditing}
+        headerActions={
+          canReply ? (
+            <TooltipProvider delayDuration={300}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className={cn(
+                      "size-6 rounded-md text-muted-foreground hover:text-foreground",
+                      isThreadOpen
+                        ? "opacity-100"
+                        : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                    )}
+                    aria-label="Reply in thread"
+                    onClick={() => onOpenThread(comment.id)}
+                  >
+                    <MessageSquare className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">Reply in thread</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ) : null
+        }
+      />
+
+      {hasReplies ? (
+        <ThreadRepliesBar
+          replies={replies}
+          replyCount={replyCount}
+          isActive={isThreadOpen}
+          onOpen={() => onOpenThread(comment.id)}
         />
-      </div>
+      ) : null}
+    </section>
+  )
+}
 
-      {hasReplies && !repliesHidden && (
-        <div className="border-t border-border/60">
-          {replies.map((reply, index) => (
-            <div
-              key={reply.id}
-              className={
-                index === 0
-                  ? "px-5 py-4"
-                  : "border-t border-border/60 px-5 py-4"
-              }
-            >
-              <CommentRow
-                caseId={caseId}
-                workspaceId={workspaceId}
-                comment={reply}
-                currentUserId={currentUserId}
-                isEditing={editingCommentId === reply.id}
-                onEdit={() => onEdit(reply.id)}
-                onStopEditing={onStopEditing}
-              />
-            </div>
-          ))}
+/**
+ * Full thread side panel replacing the case chat sidebar when a comment thread
+ * is opened. Shows the root comment, all replies, a bottom-pinned reply
+ * composer, and a top-right X button to exit.
+ */
+export function CaseCommentThreadPanel({
+  caseId,
+  workspaceId,
+  threadId,
+  onClose,
+}: {
+  caseId: string
+  workspaceId: string
+  threadId: string
+  onClose: () => void
+}) {
+  const { user: currentUser } = useAuth()
+  const {
+    caseCommentThreads,
+    caseCommentThreadsIsLoading,
+    caseCommentThreadsError,
+  } = useCaseCommentThreads({
+    caseId,
+    workspaceId,
+    enabled: true,
+  })
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+
+  const thread = caseCommentThreads?.find(
+    (candidate) => candidate.comment.id === threadId
+  )
+  const replies = thread?.replies ?? []
+  const replyCount = thread?.reply_count ?? replies.length
+  const canReply = thread ? !thread.comment.is_deleted : false
+
+  useEffect(() => {
+    setEditingCommentId(null)
+  }, [threadId])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return
+      }
+      if (editingCommentId !== null) {
+        return
+      }
+      onClose()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [editingCommentId, onClose])
+
+  const handleReplySubmitted = useCallback(() => {
+    requestAnimationFrame(() => {
+      const container = scrollContainerRef.current
+      if (container) {
+        container.scrollTop = container.scrollHeight
+      }
+    })
+  }, [])
+
+  function renderThreadBody() {
+    if (caseCommentThreadsIsLoading) {
+      return (
+        <div className="p-4">
+          <CommentThreadSkeleton />
         </div>
-      )}
-
-      {canReply && !repliesHidden ? (
-        <div className="border-t border-border/60 px-5 py-3">
-          <CommentComposer
+      )
+    }
+    if (caseCommentThreadsError) {
+      return (
+        <div className="flex items-center justify-center p-8">
+          <div className="flex items-center gap-2 text-red-600">
+            <AlertCircle className="size-4" />
+            <span className="text-sm">Failed to load thread</span>
+          </div>
+        </div>
+      )
+    }
+    if (!thread) {
+      return (
+        <div className="flex items-center justify-center p-8">
+          <p className="text-sm text-muted-foreground">
+            This thread is no longer available.
+          </p>
+        </div>
+      )
+    }
+    return (
+      <div className="divide-y divide-border/60">
+        <div className="px-4 py-4">
+          <CommentRow
             caseId={caseId}
             workspaceId={workspaceId}
-            parentId={comment.id}
-            placeholder="Leave a reply..."
-            mode="inline"
+            comment={thread.comment}
+            currentUserId={currentUser?.id ?? null}
+            isEditing={editingCommentId === thread.comment.id}
+            onEdit={() => setEditingCommentId(thread.comment.id)}
+            onStopEditing={() => setEditingCommentId(null)}
+          />
+        </div>
+
+        {replies.length > 0 ? (
+          <div>
+            <div className="flex items-center gap-3 px-4 py-2 text-xs text-muted-foreground">
+              <span className="shrink-0">{formatReplyCount(replyCount)}</span>
+              <div className="h-px flex-1 bg-border/60" />
+            </div>
+            <div className="divide-y divide-border/60">
+              {replies.map((reply) => (
+                <div key={reply.id} className="px-4 py-4">
+                  <CommentRow
+                    caseId={caseId}
+                    workspaceId={workspaceId}
+                    comment={reply}
+                    currentUserId={currentUser?.id ?? null}
+                    isEditing={editingCommentId === reply.id}
+                    onEdit={() => setEditingCommentId(reply.id)}
+                    onStopEditing={() => setEditingCommentId(null)}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      aria-label="Comment thread"
+      className="flex h-full min-h-0 flex-col bg-background"
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 className="truncate text-sm font-medium text-foreground">
+            Thread
+          </h2>
+          {replyCount > 0 ? (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {formatReplyCount(replyCount)}
+            </span>
+          ) : null}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label="Close thread"
+          onClick={onClose}
+        >
+          <X className="size-4" />
+        </Button>
+      </div>
+
+      <div
+        ref={scrollContainerRef}
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+      >
+        {renderThreadBody()}
+      </div>
+
+      {canReply && thread ? (
+        <div className="shrink-0 border-t border-border/60 p-3">
+          <CommentComposer
+            key={thread.comment.id}
+            caseId={caseId}
+            workspaceId={workspaceId}
+            parentId={thread.comment.id}
+            placeholder="Reply to thread..."
+            autoFocus
+            onSubmitted={handleReplySubmitted}
           />
         </div>
       ) : null}
-    </section>
+    </div>
   )
 }
 
