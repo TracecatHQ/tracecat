@@ -162,8 +162,12 @@ class CaseImporter(BaseWorkspaceService):
         self._dropdown_options: dict[tuple[str, str], uuid.UUID] = {}
 
     def _new_id(self, source_id: uuid.UUID) -> uuid.UUID:
-        """ID a source row gets in this workspace; stable across runs."""
-        return uuid.uuid5(self.workspace_id, f"{self._source}:{source_id}")
+        """ID a source row gets in this workspace; stable across runs.
+
+        Routes accept version 4 IDs only, so the hash is marked as one.
+        """
+        derived = uuid.uuid5(self.workspace_id, f"{self._source}:{source_id}")
+        return uuid.UUID(bytes=derived.bytes, version=4)
 
     def _ref(self, source_id: uuid.UUID | None) -> uuid.UUID | None:
         return None if source_id is None else self._new_id(source_id)
@@ -1108,7 +1112,10 @@ class CaseImporter(BaseWorkspaceService):
                 CaseAgentSessionInteraction,
                 [
                     {
-                        "id": uuid.uuid5(value["id"], "case-interaction"),
+                        "id": uuid.UUID(
+                            bytes=uuid.uuid5(value["id"], "case-interaction").bytes,
+                            version=4,
+                        ),
                         "workspace_id": self.workspace_id,
                         "case_id": value["entity_id"],
                         "agent_session_id": value["id"],

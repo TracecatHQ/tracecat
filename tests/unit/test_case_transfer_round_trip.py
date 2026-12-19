@@ -649,6 +649,8 @@ async def test_import_creates_missing_field_and_dropdown(
         "dropdown_created",
     }
     [case] = await _cases(session, target_role)
+    # Routes take version 4 IDs only.
+    assert case.id.version == 4
     values = await fields.batch_get_all_fields([case.id])
     assert values[case.id]["asset"] == "host-1"
     source = await CaseFieldsService(session, svc_role).list_field_definitions()
