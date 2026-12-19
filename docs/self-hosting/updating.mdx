@@ -115,6 +115,15 @@ before running the schema-drop migration.
   drops the columns it expects.
 </Warning>
 
+Before upgrading, remove old `case_types/` folders and Case Types entries in
+`tracecat.json` and managed package include files. Git Sync rejects manifests
+that still declare Case Types. Finish any pending Git Sync operations and
+create new previews after upgrading. Old Case Types bookmarks no longer
+redirect; use the workspace's Cases page instead.
+
+The migration keeps case history but removes the retired Case Types reference
+from historical snapshots.
+
 <Info>
 If the API service fails to spin up due to a data migration error, do not worry.
 Your data is still intact. Make sure you backup the core Tracecat database:

@@ -59,11 +59,6 @@ const nextConfig = {
         destination: "/workspaces/:workspaceId/secrets",
         permanent: true,
       },
-      {
-        source: "/workspaces/:workspaceId/cases/case-types",
-        destination: "/workspaces/:workspaceId/cases",
-        permanent: true,
-      },
     ]
   },
 }
