@@ -767,6 +767,7 @@ async def generate_presigned_upload_url(
     content_type: str | None = None,
     checksum_sha256: str | None = None,
     redact_log_identifiers: bool = False,
+    content_length: int | None = None,
 ) -> str:
     """Generate a presigned URL for uploading a file.
 
@@ -776,6 +777,7 @@ async def generate_presigned_upload_url(
         expiry: URL expiry time in seconds (defaults to config)
         content_type: Optional content type constraint
         checksum_sha256: Optional base64-encoded SHA-256 checksum constraint
+        content_length: Optional exact size in bytes; storage refuses any other.
         redact_log_identifiers: Hide the key, bucket, and provider prose in logs
             and raised errors.
 
@@ -793,9 +795,11 @@ async def generate_presigned_upload_url(
         redact=redact_log_identifiers,
     )
 
-    params = {"Bucket": bucket, "Key": key}
+    params: dict[str, str | int] = {"Bucket": bucket, "Key": key}
     if content_type:
         params["ContentType"] = content_type
+    if content_length is not None:
+        params["ContentLength"] = content_length
     if checksum_sha256 is not None:
         params["ChecksumSHA256"] = checksum_sha256
 

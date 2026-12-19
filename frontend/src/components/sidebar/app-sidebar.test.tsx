@@ -317,6 +317,31 @@ describe("AppSidebar rail and panel", () => {
     }
   })
 
+  it("shows case export and import under the workspace settings", () => {
+    scopes["case:read"] = true
+    scopes["workspace:update"] = true
+    pathname = "/workspaces/workspace-1/general/export-import"
+    const name = "Export and import"
+
+    const { unmount } = renderSidebar()
+    expect(screen.queryByRole("link", { name })).toBeNull()
+    unmount()
+
+    scopes["case:import"] = true
+    renderSidebar()
+    expect(screen.getByRole("link", { name })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/general/export-import"
+    )
+    expect(screen.getByRole("link", { name })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+    for (const link of screen.getAllByRole("link", { name: "Cases" })) {
+      expect(link).not.toHaveAttribute("data-active", "true")
+    }
+  })
+
   it("groups workspace settings by Access and General in the requested order", () => {
     scopes["workspace:update"] = true
     scopes["workspace:member:read"] = true

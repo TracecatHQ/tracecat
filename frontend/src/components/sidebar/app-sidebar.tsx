@@ -2,6 +2,7 @@
 
 import {
   ActivityIcon,
+  ArrowDownUpIcon,
   BlocksIcon,
   BookText,
   BotIcon,
@@ -522,6 +523,8 @@ export function AppSidebar({
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
   const canUpdateWorkspace = useScopeCheck("workspace:update")
+  const canExportCases = useScopeCheck("case:export")
+  const canImportCases = useScopeCheck("case:import")
   const canViewTriggers = useScopeCheck("trigger:read")
   const channelsHref = useAgentsChannelsHref(workspaceId)
   const canConfigureSetup = useScopeCheck(undefined, [
@@ -967,6 +970,15 @@ export function AppSidebar({
         icon: FileIcon,
         isActive: under("/general/files"),
         visible: canUpdateWorkspace === true,
+        heading: "Workspace",
+        subheading: "General",
+      },
+      {
+        title: "Export and import",
+        url: `${basePath}/general/export-import`,
+        icon: ArrowDownUpIcon,
+        isActive: under("/general/export-import"),
+        visible: canExportCases === true || canImportCases === true,
         heading: "Workspace",
         subheading: "General",
       },
