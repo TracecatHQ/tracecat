@@ -587,7 +587,7 @@ class ResponseActionsService(BaseWorkspaceService):
     async def check_ref_change(self, response_action: ResponseAction, ref: str) -> None:
         """Refuse a ref rename that would break something naming the old ref.
 
-        Case types, synced files and API callers name a response action by its
+        Synced files and API callers name a response action by its
         ref, so the ref of one that is in use does not change.
 
         Raises:

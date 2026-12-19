@@ -82,8 +82,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
     first push. Its file is named after its title. A workflow target is
     written as the workflow's alias, or its Git source id when it has none,
     and an agent target as the agent preset's slug.
-    Case type files name it by its ref, so a pull does not rename the ref of
-    one that is in use.
+    A pull does not rename the ref of a response action that is in use.
     """
 
     resource_type = SyncResourceType.RESPONSE_ACTION

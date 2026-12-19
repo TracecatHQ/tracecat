@@ -45,7 +45,6 @@ __all__ = [
     "UNSET",
     "Unset",
     "is_set",
-    # Case types
     "CasePriority",
     "CaseSeverity",
     "CaseStatus",
