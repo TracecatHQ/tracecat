@@ -384,12 +384,18 @@ function TableAccordionItem({
     <Collapsible open={isOpen} onOpenChange={onOpenChange}>
       <RowMenuTarget>
         <SidebarMenuItem>
-          <div className="flex items-center">
+          <div
+            className={cn(
+              "flex h-8 items-center rounded-md transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+              isActive &&
+                "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+            )}
+          >
             <CollapsibleTrigger asChild>
               <button
                 type="button"
                 aria-label={`Toggle ${table.name} columns`}
-                className="flex size-6 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/60 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+                className="flex size-6 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/60 outline-none transition-colors group-hover/menu-item:text-sidebar-accent-foreground hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
               >
                 <ChevronRightIcon
                   aria-hidden="true"
@@ -403,7 +409,7 @@ function TableAccordionItem({
             <SidebarMenuButton
               asChild
               isActive={isActive}
-              className="min-w-0 flex-1 text-xs [&>svg]:size-3.5"
+              className="min-w-0 flex-1 bg-transparent px-1 text-xs hover:bg-transparent active:bg-transparent data-[active=true]:bg-transparent [&>svg]:size-3.5"
             >
               <Link href={`${tablesPath}/${table.id}`}>
                 <Table2Icon className="shrink-0 text-muted-foreground" />
@@ -419,7 +425,7 @@ function TableAccordionItem({
               </Link>
             </SidebarMenuButton>
             <RowMenu>
-              <RowMenuButton className="shrink-0 opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+              <RowMenuButton className="shrink-0 opacity-0 hover:bg-transparent group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
               <RowMenuContent>
                 <TableActions
                   table={table}
