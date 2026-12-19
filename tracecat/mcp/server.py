@@ -11131,7 +11131,7 @@ async def get_case_state_at(
 
     Needs `case:read`. `case` holds `id`, `case_number`, `summary`,
     `description`, `status`, `priority`, `severity`, `verdict`,
-    `assignee_id`, `parent_id`, `case_type_version_id`, `payload`, `fields`
+    `assignee_id`, `parent_id`, `payload`, `fields`
     (by field name), `tags` (each `id` and `ref`) and `dropdowns` (by
     definition ID, each `ref` and `option_id`). Comments, tasks and
     attachments are not part of the state. A field renamed since keeps its

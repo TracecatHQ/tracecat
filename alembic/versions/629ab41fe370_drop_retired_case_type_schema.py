@@ -2,6 +2,8 @@
 
 Revision ID: 629ab41fe370
 Revises: 4f9d2c6a8b10
+
+Restore a pre-upgrade database backup to recover retired metadata.
 """
 
 import re
@@ -302,6 +304,42 @@ def _convert_remaining_tasks() -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.execute("DELETE FROM managed_resource WHERE resource_type = 'case_type'")
+    op.execute("DELETE FROM managed_detached_copy WHERE resource_type = 'case_type'")
+    op.execute(
+        "DELETE FROM workspace_sync_resource_mapping WHERE resource_type = 'case_type'"
+    )
+    for key in ("changes", "conflicts", "delete_warnings"):
+        op.get_bind().execute(
+            sa.text("""
+                UPDATE managed_rollout AS rollout
+                SET preview = jsonb_set(preview, ARRAY[CAST(:key AS text)], (
+                    SELECT coalesce(jsonb_agg(entry ORDER BY ordinal), '[]'::jsonb)
+                    FROM jsonb_array_elements(rollout.preview -> CAST(:key AS text))
+                        WITH ORDINALITY AS items(entry, ordinal)
+                    WHERE entry ->> 'resource_type' IS DISTINCT FROM 'case_type'
+                ))
+                WHERE preview -> CAST(:key AS text) @> '[{"resource_type":"case_type"}]'
+            """),
+            {"key": key},
+        )
+    op.execute("""
+        UPDATE case_event
+        SET data = jsonb_set(data, '{snapshot}', (data -> 'snapshot') - 'case_type_version_id')
+        WHERE type IN ('CASE_CREATED', 'CASE_DELETED')
+          AND jsonb_typeof(data -> 'snapshot') = 'object'
+          AND (data -> 'snapshot') ? 'case_type_version_id'
+    """)
+    op.execute("""
+        UPDATE case_event_change
+        SET old_value = CASE WHEN jsonb_typeof(old_value) = 'object'
+                THEN old_value - 'case_type_version_id' ELSE old_value END,
+            new_value = CASE WHEN jsonb_typeof(new_value) = 'object'
+                THEN new_value - 'case_type_version_id' ELSE new_value END
+        WHERE field_key = 'case'
+          AND ((jsonb_typeof(old_value) = 'object' AND old_value ? 'case_type_version_id')
+            OR (jsonb_typeof(new_value) = 'object' AND new_value ? 'case_type_version_id'))
+    """)
     op.execute(
         'LOCK TABLE "case", case_task, case_task_run, case_type_version, case_type '
         "IN ACCESS EXCLUSIVE MODE"

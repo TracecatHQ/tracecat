@@ -46,6 +46,116 @@ def _migrate(db_url: str, command: str, revision: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_drop_retires_case_type_metadata_but_keeps_events(db_url: str) -> None:
+    _migrate(db_url, "upgrade", "4f9d2c6a8b10")
+    params = {"workspace": uuid4(), "case": uuid4(), "event": uuid4()}
+    engine = create_engine(db_url, poolclass=NullPool)
+    try:
+        with engine.begin() as conn:
+            for statement in (
+                """
+                INSERT INTO workspace (id, name, organization_id)
+                SELECT :workspace, 'Legacy metadata', id FROM organization LIMIT 1
+                """,
+                """
+                INSERT INTO managed_resource
+                    (workspace_id, id, resource_type, local_id, source_id, source_path,
+                     deployed_tag, deployed_commit_sha)
+                SELECT :workspace, gen_random_uuid(), kind, gen_random_uuid(),
+                       'source', 'file.yml', 'v1.0.0', repeat('a', 40)
+                FROM unnest(ARRAY['case_type', 'variable']) AS kind
+                """,
+                """
+                INSERT INTO workspace_sync_resource_mapping
+                    (workspace_id, id, resource_type, source_id, local_id)
+                SELECT :workspace, gen_random_uuid(), kind, 'source', gen_random_uuid()
+                FROM unnest(ARRAY['case_type', 'variable']) AS kind
+                """,
+                """
+                INSERT INTO managed_detached_copy
+                    (workspace_id, id, resource_type, local_id, original_local_id,
+                     original_source_id, original_name)
+                SELECT :workspace, gen_random_uuid(), kind, gen_random_uuid(),
+                       gen_random_uuid(), 'source', 'Original'
+                FROM unnest(ARRAY['case_type', 'variable']) AS kind
+                """,
+                """
+                INSERT INTO managed_rollout (workspace_id, id, kind, status, preview)
+                VALUES (:workspace, gen_random_uuid(), 'apply', 'applied', '{
+                    "changes":[{"resource_type":"case_type"},{"resource_type":"variable"}],
+                    "conflicts":[{"resource_type":"case_type"}],
+                    "delete_warnings":[{"resource_type":"case_type"}],
+                    "diagnostics":["kept"]
+                }')
+                """,
+                """
+                INSERT INTO case_event (workspace_id, case_id, id, type, data)
+                VALUES (:workspace, :case, :event, 'CASE_DELETED',
+                    '{"snapshot":{"summary":"kept","case_type_version_id":"retired",
+                        "payload":{"case_type_version_id":"user data"}}}')
+                """,
+                """
+                INSERT INTO case_event_change
+                    (workspace_id, case_id, event_id, field_key, old_value, new_value)
+                VALUES
+                    (:workspace, :case, :event, 'case', NULL,
+                        '{"summary":"created","case_type_version_id": null}'),
+                    (:workspace, :case, :event, 'case',
+                        '{"summary":"deleted","case_type_version_id":"retired"}', NULL),
+                    (:workspace, :case, :event, 'payload', NULL,
+                        '{"case_type_version_id":"user data"}')
+                """,
+            ):
+                conn.execute(text(statement), params)
+
+        _migrate(db_url, "upgrade", "629ab41fe370")
+        with engine.connect() as conn:
+            for table in (
+                "managed_resource",
+                "managed_detached_copy",
+                "workspace_sync_resource_mapping",
+            ):
+                assert conn.scalars(
+                    text(
+                        f"SELECT resource_type FROM {table} WHERE workspace_id = :workspace"
+                    ),
+                    params,
+                ).all() == ["variable"]
+            assert conn.scalar(
+                text(
+                    "SELECT preview FROM managed_rollout WHERE workspace_id = :workspace"
+                ),
+                params,
+            ) == {
+                "changes": [{"resource_type": "variable"}],
+                "conflicts": [],
+                "delete_warnings": [],
+                "diagnostics": ["kept"],
+            }
+            assert conn.scalar(
+                text("SELECT data FROM case_event WHERE id = :event"), params
+            ) == {
+                "snapshot": {
+                    "summary": "kept",
+                    "payload": {"case_type_version_id": "user data"},
+                }
+            }
+            assert conn.execute(
+                text("""
+                    SELECT field_key, old_value, new_value
+                    FROM case_event_change WHERE case_id = :case
+                    ORDER BY field_key, old_value NULLS FIRST
+                """),
+                params,
+            ).all() == [
+                ("case", None, {"summary": "created"}),
+                ("case", {"summary": "deleted"}, None),
+                ("payload", None, {"case_type_version_id": "user data"}),
+            ]
+    finally:
+        engine.dispose()
+
+
 def test_drop_converts_late_typed_tasks(db_url: str) -> None:
     _migrate(db_url, "upgrade", "4f9d2c6a8b10")
     workspace_id = uuid4()

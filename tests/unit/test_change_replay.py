@@ -547,7 +547,7 @@ async def test_case_state_at_a_moment(
     assert legacy.value.status_code == 409
 
 
-async def test_case_state_preserves_legacy_type_pin(
+async def test_case_state_ignores_legacy_type_pin(
     session: AsyncSession, role: Role
 ) -> None:
     cases = CasesService(session=session, role=role)
@@ -571,7 +571,8 @@ async def test_case_state_preserves_legacy_type_pin(
     await session.commit()
     live = await _case_state(session, role, case_id, None)
     assert not live.deleted
-    assert live.case.case_type_version_id == pin
+    assert "case_type_version_id" not in live.case.model_dump()
+    assert live.case.summary == "Legacy case"
 
     await cases.delete_case(case)
     deleted = (
@@ -581,7 +582,8 @@ async def test_case_state_preserves_legacy_type_pin(
     await session.commit()
     gone = await _case_state(session, role, case_id, None)
     assert gone.deleted
-    assert gone.case.case_type_version_id == pin
+    assert "case_type_version_id" not in gone.case.model_dump()
+    assert gone.case.summary == "Legacy case"
 
 
 async def _row_state(
