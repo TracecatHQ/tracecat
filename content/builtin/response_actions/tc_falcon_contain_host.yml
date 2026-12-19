@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_falcon_contain_host
+workflow_alias: tc_crowdstrike_contain_host
+classification:
+  defend:
+  - D3-NI
+revert:
+  workflow_alias: tc_crowdstrike_lift_containment
+  args:
+    crowdstrike_aid: ${{ TRIGGER.crowdstrike_aid }}
+    original_changed: ${{ RUN.result.changed }}

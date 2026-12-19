@@ -44,6 +44,7 @@ from tracecat.identifiers.workflow import (
     WorkflowUUID,
     exec_id_to_parts,
 )
+from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
 from tracecat.pagination import Page, PageParams, paginate
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
@@ -90,6 +91,7 @@ from tracecat.response_actions.types import (
 )
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
+from tracecat.workspace_sync.enums import SyncResourceType
 
 ACTION_RUN_REF = "run"
 
@@ -581,6 +583,12 @@ class ResponseActionsService(BaseWorkspaceService):
         Raises:
             TracecatConflictError: See ``check_ref_change``.
         """
+        await ensure_unmanaged(
+            self.session,
+            workspace_id=self.workspace_id,
+            resource_type=SyncResourceType.RESPONSE_ACTION,
+            local_id=response_action.id,
+        )
         await self.check_ref_change(response_action, ref)
         response_action.ref = ref
 
@@ -675,6 +683,7 @@ class ResponseActionsService(BaseWorkspaceService):
         self, params: ResponseActionCreate
     ) -> ResponseAction:
         """Add a workflow, registry action or agent to the workspace's response actions."""
+        await hold_for_customer_write(self.session, self.workspace_id)
         values: dict[str, Any] = {
             "id": uuid.uuid4(),
             "workspace_id": self.workspace_id,
@@ -775,6 +784,12 @@ class ResponseActionsService(BaseWorkspaceService):
         lucide icon.
         """
         response_action = await self.get_response_action(response_action_id)
+        await ensure_unmanaged(
+            self.session,
+            workspace_id=self.workspace_id,
+            resource_type=SyncResourceType.RESPONSE_ACTION,
+            local_id=response_action.id,
+        )
         is_action = response_action.kind == ResponseActionKind.ACTION.value
         is_agent = response_action.kind == ResponseActionKind.AGENT.value
         fields = params.model_fields_set
@@ -871,6 +886,12 @@ class ResponseActionsService(BaseWorkspaceService):
             TracecatConflictError: If a case task uses it.
         """
         response_action = await self.get_response_action(response_action_id)
+        await ensure_unmanaged(
+            self.session,
+            workspace_id=self.workspace_id,
+            resource_type=SyncResourceType.RESPONSE_ACTION,
+            local_id=response_action.id,
+        )
         # Wait out any task that is being linked right now, so the usage check
         # below sees it instead of the delete nulling the new link
         await self.session.execute(

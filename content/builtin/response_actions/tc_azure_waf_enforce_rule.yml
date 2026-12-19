@@ -1,0 +1,15 @@
+version: 1
+type: response_action
+ref: tc_azure_waf_enforce_rule
+workflow_alias: tc_azure_waf_enforce_rule
+classification:
+  defend:
+  - D3-ITF
+revert:
+  workflow_alias: tc_azure_waf_return_rule_to_log
+  args:
+    original_rule: ${{ RUN.result.rule }}
+    waf_policy_name: ${{ TRIGGER.waf_policy_name }}
+    original_changed: ${{ RUN.result.changed }}
+    azure_resource_group: ${{ TRIGGER.azure_resource_group }}
+    azure_subscription_id: ${{ TRIGGER.azure_subscription_id }}
