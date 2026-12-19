@@ -887,10 +887,17 @@ async def test_workflow_env_urls(
     data = await to_data(result)
     expected_ws_url = f"https://app.example.com/workspaces/{test_role.workspace_id}"
     expected_parent_wf_url = f"{expected_ws_url}/workflows/{TEST_WF_ID.short()}"
-    expected_child_wf_url = f"{expected_ws_url}/workflows/{child_workflow.id}"
+    expected_child_wf_url = (
+        f"{expected_ws_url}/workflows/{WorkflowUUID.new(child_workflow.id).short()}"
+    )
+    parent_exec_suffix = wf_exec_id.split("/", 1)[1]
     assert data["parent"]["app_url"] == "https://app.example.com"
     assert data["parent"]["workspace_url"] == expected_ws_url
     assert data["parent"]["workflow_url"] == expected_parent_wf_url
+    assert (
+        data["parent"]["execution_url"]
+        == f"{expected_parent_wf_url}/executions/{parent_exec_suffix}"
+    )
     assert data["child"]["app_url"] == "https://app.example.com"
     assert data["child"]["workspace_url"] == expected_ws_url
     assert data["child"]["workflow_url"] == expected_child_wf_url
