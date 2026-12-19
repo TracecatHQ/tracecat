@@ -1167,24 +1167,30 @@ export function CaseItem({
                 <span className="truncate text-xs">{caseData.summary}</span>
                 {parentIndicators}
                 {/* Badges - right next to summary */}
-                {priorityConfig && (
-                  <CaseBadge
-                    value={caseData.priority}
-                    label={priorityConfig.label}
-                    icon={priorityConfig.icon}
-                    color={priorityConfig.color}
-                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                  />
-                )}
-                {severityConfig && (
-                  <CaseBadge
-                    value={caseData.severity}
-                    label={severityConfig.label}
-                    icon={severityConfig.icon}
-                    color={severityConfig.color}
-                    className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
-                  />
-                )}
+                {priorityConfig &&
+                  withBadgeTooltip(
+                    <CaseBadge
+                      value={caseData.priority}
+                      label={priorityConfig.label}
+                      icon={priorityConfig.icon}
+                      color={priorityConfig.color}
+                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                    />,
+                    "Priority",
+                    "priority"
+                  )}
+                {severityConfig &&
+                  withBadgeTooltip(
+                    <CaseBadge
+                      value={caseData.severity}
+                      label={severityConfig.label}
+                      icon={severityConfig.icon}
+                      color={severityConfig.color}
+                      className="h-5 shrink-0 px-1.5 py-0 text-[10px]"
+                    />,
+                    "Severity",
+                    "severity"
+                  )}
                 {verdictConfig && (
                   <CaseBadge
                     value={verdictConfig.value}
