@@ -97,9 +97,18 @@ jest.mock("@/components/agents/external-channels/agents-channels-href", () => ({
     `/workspaces/${workspaceId}/agents/channels`,
 }))
 jest.mock("@/components/sidebar/tables-panel", () => ({
+  TablesFilterMenu: () => <button type="button" aria-label="Filter tables" />,
   TablesPanel: ({ workspaceId }: { workspaceId: string }) => (
     <div data-testid="tables-panel" data-workspace-id={workspaceId} />
   ),
+  useTablesPanelState: () => ({
+    sortField: "name",
+    setSortField: jest.fn(),
+    sortDirection: "asc",
+    setSortDirection: jest.fn(),
+    folderFilter: "all",
+    setFolderFilter: jest.fn(),
+  }),
 }))
 
 beforeAll(() => {

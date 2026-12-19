@@ -58,7 +58,11 @@ import {
   useOrganizationSettingsNav,
   usePlatformSettingsNav,
 } from "@/components/sidebar/settings-nav"
-import { TablesPanel } from "@/components/sidebar/tables-panel"
+import {
+  TablesFilterMenu,
+  TablesPanel,
+  useTablesPanelState,
+} from "@/components/sidebar/tables-panel"
 import {
   Sidebar,
   SidebarContent,
@@ -436,9 +440,36 @@ function TablesSectionPanel({
   workspaceId: string
   basePath: string
 }) {
+  const {
+    sortField,
+    setSortField,
+    sortDirection,
+    setSortDirection,
+    folderFilter,
+    setFolderFilter,
+  } = useTablesPanelState()
   return (
-    <SectionPanel section={section}>
-      <TablesPanel workspaceId={workspaceId} basePath={basePath} />
+    <SectionPanel
+      section={section}
+      actions={
+        <TablesFilterMenu
+          workspaceId={workspaceId}
+          sortField={sortField}
+          onSortFieldChange={setSortField}
+          sortDirection={sortDirection}
+          onSortDirectionChange={setSortDirection}
+          folderFilter={folderFilter}
+          onFolderFilterChange={setFolderFilter}
+        />
+      }
+    >
+      <TablesPanel
+        workspaceId={workspaceId}
+        basePath={basePath}
+        sortField={sortField}
+        sortDirection={sortDirection}
+        folderFilter={folderFilter}
+      />
     </SectionPanel>
   )
 }

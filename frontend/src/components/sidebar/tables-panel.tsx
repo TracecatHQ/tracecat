@@ -1,15 +1,34 @@
 "use client"
 
-import { ChevronRightIcon, Table2Icon } from "lucide-react"
+import {
+  ChevronRightIcon,
+  ListFilterIcon,
+  SearchIcon,
+  Table2Icon,
+  XIcon,
+} from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useMemo, useState } from "react"
-import type { TableReadMinimal } from "@/client"
+import type { TableFolderRead, TableReadMinimal } from "@/client"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   SidebarContent,
   SidebarGroup,
@@ -19,9 +38,36 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { useLocalStorage } from "@/hooks/use-local-storage"
+import { useTableFolders } from "@/hooks/use-table-folders"
 import { getSqlTypeConfig } from "@/lib/data-type"
 import { useGetTable, useListTables } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
+
+/** Sort field for the tables secondary panel. */
+export type TablesSortField = "name" | "updated_at" | "created_at"
+
+/** Sort direction for the tables secondary panel. */
+export type TablesSortDirection = "asc" | "desc"
+
+/** Folder filter value for the tables secondary panel. */
+export type TablesFolderFilter = "all" | "root" | string
+
+const SORT_OPTIONS: { value: TablesSortField; label: string }[] = [
+  { value: "name", label: "Name" },
+  { value: "updated_at", label: "Updated time" },
+  { value: "created_at", label: "Created time" },
+]
+
+const DIRECTION_OPTIONS: { value: TablesSortDirection; label: string }[] = [
+  { value: "asc", label: "Ascending" },
+  { value: "desc", label: "Descending" },
+]
 
 function compareTableNames(a: TableReadMinimal, b: TableReadMinimal): number {
   return a.name.localeCompare(b.name, undefined, {
@@ -30,8 +76,191 @@ function compareTableNames(a: TableReadMinimal, b: TableReadMinimal): number {
   })
 }
 
+function compareTables(
+  a: TableReadMinimal,
+  b: TableReadMinimal,
+  sortField: TablesSortField,
+  sortDirection: TablesSortDirection
+): number {
+  const direction = sortDirection === "asc" ? 1 : -1
+  if (sortField === "name") {
+    return compareTableNames(a, b) * direction
+  }
+  const aTimestamp = Date.parse(a[sortField])
+  const bTimestamp = Date.parse(b[sortField])
+  if (aTimestamp !== bTimestamp) {
+    if (Number.isNaN(aTimestamp) && Number.isNaN(bTimestamp)) return 0
+    if (Number.isNaN(aTimestamp)) return 1
+    if (Number.isNaN(bTimestamp)) return -1
+    return (aTimestamp - bTimestamp) * direction
+  }
+  return compareTableNames(a, b)
+}
+
 function formatColumnCount(count: number): string {
   return `${count} ${count === 1 ? "col" : "cols"}`
+}
+
+/**
+ * Filter and sort menu for the tables secondary panel: optional folder filter,
+ * sort column, and sort direction.
+ */
+export function TablesFilterMenu({
+  workspaceId,
+  sortField,
+  onSortFieldChange,
+  sortDirection,
+  onSortDirectionChange,
+  folderFilter,
+  onFolderFilterChange,
+}: {
+  workspaceId: string
+  sortField: TablesSortField
+  onSortFieldChange: (field: TablesSortField) => void
+  sortDirection: TablesSortDirection
+  onSortDirectionChange: (direction: TablesSortDirection) => void
+  folderFilter: TablesFolderFilter
+  onFolderFilterChange: (folder: TablesFolderFilter) => void
+}) {
+  const { folders = [] } = useTableFolders(workspaceId)
+  const hasNonDefaultSort = sortField !== "name" || sortDirection !== "asc"
+  const hasFolderFilter = folderFilter !== "all"
+  const hasActiveFilter = hasFolderFilter || hasNonDefaultSort
+
+  const reset = () => {
+    onFolderFilterChange("all")
+    onSortFieldChange("name")
+    onSortDirectionChange("asc")
+  }
+
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Filter tables"
+              className="relative flex size-7 items-center justify-center rounded-md text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring [&>svg]:size-4"
+            >
+              <ListFilterIcon />
+              {hasActiveFilter ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-1 top-1 size-1.5 rounded-full bg-primary"
+                />
+              ) : null}
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Filter tables</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="start" className="w-52">
+        {folders.length > 0 ? (
+          <>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger className="text-xs">
+                Folder
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup
+                  value={folderFilter}
+                  onValueChange={onFolderFilterChange}
+                >
+                  <DropdownMenuRadioItem value="all" className="text-xs">
+                    All folders
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="root" className="text-xs">
+                    Unfiled
+                  </DropdownMenuRadioItem>
+                  {folders.map((folder: TableFolderRead) => (
+                    <DropdownMenuRadioItem
+                      key={folder.id}
+                      value={folder.id}
+                      className="text-xs"
+                    >
+                      {folder.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Sort by
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={sortField}
+          onValueChange={(next) => {
+            if (next === "updated_at" || next === "created_at") {
+              onSortFieldChange(next)
+            } else {
+              onSortFieldChange("name")
+            }
+          }}
+        >
+          {SORT_OPTIONS.map((option) => (
+            <DropdownMenuRadioItem
+              key={option.value}
+              value={option.value}
+              className="text-xs"
+            >
+              {option.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Order
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={sortDirection}
+          onValueChange={(next) =>
+            onSortDirectionChange(next === "desc" ? "desc" : "asc")
+          }
+        >
+          {DIRECTION_OPTIONS.map((option) => (
+            <DropdownMenuRadioItem
+              key={option.value}
+              value={option.value}
+              className="text-xs"
+            >
+              {option.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        {hasActiveFilter ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-xs" onSelect={reset}>
+              Reset filters
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** Filter and sort state for the tables secondary panel, kept per browser. */
+export function useTablesPanelState() {
+  const [sortField, setSortField] = useLocalStorage<TablesSortField>(
+    "tables-panel-sort-field",
+    "name"
+  )
+  const [sortDirection, setSortDirection] =
+    useLocalStorage<TablesSortDirection>("tables-panel-sort-direction", "asc")
+  const [folderFilter, setFolderFilter] = useState<TablesFolderFilter>("all")
+  return {
+    sortField,
+    setSortField,
+    sortDirection,
+    setSortDirection,
+    folderFilter,
+    setFolderFilter,
+  }
 }
 
 function TableColumnsList({
@@ -183,16 +412,23 @@ function TableAccordionItem({
 
 /**
  * Workspace tables in the sidebar's secondary panel as a file-viewer-style
- * accordion. Each table starts collapsed, shows its column count next to the
- * name, and expands to list its columns and their SQL types.
+ * accordion with search and sort/folder filters. Each table starts collapsed,
+ * shows its column count next to the name, and expands to list its columns
+ * and their SQL types.
  */
 export function TablesPanel({
   workspaceId,
   basePath,
+  sortField = "name",
+  sortDirection = "asc",
+  folderFilter = "all",
 }: {
   workspaceId: string
   /** `/workspaces/:workspaceId` */
   basePath: string
+  sortField?: TablesSortField
+  sortDirection?: TablesSortDirection
+  folderFilter?: TablesFolderFilter
 }) {
   const pathname = usePathname()
   const tablesPath = `${basePath}/tables`
@@ -202,12 +438,32 @@ export function TablesPanel({
   const { tables, tablesIsLoading, tablesError } = useListTables({
     workspaceId,
   })
+  const [searchQuery, setSearchQuery] = useState("")
   const [openTableIds, setOpenTableIds] = useState<Set<string>>(() => new Set())
 
-  const sortedTables = useMemo(
-    () => (tables ? [...tables].sort(compareTableNames) : []),
-    [tables]
-  )
+  const normalizedQuery = searchQuery.trim().toLowerCase()
+  const hasFilters = normalizedQuery.length > 0 || folderFilter !== "all"
+
+  const filteredTables = useMemo(() => {
+    if (!tables) return []
+    return tables
+      .filter((table) => {
+        if (
+          normalizedQuery &&
+          !table.name.toLowerCase().includes(normalizedQuery)
+        ) {
+          return false
+        }
+        if (folderFilter === "root") {
+          return !table.folder_id
+        }
+        if (folderFilter !== "all") {
+          return table.folder_id === folderFilter
+        }
+        return true
+      })
+      .sort((a, b) => compareTables(a, b, sortField, sortDirection))
+  }, [tables, normalizedQuery, folderFilter, sortField, sortDirection])
 
   const setTableOpen = (tableId: string, open: boolean) => {
     setOpenTableIds((prev) => {
@@ -223,6 +479,34 @@ export function TablesPanel({
 
   return (
     <SidebarContent>
+      <SidebarGroup className="pb-1 pt-0">
+        <SidebarGroupContent>
+          <div className="relative flex items-center">
+            <SearchIcon
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search tables..."
+              aria-label="Search tables"
+              className="h-7 w-full rounded-md border border-sidebar-border bg-background pl-7 pr-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+            />
+            {searchQuery.length > 0 ? (
+              <button
+                type="button"
+                aria-label="Clear table search"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-1 flex size-5 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+              >
+                <XIcon aria-hidden="true" className="size-3" />
+              </button>
+            ) : null}
+          </div>
+        </SidebarGroupContent>
+      </SidebarGroup>
       <SidebarGroup className="pt-0">
         <SidebarGroupContent>
           {tablesIsLoading ? (
@@ -237,11 +521,13 @@ export function TablesPanel({
               Failed to load tables.
             </p>
           ) : null}
-          {!tablesIsLoading && !tablesError && sortedTables.length === 0 ? (
-            <p className="px-2 text-xs text-muted-foreground">No tables yet.</p>
+          {!tablesIsLoading && !tablesError && filteredTables.length === 0 ? (
+            <p className="px-2 text-xs text-muted-foreground">
+              {hasFilters ? "No tables match these filters." : "No tables yet."}
+            </p>
           ) : null}
           <SidebarMenu>
-            {sortedTables.map((table) => (
+            {filteredTables.map((table) => (
               <TableAccordionItem
                 key={table.id}
                 table={table}

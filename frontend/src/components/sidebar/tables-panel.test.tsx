@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import type { TableRead, TableReadMinimal } from "@/client"
-import { TablesPanel } from "@/components/sidebar/tables-panel"
+import {
+  type TablesFolderFilter,
+  TablesPanel,
+  type TablesSortDirection,
+  type TablesSortField,
+} from "@/components/sidebar/tables-panel"
 import { SidebarProvider } from "@/components/ui/sidebar"
 
 let pathname = "/workspaces/workspace-1/tables"
@@ -88,12 +93,17 @@ beforeEach(() => {
   }
 })
 
-function renderPanel() {
+function renderPanel(props?: {
+  sortField?: TablesSortField
+  sortDirection?: TablesSortDirection
+  folderFilter?: TablesFolderFilter
+}) {
   return render(
     <SidebarProvider>
       <TablesPanel
         workspaceId="workspace-1"
         basePath="/workspaces/workspace-1"
+        {...props}
       />
     </SidebarProvider>
   )
@@ -161,5 +171,65 @@ describe("TablesPanel", () => {
     renderPanel()
 
     expect(screen.getByText("No tables yet.")).toBeInTheDocument()
+  })
+
+  it("filters tables by search query and clears search", () => {
+    renderPanel()
+
+    const searchInput = screen.getByRole("textbox", { name: "Search tables" })
+    fireEvent.change(searchInput, { target: { value: "ind" } })
+
+    expect(screen.getAllByRole("link")).toHaveLength(1)
+    expect(screen.getByRole("link", { name: /indicators/ })).toBeInTheDocument()
+
+    fireEvent.change(searchInput, { target: { value: "nonexistent" } })
+    expect(
+      screen.getByText("No tables match these filters.")
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear table search" }))
+    expect(screen.getAllByRole("link")).toHaveLength(2)
+  })
+
+  it("supports sort direction and folder filtering", () => {
+    listTablesResult = {
+      tables: [
+        {
+          id: "tbl-2",
+          name: "indicators",
+          folder_id: "folder-1",
+          column_count: 3,
+          created_at: "2026-01-02T00:00:00Z",
+          updated_at: "2026-01-02T00:00:00Z",
+        },
+        {
+          id: "tbl-1",
+          name: "allowlist",
+          folder_id: null,
+          column_count: 1,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+      tablesIsLoading: false,
+      tablesError: null,
+    }
+
+    const { unmount } = renderPanel({
+      sortField: "name",
+      sortDirection: "desc",
+    })
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href"))
+    ).toEqual([
+      "/workspaces/workspace-1/tables/tbl-2",
+      "/workspaces/workspace-1/tables/tbl-1",
+    ])
+    unmount()
+
+    renderPanel({ folderFilter: "folder-1" })
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href"))
+    ).toEqual(["/workspaces/workspace-1/tables/tbl-2"])
   })
 })
