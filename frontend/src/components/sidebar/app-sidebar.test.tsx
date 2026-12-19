@@ -303,9 +303,10 @@ describe("AppSidebar rail and panel", () => {
     }
   })
 
-  it("shows case export and import under the cases settings", () => {
+  it("shows case export and import under the workspace settings", () => {
     scopes["case:read"] = true
-    pathname = "/workspaces/workspace-1/cases/export-import"
+    scopes["workspace:update"] = true
+    pathname = "/workspaces/workspace-1/general/export-import"
     const name = "Export and import"
 
     const { unmount } = renderSidebar()
@@ -316,7 +317,7 @@ describe("AppSidebar rail and panel", () => {
     renderSidebar()
     expect(screen.getByRole("link", { name })).toHaveAttribute(
       "href",
-      "/workspaces/workspace-1/cases/export-import"
+      "/workspaces/workspace-1/general/export-import"
     )
     expect(screen.getByRole("link", { name })).toHaveAttribute(
       "data-active",

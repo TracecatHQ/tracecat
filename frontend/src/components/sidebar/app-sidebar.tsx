@@ -589,7 +589,6 @@ export function AppSidebar({
     "/cases/dropdowns",
     "/cases/closure-requirements",
     "/cases/durations",
-    "/cases/export-import",
   ]
   const chatLocked = entitlementsKnown && !workspaceChatEnabled
 
@@ -667,14 +666,6 @@ export function AppSidebar({
           icon: Timer,
           isActive: under("/cases/durations"),
           visible: canViewCases === true,
-          heading: "Settings",
-        },
-        {
-          title: "Export and import",
-          url: `${basePath}/cases/export-import`,
-          icon: ArrowDownUpIcon,
-          isActive: under("/cases/export-import"),
-          visible: canExportCases === true || canImportCases === true,
           heading: "Settings",
         },
       ],
@@ -915,6 +906,15 @@ export function AppSidebar({
         icon: FileIcon,
         isActive: under("/general/files"),
         visible: canUpdateWorkspace === true,
+        heading: "Workspace",
+        subheading: "General",
+      },
+      {
+        title: "Export and import",
+        url: `${basePath}/general/export-import`,
+        icon: ArrowDownUpIcon,
+        isActive: under("/general/export-import"),
+        visible: canExportCases === true || canImportCases === true,
         heading: "Workspace",
         subheading: "General",
       },

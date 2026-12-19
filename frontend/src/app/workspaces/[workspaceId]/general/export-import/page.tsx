@@ -9,8 +9,8 @@ import { SettingsPage } from "@/components/settings/settings-layout"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-/** Cases settings page for exporting and importing cases. */
-export default function CasesExportImportPage() {
+/** Workspace settings page for exporting and importing cases. */
+export default function WorkspaceCaseExportImportPage() {
   const workspaceId = useWorkspaceId()
   const canExport = useScopeCheck("case:export")
   const canImport = useScopeCheck("case:import")

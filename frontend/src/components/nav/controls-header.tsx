@@ -2061,13 +2061,6 @@ function getPageConfig(
   }
 
   if (pagePath.startsWith("/cases")) {
-    if (pagePath === "/cases/export-import") {
-      return {
-        title: "Export and import",
-        parent: { label: "Cases", href: `${basePath}/cases` },
-        documentTitle: formatDocumentTitle("Cases", "Export and import"),
-      }
-    }
     const caseSettingsPage = CASE_SETTINGS_PAGE_TITLES[pagePath]
     if (caseSettingsPage) {
       return {
@@ -2328,6 +2321,14 @@ function getPageConfig(
       title: "Files",
       parent: { label: "Settings" },
       documentTitle: formatDocumentTitle("Workspace", "Files"),
+    }
+  }
+
+  if (pagePath === "/general/export-import") {
+    return {
+      title: "Export and import",
+      parent: { label: "Settings" },
+      documentTitle: formatDocumentTitle("Workspace", "Export and import"),
     }
   }
 
