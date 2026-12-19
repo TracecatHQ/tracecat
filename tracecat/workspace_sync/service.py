@@ -83,7 +83,6 @@ from tracecat.workspace_sync.adapters import (
     BUNDLED_RESOURCE_ADAPTERS,
     CASE_CLOSURE_REQUIREMENTS_RESOURCE_ADAPTER,
     CASE_TAG_RESOURCE_ADAPTER,
-    CASE_TYPE_RESOURCE_ADAPTER,
     EVENT_SOURCE_RESOURCE_ADAPTER,
     NON_WORKFLOW_RESOURCE_ADAPTERS,
     POST_WORKFLOW_IMPORT_ADAPTERS,
@@ -1886,9 +1885,6 @@ class WorkspaceSyncService(SyncMappingService):
                 self, snapshot.spec, paths=paths
             )
         )
-        case_type_diagnostics = await CASE_TYPE_RESOURCE_ADAPTER.reference_diagnostics(
-            self, snapshot.spec, paths=paths
-        )
         trigger_references = TRIGGER_RESOURCE_ADAPTER.reference_check(
             snapshot.spec, paths=paths
         )
@@ -1912,7 +1908,6 @@ class WorkspaceSyncService(SyncMappingService):
                 *await RESPONSE_ACTION_RESOURCE_ADAPTER.ref_diagnostics(
                     self, snapshot.spec, paths=paths
                 ),
-                *case_type_diagnostics,
                 *trigger_references.errors,
                 *event_sources.errors,
             ],
@@ -2195,10 +2190,7 @@ class WorkspaceSyncService(SyncMappingService):
                             ]
                         )
                         if has_non_workflow_resources:
-                            # Response actions and triggers reference workflows,
-                            # and case types reference response actions: import
-                            # each once the mappings before it exist, checking
-                            # references against the whole commit.
+                            # Response actions and triggers reference workflows.
                             importer = WorkspaceResourceImportService(
                                 session=self.session,
                                 role=self.role,

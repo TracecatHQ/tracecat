@@ -46,12 +46,29 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceManifest,
     WorkspaceProjection,
     WorkspaceSpec,
+    manifest_resource_roots,
+    workspace_manifest_from_json,
 )
 from tracecat.workspace_sync.serialization import canonical_json_text
 from tracecat.workspace_sync.transport import BaseWorkspaceSyncTransport
 from tracecat.workspace_sync.workflow import serialize_workflow_spec
 
 WORKFLOW = SyncResourceType.WORKFLOW
+
+
+def test_legacy_case_type_root_and_files_are_ignored() -> None:
+    manifest = workspace_manifest_from_json(
+        '{"version": 2, "resources": {"case_types": "legacy-case-types"}, '
+        '"package": {"explicit": [{"resource_type": "case_type", "source_id": "old"}]}}'
+    )
+    parsed = parse_workspace_spec_files(
+        {"legacy-case-types/invalid.yml": "not valid YAML: [\n"}, manifest=manifest
+    )
+
+    assert not parsed.diagnostics
+    assert "legacy-case-types" not in manifest_resource_roots(manifest)
+    assert manifest.package is not None
+    assert not manifest.package.explicit
 
 
 def _workflow(source_id: str, title: str) -> WorkflowResourceSpec:

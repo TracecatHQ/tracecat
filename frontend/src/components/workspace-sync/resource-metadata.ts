@@ -77,12 +77,6 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     root: "response_actions",
     summary: "Target, inputs and icon",
   },
-  case_type: {
-    label: "Case types",
-    abbr: "CY",
-    root: "case_types",
-    summary: "Fields, tables and tasks",
-  },
   trigger: {
     label: "Triggers",
     abbr: "TR",

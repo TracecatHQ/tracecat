@@ -21,8 +21,6 @@ from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.auth.schemas import UserRead
 from tracecat.authz.controls import require_scope
-from tracecat.case_types.service import read_case_task, read_case_tasks
-from tracecat.case_types.store import read_case_type_ref
 from tracecat.cases.dependencies import PayloadPathsQuery
 from tracecat.cases.dropdowns.service import CaseDropdownValuesService
 from tracecat.cases.enums import (
@@ -76,6 +74,7 @@ from tracecat.cases.service import (
     CaseTasksService,
 )
 from tracecat.cases.tags.schemas import CaseTagRead
+from tracecat.cases.task_reads import read_case_tasks
 from tracecat.db.cancellation import cancel_statement_on_cancellation
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.errors import is_data_error
@@ -155,7 +154,6 @@ async def _build_case_read(
 
     return CaseRead(
         id=case.id,
-        case_type=await read_case_type_ref(session, case),
         short_id=case.short_id,
         created_at=case.created_at,
         updated_at=case.updated_at,
@@ -1176,7 +1174,7 @@ async def list_tasks(
     """List all tasks for a case."""
     service = CaseTasksService(session, role)
     tasks = await service.list_tasks(case_id)
-    return await read_case_tasks(session, role, tasks)
+    return read_case_tasks(tasks)
 
 
 @cases_router.post(
@@ -1195,7 +1193,7 @@ async def create_task(
     service = CaseTasksService(session, role)
     try:
         task = await service.create_task(case_id, params)
-        return await read_case_task(session, role, task)
+        return read_case_tasks([task])[0]
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
@@ -1231,7 +1229,7 @@ async def update_task(
         if existing.case_id != case_id:
             raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
         task = await service.update_task(task_id, params)
-        return await read_case_task(session, role, task)
+        return read_case_tasks([task])[0]
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,

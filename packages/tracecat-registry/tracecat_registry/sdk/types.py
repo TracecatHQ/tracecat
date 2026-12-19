@@ -64,8 +64,6 @@ def is_set[T](value: T | Unset) -> TypeGuard[T]:
     return not (isinstance(value, Unset) or value is UNSET)
 
 
-# === Case Types === #
-
 CasePriority = Literal[
     "unknown",
     "low",
