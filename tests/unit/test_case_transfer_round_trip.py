@@ -683,6 +683,102 @@ async def test_import_creates_missing_field_and_dropdown(
     assert labels.tuples().all() == [("Environment", "Production")]
 
 
+async def test_history_names_dropdowns_tags_and_comments_of_the_target_workspace(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    typed_case: Case,
+    tmp_path: Path,
+) -> None:
+    comment = await CaseCommentsService(session, svc_role).create_comment(
+        typed_case, CaseCommentCreate(content="Checked the host")
+    )
+    await CaseTagsService(session, svc_role).add_case_tag(
+        typed_case.id, "phishing", create_if_missing=True
+    )
+
+    async def ids(role: Role) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+        [(definition_id, option_id)] = (
+            await session.execute(
+                select(CaseDropdownDefinition.id, CaseDropdownOption.id)
+                .join(
+                    CaseDropdownOption,
+                    CaseDropdownOption.definition_id == CaseDropdownDefinition.id,
+                )
+                .where(CaseDropdownDefinition.workspace_id == role.workspace_id)
+            )
+        ).tuples()
+        [tag_id] = (
+            await session.scalars(
+                select(CaseTag.id).where(CaseTag.workspace_id == role.workspace_id)
+            )
+        ).all()
+        return definition_id, option_id, tag_id
+
+    definition_id, option_id, tag_id = await ids(svc_role)
+    event = CaseEvent(
+        workspace_id=svc_role.workspace_id,
+        case_id=typed_case.id,
+        type="dropdown_value_changed",
+        data={"definition_id": str(definition_id), "option_id": str(option_id)},
+    )
+    session.add(event)
+    await session.flush()
+    for key, new_value in (
+        (f"dropdown:{definition_id}", str(option_id)),
+        (f"tag:{tag_id}", True),
+        (f"comment:{comment.id}", "Checked the host"),
+    ):
+        session.add(
+            CaseEventChange(
+                workspace_id=svc_role.workspace_id,
+                case_id=typed_case.id,
+                event_id=event.id,
+                field_key=key,
+                old_value=None,
+                new_value=new_value,
+            )
+        )
+    await session.commit()
+    bundle = await _export(session, svc_role, tmp_path)
+    work = tmp_path / "import"
+    work.mkdir()
+
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as reader:
+        await _import(session, target_role, reader, uuid.uuid4())
+
+    [case] = await _cases(session, target_role)
+    local_definition, local_option, local_tag = await ids(target_role)
+    [local_comment] = (
+        await session.scalars(
+            select(CaseComment.id).where(CaseComment.case_id == case.id)
+        )
+    ).all()
+    assert {definition_id, option_id, tag_id, comment.id}.isdisjoint(
+        {local_definition, local_option, local_tag, local_comment}
+    )
+    [imported_event] = (
+        await session.scalars(
+            select(CaseEvent).where(
+                CaseEvent.case_id == case.id,
+                CaseEvent.type == "dropdown_value_changed",
+                CaseEvent.data["option_id"].astext == str(local_option),
+            )
+        )
+    ).all()
+    assert imported_event.data["definition_id"] == str(local_definition)
+    lines = await session.execute(
+        select(CaseEventChange.field_key, CaseEventChange.new_value).where(
+            CaseEventChange.event_id == imported_event.id
+        )
+    )
+    assert dict(lines.tuples().all()) == {
+        f"dropdown:{local_definition}": str(local_option),
+        f"tag:{local_tag}": True,
+        f"comment:{local_comment}": "Checked the host",
+    }
+
+
 async def test_reimport_matches_a_renamed_dropdown_and_skips_a_managed_one(
     session: AsyncSession,
     svc_role: Role,

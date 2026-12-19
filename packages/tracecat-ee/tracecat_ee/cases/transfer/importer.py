@@ -160,6 +160,7 @@ class CaseImporter(BaseWorkspaceService):
         self._fields_planned: set[str] = set()
         self._dropdowns: dict[str, uuid.UUID] = {}
         self._dropdown_options: dict[tuple[str, str], uuid.UUID] = {}
+        self._tags: dict[uuid.UUID, uuid.UUID] = {}
 
     def _new_id(self, source_id: uuid.UUID) -> uuid.UUID:
         """ID a source row gets in this workspace; stable across runs.
@@ -659,6 +660,7 @@ class CaseImporter(BaseWorkspaceService):
                         "Tags that do not exist in this workspace are created.",
                         row["tag_name"],
                     )
+                self._tags[row["tag_id"]] = tag_id
                 links.append(
                     {"case_id": self._new_id(row["case_id"]), "tag_id": tag_id}
                 )
@@ -750,8 +752,8 @@ class CaseImporter(BaseWorkspaceService):
             )
 
     def _local(self, value: object) -> object:
-        """A history value with the users, cases and tasks it names by ID
-        renamed to their IDs in this workspace."""
+        """A history value with the records it names by ID renamed to their
+        IDs in this workspace."""
         match value:
             case str():
                 return self._history_ids.get(value, value)
@@ -768,17 +770,36 @@ class CaseImporter(BaseWorkspaceService):
             self._history_ids.get(part, part) for part in field_key.split(":")
         )
 
+    def _history_names(self) -> dict[str, str]:
+        """Source ID to the ID in this workspace, for every record history
+        names by ID: users, cases, tasks, comments, attachments, tags,
+        dropdowns and dropdown options.
+
+        An ID with no record here (an unmatched user, a workflow, a table
+        row) is absent, so history keeps it as exported.
+        """
+        names: dict[uuid.UUID, uuid.UUID] = {
+            **self._users,
+            **self._tags,
+            **{source: self._new_id(source) for source in self._bundle_cases},
+        }
+        for spec in (t.CASE_TASKS, t.CASE_COMMENTS, t.CASE_ATTACHMENTS):
+            for batch in self._owned(spec):
+                names.update((row["id"], self._new_id(row["id"])) for row in batch)
+        for batch in self._reader.read(t.CASE_DROPDOWNS.name):
+            for row in batch:
+                if (local := self._dropdowns.get(row["ref"])) is not None:
+                    names[row["id"]] = local
+        for batch in self._reader.read(t.CASE_DROPDOWN_OPTIONS.name):
+            for row in batch:
+                key = (row["definition_ref"], row["ref"])
+                if (local := self._dropdown_options.get(key)) is not None:
+                    names[row["id"]] = local
+        return {str(source): str(local) for source, local in names.items()}
+
     async def _import_history(self) -> None:
         await self._import_change_sets()
-        self._history_ids = {
-            **{str(source): str(local) for source, local in self._users.items()},
-            **{str(source): str(self._new_id(source)) for source in self._bundle_cases},
-            **{
-                str(row["id"]): str(self._new_id(row["id"]))
-                for batch in self._owned(t.CASE_TASKS)
-                for row in batch
-            },
-        }
+        self._history_ids = self._history_names()
         for batch in self._owned(t.CASE_EVENTS):
             await self._insert(
                 CaseEvent,
