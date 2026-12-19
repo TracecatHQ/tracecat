@@ -14,7 +14,7 @@ const STORAGE_KEY = "tracecat:app-sidebar-width"
 /** Icon rail plus the secondary panel, in px. */
 export const APP_SIDEBAR_DEFAULT_WIDTH = 240
 export const APP_SIDEBAR_MIN_WIDTH = 208
-export const APP_SIDEBAR_MAX_WIDTH = 416
+export const APP_SIDEBAR_MAX_WIDTH = 640
 /** Dragging this far below the minimum width closes the panel. */
 const CLOSE_OVERSHOOT = 48
 /** Pointer travel below this counts as a click, not a drag. */
