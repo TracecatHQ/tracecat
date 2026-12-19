@@ -284,15 +284,12 @@ function ThreadRepliesBar({
   const overflowCount = participants.length - visibleParticipants.length
 
   return (
-    <div className="pt-2">
+    <div className="pt-4">
       <button
         type="button"
         onClick={onOpen}
         aria-expanded={isActive}
-        className={cn(
-          "group/replies -ml-1.5 inline-flex items-center gap-2 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-          isActive && "bg-muted/70"
-        )}
+        className="group/replies inline-flex items-center gap-2 rounded text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {visibleParticipants.length > 0 ? (
           <span className="flex items-center gap-1">
@@ -309,17 +306,12 @@ function ThreadRepliesBar({
             ) : null}
           </span>
         ) : null}
-        <span
-          className={cn(
-            "font-medium text-muted-foreground transition-colors group-hover/replies:text-foreground",
-            isActive && "text-foreground"
-          )}
-        >
+        <span className="font-medium text-primary group-hover/replies:underline">
           {formatReplyCount(replyCount)}
         </span>
         <ChevronRight
           aria-hidden="true"
-          className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover/replies:opacity-100"
+          className="size-3.5 text-primary opacity-0 transition-opacity group-hover/replies:opacity-100"
         />
       </button>
     </div>
