@@ -346,7 +346,10 @@ class ManagedRolloutEngine:
         sync = self._sync(workspace, source.git_provider)
         await self._sync_managed_mappings(workspace.id)
         snapshot, diagnostics = await sync.parse_files(
-            tree.files, commit_sha=tree.commit_sha, tree_sha=tree.tree_sha
+            tree.files,
+            commit_sha=tree.commit_sha,
+            tree_sha=tree.tree_sha,
+            blob_paths=tree.blob_paths,
         )
         preview = RolloutPreview(diagnostics=[d.message for d in diagnostics])
         if diagnostics:
@@ -364,7 +367,7 @@ class ManagedRolloutEngine:
 
         workspace_id = workspace.id
         preview.conflicts = _conflicts(snapshot, identities, managed)
-        registry = _package_registry(tree.files)
+        registry = _package_registry(tree.files, blob_paths=tree.blob_paths)
         preview.registry = await self._registry_plan(workspace, source, registry)
         matches = await self._requested_matches(workspace_id)
         # Workflow validation resolves actions against the target org's
@@ -1700,11 +1703,15 @@ def _resource_texts(
     return out
 
 
-def _package_registry(files: Mapping[str, str]) -> list[PackageRegistryRequirement]:
+def _package_registry(
+    files: Mapping[str, str], *, blob_paths: frozenset[str]
+) -> list[PackageRegistryRequirement]:
     content = files.get(MANIFEST_FILENAME)
     if not content:
         return []
-    package = workspace_manifest_from_json(content).package
+    package = workspace_manifest_from_json(
+        content, blob_paths=blob_paths or files
+    ).package
     return list(package.registry) if package else []
 
 

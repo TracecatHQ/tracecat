@@ -419,7 +419,9 @@ async def source_release_candidate(
     package: WorkspacePackageManifest | None = None
     if manifest := tree.files.get(MANIFEST_FILENAME):
         try:
-            package = workspace_manifest_from_json(manifest).package
+            package = workspace_manifest_from_json(
+                manifest, blob_paths=tree.blob_paths or tree.files
+            ).package
         except ValueError as e:
             # A rollout could not read this commit either, so say so now
             # rather than show it as a commit with no package.

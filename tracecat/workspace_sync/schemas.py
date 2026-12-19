@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -215,7 +216,9 @@ class WorkspaceManifest(BaseModel):
     )
 
 
-def workspace_manifest_from_json(content: str) -> WorkspaceManifest:
+def workspace_manifest_from_json(
+    content: str, *, blob_paths: Iterable[str] | None = None
+) -> WorkspaceManifest:
     """Parse the current head-only workspace format."""
 
     raw = json.loads(content)
@@ -225,6 +228,13 @@ def workspace_manifest_from_json(content: str) -> WorkspaceManifest:
             "Pull no longer supports versions/ repositories; run a new Push "
             "from an updated Tracecat instance to reconcile it."
         )
+    if (
+        blob_paths is not None
+        and isinstance(resources := raw.get("resources"), dict)
+        and resources.get("case_types") == "case_types/"
+        and not any(path.startswith("case_types/") for path in blob_paths)
+    ):
+        resources.pop("case_types")
     return WorkspaceManifest.model_validate(raw)
 
 

@@ -445,6 +445,28 @@ async def test_parse_files_rejects_legacy_string_version_manifest(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("legacy_blob", ["case_types/legacy.yml", None])
+async def test_parse_files_accepts_only_unused_legacy_case_type_root(
+    workspace_sync_service: WorkspaceSyncService, legacy_blob: str | None
+) -> None:
+    files = {
+        MANIFEST_FILENAME: '{"version":2,"resources":{"case_types":"case_types/"}}'
+    }
+    paths = {MANIFEST_FILENAME}
+    if legacy_blob:
+        paths.add(legacy_blob)
+
+    _, diagnostics = await workspace_sync_service.parse_files(files, blob_paths=paths)
+
+    if legacy_blob:
+        [diagnostic] = diagnostics
+        assert diagnostic.error_type == "parse"
+        assert "resources.case_types" in diagnostic.message
+    else:
+        assert not diagnostics
+
+
+@pytest.mark.anyio
 async def test_parse_files_accepts_nested_workflow_manifest_root(
     workspace_sync_service: WorkspaceSyncService,
     sample_dsl: DSLInput,

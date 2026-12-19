@@ -63,6 +63,18 @@ def test_unreferenced_case_type_folder_is_ignored() -> None:
     assert not parsed.diagnostics
 
 
+def test_manifest_accepts_old_default_case_types_root_only_when_empty() -> None:
+    content = '{"version": 2, "resources": {"case_types": "case_types/"}}'
+    assert (
+        workspace_manifest_from_json(content, blob_paths=[MANIFEST_FILENAME])
+        == WorkspaceManifest()
+    )
+    with pytest.raises(ValidationError, match=r"resources\.case_types"):
+        workspace_manifest_from_json(
+            content, blob_paths=[MANIFEST_FILENAME, "case_types/legacy.yml"]
+        )
+
+
 @pytest.mark.parametrize(
     ("manifest", "location"),
     [

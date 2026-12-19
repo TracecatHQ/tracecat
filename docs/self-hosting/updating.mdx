@@ -116,8 +116,9 @@ before running the schema-drop migration.
 </Warning>
 
 Before upgrading, remove old `case_types/` folders and Case Types entries in
-`tracecat.json` and managed package include files. Git Sync rejects manifests
-that still declare Case Types. Finish any pending Git Sync operations and
+`tracecat.json` and managed package include files. Git Sync accepts the old
+default manifest path when the folder is empty, but rejects a declared path
+that still contains Case Types files. Finish any pending Git Sync operations and
 create new previews after upgrading. Old Case Types bookmarks no longer
 redirect; use the workspace's Cases page instead.
 

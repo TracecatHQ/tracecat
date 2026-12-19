@@ -480,7 +480,10 @@ class DurableSyncService(WorkspaceSyncService):
             raise TracecatValidationError("Missing pull inputs")
         self._require_pull_scope()
         snapshot, diagnostics = await self.parse_files(
-            remote.files, commit_sha=remote.commit_sha, tree_sha=remote.tree_sha
+            remote.files,
+            commit_sha=remote.commit_sha,
+            tree_sha=remote.tree_sha,
+            blob_paths=remote.blob_paths,
         )
         prepared = await self.prepare_pull_preview(
             snapshot,
