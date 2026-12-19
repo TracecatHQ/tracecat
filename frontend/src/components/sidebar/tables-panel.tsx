@@ -2,19 +2,32 @@
 
 import {
   ChevronRightIcon,
+  Copy,
   FolderIcon,
+  FolderKanban,
   ListFilterIcon,
+  Pencil,
   SearchIcon,
   Table2Icon,
+  Trash2,
   XIcon,
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useMemo, useState } from "react"
-import type { TableFolderRead, TableReadMinimal } from "@/client"
+import { type ReactNode, useMemo, useState } from "react"
+import type {
+  TableFolderDirectoryItem,
+  TableFolderRead,
+  TableReadMinimal,
+} from "@/client"
+import { FolderNotEmptyDialog } from "@/components/folder-not-empty-dialog"
 import { TableActions } from "@/components/tables/table-actions"
 import { DeleteTableDialog } from "@/components/tables/table-delete-dialog"
-import { TableMoveDialog } from "@/components/tables/table-folder-dialogs"
+import {
+  TableFolderMoveDialog,
+  TableFolderRenameDialog,
+  TableMoveDialog,
+} from "@/components/tables/table-folder-dialogs"
 import {
   Collapsible,
   CollapsibleContent,
@@ -37,6 +50,8 @@ import {
   RowMenu,
   RowMenuButton,
   RowMenuContent,
+  RowMenuGroup,
+  RowMenuItem,
   RowMenuTarget,
 } from "@/components/ui/row-menu"
 import {
@@ -53,6 +68,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { toast } from "@/components/ui/use-toast"
 import { useLocalStorage } from "@/hooks/use-local-storage"
 import { useTableFolders } from "@/hooks/use-table-folders"
 import { getSqlTypeConfig } from "@/lib/data-type"
@@ -156,7 +172,7 @@ export function TablesFilterMenu({
             <button
               type="button"
               aria-label="Filter tables"
-              className="relative flex size-7 items-center justify-center rounded-md text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring [&>svg]:size-4"
+              className="relative flex size-7 items-center justify-center rounded-md text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring [&>svg]:size-3.5"
             >
               <ListFilterIcon />
               {hasActiveFilter ? (
@@ -451,11 +467,114 @@ function TableAccordionItem({
   )
 }
 
+type FolderDialog = {
+  kind: "rename" | "move" | "not-empty"
+  folder: TableFolderDirectoryItem
+} | null
+
+function TableFolderAccordionItem({
+  folder,
+  isOpen,
+  onOpenChange,
+  onDialog,
+  onDeleteClick,
+  children,
+}: {
+  folder: TableFolderDirectoryItem
+  isOpen: boolean
+  onOpenChange: (open: boolean) => void
+  onDialog: (dialog: FolderDialog) => void
+  onDeleteClick: (folder: TableFolderDirectoryItem) => void
+  children: ReactNode
+}) {
+  return (
+    <Collapsible open={isOpen} onOpenChange={onOpenChange}>
+      <RowMenuTarget>
+        <SidebarMenuItem>
+          <div className="flex h-8 items-center rounded-md transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Toggle ${folder.name} folder`}
+                className="flex size-6 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/60 outline-none transition-colors group-hover/menu-item:text-sidebar-accent-foreground hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+              >
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3.5 transition-transform",
+                    isOpen && "rotate-90"
+                  )}
+                />
+              </button>
+            </CollapsibleTrigger>
+            <FolderIcon
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-1 px-1 text-left text-xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+              >
+                <span className="min-w-0 truncate">{folder.name}</span>
+                <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                  {folder.num_tables}{" "}
+                  {folder.num_tables === 1 ? "table" : "tables"}
+                </span>
+              </button>
+            </CollapsibleTrigger>
+            <RowMenu>
+              <RowMenuButton
+                label={`Open ${folder.name} folder menu`}
+                className="shrink-0 opacity-0 hover:bg-transparent group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+              />
+              <RowMenuContent>
+                <RowMenuGroup>
+                  <RowMenuItem
+                    onClick={() => {
+                      navigator.clipboard.writeText(folder.id)
+                      toast({
+                        title: "Copied",
+                        description: "Folder ID copied",
+                      })
+                    }}
+                  >
+                    <Copy className="mr-2 h-3 w-3" />
+                    Copy folder ID
+                  </RowMenuItem>
+                  <RowMenuItem
+                    onClick={() => onDialog({ kind: "rename", folder })}
+                  >
+                    <Pencil className="mr-2 h-3 w-3" />
+                    Rename folder
+                  </RowMenuItem>
+                  <RowMenuItem
+                    onClick={() => onDialog({ kind: "move", folder })}
+                  >
+                    <FolderKanban className="mr-2 h-3 w-3" />
+                    Move folder
+                  </RowMenuItem>
+                  <RowMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onClick={() => onDeleteClick(folder)}
+                  >
+                    <Trash2 className="mr-2 h-3 w-3" />
+                    Delete folder
+                  </RowMenuItem>
+                </RowMenuGroup>
+              </RowMenuContent>
+            </RowMenu>
+          </div>
+          <CollapsibleContent>{children}</CollapsibleContent>
+        </SidebarMenuItem>
+      </RowMenuTarget>
+    </Collapsible>
+  )
+}
+
 /**
- * Workspace tables in the sidebar's secondary panel as a file-viewer-style
- * accordion with search and sort/folder filters. Each table starts collapsed,
- * shows its column count next to the name, and expands to list its columns
- * and their SQL types.
+ * Workspace tables and folders in the secondary panel as a file-viewer-style
+ * tree. Search and folder filters switch to a flat list of matching tables.
  */
 export function TablesPanel({
   workspaceId,
@@ -479,15 +598,61 @@ export function TablesPanel({
   const { tables, tablesIsLoading, tablesError } = useListTables({
     workspaceId,
   })
+  const { folders = [], deleteFolder } = useTableFolders(workspaceId)
   const [searchQuery, setSearchQuery] = useState("")
   const [openTableIds, setOpenTableIds] = useState<Set<string>>(() => new Set())
+  const [openFolderIds, setOpenFolderIds] = useState<Set<string>>(
+    () => new Set()
+  )
   const [tableToDelete, setTableToDelete] = useState<TableReadMinimal | null>(
     null
   )
   const [tableToMove, setTableToMove] = useState<TableReadMinimal | null>(null)
+  const [folderDialog, setFolderDialog] = useState<FolderDialog>(null)
 
   const normalizedQuery = searchQuery.trim().toLowerCase()
   const hasFilters = normalizedQuery.length > 0 || folderFilter !== "all"
+  const treeMode = normalizedQuery.length === 0 && folderFilter === "all"
+
+  const foldersByParentPath = useMemo(() => {
+    const grouped = new Map<string, TableFolderRead[]>()
+    for (const folder of folders) {
+      const segments = folder.path.split("/").filter(Boolean)
+      segments.pop()
+      const parentPath = segments.length === 0 ? "/" : `/${segments.join("/")}/`
+      const siblings = grouped.get(parentPath) ?? []
+      siblings.push(folder)
+      grouped.set(parentPath, siblings)
+    }
+    for (const siblings of grouped.values()) {
+      siblings.sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        })
+      )
+    }
+    return grouped
+  }, [folders])
+
+  const foldersByPath = useMemo(
+    () => new Map(folders.map((folder) => [folder.path, folder])),
+    [folders]
+  )
+
+  const tablesByFolderId = useMemo(() => {
+    const grouped = new Map<string | null, TableReadMinimal[]>()
+    for (const table of tables ?? []) {
+      const folderId = table.folder_id ?? null
+      const siblings = grouped.get(folderId) ?? []
+      siblings.push(table)
+      grouped.set(folderId, siblings)
+    }
+    for (const siblings of grouped.values()) {
+      siblings.sort((a, b) => compareTables(a, b, sortField, sortDirection))
+    }
+    return grouped
+  }, [tables, sortField, sortDirection])
 
   const filteredTables = useMemo(() => {
     if (!tables) return []
@@ -522,6 +687,96 @@ export function TablesPanel({
     })
   }
 
+  const setFolderOpen = (folderId: string, open: boolean) => {
+    setOpenFolderIds((prev) => {
+      const next = new Set(prev)
+      if (open) {
+        next.add(folderId)
+      } else {
+        next.delete(folderId)
+      }
+      return next
+    })
+  }
+
+  const folderDirectoryItem = (
+    folder: TableFolderRead
+  ): TableFolderDirectoryItem => {
+    const numTables = tablesByFolderId.get(folder.id)?.length ?? 0
+    const numSubfolders = foldersByParentPath.get(folder.path)?.length ?? 0
+    return {
+      ...folder,
+      type: "folder",
+      num_tables: numTables,
+      num_items: numTables + numSubfolders,
+    }
+  }
+
+  const handleFolderDelete = (folder: TableFolderDirectoryItem) => {
+    if (folder.num_items > 0) {
+      setFolderDialog({ kind: "not-empty", folder })
+      return
+    }
+    void deleteFolder({ folderId: folder.id }).catch(() => {})
+  }
+
+  function renderTreeItems(parentPath: string): ReactNode[] {
+    const parentFolderId =
+      parentPath === "/" ? null : (foldersByPath.get(parentPath)?.id ?? null)
+    const childFolders = foldersByParentPath.get(parentPath) ?? []
+    const childTables = tablesByFolderId.get(parentFolderId) ?? []
+
+    return [
+      ...childFolders.map((folder) => (
+        <TableFolderAccordionItem
+          key={`folder-${folder.id}`}
+          folder={folderDirectoryItem(folder)}
+          isOpen={openFolderIds.has(folder.id)}
+          onOpenChange={(open) => setFolderOpen(folder.id, open)}
+          onDialog={setFolderDialog}
+          onDeleteClick={handleFolderDelete}
+        >
+          {renderFolderChildren(folder.path)}
+        </TableFolderAccordionItem>
+      )),
+      ...childTables.map((table) => (
+        <TableAccordionItem
+          key={`table-${table.id}`}
+          table={table}
+          workspaceId={workspaceId}
+          tablesPath={tablesPath}
+          isActive={table.id === activeTableId}
+          isOpen={openTableIds.has(table.id)}
+          onOpenChange={(open) => setTableOpen(table.id, open)}
+          onDeleteClick={setTableToDelete}
+          onMoveClick={setTableToMove}
+        />
+      )),
+    ]
+  }
+
+  function renderFolderChildren(folderPath: string): ReactNode {
+    const parentFolderId = foldersByPath.get(folderPath)?.id ?? null
+    const childFolders = foldersByParentPath.get(folderPath) ?? []
+    const childTables = tablesByFolderId.get(parentFolderId) ?? []
+
+    if (childFolders.length === 0 && childTables.length === 0) {
+      return (
+        <p className="py-1 pl-7 pr-2 text-[11px] text-muted-foreground">
+          Empty folder
+        </p>
+      )
+    }
+
+    return (
+      <SidebarMenu className="pl-6">{renderTreeItems(folderPath)}</SidebarMenu>
+    )
+  }
+
+  const hasVisibleItems = treeMode
+    ? folders.length > 0 || filteredTables.length > 0
+    : filteredTables.length > 0
+
   return (
     <SidebarContent>
       {tableToDelete ? (
@@ -540,6 +795,36 @@ export function TablesPanel({
             if (!open) setTableToMove(null)
           }}
           table={tableToMove}
+        />
+      ) : null}
+      {folderDialog?.kind === "rename" ? (
+        <TableFolderRenameDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setFolderDialog(null)
+          }}
+          folder={folderDialog.folder}
+        />
+      ) : null}
+      {folderDialog?.kind === "move" ? (
+        <TableFolderMoveDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setFolderDialog(null)
+          }}
+          folder={folderDialog.folder}
+        />
+      ) : null}
+      {folderDialog?.kind === "not-empty" ? (
+        <FolderNotEmptyDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setFolderDialog(null)
+          }}
+          folderId={folderDialog.folder.id}
+          folderName={folderDialog.folder.name}
+          numItems={folderDialog.folder.num_items}
+          itemNoun="tables or folders"
         />
       ) : null}
       <SidebarGroup className="pb-1 pt-0">
@@ -584,25 +869,27 @@ export function TablesPanel({
               Failed to load tables.
             </p>
           ) : null}
-          {!tablesIsLoading && !tablesError && filteredTables.length === 0 ? (
+          {!tablesIsLoading && !tablesError && !hasVisibleItems ? (
             <p className="px-2 text-xs text-muted-foreground">
               {hasFilters ? "No tables match these filters." : "No tables yet."}
             </p>
           ) : null}
           <SidebarMenu>
-            {filteredTables.map((table) => (
-              <TableAccordionItem
-                key={table.id}
-                table={table}
-                workspaceId={workspaceId}
-                tablesPath={tablesPath}
-                isActive={table.id === activeTableId}
-                isOpen={openTableIds.has(table.id)}
-                onOpenChange={(open) => setTableOpen(table.id, open)}
-                onDeleteClick={setTableToDelete}
-                onMoveClick={setTableToMove}
-              />
-            ))}
+            {treeMode
+              ? renderTreeItems("/")
+              : filteredTables.map((table) => (
+                  <TableAccordionItem
+                    key={table.id}
+                    table={table}
+                    workspaceId={workspaceId}
+                    tablesPath={tablesPath}
+                    isActive={table.id === activeTableId}
+                    isOpen={openTableIds.has(table.id)}
+                    onOpenChange={(open) => setTableOpen(table.id, open)}
+                    onDeleteClick={setTableToDelete}
+                    onMoveClick={setTableToMove}
+                  />
+                ))}
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>

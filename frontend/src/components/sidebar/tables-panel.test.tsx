@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react"
-import type { TableRead, TableReadMinimal } from "@/client"
+import userEvent from "@testing-library/user-event"
+import type { TableFolderRead, TableRead, TableReadMinimal } from "@/client"
 import {
   type TablesFolderFilter,
   TablesPanel,
@@ -9,6 +10,8 @@ import {
 import { SidebarProvider } from "@/components/ui/sidebar"
 
 let pathname = "/workspaces/workspace-1/tables"
+let mockFolders: TableFolderRead[] = []
+const mockDeleteFolder = jest.fn()
 let listTablesResult: {
   tables: TableReadMinimal[] | undefined
   tablesIsLoading: boolean
@@ -27,6 +30,67 @@ let tableDetailsById: Record<
     refetchTable: jest.Mock
   }
 > = {}
+
+jest.mock("@/hooks/use-table-folders", () => ({
+  useTableFolders: () => ({
+    folders: mockFolders,
+    deleteFolder: mockDeleteFolder,
+  }),
+}))
+
+jest.mock("@/components/tables/table-folder-dialogs", () => ({
+  TableFolderRenameDialog: ({
+    folder,
+    onOpenChange,
+  }: {
+    folder: { name: string }
+    onOpenChange: (open: boolean) => void
+  }) => (
+    <div data-testid="folder-rename-dialog">
+      {folder.name}
+      <button type="button" onClick={() => onOpenChange(false)}>
+        Close rename dialog
+      </button>
+    </div>
+  ),
+  TableFolderMoveDialog: ({
+    folder,
+    onOpenChange,
+  }: {
+    folder: { name: string }
+    onOpenChange: (open: boolean) => void
+  }) => (
+    <div data-testid="folder-move-dialog">
+      {folder.name}
+      <button type="button" onClick={() => onOpenChange(false)}>
+        Close move dialog
+      </button>
+    </div>
+  ),
+  TableMoveDialog: ({ table }: { table: { name: string } }) => (
+    <div data-testid="table-move-dialog">{table.name}</div>
+  ),
+}))
+
+jest.mock("@/components/folder-not-empty-dialog", () => ({
+  FolderNotEmptyDialog: ({
+    open,
+    folderName,
+    onOpenChange,
+  }: {
+    open: boolean
+    folderName: string
+    onOpenChange: (open: boolean) => void
+  }) =>
+    open ? (
+      <div data-testid="folder-not-empty-dialog">
+        {folderName}
+        <button type="button" onClick={() => onOpenChange(false)}>
+          Close not-empty dialog
+        </button>
+      </div>
+    ) : null,
+}))
 
 jest.mock("next/navigation", () => ({
   usePathname: () => pathname,
@@ -53,6 +117,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   pathname = "/workspaces/workspace-1/tables"
+  mockFolders = []
+  mockDeleteFolder.mockReset()
+  mockDeleteFolder.mockResolvedValue(undefined)
   listTablesResult = {
     tables: [
       {
@@ -107,6 +174,46 @@ function renderPanel(props?: {
       />
     </SidebarProvider>
   )
+}
+
+function makeFolder(id: string, name: string, path: string): TableFolderRead {
+  return {
+    id,
+    name,
+    path,
+    workspace_id: "workspace-1",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  }
+}
+
+function setFolderTreeFixtures() {
+  mockFolders = [
+    makeFolder("folder-intel", "intel", "/intel/"),
+    makeFolder("folder-feeds", "feeds", "/intel/feeds/"),
+  ]
+  listTablesResult = {
+    tables: [
+      {
+        id: "tbl-iocs",
+        name: "iocs",
+        folder_id: "folder-intel",
+        column_count: 2,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "tbl-allowlist",
+        name: "allowlist",
+        folder_id: null,
+        column_count: 1,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ],
+    tablesIsLoading: false,
+    tablesError: null,
+  }
 }
 
 describe("TablesPanel", () => {
@@ -192,6 +299,7 @@ describe("TablesPanel", () => {
   })
 
   it("supports sort direction and folder filtering", () => {
+    mockFolders = [makeFolder("folder-1", "folder-1", "/folder-1/")]
     listTablesResult = {
       tables: [
         {
@@ -219,6 +327,9 @@ describe("TablesPanel", () => {
       sortField: "name",
       sortDirection: "desc",
     })
+    fireEvent.click(
+      screen.getByRole("button", { name: "Toggle folder-1 folder" })
+    )
     expect(
       screen.getAllByRole("link").map((link) => link.getAttribute("href"))
     ).toEqual([
@@ -231,5 +342,101 @@ describe("TablesPanel", () => {
     expect(
       screen.getAllByRole("link").map((link) => link.getAttribute("href"))
     ).toEqual(["/workspaces/workspace-1/tables/tbl-2"])
+  })
+
+  it("renders folders before root tables and expands nested folders", () => {
+    setFolderTreeFixtures()
+    renderPanel()
+
+    const intelToggle = screen.getByRole("button", {
+      name: "Toggle intel folder",
+    })
+    const allowlist = screen.getByRole("link", { name: /allowlist/ })
+    expect(intelToggle.compareDocumentPosition(allowlist)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+    expect(screen.getByText("1 table")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: /iocs/ })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Toggle feeds folder" })
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(intelToggle)
+
+    expect(screen.getByRole("link", { name: /iocs/ })).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Toggle feeds folder" })
+    ).toBeInTheDocument()
+  })
+
+  it("shows a flat table list while searching", () => {
+    setFolderTreeFixtures()
+    renderPanel()
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search tables" }), {
+      target: { value: "ioc" },
+    })
+
+    expect(screen.getByRole("link", { name: /iocs/ })).toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: /allowlist/ })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Toggle intel folder" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("manages folders from the row menu", async () => {
+    setFolderTreeFixtures()
+    renderPanel()
+    const user = userEvent.setup()
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle intel folder" }))
+    await user.click(
+      screen.getByRole("button", { name: "Open intel folder menu" })
+    )
+
+    expect(
+      screen.getByRole("menuitem", { name: "Copy folder ID" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("menuitem", { name: "Rename folder" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("menuitem", { name: "Move folder" })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("menuitem", { name: "Delete folder" }))
+
+    expect(screen.getByTestId("folder-not-empty-dialog")).toHaveTextContent(
+      "intel"
+    )
+    expect(mockDeleteFolder).not.toHaveBeenCalled()
+    await user.click(
+      screen.getByRole("button", { name: "Close not-empty dialog" })
+    )
+
+    await user.click(
+      screen.getByRole("button", { name: "Open intel folder menu" })
+    )
+    await user.click(screen.getByRole("menuitem", { name: "Move folder" }))
+    expect(screen.getByTestId("folder-move-dialog")).toHaveTextContent("intel")
+    await user.click(screen.getByRole("button", { name: "Close move dialog" }))
+
+    await user.click(
+      screen.getByRole("button", { name: "Open intel folder menu" })
+    )
+    await user.click(screen.getByRole("menuitem", { name: "Rename folder" }))
+    expect(screen.getByTestId("folder-rename-dialog")).toHaveTextContent(
+      "intel"
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Close rename dialog" })
+    )
+
+    await user.click(
+      screen.getByRole("button", { name: "Open feeds folder menu" })
+    )
+    await user.click(screen.getByRole("menuitem", { name: "Delete folder" }))
+    expect(mockDeleteFolder).toHaveBeenCalledWith({ folderId: "folder-feeds" })
   })
 })
