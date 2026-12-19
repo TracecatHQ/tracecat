@@ -652,7 +652,7 @@ export function CaseCommentThreadPanel({
     }
     return (
       <div className="divide-y divide-border/60">
-        <div className="px-4 py-4">
+        <div className="px-4 py-5">
           <CommentRow
             caseId={caseId}
             workspaceId={workspaceId}
@@ -665,7 +665,7 @@ export function CaseCommentThreadPanel({
         </div>
 
         {replies.length > 0 ? (
-          <div className="space-y-4 px-4 py-4">
+          <div className="space-y-7 px-4 py-6">
             {replies.map((reply) => {
               const isSelfReply =
                 !reply.is_deleted &&
@@ -906,48 +906,60 @@ function CommentRow({
             )}
           </div>
 
-          <div
-            className={cn(
-              "flex shrink-0 items-center gap-1 text-sm text-muted-foreground",
-              isChatEnd && "flex-row-reverse"
-            )}
-          >
-            <CaseEventTimestamp
-              createdAt={comment.created_at}
-              lastEditedAt={comment.last_edited_at}
-            />
-            {!isEditing && (headerActions || canManage) ? (
-              <div className="flex items-center gap-1">
-                {headerActions}
-                {canManage ? (
-                  <CommentActionsWithEditing
-                    caseId={caseId}
-                    workspaceId={workspaceId}
-                    comment={comment}
-                    allowEdit={canEdit}
-                    allowDelete={canDelete}
-                    onEdit={onEdit}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          {!isChatLayout ? (
+            <div className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
+              <CaseEventTimestamp
+                createdAt={comment.created_at}
+                lastEditedAt={comment.last_edited_at}
+              />
+              {!isEditing && (headerActions || canManage) ? (
+                <div className="flex items-center gap-1">
+                  {headerActions}
+                  {canManage ? (
+                    <CommentActionsWithEditing
+                      caseId={caseId}
+                      workspaceId={workspaceId}
+                      comment={comment}
+                      allowEdit={canEdit}
+                      allowDelete={canDelete}
+                      onEdit={onEdit}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
-        {body ? (
-          isChatLayout && !isEditing ? (
-            <div
-              className={cn(
-                "max-w-[90%]",
-                isChatEnd &&
-                  "rounded-lg border border-border/60 bg-muted/60 px-3.5 py-2.5"
-              )}
-            >
-              {body}
+        {isChatLayout && !isEditing ? (
+          <div
+            className={cn(
+              "max-w-[90%]",
+              isChatEnd &&
+                "rounded-lg border border-border/60 bg-muted/60 px-3.5 py-2.5"
+            )}
+          >
+            {body}
+            <div className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
+              <CaseEventTimestamp
+                createdAt={comment.created_at}
+                lastEditedAt={comment.last_edited_at}
+              />
+              {headerActions}
+              {canManage ? (
+                <CommentActionsWithEditing
+                  caseId={caseId}
+                  workspaceId={workspaceId}
+                  comment={comment}
+                  allowEdit={canEdit}
+                  allowDelete={canDelete}
+                  onEdit={onEdit}
+                />
+              ) : null}
             </div>
-          ) : (
-            <div className={cn(isChatLayout && "w-full")}>{body}</div>
-          )
+          </div>
+        ) : body ? (
+          <div className={cn(isChatLayout && "w-full")}>{body}</div>
         ) : null}
         {!comment.is_deleted ? (
           <CaseCommentAgentInvocationList mentions={comment.mentions} />
