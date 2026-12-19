@@ -665,34 +665,28 @@ export function CaseCommentThreadPanel({
         </div>
 
         {replies.length > 0 ? (
-          <div>
-            <div className="flex items-center gap-3 px-4 py-2 text-xs text-muted-foreground">
-              <span className="shrink-0">{formatReplyCount(replyCount)}</span>
-              <div className="h-px flex-1 bg-border/60" />
-            </div>
-            <div className="space-y-4 px-4 py-3">
-              {replies.map((reply) => {
-                const isSelfReply =
-                  !reply.is_deleted &&
-                  !reply.agent &&
-                  !reply.workflow &&
-                  currentUser?.id != null &&
-                  reply.user?.id === currentUser.id
-                return (
-                  <CommentRow
-                    key={reply.id}
-                    caseId={caseId}
-                    workspaceId={workspaceId}
-                    comment={reply}
-                    currentUserId={currentUser?.id ?? null}
-                    isEditing={editingCommentId === reply.id}
-                    onEdit={() => setEditingCommentId(reply.id)}
-                    onStopEditing={() => setEditingCommentId(null)}
-                    layout={isSelfReply ? "chat-end" : "chat-start"}
-                  />
-                )
-              })}
-            </div>
+          <div className="space-y-4 px-4 py-4">
+            {replies.map((reply) => {
+              const isSelfReply =
+                !reply.is_deleted &&
+                !reply.agent &&
+                !reply.workflow &&
+                currentUser?.id != null &&
+                reply.user?.id === currentUser.id
+              return (
+                <CommentRow
+                  key={reply.id}
+                  caseId={caseId}
+                  workspaceId={workspaceId}
+                  comment={reply}
+                  currentUserId={currentUser?.id ?? null}
+                  isEditing={editingCommentId === reply.id}
+                  onEdit={() => setEditingCommentId(reply.id)}
+                  onStopEditing={() => setEditingCommentId(null)}
+                  layout={isSelfReply ? "chat-end" : "chat-start"}
+                />
+              )
+            })}
           </div>
         ) : null}
       </div>
@@ -944,8 +938,9 @@ function CommentRow({
           isChatLayout && !isEditing ? (
             <div
               className={cn(
-                "max-w-[90%] rounded-lg border border-border/60 px-3.5 py-2.5",
-                isChatEnd ? "bg-muted/60" : "bg-background"
+                "max-w-[90%]",
+                isChatEnd &&
+                  "rounded-lg border border-border/60 bg-muted/60 px-3.5 py-2.5"
               )}
             >
               {body}
