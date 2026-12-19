@@ -590,6 +590,8 @@ class CaseExporter(BaseWorkspaceService):
                     "type": definition.type.value,
                     "kind": definition.kind.value if definition.kind else None,
                     "options": definition.options,
+                    "default": definition.default,
+                    "required_on_closure": definition.required_on_closure,
                 }
                 for definition in await fields.list_field_definitions()
                 if not definition.reserved
@@ -603,6 +605,7 @@ class CaseExporter(BaseWorkspaceService):
                 CaseDropdownDefinition.ref,
                 CaseDropdownDefinition.name,
                 CaseDropdownDefinition.is_ordered,
+                CaseDropdownDefinition.required_on_closure,
                 CaseDropdownDefinition.icon_name,
                 CaseDropdownDefinition.position,
             )

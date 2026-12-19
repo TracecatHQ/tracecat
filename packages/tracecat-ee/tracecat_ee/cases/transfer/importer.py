@@ -65,9 +65,13 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import TracecatException
-from tracecat.managed_resources.guard import hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    hold_for_customer_write,
+    managed_local_ids,
+)
 from tracecat.service import BaseWorkspaceService
 from tracecat.storage import blob
+from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat_ee.cases.transfer import tables as t
 from tracecat_ee.cases.transfer.bundle import BundleReader
 from tracecat_ee.cases.transfer.schemas import (
@@ -289,6 +293,8 @@ class CaseImporter(BaseWorkspaceService):
                             "type": row["type"],
                             "kind": row["kind"],
                             "options": row["options"],
+                            "default": row["default"],
+                            "required_on_closure": bool(row["required_on_closure"]),
                         }
                     )
                     if self._dry:
@@ -323,6 +329,8 @@ class CaseImporter(BaseWorkspaceService):
             entry["options"] = params.options
         if params.kind is not None:
             entry["kind"] = params.kind.value
+        if params.required_on_closure:
+            entry["required_on_closure"] = True
         await fields._update_field_schema(params.name, entry)
 
     async def _create_dropdowns(self) -> None:
@@ -340,16 +348,35 @@ class CaseImporter(BaseWorkspaceService):
             )
             .where(CaseDropdownDefinition.workspace_id == self.workspace_id)
         )
+        # A dropdown or option an earlier import created keeps its ID when its
+        # ref is changed afterwards, so it is matched by ID as well as by ref.
+        refs: dict[uuid.UUID, str] = {}
+        option_ids: set[uuid.UUID] = set()
         for definition_ref, definition_id, option_ref, option_id in existing.tuples():
             self._dropdowns[definition_ref] = definition_id
+            refs[definition_id] = definition_ref
             if option_ref is not None:
                 self._dropdown_options[(definition_ref, option_ref)] = option_id
+                option_ids.add(option_id)
+        # Git sync owns a managed dropdown: an import adds no options to it.
+        managed = await managed_local_ids(
+            self.session,
+            workspace_id=self.workspace_id,
+            resource_type=SyncResourceType.CASE_DROPDOWN,
+        )
         definitions: list[Row] = []
         for batch in self._reader.read(t.CASE_DROPDOWNS.name):
             for row in batch:
                 if row["ref"] in self._dropdowns:
                     continue
                 self._dropdowns[row["ref"]] = self._new_id(row["id"])
+                if (local_ref := refs.get(self._new_id(row["id"]))) is not None:
+                    for (ref, option_ref), option_id in list(
+                        self._dropdown_options.items()
+                    ):
+                        if ref == local_ref:
+                            self._dropdown_options[(row["ref"], option_ref)] = option_id
+                    continue
                 definitions.append(
                     {
                         "id": self._new_id(row["id"]),
@@ -357,6 +384,7 @@ class CaseImporter(BaseWorkspaceService):
                         "ref": row["ref"],
                         "name": row["name"],
                         "is_ordered": bool(row["is_ordered"]),
+                        "required_on_closure": bool(row["required_on_closure"]),
                         "icon_name": row["icon_name"],
                         "position": row["position"] or 0,
                     }
@@ -374,7 +402,11 @@ class CaseImporter(BaseWorkspaceService):
                 definition_id = self._dropdowns.get(row["definition_ref"])
                 if definition_id is None or key in self._dropdown_options:
                     continue
+                if definition_id in managed:
+                    continue
                 self._dropdown_options[key] = self._new_id(row["id"])
+                if self._new_id(row["id"]) in option_ids:
+                    continue
                 options.append(
                     {
                         "id": self._new_id(row["id"]),

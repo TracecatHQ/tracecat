@@ -63,11 +63,13 @@ from tracecat.db.models import (
     CaseTag,
     CaseTask,
     ChangeSet,
+    ManagedResource,
     OrganizationMembership,
     User,
     Workspace,
 )
 from tracecat.tables.enums import SqlType
+from tracecat.workspace_sync.enums import SyncResourceType
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -589,10 +591,16 @@ async def typed_case(session: AsyncSession, svc_role: Role) -> Case:
     await CaseFieldsService(session, svc_role).create_field(
         CaseFieldCreate(name="asset", display_name="Asset", type=SqlType.TEXT)
     )
+    await CaseFieldsService(session, svc_role).create_field(
+        CaseFieldCreate(
+            name="score", type=SqlType.INTEGER, default=3, required_on_closure=True
+        )
+    )
     await CaseDropdownDefinitionsService(session, svc_role).create_definition(
         CaseDropdownDefinitionCreate(
             name="Environment",
             ref="environment",
+            required_on_closure=True,
             options=[CaseDropdownOptionCreate(label="Production", ref="production")],
         )
     )
@@ -643,10 +651,24 @@ async def test_import_creates_missing_field_and_dropdown(
     [case] = await _cases(session, target_role)
     values = await fields.batch_get_all_fields([case.id])
     assert values[case.id]["asset"] == "host-1"
-    [definition] = [
-        field for field in await fields.list_field_definitions() if not field.reserved
+    source = await CaseFieldsService(session, svc_role).list_field_definitions()
+    created_fields = await fields.list_field_definitions()
+    assert [
+        (f.name, f.display_name, f.type, f.default, f.required_on_closure)
+        for f in created_fields
+        if not f.reserved
+    ] == [
+        (f.name, f.display_name, f.type, f.default, f.required_on_closure)
+        for f in source
+        if not f.reserved
     ]
-    assert (definition.name, definition.display_name) == ("asset", "Asset")
+    assert values[case.id]["score"] == 3
+    required = await session.scalars(
+        select(CaseDropdownDefinition.required_on_closure).where(
+            CaseDropdownDefinition.workspace_id == target_role.workspace_id
+        )
+    )
+    assert required.all() == [True]
     labels = await session.execute(
         select(CaseDropdownDefinition.name, CaseDropdownOption.label)
         .join(
@@ -657,3 +679,68 @@ async def test_import_creates_missing_field_and_dropdown(
         .where(CaseDropdownValue.case_id == case.id)
     )
     assert labels.tuples().all() == [("Environment", "Production")]
+
+
+async def test_reimport_matches_a_renamed_dropdown_and_skips_a_managed_one(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    typed_case: Case,
+    tmp_path: Path,
+) -> None:
+    bundle = await _export(session, svc_role, tmp_path)
+    work = tmp_path / "import"
+    work.mkdir()
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as reader:
+        job_id = uuid.uuid4()
+        await _import(session, target_role, reader, job_id)
+        [definition] = (
+            await session.scalars(
+                select(CaseDropdownDefinition).where(
+                    CaseDropdownDefinition.workspace_id == target_role.workspace_id
+                )
+            )
+        ).all()
+        definition.ref = "env"
+        [option] = (
+            await session.scalars(
+                select(CaseDropdownOption).where(
+                    CaseDropdownOption.definition_id == definition.id
+                )
+            )
+        ).all()
+        option.ref = "prod"
+        await session.commit()
+        await _import(session, target_role, reader, uuid.uuid4())
+        options = await session.scalars(
+            select(CaseDropdownOption.ref).where(
+                CaseDropdownOption.definition_id == definition.id
+            )
+        )
+        assert options.all() == ["prod"]
+
+        # A dropdown Git sync manages gets no options from a bundle.
+        await session.delete(option)
+        definition.ref = "environment"
+        session.add(
+            ManagedResource(
+                workspace_id=target_role.workspace_id,
+                resource_type=SyncResourceType.CASE_DROPDOWN.value,
+                local_id=definition.id,
+                source_id="environment",
+                source_path="case_dropdowns/environment.yml",
+                deployed_tag="v1",
+                deployed_commit_sha="0" * 40,
+            )
+        )
+        await session.commit()
+        assert target_role.workspace_id is not None
+        await undo_import(session, target_role.workspace_id, job_id)
+        report = await _import(session, target_role, reader, uuid.uuid4())
+    assert "dropdown_unmatched" in {issue.code for issue in report.issues}
+    remaining = await session.scalars(
+        select(CaseDropdownOption.id).where(
+            CaseDropdownOption.definition_id == definition.id
+        )
+    )
+    assert remaining.all() == []

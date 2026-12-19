@@ -229,6 +229,8 @@ CASE_FIELDS = TableSpec(
         Column("type", "str"),
         Column("kind", "str"),
         Column("options", "json"),
+        Column("default", "json"),
+        Column("required_on_closure", "bool"),
     ),
 )
 CASE_DROPDOWNS = TableSpec(
@@ -238,6 +240,7 @@ CASE_DROPDOWNS = TableSpec(
         Column("ref", "str"),
         Column("name", "str"),
         Column("is_ordered", "bool"),
+        Column("required_on_closure", "bool"),
         Column("icon_name", "str"),
         Column("position", "int"),
     ),
