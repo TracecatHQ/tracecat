@@ -22,6 +22,10 @@ from tracecat.auth.mfa.policy import (
 )
 from tracecat.auth.mfa.schemas import MfaPolicyRead, MfaPolicyUpdate
 from tracecat.auth.mfa.webauthn import webauthn_unavailable_reason
+from tracecat.auth.session_policy import (
+    ORG_SESSION_MAX_AGE_KEY,
+    clear_session_policy_cache,
+)
 from tracecat.authz.controls import require_scope
 from tracecat.config import SAML_PUBLIC_ACS_URL
 from tracecat.db.dependencies import AsyncDBSession
@@ -50,6 +54,8 @@ from tracecat.settings.schemas import (
     SAMLSettingsUpdate,
     SecuritySettingsRead,
     SecuritySettingsUpdate,
+    SessionPolicyRead,
+    SessionPolicyUpdate,
     SettingCreate,
     SettingUpdate,
     parse_stored_ip_allowlists,
@@ -389,6 +395,62 @@ async def update_mfa_policy(
         )
     clear_mfa_policy_cache()
     return await get_mfa_policy(role=role, session=session)
+
+
+@router.get("/security/session-policy", response_model=SessionPolicyRead)
+@require_scope("org:settings:read")
+async def get_session_policy(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+) -> SessionPolicyRead:
+    """How long members of the organization stay signed in."""
+    service = SettingsService(session, role)
+    setting = await service.get_org_setting(ORG_SESSION_MAX_AGE_KEY)
+    value = service.get_value(setting) if setting is not None else None
+    return SessionPolicyRead(
+        session_max_age_seconds=value
+        if isinstance(value, int) and not isinstance(value, bool)
+        else None,
+        platform_max_age_seconds=config.SESSION_EXPIRE_TIME_SECONDS,
+    )
+
+
+@router.patch("/security/session-policy", response_model=SessionPolicyRead)
+@require_scope("org:settings:update")
+async def update_session_policy(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+    params: SessionPolicyUpdate,
+) -> SessionPolicyRead:
+    """Set or remove the organization's maximum sign-in session length.
+
+    A member of several organizations gets the shortest limit any of them
+    sets. Sessions already older than the new limit end on their next request.
+    """
+    max_age = params.session_max_age_seconds
+    if max_age is not None and max_age > config.SESSION_EXPIRE_TIME_SECONDS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Session length cannot exceed the platform limit of "
+                f"{config.SESSION_EXPIRE_TIME_SECONDS} seconds"
+            ),
+        )
+    service = SettingsService(session, role)
+    if setting := await service.get_org_setting(ORG_SESSION_MAX_AGE_KEY):
+        await service.update_org_setting(setting, SettingUpdate(value=max_age))
+    elif max_age is not None:
+        await service.create_org_setting(
+            SettingCreate(
+                key=ORG_SESSION_MAX_AGE_KEY,
+                value=max_age,
+                is_sensitive=False,
+            )
+        )
+    clear_session_policy_cache()
+    return await get_session_policy(role=role, session=session)
 
 
 @router.patch("/security", status_code=status.HTTP_204_NO_CONTENT)

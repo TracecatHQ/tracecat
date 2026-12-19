@@ -49,6 +49,7 @@ from tracecat.auth.mfa.constants import (
 )
 from tracecat.auth.mfa.policy import clear_mfa_policy_cache
 from tracecat.auth.mfa.service import MfaService
+from tracecat.auth.session_policy import clear_session_policy_cache
 from tracecat.auth.users import SessionMetadataDatabaseStrategy, cookie_transport
 from tracecat.authz.seeding import seed_system_scopes
 from tracecat.db.engine import (
@@ -284,6 +285,16 @@ async def _set_step_up_age(token: str, age: timedelta) -> None:
             update(AccessToken)
             .where(cast(Any, AccessToken.token) == token)
             .values(step_up_verified_at=datetime.now(UTC) - age)
+        )
+        await session.commit()
+
+
+async def _set_session_age(token: str, age: timedelta) -> None:
+    async with get_async_session_bypass_rls_context_manager() as session:
+        await session.execute(
+            update(AccessToken)
+            .where(cast(Any, AccessToken.token) == token)
+            .values(created_at=datetime.now(UTC) - age)
         )
         await session.commit()
 
@@ -1189,3 +1200,83 @@ def test_relying_party_origin_matches_browser_origin(
     rp = mfa_webauthn.get_relying_party()
     assert rp.origin == expected_origin
     assert rp.id == expected_origin.split("://", 1)[1].split(":", 1)[0]
+
+
+@pytest.mark.anyio
+async def test_org_session_max_age_signs_out_only_its_members() -> None:
+    clear_session_policy_cache()
+    owner = await _create_user()
+    member = await _create_user()
+    outsider = await _create_user()
+    org_id = await _create_org(members=[member], admins=[owner], mfa_required=False)
+    await _create_org(members=[outsider], mfa_required=False)
+    owner_token = await _new_session(owner)
+    member_token = await _new_session(member)
+    outsider_token = await _new_session(outsider)
+    for token in (member_token, outsider_token):
+        await _set_session_age(token, timedelta(hours=2))
+
+    async with _client(member_token) as client:
+        client.cookies.set(ACTIVE_ORG_COOKIE, str(org_id))
+        assert (await client.get("/users/me")).status_code == 200
+        forbidden = await client.patch(
+            "/settings/security/session-policy",
+            json={"session_max_age_seconds": 3600},
+        )
+        assert forbidden.status_code == 403, forbidden.text
+
+    async with _client(owner_token) as client:
+        client.cookies.set(ACTIVE_ORG_COOKIE, str(org_id))
+        read = await client.get("/settings/security/session-policy")
+        assert read.json() == {
+            "session_max_age_seconds": None,
+            "platform_max_age_seconds": config.SESSION_EXPIRE_TIME_SECONDS,
+        }
+        too_short = await client.patch(
+            "/settings/security/session-policy",
+            json={"session_max_age_seconds": 60},
+        )
+        assert too_short.status_code == 422, too_short.text
+        too_long = await client.patch(
+            "/settings/security/session-policy",
+            json={"session_max_age_seconds": config.SESSION_EXPIRE_TIME_SECONDS + 1},
+        )
+        assert too_long.status_code == 400, too_long.text
+        updated = await client.patch(
+            "/settings/security/session-policy",
+            json={"session_max_age_seconds": 3600},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["session_max_age_seconds"] == 3600
+
+    # The two-hour-old member session is over the limit and is revoked.
+    async with _client(member_token) as client:
+        assert (await client.get("/users/me")).status_code == 401
+    # Another organization's member and a fresh sign-in are unaffected.
+    async with _client(outsider_token) as client:
+        assert (await client.get("/users/me")).status_code == 200
+    fresh_token = await _new_session(member)
+    async with _client(fresh_token) as client:
+        assert (await client.get("/users/me")).status_code == 200
+    # The MFA routes read the token separately and apply the same limit.
+    await _set_session_age(fresh_token, timedelta(hours=2))
+    async with _client(fresh_token) as client:
+        assert (await client.get("/auth/mfa/status")).status_code == 401
+
+    async with _client(owner_token) as client:
+        client.cookies.set(ACTIVE_ORG_COOKIE, str(org_id))
+        removed = await client.patch(
+            "/settings/security/session-policy",
+            json={"session_max_age_seconds": None},
+        )
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["session_max_age_seconds"] is None
+    # Removing the limit does not bring back sessions it already signed out.
+    for token in (member_token, fresh_token):
+        async with _client(token) as client:
+            assert (await client.get("/users/me")).status_code == 401
+    # A session that was never rejected is back under the platform limit.
+    aged_token = await _new_session(member)
+    await _set_session_age(aged_token, timedelta(hours=2))
+    async with _client(aged_token) as client:
+        assert (await client.get("/users/me")).status_code == 200

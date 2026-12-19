@@ -1,5 +1,6 @@
 """Durability boundaries for the workspace sync operation lifecycle."""
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -125,6 +126,64 @@ async def test_diff_pages_do_not_download_snapshot_or_other_file_contents(monkey
     assert prepared.preview.resource_diffs
     assert all(diff.diff == "" for diff in prepared.preview.resource_diffs)
     assert prepared.preview.resource_diffs[100].source_id == "item-100"
+
+
+@pytest.mark.anyio
+async def test_load_prepared_strips_legacy_case_type_paths(monkeypatch):
+    prepared = prepared_diff(0).model_dump(mode="json")
+    paths = {
+        "case_type": {"legacy": "case_types/legacy.yml"},
+        "variable": {"kept": "variables/kept.yml"},
+    }
+    kept_target = {
+        "resource_type": "variable",
+        "source_id": "kept",
+        "source_path": "variables/kept.yml",
+        "local_id": str(uuid.uuid4()),
+    }
+    prepared["projection"] = {
+        "manifest": {
+            "resources": {"case_types": "case_types"},
+            "package": {
+                "explicit": [{"resource_type": "case_type", "source_id": "legacy"}]
+            },
+        },
+        "files": {},
+        "spec": {"case_types": {}},
+        "paths": paths,
+        "mapping_targets": [
+            kept_target,
+            {
+                **kept_target,
+                "resource_type": "case_type",
+                "source_id": "legacy",
+                "source_path": "case_types/legacy.yml",
+            },
+        ],
+    }
+    prepared["snapshot"] = {
+        "commit_sha": "a" * 40,
+        "files": {},
+        "spec": {},
+        "paths": paths,
+    }
+    download = AsyncMock(return_value=json.dumps({"prepared": prepared}).encode())
+    monkeypatch.setattr(storage, "_download", download)
+
+    loaded = await storage.load_prepared("old-artifact")
+
+    assert loaded.projection is not None
+    assert loaded.snapshot is not None
+    assert (
+        loaded.projection.paths
+        == loaded.snapshot.paths
+        == {"variable": {"kept": "variables/kept.yml"}}
+    )
+    assert [target.source_id for target in loaded.projection.mapping_targets] == [
+        "kept"
+    ]
+    assert loaded.projection.manifest.package is not None
+    assert not loaded.projection.manifest.package.explicit
 
 
 @pytest.mark.anyio

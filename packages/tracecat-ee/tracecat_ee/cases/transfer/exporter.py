@@ -35,9 +35,6 @@ from tracecat.db.models import (
     CaseTag,
     CaseTagLink,
     CaseTask,
-    CaseTaskRun,
-    CaseType,
-    CaseTypeVersion,
     CaseVersion,
     ChangeSet,
     File,
@@ -52,28 +49,6 @@ from tracecat_ee.cases.transfer.schemas import CaseExportJobCreate
 from tracecat_ee.cases.transfer.types import BundleError, Row, TableSpec
 
 EXPORT_BATCH_SIZE = 1_000
-
-
-def _portable(definition: object, action_refs: dict[str, str]) -> object:
-    """A stored case type definition with its response actions named by ref.
-
-    A version stores response action IDs, which mean nothing in another
-    workspace.
-    """
-    match definition:
-        case dict():
-            return {
-                key: action_refs.get(value, value)
-                if key == "response_action" and isinstance(value, str)
-                else _portable(value, action_refs)
-                for key, value in definition.items()
-            }
-        case list():
-            return [_portable(item, action_refs) for item in definition]
-        case _:
-            return definition
-
-
 _HISTORY_BATCH_SIZE = 500
 _ID_CHUNK = 500
 
@@ -85,7 +60,6 @@ class ExportState:
     cursor: tuple[datetime, uuid.UUID] | None = None
     cases: int = 0
     user_ids: set[uuid.UUID] = field(default_factory=set)
-    case_type_version_ids: set[uuid.UUID] = field(default_factory=set)
     missing_attachments: int = 0
     attachment_bytes: int = 0
     change_set_ids: set[uuid.UUID] = field(default_factory=set)
@@ -179,14 +153,9 @@ class CaseExporter(BaseWorkspaceService):
                 Case.payload,
                 Case.assignee_id,
                 Case.parent_id,
-                Case.case_type_version_id,
-                CaseType.ref,
-                CaseTypeVersion.version,
                 Case.created_at,
                 Case.updated_at,
             )
-            .outerjoin(CaseTypeVersion, CaseTypeVersion.id == Case.case_type_version_id)
-            .outerjoin(CaseType, CaseType.id == CaseTypeVersion.case_type_id)
             .where(*_window(ws, params, cutoff))
             .order_by(Case.created_at.asc(), Case.id.asc())
             .limit(EXPORT_BATCH_SIZE)
@@ -206,9 +175,6 @@ class CaseExporter(BaseWorkspaceService):
         state.cursor = (created_at, case_id)
         state.cases += len(cases)
         ids = [row["id"] for row in cases if isinstance(row["id"], uuid.UUID)]
-        for row in cases:
-            if isinstance(version_id := row["case_type_version_id"], uuid.UUID):
-                state.case_type_version_ids.add(version_id)
 
         fields = await CaseFieldsService(self.session, self.role).batch_get_all_fields(
             ids
@@ -383,33 +349,12 @@ class CaseExporter(BaseWorkspaceService):
                 CaseTask.response_action_id,
                 ResponseAction.ref,
                 CaseTask.default_trigger_values,
-                CaseTask.position,
                 CaseTask.created_at,
                 CaseTask.updated_at,
             )
             .outerjoin(ResponseAction, ResponseAction.id == CaseTask.response_action_id)
             .where(CaseTask.workspace_id == ws, CaseTask.case_id.in_(ids))
             .order_by(CaseTask.case_id, CaseTask.created_at, CaseTask.surrogate_id),
-            state,
-        )
-        await self._write(
-            writer,
-            t.CASE_TASK_RUNS,
-            select(
-                CaseTaskRun.id,
-                CaseTask.case_id,
-                CaseTaskRun.task_id,
-                CaseTaskRun.wf_exec_id,
-                CaseTaskRun.title,
-                CaseTaskRun.description,
-                CaseTaskRun.created_at,
-                CaseTaskRun.updated_at,
-            )
-            .join(CaseTask, CaseTask.id == CaseTaskRun.task_id)
-            .where(CaseTaskRun.workspace_id == ws, CaseTask.case_id.in_(ids))
-            .order_by(
-                CaseTask.case_id, CaseTaskRun.created_at, CaseTaskRun.surrogate_id
-            ),
             state,
         )
         attachments = await self._write(
@@ -620,7 +565,7 @@ class CaseExporter(BaseWorkspaceService):
                 writer.write(t.AGENT_SESSION_HISTORY.name, rows)
 
     async def write_definitions(self, writer: BundleWriter, state: ExportState) -> None:
-        """Write the users and case type versions the exported rows refer to."""
+        """Write the users, custom fields and dropdowns the exported rows use."""
         # fastapi-users declares these columns for the type checker only as
         # plain values, so read them from the table.
         users = User.__table__.c
@@ -685,35 +630,3 @@ class CaseExporter(BaseWorkspaceService):
             .order_by(CaseDropdownDefinition.ref, CaseDropdownOption.position),
             state,
         )
-        actions = await self.session.execute(
-            select(ResponseAction.id, ResponseAction.ref).where(
-                ResponseAction.workspace_id == self.workspace_id
-            )
-        )
-        action_refs = {str(action_id): ref for action_id, ref in actions.tuples()}
-        version_ids = sorted(state.case_type_version_ids)
-        for start in range(0, len(version_ids), _ID_CHUNK):
-            rows = await self._rows(
-                t.CASE_TYPES,
-                select(
-                    CaseTypeVersion.id,
-                    CaseType.ref,
-                    CaseType.name,
-                    CaseType.description,
-                    CaseType.icon,
-                    CaseType.icon_color,
-                    CaseTypeVersion.version,
-                    CaseTypeVersion.definition,
-                    CaseTypeVersion.created_at,
-                    CaseTypeVersion.updated_at,
-                )
-                .join(CaseType, CaseType.id == CaseTypeVersion.case_type_id)
-                .where(
-                    CaseTypeVersion.workspace_id == self.workspace_id,
-                    CaseTypeVersion.id.in_(version_ids[start : start + _ID_CHUNK]),
-                )
-                .order_by(CaseType.ref, CaseTypeVersion.version),
-            )
-            for row in rows:
-                row["definition"] = _portable(row["definition"], action_refs)
-            writer.write(t.CASE_TYPES.name, rows)

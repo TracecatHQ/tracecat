@@ -391,3 +391,30 @@ describe("LONG_TEXT hover card preview", () => {
     ).not.toBeInTheDocument()
   })
 })
+
+describe("TEXT custom field inline editing", () => {
+  it("preserves line breaks when editing and blurring a multiline TEXT value", async () => {
+    const user = userEvent.setup()
+    const updateCase = renderField(
+      makeField({
+        id: "close_notes",
+        display_name: "Close notes",
+        type: "TEXT",
+        value: "Line 1\nLine 2",
+      })
+    )
+
+    const textbox = screen.getByRole("textbox")
+    expect(textbox.tagName).toBe("TEXTAREA")
+    expect(textbox).toHaveValue("Line 1\nLine 2")
+
+    await user.type(textbox, "\nLine 3")
+    await user.tab()
+
+    await waitFor(() => {
+      expect(updateCase).toHaveBeenCalledWith({
+        fields: { close_notes: "Line 1\nLine 2\nLine 3" },
+      })
+    })
+  })
+})

@@ -1,7 +1,7 @@
 """add case import and export jobs
 
 Revision ID: b7c3e1f4a9d2
-Revises: a984e994a98e
+Revises: 4f9d2c6a8b10
 Create Date: 2026-12-18 12:00:00.000000
 
 """
@@ -19,7 +19,7 @@ from tracecat.db.tenant_rls import (
 
 # revision identifiers, used by Alembic.
 revision: str = "b7c3e1f4a9d2"
-down_revision: str | None = "a984e994a98e"
+down_revision: str | None = "4f9d2c6a8b10"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

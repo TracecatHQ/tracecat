@@ -13,7 +13,17 @@ import {
 import { SignInCredentials } from "@/components/settings/sign-in-credentials"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/use-toast"
 import { useSecurityKeys } from "@/hooks/use-mfa"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -45,6 +55,7 @@ export function SecuritySettings({ platform = false }: { platform?: boolean }) {
   } = useSecurityKeys()
   const [name, setName] = useState("")
   const [registering, setRegistering] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
 
   const addKey = async () => {
@@ -52,6 +63,7 @@ export function SecuritySettings({ platform = false }: { platform?: boolean }) {
     try {
       const result = await registerSecurityKey(name.trim() || "Security key")
       setName("")
+      setAddOpen(false)
       if (result.recovery_codes?.length) {
         setRecoveryCodes(result.recovery_codes)
       }
@@ -78,6 +90,53 @@ export function SecuritySettings({ platform = false }: { platform?: boolean }) {
   return (
     <div className="space-y-8">
       <SignInCredentials />
+      <Dialog
+        open={addOpen}
+        onOpenChange={(open) => {
+          if (!open && registering) return
+          setAddOpen(open)
+        }}
+      >
+        <DialogContent size="sm" className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Add security key</DialogTitle>
+            <DialogDescription>
+              Name the key, then follow your browser&apos;s prompt.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void addKey()
+            }}
+          >
+            <DialogBody>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-security-key-name" className="text-xs">
+                  Key name
+                </Label>
+                <Input
+                  id="new-security-key-name"
+                  placeholder="Security key"
+                  value={name}
+                  maxLength={100}
+                  disabled={registering}
+                  onChange={(e) => setName(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Shown in your list of keys, so you can tell them apart.
+                </p>
+              </div>
+            </DialogBody>
+            <DialogFooter>
+              <Button size="sm" type="submit" disabled={registering}>
+                {registering ? "Waiting for key..." : "Add security key"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <SettingsSection title="Security keys and passkeys">
         <SettingsCard>
           <SettingsRow
@@ -97,24 +156,14 @@ export function SecuritySettings({ platform = false }: { platform?: boolean }) {
               </>
             }
           >
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label="New security key name"
-                placeholder="Key name"
-                className="h-8 w-28"
-                value={name}
-                maxLength={100}
-                onChange={(e) => setName(e.target.value)}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={addKey}
-                disabled={registering || status?.webauthn_available === false}
-              >
-                {registering ? "Waiting for key..." : "Add security key"}
-              </Button>
-            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAddOpen(true)}
+              disabled={registering || status?.webauthn_available === false}
+            >
+              Add security key
+            </Button>
           </SettingsRow>
           {hasKeys ? (
             credentials?.map((credential) => (

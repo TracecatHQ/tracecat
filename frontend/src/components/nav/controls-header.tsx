@@ -32,7 +32,6 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
 import { AddCaseTag } from "@/components/cases/add-case-tag"
-import { AddCaseType } from "@/components/cases/add-case-type"
 import { AddCustomField } from "@/components/cases/add-custom-field"
 import {
   PRIORITIES,
@@ -802,34 +801,24 @@ function CasesActions() {
   const workspaceId = useWorkspaceId()
   const [dialogOpen, setDialogOpen] = useState(false)
 
-  const view = pathname?.includes("/cases/case-types")
-    ? CasesViewMode.CaseTypes
-    : pathname?.includes("/cases/custom-fields")
-      ? CasesViewMode.CustomFields
-      : pathname?.includes("/cases/closure-requirements")
-        ? CasesViewMode.ClosureRequirements
-        : pathname?.includes("/cases/durations")
-          ? CasesViewMode.Durations
-          : pathname?.includes("/cases/tags")
-            ? CasesViewMode.Tags
-            : pathname?.includes("/cases/dropdowns")
-              ? CasesViewMode.Dropdowns
-              : CasesViewMode.Cases
+  const view = pathname?.includes("/cases/custom-fields")
+    ? CasesViewMode.CustomFields
+    : pathname?.includes("/cases/closure-requirements")
+      ? CasesViewMode.ClosureRequirements
+      : pathname?.includes("/cases/durations")
+        ? CasesViewMode.Durations
+        : pathname?.includes("/cases/tags")
+          ? CasesViewMode.Tags
+          : pathname?.includes("/cases/dropdowns")
+            ? CasesViewMode.Dropdowns
+            : CasesViewMode.Cases
 
   const casesHref = workspaceId ? `/workspaces/${workspaceId}/cases` : undefined
   const tagsHref = workspaceId
     ? `/workspaces/${workspaceId}/cases/tags`
     : undefined
   let syncActions: ReactNode = null
-  if (view === CasesViewMode.CaseTypes) {
-    syncActions = (
-      <WorkspaceResourceSyncActions
-        label="case types"
-        branchSlug="case-types"
-        resources={["case_type"]}
-      />
-    )
-  } else if (view === CasesViewMode.CustomFields) {
+  if (view === CasesViewMode.CustomFields) {
     syncActions = (
       <WorkspaceResourceSyncActions
         label="case custom fields"
@@ -891,9 +880,7 @@ function CasesActions() {
         />
       ) : null}
       {syncActions}
-      {view === CasesViewMode.CaseTypes ? (
-        <AddCaseType />
-      ) : view === CasesViewMode.CustomFields ? (
+      {view === CasesViewMode.CustomFields ? (
         <AddCustomField />
       ) : view === CasesViewMode.Durations ? (
         <AddCaseDuration />
@@ -1939,7 +1926,6 @@ function AgentPresetBreadcrumb({
 }
 
 const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
-  "/cases/case-types": "Case types",
   "/cases/custom-fields": "Custom fields",
   "/cases/dropdowns": "Dropdowns",
   "/cases/closure-requirements": "Closure requirements",

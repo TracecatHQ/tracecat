@@ -207,6 +207,38 @@ async def test_update_schedule_updates_existing_schedule(
 
 
 @pytest.mark.anyio
+async def test_update_schedule_inputs_not_sent_to_temporal(
+    session: AsyncSession, svc_role, monkeypatch
+):
+    _, schedule = await _create_workflow_with_schedule(session, svc_role.workspace_id)
+    temporal_updates: list[ScheduleUpdate] = []
+
+    async def _update_schedule(_schedule_id, params: ScheduleUpdate):
+        temporal_updates.append(params)
+
+    monkeypatch.setattr(bridge, "update_schedule", _update_schedule)
+
+    service = WorkflowSchedulesService(session, role=svc_role)
+
+    updated = await service.update_schedule(
+        schedule.id,
+        ScheduleUpdate(inputs={"env": "prod", "limit": 10}),
+    )
+    assert updated.inputs == {"env": "prod", "limit": 10}
+    assert temporal_updates == []
+
+    updated = await service.update_schedule(
+        schedule.id,
+        ScheduleUpdate(inputs={"env": "staging"}, timeout=120),
+    )
+    assert updated.inputs == {"env": "staging"}
+    assert updated.timeout == 120
+    assert len(temporal_updates) == 1
+    assert "inputs" not in temporal_updates[0].model_fields_set
+    assert temporal_updates[0].timeout == 120
+
+
+@pytest.mark.anyio
 async def test_delete_schedule_deletes_existing_schedule(
     session: AsyncSession, svc_role, monkeypatch
 ):

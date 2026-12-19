@@ -28,13 +28,6 @@ from tracecat_ee.cases.transfer.types import BUNDLE_SCHEMA_VERSION, BundleError
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
-from tracecat.case_types.schemas import (
-    CaseTypeCreate,
-    CaseTypeDefinition,
-    CaseTypeTask,
-)
-from tracecat.case_types.service import CaseTypesService
-from tracecat.case_types.store import get_pinned_case_type
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownOptionCreate,
@@ -592,7 +585,7 @@ async def test_history_keeps_its_actors_and_names_ids_of_the_target_workspace(
 
 @pytest.fixture
 async def typed_case(session: AsyncSession, svc_role: Role) -> Case:
-    """A case of a custom type with a custom field value and a dropdown value."""
+    """A case with a custom field value and a dropdown value."""
     await CaseFieldsService(session, svc_role).create_field(
         CaseFieldCreate(name="asset", display_name="Asset", type=SqlType.TEXT)
     )
@@ -603,16 +596,6 @@ async def typed_case(session: AsyncSession, svc_role: Role) -> Case:
             options=[CaseDropdownOptionCreate(label="Production", ref="production")],
         )
     )
-    await CaseTypesService(session, svc_role).create_case_type(
-        CaseTypeCreate(
-            ref="phishing",
-            name="Phishing",
-            definition=CaseTypeDefinition(
-                fields=["asset"],
-                tasks=[CaseTypeTask(title="Check ${{ case.fields.asset }}")],
-            ),
-        )
-    )
     case = await CasesService(session, svc_role).create_case(
         CaseCreate(
             summary="Reported email",
@@ -620,7 +603,6 @@ async def typed_case(session: AsyncSession, svc_role: Role) -> Case:
             status=CaseStatus.NEW,
             priority=CasePriority.HIGH,
             severity=CaseSeverity.MEDIUM,
-            case_type="phishing",
             fields={"asset": "host-1"},
             dropdown_values=[
                 CaseDropdownValueInput(
@@ -633,7 +615,7 @@ async def typed_case(session: AsyncSession, svc_role: Role) -> Case:
     return case
 
 
-async def test_import_creates_missing_case_type_field_and_dropdown(
+async def test_import_creates_missing_field_and_dropdown(
     session: AsyncSession,
     svc_role: Role,
     target_role: Role,
@@ -648,7 +630,7 @@ async def test_import_creates_missing_case_type_field_and_dropdown(
         fields = CaseFieldsService(session, target_role)
         assert await fields.list_field_definitions() == []
         created = {issue.code for issue in check.issues}
-        assert {"field_created", "dropdown_created", "case_type_created"} <= created
+        assert {"field_created", "dropdown_created"} <= created
         assert "field_unmatched" not in created
 
         report = await _import(session, target_role, reader, uuid.uuid4())
@@ -657,17 +639,8 @@ async def test_import_creates_missing_case_type_field_and_dropdown(
     assert {issue.code for issue in report.issues} == {
         "field_created",
         "dropdown_created",
-        "case_type_created",
     }
     [case] = await _cases(session, target_role)
-    assert target_role.workspace_id is not None
-    assert case.case_type_version_id is not None
-    pinned = await get_pinned_case_type(
-        session, target_role.workspace_id, case.case_type_version_id
-    )
-    assert (pinned.case_type.ref, pinned.version.version) == ("phishing", 1)
-    assert pinned.case_type.latest_version == 1
-    assert pinned.definition.fields == ["asset"]
     values = await fields.batch_get_all_fields([case.id])
     assert values[case.id]["asset"] == "host-1"
     [definition] = [

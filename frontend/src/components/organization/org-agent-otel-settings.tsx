@@ -22,6 +22,15 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -97,6 +106,7 @@ export function OrgAgentOtelSettings() {
   >([])
   const [enableAfterEndpoint, setEnableAfterEndpoint] = useState(false)
   const [confirmClearHeaders, setConfirmClearHeaders] = useState(false)
+  const [headersDialogOpen, setHeadersDialogOpen] = useState(false)
   const saving = useRef(false)
   const settingsLoadFailed =
     !agentOtelSettingsIsLoading && agentOtelSettings === undefined
@@ -267,6 +277,7 @@ export function OrgAgentOtelSettings() {
     )
     if (await persist({ agent_otel_headers: headers })) {
       setHeaderRows([])
+      setHeadersDialogOpen(false)
     }
   }
 
@@ -422,95 +433,29 @@ export function OrgAgentOtelSettings() {
             label="Headers"
             description="Replace all saved headers with the entries you provide."
           >
-            <div className="w-72 space-y-2">
-              {headerRows.length > 0 && (
-                <div className="space-y-2">
-                  {headerRows.map((row) => (
-                    <div key={row.id} className="flex items-center gap-2">
-                      <Input
-                        value={row.name}
-                        onChange={(e) =>
-                          handleHeaderRowChange(row.id, {
-                            name: e.target.value,
-                          })
-                        }
-                        disabled={fieldsDisabled}
-                        placeholder="Header name"
-                        className="text-xs"
-                      />
-                      <Input
-                        type="password"
-                        value={row.value}
-                        onChange={(e) =>
-                          handleHeaderRowChange(row.id, {
-                            value: e.target.value,
-                          })
-                        }
-                        disabled={fieldsDisabled}
-                        placeholder="Header value"
-                        className="text-xs"
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() =>
-                          setHeaderRows((rows) =>
-                            rows.filter(({ id }) => id !== row.id)
-                          )
-                        }
-                        disabled={fieldsDisabled}
-                        aria-label="Remove header"
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {headerIssues.length > 0 && (
-                <p className="text-xs text-destructive" role="alert">
-                  {headerIssues[0]}
-                </p>
-              )}
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    setHeaderRows((rows) => [...rows, newHeaderRow()])
-                  }
-                  disabled={fieldsDisabled}
-                >
-                  Add header
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setConfirmClearHeaders(true)}
-                  disabled={fieldsDisabled}
-                  className="text-destructive hover:text-destructive"
-                >
-                  Clear saved headers
-                </Button>
-              </div>
-              {headerRows.length > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={replaceHeaders}
-                  disabled={
-                    fieldsDisabled ||
-                    nonEmptyHeaderRows.length === 0 ||
-                    headerIssues.length > 0
-                  }
-                >
-                  Replace headers
-                </Button>
-              )}
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setHeaderRows([newHeaderRow()])
+                  setHeadersDialogOpen(true)
+                }}
+                disabled={fieldsDisabled}
+              >
+                Replace headers
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmClearHeaders(true)}
+                disabled={fieldsDisabled}
+                className="text-destructive hover:text-destructive"
+              >
+                Clear saved headers
+              </Button>
             </div>
           </SettingsRow>
         </SettingsCard>
@@ -593,6 +538,105 @@ export function OrgAgentOtelSettings() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      <Dialog
+        open={headersDialogOpen}
+        onOpenChange={(open) => {
+          setHeadersDialogOpen(open)
+          if (!open) {
+            setHeaderRows([])
+          }
+        }}
+      >
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>Replace headers</DialogTitle>
+            <DialogDescription>
+              These entries replace every saved collector header. Saved values
+              are never shown again.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <div className="space-y-2">
+              {headerRows.map((row) => (
+                <div
+                  key={row.id}
+                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"
+                >
+                  <Input
+                    value={row.name}
+                    onChange={(e) =>
+                      handleHeaderRowChange(row.id, {
+                        name: e.target.value,
+                      })
+                    }
+                    disabled={fieldsDisabled}
+                    placeholder="Header name"
+                    className="text-xs"
+                  />
+                  <Input
+                    type="password"
+                    value={row.value}
+                    onChange={(e) =>
+                      handleHeaderRowChange(row.id, {
+                        value: e.target.value,
+                      })
+                    }
+                    disabled={fieldsDisabled}
+                    placeholder="Header value"
+                    className="text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() =>
+                      setHeaderRows((rows) =>
+                        rows.filter(({ id }) => id !== row.id)
+                      )
+                    }
+                    disabled={fieldsDisabled}
+                    aria-label="Remove header"
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+            {headerIssues.length > 0 && (
+              <p className="text-xs text-destructive" role="alert">
+                {headerIssues[0]}
+              </p>
+            )}
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setHeaderRows((rows) => [...rows, newHeaderRow()])
+                }
+                disabled={fieldsDisabled}
+              >
+                Add header
+              </Button>
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              type="button"
+              size="sm"
+              onClick={replaceHeaders}
+              disabled={
+                fieldsDisabled ||
+                nonEmptyHeaderRows.length === 0 ||
+                headerIssues.length > 0
+              }
+            >
+              Replace headers
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <AlertDialog
         open={confirmClearHeaders}
         onOpenChange={setConfirmClearHeaders}

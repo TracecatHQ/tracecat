@@ -57,6 +57,7 @@ from tracecat.auth.ip_allowlist_enforcement import (
 from tracecat.auth.mfa.policy import get_session_mfa_state
 from tracecat.auth.schemas import UserCreate, UserUpdate
 from tracecat.auth.secrets import get_user_auth_secret
+from tracecat.auth.session_policy import session_exceeds_org_max_age
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.enums import ScimConnectionStatus
 from tracecat.cases.user_removal import record_user_unassigned
@@ -1216,6 +1217,10 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
 
         access_token = await self.database.get_by_token(token, max_age)
         if access_token is None:
+            return None
+        if await session_exceeds_org_max_age(access_token):
+            # Revoke it so a later, longer limit cannot bring it back.
+            await self.database.delete(access_token)
             return None
 
         has_credentials: bool | None = None

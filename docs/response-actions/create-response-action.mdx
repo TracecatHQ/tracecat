@@ -48,7 +48,7 @@ classification:                      # Edit details
     Select `Add check` and `Add revert`, pick a workflow, action, or agent for each, and enter its inputs.
   </Step>
   <Step title="Run it from a case">
-    Set the Response Action on a [case task](/automations/cases/tasks), or add it to a [case type](/automations/cases/case-types) so every case of that type starts with it.
+    Set the Response Action on a [case task](/automations/cases/tasks).
   </Step>
 </Steps>
 
@@ -211,14 +211,14 @@ Clear a field to use the workflow's or action's own value again.
 
 ### Change the ref
 
-Each Response Action has a ref, such as `isolate_endpoint`. Case types, Git sync files, the API, and MCP tools name the Response Action by its ref or its ID.
+Each Response Action has a ref, such as `isolate_endpoint`. Git sync files, the API, and MCP tools name the Response Action by its ref or its ID.
 Tracecat builds the ref from the workflow alias or the title when you add the Response Action.
 
 1. Select the Response Action, then `Edit details`.
 2. Enter a ref with lowercase letters, digits, and underscores, starting with a letter.
 3. Select `Save`.
 
-You can change the ref only while no case type and no case task uses the Response Action.
+You can change the ref only while no case task uses the Response Action.
 
 ### Tag D3FEND techniques
 
@@ -278,7 +278,6 @@ Workflows already set on case tasks before Response Actions existed are added fo
 - See [Response Actions](/response-actions/overview) for the YAML schema and how respond, check, and revert relate.
 - See [Pre-built Response Actions](/response-actions/prebuilt) for integration action examples.
 - See [Custom Response Actions](/response-actions/custom) for workflow, agent, and custom action examples.
-- See [Case types](/automations/cases/case-types) to create cases with tasks that run Response Actions.
 - See [Case tasks](/automations/cases/tasks) to set a Response Action on a task and read the results of its runs.
 - See [Comment triggers](/automations/triggers/comment-triggers) to run a Response Action with a `/` command.
 - See [Workflow triggers](/automations/cases/workflow-triggers) to compare Response Actions with case triggers.

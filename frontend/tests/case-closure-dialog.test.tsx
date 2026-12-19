@@ -236,4 +236,32 @@ describe("CaseClosureDialog", () => {
     await user.click(screen.getByRole("button", { name: "Close case" }))
     expect(onSubmit).toHaveBeenCalledWith({ fields: {}, dropdown_values: [] })
   })
+
+  it("renders TEXT fields as auto-growing resizable textareas and submits multiline text", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="closed"
+        requiredFields={requiredFields}
+        requiredDropdowns={[]}
+        onSubmit={onSubmit}
+      />
+    )
+
+    const textbox = screen.getByRole("textbox")
+    expect(textbox.tagName).toBe("TEXTAREA")
+    expect(textbox).toHaveAttribute("rows", "1")
+    expect(textbox.className).toContain("resize-y")
+    expect(textbox.className).toContain("[field-sizing:content]")
+
+    await user.type(textbox, "Line 1{Enter}Line 2")
+    await user.click(screen.getByRole("button", { name: "Close case" }))
+    expect(onSubmit).toHaveBeenCalledWith({
+      fields: { closure_reason: "Line 1\nLine 2" },
+      dropdown_values: [],
+    })
+  })
 })

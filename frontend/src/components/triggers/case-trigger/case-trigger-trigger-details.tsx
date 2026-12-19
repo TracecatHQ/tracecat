@@ -1,5 +1,6 @@
 "use client"
 
+import { PencilIcon } from "lucide-react"
 import Link from "next/link"
 import { type FormEvent, useState } from "react"
 import type { CaseEventType, TriggerRead } from "@/client"
@@ -13,6 +14,15 @@ import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import { TriggerFormError } from "@/components/triggers/trigger-form-fields"
 import type { TriggerKindDetailsProps } from "@/components/triggers/trigger-kind-types"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { toast } from "@/components/ui/use-toast"
 import { useTriggerMutations } from "@/hooks/use-triggers"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
@@ -58,8 +68,6 @@ export function CaseTriggerTriggerDetails({
   if (config.workflow_id === null) {
     return (
       <StandaloneCaseTriggerSettings
-        // Remount on save, so the fields start from the saved settings.
-        key={trigger.updated_at}
         workspaceId={workspaceId}
         trigger={trigger}
       />
@@ -104,15 +112,71 @@ export function CaseTriggerTriggerDetails({
   )
 }
 
+const EDIT_CASE_TRIGGER_FORM_ID = "edit-case-trigger-form"
+
 /**
  * The case events and tag allowlist of a case trigger with no workflow of its
- * own, editable here: no workflow page shows it.
+ * own, shown read-only and edited in a dialog: no workflow page shows it.
  */
 function StandaloneCaseTriggerSettings({
   workspaceId,
   trigger,
 }: TriggerKindDetailsProps) {
   const canUpdate = useScopeCheck("trigger:update")
+  const [editOpen, setEditOpen] = useState(false)
+  if (trigger.config.kind !== "case_trigger") {
+    return null
+  }
+  const config = trigger.config
+  const muted = <span className="text-muted-foreground">None</span>
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">
+        This case trigger has no workflow of its own. Each matching case event
+        starts every online target above once.
+      </p>
+      <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-xs">
+        <dt className="text-muted-foreground">Case events</dt>
+        <dd>{config.event_types.map(eventLabel).join(", ") || muted}</dd>
+        <dt className="text-muted-foreground">Tag allowlist</dt>
+        <dd className="font-mono">
+          {config.tag_filters.length ? config.tag_filters.join(", ") : muted}
+        </dd>
+        <dt className="text-muted-foreground">Case trigger ID</dt>
+        <dd className="font-mono">{config.case_trigger_id}</dd>
+      </dl>
+      {canUpdate === true ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7"
+          onClick={() => setEditOpen(true)}
+        >
+          <PencilIcon className="mr-1 size-3.5" />
+          Edit settings
+        </Button>
+      ) : null}
+      {editOpen ? (
+        <EditCaseTriggerDialog
+          workspaceId={workspaceId}
+          trigger={trigger}
+          open={editOpen}
+          onOpenChange={setEditOpen}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function EditCaseTriggerDialog({
+  workspaceId,
+  trigger,
+  open,
+  onOpenChange,
+}: TriggerKindDetailsProps & {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const { updateTrigger } = useTriggerMutations(workspaceId)
   const saved = trigger.config.kind === "case_trigger" ? trigger.config : null
   const [eventTypes, setEventTypes] = useState<CaseEventType[]>(
@@ -122,10 +186,7 @@ function StandaloneCaseTriggerSettings({
     saved?.tag_filters ?? []
   )
   const [formError, setFormError] = useState<string | null>(null)
-  if (saved === null) {
-    return null
-  }
-  const disabled = canUpdate !== true || updateTrigger.isPending
+  const disabled = updateTrigger.isPending
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -148,39 +209,57 @@ function StandaloneCaseTriggerSettings({
         },
       })
       toast({ title: "Case trigger saved" })
+      onOpenChange(false)
     } catch (error) {
       setFormError(describeTriggerError(error))
     }
   }
 
   return (
-    <form className="space-y-4" onSubmit={handleSubmit}>
-      <p className="text-xs text-muted-foreground">
-        This case trigger has no workflow of its own. Each matching case event
-        starts every online target above once.
-      </p>
-      <fieldset disabled={disabled} className="space-y-4">
-        <CaseEventsField
-          value={eventTypes}
-          onChange={setEventTypes}
-          disabled={disabled}
-        />
-        <CaseTagFiltersField
-          value={tagFilters}
-          onChange={setTagFilters}
-          disabled={disabled}
-        />
-      </fieldset>
-      <TriggerFormError message={formError} />
-      <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-xs">
-        <dt className="text-muted-foreground">Case trigger ID</dt>
-        <dd className="font-mono">{saved.case_trigger_id}</dd>
-      </dl>
-      {canUpdate === true ? (
-        <Button type="submit" size="sm" disabled={disabled}>
-          Save
-        </Button>
-      ) : null}
-    </form>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && disabled) return
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>Edit {trigger.name}</DialogTitle>
+          <DialogDescription>
+            Change which case events start this trigger&apos;s targets.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <form
+            id={EDIT_CASE_TRIGGER_FORM_ID}
+            className="space-y-4"
+            onSubmit={handleSubmit}
+          >
+            <CaseEventsField
+              value={eventTypes}
+              onChange={setEventTypes}
+              disabled={disabled}
+            />
+            <CaseTagFiltersField
+              value={tagFilters}
+              onChange={setTagFilters}
+              disabled={disabled}
+            />
+            <TriggerFormError message={formError} />
+          </form>
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            size="sm"
+            type="submit"
+            form={EDIT_CASE_TRIGGER_FORM_ID}
+            disabled={disabled}
+          >
+            {disabled ? "Saving..." : "Save"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

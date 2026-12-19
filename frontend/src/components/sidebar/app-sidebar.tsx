@@ -28,7 +28,6 @@ import {
   SendIcon,
   Settings,
   Settings2Icon,
-  ShapesIcon,
   SlidersHorizontalIcon,
   Table2Icon,
   TerminalIcon,
@@ -590,7 +589,6 @@ export function AppSidebar({
     "/cases/dropdowns",
     "/cases/closure-requirements",
     "/cases/durations",
-    "/cases/case-types",
     "/cases/export-import",
   ]
   const chatLocked = entitlementsKnown && !workspaceChatEnabled
@@ -668,14 +666,6 @@ export function AppSidebar({
           url: `${basePath}/cases/durations`,
           icon: Timer,
           isActive: under("/cases/durations"),
-          visible: canViewCases === true,
-          heading: "Settings",
-        },
-        {
-          title: "Case types",
-          url: `${basePath}/cases/case-types`,
-          icon: ShapesIcon,
-          isActive: under("/cases/case-types"),
           visible: canViewCases === true,
           heading: "Settings",
         },

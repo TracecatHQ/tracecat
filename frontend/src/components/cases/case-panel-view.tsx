@@ -48,10 +48,6 @@ import {
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
-import {
-  CaseTypeIcon,
-  DEFAULT_CASE_TYPE_REF,
-} from "@/components/cases/case-type-badge"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
@@ -120,7 +116,7 @@ interface CasePanelViewProps {
   onTabChange?: (tab: string) => void
 }
 
-/** Required-on-closure fields the case has; a case with a case type has only its type's fields. */
+/** Required-on-closure fields the case has. */
 function requiredClosureFields(
   definitions: CaseFieldReadMinimal[] | undefined,
   caseData: CaseRead
@@ -453,10 +449,6 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
-  const caseType =
-    caseData.case_type && caseData.case_type.ref !== DEFAULT_CASE_TYPE_REF
-      ? caseData.case_type
-      : null
   const caseDetailsContent = (
     <>
       <SidebarGroup className="mb-4 pb-0">
@@ -579,20 +571,6 @@ export function CasePanelView({
                 />
               </div>
             </div>
-            {caseType && (
-              <div className={panelFieldRowClassName}>
-                <span className={cn(panelLabelClassName, "shrink-0")}>
-                  Case type
-                </span>
-                <span
-                  title={caseType.name}
-                  className="ml-auto flex min-w-0 items-center gap-1.5 px-2 text-sm"
-                >
-                  <CaseTypeIcon caseType={caseType} />
-                  <span className="truncate">{caseType.name}</span>
-                </span>
-              </div>
-            )}
             {caseAddonsEnabled &&
               dropdownDefinitions?.map((def: CaseDropdownDefinitionRead) => {
                 const currentValue = caseData.dropdown_values?.find(

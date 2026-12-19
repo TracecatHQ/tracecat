@@ -85,8 +85,9 @@ export function ChannelBotManageSheet({
   const busy = useChannelBotsBusy(workspaceId)
   return (
     <ChannelsSideSheet
-      label={`Manage ${title}`}
+      label="The agent this bot answers with, who can talk to it, and its connection."
       providerId={bot.provider}
+      size="lg"
       title={title}
       badge={platform ? null : <CustomBadge />}
       onClose={onClose}

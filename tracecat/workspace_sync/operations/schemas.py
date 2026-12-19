@@ -20,6 +20,7 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceRemoteSnapshot,
     WorkspaceSyncExportPreview,
     WorkspaceSyncExportRequest,
+    strip_legacy_case_types_from_manifest,
 )
 
 
@@ -162,3 +163,28 @@ class StoredSyncArtifact(BaseModel):
     prepared: PreparedSync
     snapshot_skill_contents: dict[str, dict[str, str]] = Field(default_factory=dict)
     projection_skill_contents: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def strip_legacy_case_types(cls, value: object) -> object:
+        if not isinstance(value, dict) or not isinstance(
+            prepared := value.get("prepared"), dict
+        ):
+            return value
+        for key in ("projection", "snapshot"):
+            if not isinstance(source := prepared.get(key), dict):
+                continue
+            if isinstance(paths := source.get("paths"), dict):
+                paths.pop("case_type", None)
+            if isinstance(manifest := source.get("manifest"), dict):
+                strip_legacy_case_types_from_manifest(manifest)
+            if isinstance(targets := source.get("mapping_targets"), list):
+                source["mapping_targets"] = [
+                    target
+                    for target in targets
+                    if not (
+                        isinstance(target, dict)
+                        and target.get("resource_type") == "case_type"
+                    )
+                ]
+        return value

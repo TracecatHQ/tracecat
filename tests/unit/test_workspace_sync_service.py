@@ -1272,7 +1272,6 @@ async def test_full_export_skips_unentitled_resource_types() -> None:
 
     assert SyncResourceType.CASE_DROPDOWN not in resource_types
     assert SyncResourceType.CASE_DURATION not in resource_types
-    assert SyncResourceType.CASE_TYPE in resource_types
     assert SyncResourceType.CASE_FIELD in resource_types
 
 
@@ -1579,6 +1578,7 @@ async def test_full_export_deletes_stale_sync_files(
     files = fake_vcs.repo_files(git_url, ref=result.commit.sha)
     assert "workflows/stale/definition.yml" not in files
     assert files["README.md"] == "# keep me\n"
+    assert files["case_types/legacy.yml"] == "not valid YAML: [\n"
 
 
 @pytest.mark.anyio
@@ -2850,6 +2850,7 @@ async def _seed_fake_sync_branch(
             MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
             "workflows/stale/definition.yml": "version: 1\n",
             "README.md": "# keep me\n",
+            "case_types/legacy.yml": "not valid YAML: [\n",
         },
         message="Seed sync branch",
         branch=branch,

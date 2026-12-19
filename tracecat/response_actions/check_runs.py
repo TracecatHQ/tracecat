@@ -8,10 +8,6 @@ from typing import Any
 
 from sqlalchemy import select
 
-from tracecat.case_types.service import (
-    record_case_task_run,
-    render_case_task_run_text,
-)
 from tracecat.cases.event_schemas import (
     ResponseActivityVariant,
     ResponsePostCheckEvent,
@@ -177,14 +173,8 @@ async def start_run(
 ) -> WorkflowExecutionCreateResponse:
     """Start a run of a response action, on the case task it is for.
 
-    A run from a case task correlates to the task, and keeps the task's text
-    as rendered before the run started.
+    A run from a case task correlates to the task.
     """
-    run_text = (
-        await render_case_task_run_text(service.session, service.role, task)
-        if task is not None
-        else None
-    )
     target = await service.build_run_target(
         response_action, case_id=task.case_id if task is not None else None
     )
@@ -203,12 +193,7 @@ async def start_run(
         wait_for_start=wait_for_start,
         trigger_chain=trigger_chain,
     )
-    response = await record_started(service, target, response)
-    if task is not None:
-        await record_case_task_run(
-            service.session, task, response["wf_exec_id"], run_text
-        )
-    return response
+    return await record_started(service, target, response)
 
 
 async def start_check_run(

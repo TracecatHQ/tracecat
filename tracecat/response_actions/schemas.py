@@ -70,7 +70,7 @@ _TITLE_DESCRIPTION = (
     "Display title. Defaults to the title of the workflow or registry action."
 )
 _REF_DESCRIPTION = (
-    "Slug that case types, case tasks and API calls name the response action "
+    "Slug that case tasks and API calls name the response action "
     "by, for example `isolate_host`. Unique in the workspace."
 )
 _DESCRIPTION_DESCRIPTION = (
@@ -388,7 +388,7 @@ class ResponseActionUpdate(Schema):
     ref: ResponseActionRef | None = Field(
         default=None,
         description=_REF_DESCRIPTION
-        + " Changing it fails with 409 while a case type or case task uses "
+        + " Changing it fails with 409 while a case task uses "
         "the response action.",
     )
     title: ResponseActionTitle | None = Field(

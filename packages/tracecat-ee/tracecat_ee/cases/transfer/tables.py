@@ -26,9 +26,6 @@ CASES = TableSpec(
         Column("payload", "json"),
         Column("assignee_id", "uuid", "user"),
         Column("parent_id", "uuid", "local"),
-        Column("case_type_version_id", "uuid"),
-        Column("case_type_ref", "str"),
-        Column("case_type_version", "int"),
         *_TIMESTAMPS,
     ),
 )
@@ -157,19 +154,6 @@ CASE_TASKS = TableSpec(
         Column("response_action_id", "uuid"),
         Column("response_action_ref", "str"),
         Column("default_trigger_values", "json"),
-        Column("position", "int"),
-        *_TIMESTAMPS,
-    ),
-)
-CASE_TASK_RUNS = TableSpec(
-    "case_task_runs",
-    (
-        Column("id", "uuid", "local"),
-        Column("case_id", "uuid", "local"),
-        Column("task_id", "uuid", "local"),
-        Column("wf_exec_id", "str"),
-        Column("title", "str"),
-        Column("description", "str"),
         *_TIMESTAMPS,
     ),
 )
@@ -237,20 +221,6 @@ USERS = TableSpec(
         Column("last_name", "str"),
     ),
 )
-CASE_TYPES = TableSpec(
-    "case_types",
-    (
-        Column("version_id", "uuid"),
-        Column("ref", "str"),
-        Column("name", "str"),
-        Column("description", "str"),
-        Column("icon", "str"),
-        Column("icon_color", "str"),
-        Column("version", "int"),
-        Column("definition", "json"),
-        *_TIMESTAMPS,
-    ),
-)
 CASE_FIELDS = TableSpec(
     "case_fields",
     (
@@ -293,7 +263,6 @@ TABLES: tuple[TableSpec, ...] = (
     CASE_FIELDS,
     CASE_DROPDOWNS,
     CASE_DROPDOWN_OPTIONS,
-    CASE_TYPES,
     CASES,
     CASE_FIELD_VALUES,
     CASE_TAGS,
@@ -305,7 +274,6 @@ TABLES: tuple[TableSpec, ...] = (
     CASE_COMMENTS,
     CASE_COMMENT_MENTIONS,
     CASE_TASKS,
-    CASE_TASK_RUNS,
     CASE_ATTACHMENTS,
     CASE_LINKED_ROWS,
     *SESSION_TABLES,

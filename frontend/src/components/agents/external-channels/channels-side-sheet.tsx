@@ -1,29 +1,39 @@
 "use client"
 
-import { X } from "lucide-react"
-import type { ReactNode } from "react"
+import { type ReactNode, useRef } from "react"
 import { ProviderIcon } from "@/components/icons"
-import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  type DialogPanelSize,
+  DialogTitle,
+} from "@/components/ui/dialog"
 
 /**
- * The Channels page's right-hand sheet, beside the table: managing a bot and
- * adding one both open here.
+ * The Channels page's dialog: managing a bot and adding one both open here.
+ * Mounted only while open; `onClose` unmounts it.
  */
 export function ChannelsSideSheet({
   label,
   providerId,
   title,
   badge,
+  size = "md",
   onClose,
   closeDisabled = false,
   footer,
   children,
 }: {
-  /** The sheet's accessible name. */
+  /** One line under the title saying what the dialog is for. */
   label: string
   providerId: string
   title: string
   badge?: ReactNode
+  size?: DialogPanelSize
   onClose: () => void
   /** A request is running; closing would drop its callbacks. */
   closeDisabled?: boolean
@@ -31,40 +41,41 @@ export function ChannelsSideSheet({
   footer?: ReactNode
   children: ReactNode
 }) {
+  const contentRef = useRef<HTMLDivElement>(null)
   return (
-    <aside
-      aria-label={label}
-      className="flex h-full w-[380px] shrink-0 flex-col border-l bg-background"
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !closeDisabled) {
+          onClose()
+        }
+      }}
     >
-      <div className="flex items-center justify-between gap-2 px-5 pb-2 pt-5">
-        <div className="flex min-w-0 items-center gap-2">
-          <ProviderIcon
-            providerId={providerId}
-            className="size-[18px] shrink-0 p-0"
-          />
-          <h3 className="truncate text-sm font-semibold">{title}</h3>
-          {badge}
-        </div>
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          className="size-7"
-          aria-label="Close"
-          onClick={onClose}
-          disabled={closeDisabled}
-        >
-          <X className="size-4" />
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-3">
-        {children}
-      </div>
-      {footer ? (
-        <div className="flex items-center justify-end gap-2 border-t px-5 py-3">
-          {footer}
-        </div>
-      ) : null}
-    </aside>
+      <DialogContent
+        ref={contentRef}
+        size={size}
+        className="focus:outline-none"
+        // Focus the panel, not its first control: a help button there would
+        // open its tooltip over the form.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          contentRef.current?.focus()
+        }}
+      >
+        <DialogHeader>
+          <div className="flex min-w-0 items-center gap-2">
+            <ProviderIcon
+              providerId={providerId}
+              className="size-[18px] shrink-0 p-0"
+            />
+            <DialogTitle className="truncate">{title}</DialogTitle>
+            {badge}
+          </div>
+          <DialogDescription>{label}</DialogDescription>
+        </DialogHeader>
+        <DialogBody>{children}</DialogBody>
+        {footer ? <DialogFooter>{footer}</DialogFooter> : null}
+      </DialogContent>
+    </Dialog>
   )
 }

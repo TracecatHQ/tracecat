@@ -22,11 +22,6 @@ from pydantic import (
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.types import read_enable_thinking_as_reasoning_effort
 from tracecat.agent.preset.schemas import INHERITED_MODEL_SENTINEL
-from tracecat.case_types.schemas import (
-    CaseTypeDefinition,
-    CaseTypeTask,
-    CaseTypeTaskGroup,
-)
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
@@ -34,13 +29,6 @@ from tracecat.cases.durations.schemas import (
     canonical_change_field,
 )
 from tracecat.cases.enums import CaseClosureProperty, CaseEventType
-from tracecat.cases.schemas import (
-    CASE_TYPE_ICON_COLOR_DOC,
-    CASE_TYPE_ICON_DOC,
-    CASE_TYPE_NAME_MAX_LENGTH,
-    CaseTypeIcon,
-    CaseTypeIconColor,
-)
 from tracecat.dsl.common import DSLInput
 from tracecat.query.filters import Filter
 from tracecat.response_actions.refs import ResponseActionRef
@@ -97,7 +85,6 @@ CASE_DURATION_ROOT = "case_durations"
 VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
 RESPONSE_ACTION_ROOT = "response_actions"
-CASE_TYPE_ROOT = "case_types"
 TRIGGER_ROOT = "triggers"
 EVENT_SOURCE_ROOT = "event_sources"
 WORKFLOW_DEFINITION_FILENAME = "definition.yml"
@@ -155,10 +142,6 @@ class WorkspaceManifestResources(BaseModel):
     response_actions: str = Field(
         default=f"{RESPONSE_ACTION_ROOT}/",
         description="Repository-relative root directory for response action files.",
-    )
-    case_types: str = Field(
-        default=f"{CASE_TYPE_ROOT}/",
-        description="Repository-relative root directory for case type files.",
     )
     triggers: str = Field(
         default=f"{TRIGGER_ROOT}/",
@@ -242,7 +225,25 @@ def workspace_manifest_from_json(content: str) -> WorkspaceManifest:
             "Pull no longer supports versions/ repositories; run a new Push "
             "from an updated Tracecat instance to reconcile it."
         )
+    strip_legacy_case_types_from_manifest(raw)
     return WorkspaceManifest.model_validate(raw)
+
+
+def strip_legacy_case_types_from_manifest(raw: dict[str, object]) -> None:
+    """Remove retired Case Types metadata from a serialized manifest."""
+    if isinstance(resources := raw.get("resources"), dict):
+        resources.pop("case_types", None)
+    if isinstance(package := raw.get("package"), dict):
+        for key in ("explicit", "implied"):
+            if isinstance(entries := package.get(key), list):
+                package[key] = [
+                    entry
+                    for entry in entries
+                    if not (
+                        isinstance(entry, dict)
+                        and entry.get("resource_type") == "case_type"
+                    )
+                ]
 
 
 def manifest_resource_roots(manifest: WorkspaceManifest) -> tuple[str, ...]:
@@ -870,8 +871,8 @@ class ResponseActionResourceSpec(BaseModel):
     ref: ResponseActionRef | None = Field(
         default=None,
         description=(
-            "Slug case types name the response action by. It cannot change "
-            "while a case type or case task uses the response action. A file "
+            "Slug callers use to name the response action. It cannot change "
+            "while a case task uses the response action. A file "
             "without one gets a ref built from its workflow alias or title."
         ),
     )
@@ -990,80 +991,6 @@ class ResponseActionResourceSpec(BaseModel):
         ):
             raise ValueError("icon_color applies to lucide icons only")
         return self
-
-
-class CaseTypeResourceSpec(BaseModel):
-    """Canonical Git-owned desired state for a case type.
-
-    The file holds the latest definition only. A pull that changes it saves a
-    new version; cases keep the version they were created with.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    version: Literal[1] = Field(default=1, description="Spec schema version.")
-    type: Literal["case_type"] = Field(
-        default="case_type", description="Resource type discriminator."
-    )
-    id: str = Field(
-        description=(
-            "Stable UUID. It identifies the case type; its name and path do not."
-        ),
-    )
-    ref: str = Field(
-        pattern=r"^[a-z][a-z0-9_]{0,63}$",
-        description="Slug cases are created with. It cannot change.",
-    )
-    name: str = Field(
-        min_length=1, max_length=CASE_TYPE_NAME_MAX_LENGTH, description="Display name."
-    )
-    description: str | None = Field(
-        default=None, max_length=5000, description="Optional description."
-    )
-    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
-    icon_color: CaseTypeIconColor | None = Field(
-        default=None, description=CASE_TYPE_ICON_COLOR_DOC
-    )
-    fields: list[str] = Field(
-        default_factory=list,
-        description="Names of the case fields a case of this type has.",
-    )
-    tables: list[str] = Field(
-        default_factory=list,
-        description="Names of the tables always shown on the case.",
-    )
-    task_groups: list[CaseTypeTaskGroup] = Field(
-        default_factory=list,
-        description="Ordered task groups. A task's `response_action` is the "
-        "`id` in a response action file.",
-    )
-    tasks: list[CaseTypeTask] = Field(
-        default_factory=list, description="Tasks outside any group, after the groups."
-    )
-
-    @field_validator("id")
-    @classmethod
-    def validate_id(cls, value: str) -> str:
-        """Require a UUID and store its canonical lowercase form."""
-        try:
-            return str(uuid.UUID(value))
-        except ValueError as e:
-            raise ValueError("id must be a UUID") from e
-
-    @model_validator(mode="after")
-    def validate_definition(self) -> CaseTypeResourceSpec:
-        """Apply the checks a case type definition has, such as expressions."""
-        self.definition()
-        return self
-
-    def definition(self) -> CaseTypeDefinition:
-        """Return the definition; response actions are refs or Git source ids."""
-        return CaseTypeDefinition(
-            fields=self.fields,
-            tables=self.tables,
-            task_groups=self.task_groups,
-            tasks=self.tasks,
-        )
 
 
 class TriggerBindingSpec(BaseModel):
@@ -1538,7 +1465,6 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.VARIABLE, "variables", "Variable"),
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
     (SyncResourceType.RESPONSE_ACTION, "response_actions", "Response action"),
-    (SyncResourceType.CASE_TYPE, "case_types", "Case type"),
     (SyncResourceType.TRIGGER, "triggers", "Trigger"),
     (SyncResourceType.EVENT_SOURCE, "event_sources", "Event source"),
 )
@@ -1587,9 +1513,6 @@ class WorkspaceSpec(BaseModel):
     )
     response_actions: dict[str, ResponseActionResourceSpec] = Field(
         default_factory=dict, description="Response action specs keyed by source id."
-    )
-    case_types: dict[str, CaseTypeResourceSpec] = Field(
-        default_factory=dict, description="Case type specs keyed by source id."
     )
     triggers: dict[str, TriggerResourceSpec] = Field(
         default_factory=dict, description="Trigger specs keyed by source id."
