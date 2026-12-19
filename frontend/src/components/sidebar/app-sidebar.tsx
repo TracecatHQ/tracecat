@@ -58,6 +58,7 @@ import {
   useOrganizationSettingsNav,
   usePlatformSettingsNav,
 } from "@/components/sidebar/settings-nav"
+import { TablesPanel } from "@/components/sidebar/tables-panel"
 import {
   Sidebar,
   SidebarContent,
@@ -126,6 +127,8 @@ type NavSection = {
   isPending?: boolean
   /** The panel lists chat sessions instead of the section's pages. */
   listsChatSessions?: boolean
+  /** The panel lists workspace tables as a file-viewer accordion. */
+  listsTables?: boolean
 }
 
 const RAIL_CLASS = "flex h-full w-12 shrink-0 flex-col items-center gap-1 py-2"
@@ -144,6 +147,9 @@ function visibleItems(section: NavSection): NavItem[] {
 function hasPanel(section: NavSection): boolean {
   if (section.listsChatSessions) {
     return section.isLocked !== true && section.isPending !== true
+  }
+  if (section.listsTables) {
+    return true
   }
   const items = visibleItems(section)
   return items.length > 1 || items.some((item) => item.items !== undefined)
@@ -420,6 +426,23 @@ function ChatSectionPanel({
   )
 }
 
+/** The Tables section's panel: workspace tables as a file-viewer accordion. */
+function TablesSectionPanel({
+  section,
+  workspaceId,
+  basePath,
+}: {
+  section: NavSection
+  workspaceId: string
+  basePath: string
+}) {
+  return (
+    <SectionPanel section={section}>
+      <TablesPanel workspaceId={workspaceId} basePath={basePath} />
+    </SectionPanel>
+  )
+}
+
 /**
  * Workspace navigation: an icon rail of sections plus a collapsible secondary
  * panel listing the pages of the section the current route belongs to.
@@ -626,14 +649,6 @@ export function AppSidebar({
           items: caseViewItems.length > 0 ? caseViewItems : undefined,
         },
         {
-          title: "Response actions",
-          url: `${basePath}/response-actions`,
-          icon: ListChecksIcon,
-          isActive: under("/response-actions"),
-          visible: canViewCases === true,
-          heading: "Response",
-        },
-        {
           title: "Fields",
           url: `${basePath}/cases/custom-fields`,
           icon: BracesIcon,
@@ -650,7 +665,7 @@ export function AppSidebar({
           heading: "Settings",
         },
         {
-          title: "Closure requirements",
+          title: "Closure",
           url: `${basePath}/cases/closure-requirements`,
           icon: Flag,
           isActive: under("/cases/closure-requirements"),
@@ -694,7 +709,7 @@ export function AppSidebar({
           badgeLabel: `${pendingApprovalsCount} pending approval${pendingApprovalsCount === 1 ? "" : "s"}`,
         },
         {
-          title: "Responses",
+          title: "Response",
           url: `${basePath}/response-runs`,
           icon: ListVideoIcon,
           isActive: under("/response-runs"),
@@ -736,6 +751,13 @@ export function AppSidebar({
           isActive: under("/actions"),
           visible: canViewActions === true,
         },
+        {
+          title: "Response",
+          url: `${basePath}/response-actions`,
+          icon: ListChecksIcon,
+          isActive: under("/response-actions"),
+          visible: canViewCases === true,
+        },
       ],
     },
     {
@@ -775,6 +797,21 @@ export function AppSidebar({
       ],
     },
     {
+      id: "tables",
+      title: "Tables",
+      icon: Table2Icon,
+      listsTables: true,
+      items: [
+        {
+          title: "Tables",
+          url: `${basePath}/tables`,
+          icon: Table2Icon,
+          isActive: under("/tables"),
+          visible: canViewTables === true,
+        },
+      ],
+    },
+    {
       id: "configure",
       title: "Configure",
       icon: BlocksIcon,
@@ -799,13 +836,6 @@ export function AppSidebar({
           icon: BlocksIcon,
           isActive: under("/integrations"),
           visible: canViewIntegrations === true || canViewSecrets === true,
-        },
-        {
-          title: "Tables",
-          url: `${basePath}/tables`,
-          icon: Table2Icon,
-          isActive: under("/tables"),
-          visible: canViewTables === true,
         },
       ],
     },
@@ -1006,7 +1036,17 @@ export function AppSidebar({
         {activeSection && showPanel && activeSection.listsChatSessions ? (
           <ChatSectionPanel section={activeSection} basePath={basePath} />
         ) : null}
-        {activeSection && showPanel && !activeSection.listsChatSessions ? (
+        {activeSection && showPanel && activeSection.listsTables ? (
+          <TablesSectionPanel
+            section={activeSection}
+            workspaceId={workspaceId}
+            basePath={basePath}
+          />
+        ) : null}
+        {activeSection &&
+        showPanel &&
+        !activeSection.listsChatSessions &&
+        !activeSection.listsTables ? (
           <SectionPanel section={activeSection} />
         ) : null}
       </div>

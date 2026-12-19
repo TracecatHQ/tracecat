@@ -96,6 +96,11 @@ jest.mock("@/components/agents/external-channels/agents-channels-href", () => ({
   useAgentsChannelsHref: (workspaceId: string) =>
     `/workspaces/${workspaceId}/agents/channels`,
 }))
+jest.mock("@/components/sidebar/tables-panel", () => ({
+  TablesPanel: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-testid="tables-panel" data-workspace-id={workspaceId} />
+  ),
+}))
 
 beforeAll(() => {
   window.matchMedia = jest.fn().mockReturnValue({
@@ -199,7 +204,7 @@ describe("AppSidebar rail and panel", () => {
     for (const [name, path] of [
       ["Fields", "custom-fields"],
       ["Dropdowns", "dropdowns"],
-      ["Closure requirements", "closure-requirements"],
+      ["Closure", "closure-requirements"],
       ["Durations", "durations"],
     ]) {
       expect(screen.getByRole("link", { name })).toHaveAttribute(
@@ -394,6 +399,76 @@ describe("AppSidebar rail and panel", () => {
     expect(screen.queryByText("Organization")).toBeNull()
     expect(screen.queryByText("Platform")).toBeNull()
     expect(screen.queryByRole("link", { name: "Organizations" })).toBeNull()
+  })
+
+  it("places Response in Automate under Actions instead of Cases", () => {
+    scopes["workflow:read"] = true
+    scopes["org:registry:read"] = true
+    scopes["case:read"] = true
+    pathname = "/workspaces/workspace-1/response-actions"
+
+    renderSidebar()
+
+    const automatePanel = screen.getByRole("heading", {
+      name: "Automate",
+    }).parentElement?.parentElement
+    const labels = Array.from(automatePanel?.querySelectorAll("a") ?? []).map(
+      (link) => link.textContent
+    )
+    expect(labels).toEqual(["Workflows", "Triggers", "Actions", "Response"])
+    expect(screen.getByRole("link", { name: "Response" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/response-actions"
+    )
+    expect(screen.getByRole("link", { name: "Response" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+  })
+
+  it("labels Response runs as Response in Monitor", () => {
+    scopes["workflow:read"] = true
+    pathname = "/workspaces/workspace-1/response-runs"
+
+    renderSidebar()
+
+    expect(screen.getByRole("heading", { name: "Monitor" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Response" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/response-runs"
+    )
+    expect(screen.getByRole("link", { name: "Response" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+  })
+
+  it("renders Tables as a primary rail section with the tables panel, not in Configure", () => {
+    scopes["table:read"] = true
+    scopes["secret:read"] = true
+    pathname = "/workspaces/workspace-1/tables"
+
+    const { unmount } = renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Tables" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/tables"
+    )
+    expect(screen.getByRole("heading", { name: "Tables" })).toBeInTheDocument()
+    expect(screen.getByTestId("tables-panel")).toHaveAttribute(
+      "data-workspace-id",
+      "workspace-1"
+    )
+    unmount()
+
+    pathname = "/workspaces/workspace-1/secrets"
+    renderSidebar()
+    const configurePanel = screen.getByRole("heading", {
+      name: "Configure",
+    }).parentElement?.parentElement
+    expect(
+      configurePanel?.querySelector('a[href="/workspaces/workspace-1/tables"]')
+    ).toBeNull()
   })
 
   it("shows only SCIM to a SCIM-only administrator", () => {
