@@ -1,0 +1,78 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_collect_file
+definition:
+  title: Endpoint Response — Falcon Collect File (RTR)
+  description: Evidence collection. Copies one file from one online host to Falcon with Real Time Response, then looks up
+    its SHA-256. Returns hashes and IDs, never the file. The file stays in Falcon for the analyst to download. An offline
+    host is not queued. No undo is needed and there is no D3FEND countermeasure.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      file_path:
+        type: str
+        description: Full path of one file, such as C:\Users\Public\a.exe or /tmp/a. No wildcards or quotes. Typed in by the
+          analyst.
+      crowdstrike_aid:
+        type: str
+        description: Falcon host ID (AID), 32 lowercase hex characters. Fills from the case field crowdstrike_aid.
+    expects_order:
+    - crowdstrike_aid
+    - file_path
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the ID is an exact Falcon AID and the path is one full file path.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[0-9a-f]{32}$', TRIGGER.crowdstrike_aid) }}
+      - ${{ FN.regex_match('^(?!.*[*?"])(/|[A-Za-z]:\\).+$', TRIGGER.file_path) }}
+  - ref: open_session
+    action: tools.crowdstrike.start_rtr_session
+    description: Open a Real Time Response session, which also shows that the host is online.
+    depends_on:
+    - check_target
+    args:
+      device_id: ${{ TRIGGER.crowdstrike_aid }}
+      queue_offline: false
+  - ref: apply_change
+    action: tools.crowdstrike.run_rtr_active_responder_command
+    description: Ask the host to send this one file to Falcon, once. Skipped if the session did not open.
+    depends_on:
+    - open_session
+    run_if: ${{ (ACTIONS.open_session.result.status_code || 500) < 300 && ACTIONS.open_session.result.body.resources[0].session_id
+      != None }}
+    args:
+      session_id: ${{ ACTIONS.open_session.result.body.resources[0].session_id }}
+      base_command: get
+      command_string: get "${{ TRIGGER.file_path }}"
+  - ref: verify_state
+    action: tools.crowdstrike.list_rtr_session_files
+    description: Wait 60 seconds, then list the files received in this session. The result is matched to this request by its
+      cloud request ID.
+    depends_on:
+    - apply_change
+    start_delay: 60.0
+    args:
+      session_id: ${{ ACTIONS.open_session.result.body.resources[0].session_id }}
+  returns:
+    status: ${{ 'refused' if ACTIONS.open_session.result == None else ('failed' if (ACTIONS.apply_change.result == None ||
+      (ACTIONS.apply_change.result.status_code || 500) >= 300) else ('verified' if (FN.lookup(FN.zip_map(ACTIONS.verify_state.result.body.resources[*].cloud_request_id,
+      ACTIONS.verify_state.result.body.resources[*].sha256), ACTIONS.apply_change.result.body.resources[0].cloud_request_id)
+      || '') != '' else 'pending')) }}
+    changed: ${{ ACTIONS.apply_change.result != None && (ACTIONS.apply_change.result.status_code || 500) < 300 }}
+    file_path: ${{ TRIGGER.file_path }}
+    file_sha256: ${{ FN.lookup(FN.zip_map(ACTIONS.verify_state.result.body.resources[*].cloud_request_id, ACTIONS.verify_state.result.body.resources[*].sha256),
+      ACTIONS.apply_change.result.body.resources[0].cloud_request_id) }}
+    rtr_session_id: ${{ ACTIONS.open_session.result.body.resources[0].session_id }}
+    crowdstrike_aid: ${{ TRIGGER.crowdstrike_aid }}
+    cloud_request_id: ${{ ACTIONS.apply_change.result.body.resources[0].cloud_request_id }}

@@ -383,3 +383,19 @@ async def test_detach_refuses_an_unmanaged_resource(
             local_id=orphan,
             new_name=f"copy-{uuid.uuid4().hex[:4]}",
         )
+
+
+@pytest.mark.anyio
+async def test_response_actions_cannot_be_detached(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    with pytest.raises(
+        TracecatValidationError,
+        match="Built-in response actions can't be detached",
+    ):
+        await ManagedDetachService(session, role=svc_role).detach(
+            resource_type=SyncResourceType.RESPONSE_ACTION,
+            local_id=uuid.uuid4(),
+            new_name="customer-action",
+        )

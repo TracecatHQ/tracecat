@@ -1,0 +1,89 @@
+type: workflow
+version: 1
+alias: tc_fleetdm_unlock_host
+definition:
+  title: Endpoint Response — Fleet Unlock Host
+  description: 'Undo for Endpoint Response — Fleet Lock Host. Runs as Revert and stops unless the original run locked it.
+    Windows and Linux: unlocks the same host, then reads it again to confirm. Mac: Fleet cannot unlock a Mac remotely, so
+    this fetches the 6-digit unlock PIN and returns it in the run result, and reports pending until someone types the PIN
+    on the Mac. Anyone who can read this run can see the PIN. No D3FEND mapping.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      fleet_host_id:
+        type: int
+        description: 'Numeric Fleet host ID from the original run. Revert mapping: RUN.inputs.fleet_host_id.'
+      original_changed:
+        type: bool
+        description: 'Whether the original run sent the lock. Revert mapping: RUN.result.changed.'
+    expects_order:
+    - fleet_host_id
+    - original_changed
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop unless the original run sent the lock. This prevents undoing someone else's lock.
+    args:
+      conditions:
+      - ${{ TRIGGER.original_changed == True }}
+      - ${{ TRIGGER.fleet_host_id > 0 }}
+      raise_error: true
+      require_all: true
+  - ref: read_before
+    action: tools.fleetdm.get_host
+    description: Read the host, its platform and its lock state from Fleet.
+    depends_on:
+    - check_target
+    args:
+      host_id: ${{ TRIGGER.fleet_host_id }}
+      base_url: ${{ VARS.fleetdm.base_url }}
+      exclude_software: true
+  - ref: apply_change
+    action: tools.fleetdm.unlock_host
+    description: 'Unlock the host once. Skipped unless Fleet returned this exact host as locked. Windows/Linux: needs nothing
+      pending. Mac: sends no command and returns the unlock PIN; allowed again while an unlock is pending, which returns the
+      same PIN.'
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.host.id == TRIGGER.fleet_host_id && ACTIONS.read_before.result.host.mdm.device_status
+      == 'locked' && ((ACTIONS.read_before.result.host.mdm.pending_action || '') == '' || (ACTIONS.read_before.result.host.mdm.pending_action
+      == 'unlock' && FN.regex_match('^(darwin|ios|ipados)$', ACTIONS.read_before.result.host.platform || '') == True)) }}
+    args:
+      host_id: ${{ TRIGGER.fleet_host_id }}
+      base_url: ${{ VARS.fleetdm.base_url }}
+  - ref: verify_state
+    action: tools.fleetdm.get_host
+    description: Wait 30 seconds, then read the same host again.
+    depends_on:
+    - apply_change
+    start_delay: 30.0
+    args:
+      host_id: ${{ TRIGGER.fleet_host_id }}
+      base_url: ${{ VARS.fleetdm.base_url }}
+      exclude_software: true
+  returns:
+    after: ${{ ACTIONS.verify_state.result.host.mdm.device_status }}
+    before: ${{ ACTIONS.read_before.result.host.mdm.device_status }}
+    status: ${{ 'refused' if ACTIONS.read_before.result.host.id != TRIGGER.fleet_host_id else (('verified' if ACTIONS.verify_state.result.host.mdm.device_status
+      == 'unlocked' else ('pending' if (ACTIONS.verify_state.result.host.mdm.pending_action == 'unlock' || (ACTIONS.apply_change.result.unlock_pin
+      != None && ACTIONS.verify_state.result.host.mdm.device_status == 'locked')) else 'unverified')) if ACTIONS.verify_state.result
+      != None else ('pending' if ACTIONS.read_before.result.host.mdm.pending_action == 'unlock' else ('already_in_state' if
+      (ACTIONS.read_before.result.host.mdm.device_status == 'unlocked' && (ACTIONS.read_before.result.host.mdm.pending_action
+      || '') == '') else 'refused'))) }}
+    changed: ${{ ACTIONS.verify_state.result != None }}
+    hostname: ${{ ACTIONS.read_before.result.host.hostname }}
+    platform: ${{ ACTIONS.read_before.result.host.platform }}
+    next_step: ${{ 'Type the unlock PIN on the Mac. Fleet shows unlocked after its next check-in.' if (ACTIONS.apply_change.result.unlock_pin
+      != None && ACTIONS.verify_state.result.host.mdm.device_status != 'unlocked') else None }}
+    unlock_pin: ${{ ACTIONS.apply_change.result.unlock_pin }}
+    fleet_host_id: ${{ TRIGGER.fleet_host_id }}
+    before_pending: ${{ ACTIONS.read_before.result.host.mdm.pending_action }}
