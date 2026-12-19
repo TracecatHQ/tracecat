@@ -39,10 +39,19 @@ function CaseDetailLayoutShell({
   const activeThreadId = threadContext?.activeThreadId ?? null
   const isThreadOpen = activeThreadId !== null
 
+  const THREAD_SIDEBAR_INITIAL_WIDTH = 520
+  const THREAD_SIDEBAR_MIN_WIDTH = 420
+  const THREAD_SIDEBAR_MAX_WIDTH = 760
+
   let rightSidebar: React.ReactNode = null
   if (isThreadOpen && threadContext) {
     rightSidebar = (
-      <ResizableSidebar>
+      <ResizableSidebar
+        key="comment-thread"
+        initial={THREAD_SIDEBAR_INITIAL_WIDTH}
+        min={THREAD_SIDEBAR_MIN_WIDTH}
+        max={THREAD_SIDEBAR_MAX_WIDTH}
+      >
         <CaseCommentThreadPanel
           caseId={caseId}
           workspaceId={workspaceId}
@@ -53,7 +62,7 @@ function CaseDetailLayoutShell({
     )
   } else if (chatOpen) {
     rightSidebar = (
-      <ResizableSidebar>
+      <ResizableSidebar key="case-chat">
         <CaseChat caseId={caseId} />
       </ResizableSidebar>
     )

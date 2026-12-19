@@ -446,7 +446,7 @@ export function CommentSection({
           }}
           swipeDirection="right"
         >
-          <DrawerContent className="w-full p-0 sm:max-w-md">
+          <DrawerContent className="w-full p-0 sm:max-w-xl">
             {fallbackThreadId ? (
               <CaseCommentThreadPanel
                 caseId={caseId}
