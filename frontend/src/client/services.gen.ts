@@ -9171,6 +9171,7 @@ export const casesGetCaseExportDownload = (
  * Get a short-lived link to upload a bundle straight to object storage.
  * @param data The data for the request.
  * @param data.workspaceId
+ * @param data.requestBody
  * @returns CaseImportUploadRead Successful Response
  * @throws ApiError
  */
@@ -9183,6 +9184,8 @@ export const casesCreateCaseImportUpload = (
     path: {
       workspace_id: data.workspaceId,
     },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       403: "Forbidden",
       404: "Not Found",

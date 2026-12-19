@@ -1,7 +1,8 @@
 """Export cases from one workspace and import them into another."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_ee.cases.transfer import activities
 from tracecat_ee.cases.transfer import tables as t
 from tracecat_ee.cases.transfer.bundle import (
     BundleManifest,
@@ -23,11 +25,19 @@ from tracecat_ee.cases.transfer.schemas import (
     CaseExportJobCreate,
     CaseImportJobCreate,
     CaseImportReport,
+    CaseImportUploadCreate,
 )
 from tracecat_ee.cases.transfer.service import CaseTransferService
 from tracecat_ee.cases.transfer.storage import transfer_bucket, upload_key
-from tracecat_ee.cases.transfer.types import BUNDLE_SCHEMA_VERSION, BundleError
+from tracecat_ee.cases.transfer.types import (
+    BUNDLE_SCHEMA_VERSION,
+    BundleError,
+    Row,
+    TransferRef,
+    TransferTooLargeError,
+)
 
+from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
@@ -892,20 +902,90 @@ async def test_upload_link_takes_the_bundle_straight_to_storage(
         return None
 
     monkeypatch.setattr(CaseTransferService, "require_entitlement", entitled)
-    upload = await CaseTransferService(session, svc_role).create_upload()
+    service = CaseTransferService(session, svc_role)
+    content = bundle.read_bytes()
+    upload = await service.create_upload(CaseImportUploadCreate(size=len(content)))
+    with pytest.raises(TransferTooLargeError):
+        await service.create_upload(
+            CaseImportUploadCreate(
+                size=config.TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES + 1
+            )
+        )
 
     async with httpx.AsyncClient() as client:
         unsigned_type = await client.put(
             upload.upload_url,
-            content=b"x",
+            content=b"x" * len(content),
             headers={"Content-Type": "text/plain"},
         )
+        unsigned_size = await client.put(
+            upload.upload_url, content=content + b"x", headers=upload.headers
+        )
         response = await client.put(
-            upload.upload_url, content=bundle.read_bytes(), headers=upload.headers
+            upload.upload_url, content=content, headers=upload.headers
         )
 
     assert unsigned_type.status_code == 403
+    assert unsigned_size.status_code == 403
     assert response.status_code == 200
     assert svc_role.workspace_id is not None
     key = upload_key(svc_role.workspace_id, upload.upload_id)
-    assert await blob.download_file(key, transfer_bucket()) == bundle.read_bytes()
+    assert await blob.download_file(key, transfer_bucket()) == content
+
+
+@pytest.mark.usefixtures("workflow_bucket")
+async def test_upload_is_deleted_when_its_import_no_longer_needs_it(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert svc_role.workspace_id is not None
+    service = CaseTransferService(session, svc_role)
+    key = upload_key(svc_role.workspace_id, uuid.uuid4())
+    await blob.upload_file(b"bundle", key, transfer_bucket(), "application/zip")
+    job = await service._create("import", {"upload_id": str(uuid.uuid4())})
+    job.artifact_key = key
+    await session.commit()
+
+    @asynccontextmanager
+    async def job_service(
+        ref: TransferRef, scope: str | None = None
+    ) -> AsyncIterator[CaseTransferService]:
+        yield service
+
+    monkeypatch.setattr(activities, "_job_service", job_service)
+    await activities._drop_upload(TransferRef(job.id, svc_role))
+
+    assert not await blob.file_exists(key, transfer_bucket())
+    await session.refresh(job)
+    assert job.artifact_key is None
+
+
+async def test_bundle_cannot_set_the_columns_of_a_field_row(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    typed_case: Case,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bundle = await _export(session, svc_role, tmp_path)
+    work = tmp_path / "import"
+    work.mkdir()
+    other_case = uuid.uuid4()
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as reader:
+        read = reader.read
+
+        def hostile(table: str, *, batch_size: int = 500) -> Iterator[list[Row]]:
+            for batch in read(table, batch_size=batch_size):
+                if table == "case_field_values":
+                    for row in batch:
+                        row["values"] = {**row["values"], "case_id": str(other_case)}
+                yield batch
+
+        monkeypatch.setattr(reader, "read", hostile)
+        report = await _import(session, target_role, reader, uuid.uuid4())
+
+    unmatched = [issue for issue in report.issues if issue.code == "field_unmatched"]
+    assert [issue.examples for issue in unmatched] == [["case_id"]]
+    [case] = await _cases(session, target_role)
+    fields = CaseFieldsService(session, target_role)
+    assert (await fields.batch_get_all_fields([case.id]))[case.id]["asset"] == "host-1"

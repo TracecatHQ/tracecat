@@ -105,10 +105,10 @@ export function useCaseImportJobs(workspaceId: string, enabled = true) {
   })
   const { mutateAsync: uploadBundle, isPending: uploadPending } = useMutation({
     mutationFn: async (file: File) => {
-      const upload = await casesCreateCaseImportUpload({ workspaceId })
-      if (file.size > upload.max_bytes) {
-        throw new Error("The bundle is larger than the import limit")
-      }
+      const upload = await casesCreateCaseImportUpload({
+        workspaceId,
+        requestBody: { size: file.size },
+      })
       // The bundle goes straight to object storage, not through the API.
       const response = await fetch(upload.upload_url, {
         method: upload.method ?? "PUT",

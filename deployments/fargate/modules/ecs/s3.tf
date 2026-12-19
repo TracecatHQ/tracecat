@@ -464,7 +464,7 @@ resource "aws_s3_bucket_cors_configuration" "workflow" {
   bucket = aws_s3_bucket.workflow.id
 
   cors_rule {
-    allowed_headers = ["*"]
+    allowed_headers = ["Content-Type"]
     allowed_methods = ["PUT"]
     allowed_origins = ["https://${var.domain_name}"]
     expose_headers  = ["ETag"]

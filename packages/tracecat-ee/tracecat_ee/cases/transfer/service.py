@@ -32,6 +32,7 @@ from tracecat_ee.cases.transfer.schemas import (
     CaseImportJobRead,
     CaseImportProgress,
     CaseImportReport,
+    CaseImportUploadCreate,
     CaseImportUploadRead,
 )
 from tracecat_ee.cases.transfer.storage import (
@@ -46,6 +47,7 @@ from tracecat_ee.cases.transfer.types import (
     TransferRef,
     TransferStartError,
     TransferStatus,
+    TransferTooLargeError,
 )
 from tracecat_ee.cases.transfer.workflows import CaseTransferWorkflow
 
@@ -259,18 +261,26 @@ class CaseTransferService(BaseWorkspaceService):
     # Import
 
     @requires_entitlement(Entitlement.CASE_IMPORT_EXPORT)
-    async def create_upload(self) -> CaseImportUploadRead:
+    async def create_upload(
+        self, params: CaseImportUploadCreate
+    ) -> CaseImportUploadRead:
         """Reserve an upload and return the link to send the bundle to.
 
-        The bundle never passes through the API. Its size is checked when the
-        import job reads it.
+        The bundle never passes through the API. The link is signed for the
+        declared size, so storage refuses a bundle of any other size.
+
+        Raises:
+            TransferTooLargeError: If the bundle is larger than the import limit.
         """
+        if params.size > config.TRACECAT__CASE_TRANSFER_MAX_BUNDLE_BYTES:
+            raise TransferTooLargeError("The bundle is larger than the import limit")
         upload_id = uuid.uuid4()
         url = await blob.generate_presigned_upload_url(
             upload_key(self.workspace_id, upload_id),
             transfer_bucket(),
             expiry=_UPLOAD_LINK_SECONDS,
             content_type=_BUNDLE_CONTENT_TYPE,
+            content_length=params.size,
             redact_log_identifiers=True,
         )
         return CaseImportUploadRead(

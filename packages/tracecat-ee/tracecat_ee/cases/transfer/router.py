@@ -18,11 +18,16 @@ from tracecat_ee.cases.transfer.schemas import (
     CaseExportJobRead,
     CaseImportJobCreate,
     CaseImportJobRead,
+    CaseImportUploadCreate,
     CaseImportUploadRead,
     CaseTransferError,
 )
 from tracecat_ee.cases.transfer.service import CaseTransferService
-from tracecat_ee.cases.transfer.types import TransferConflictError, TransferStartError
+from tracecat_ee.cases.transfer.types import (
+    TransferConflictError,
+    TransferStartError,
+    TransferTooLargeError,
+)
 
 router = APIRouter(
     prefix="/cases",
@@ -113,10 +118,16 @@ async def get_case_export_download(
 @router.post("/import-uploads", status_code=status.HTTP_201_CREATED)
 @require_scope("case:import")
 async def create_case_import_upload(
-    *, role: WorkspaceActorRouteRole, session: AsyncDBSession
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    params: CaseImportUploadCreate,
 ) -> CaseImportUploadRead:
     """Get a short-lived link to upload a bundle straight to object storage."""
-    return await CaseTransferService(session, role).create_upload()
+    try:
+        return await CaseTransferService(session, role).create_upload(params)
+    except TransferTooLargeError as exc:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, str(exc)) from exc
 
 
 @router.post("/import-jobs", status_code=status.HTTP_202_ACCEPTED, responses=_ERRORS)

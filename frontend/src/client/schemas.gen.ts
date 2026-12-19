@@ -14821,6 +14821,22 @@ export const $CaseImportReport = {
   description: "Result of a dry run or an import.",
 } as const
 
+export const $CaseImportUploadCreate = {
+  properties: {
+    size: {
+      type: "integer",
+      exclusiveMinimum: 0,
+      title: "Size",
+      description:
+        "Exact size of the bundle in bytes. Storage refuses any other.",
+    },
+  },
+  type: "object",
+  required: ["size"],
+  title: "CaseImportUploadCreate",
+  description: "Reserve an upload for a bundle of a known size.",
+} as const
+
 export const $CaseImportUploadRead = {
   properties: {
     upload_id: {

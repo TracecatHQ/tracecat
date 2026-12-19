@@ -66,5 +66,9 @@ class TransferConflictError(Exception):
     """The job is in a state that does not allow the requested change."""
 
 
+class TransferTooLargeError(Exception):
+    """The bundle is larger than this instance imports."""
+
+
 class TransferStartError(Exception):
     """Temporal could not confirm that the job started."""

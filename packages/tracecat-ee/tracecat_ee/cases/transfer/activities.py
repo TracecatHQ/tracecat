@@ -62,6 +62,8 @@ from tracecat_ee.cases.transfer.types import (
 _VALIDATION_ERROR = "CaseTransferValidationError"
 _GENERIC_FAILURE = "The job failed. Try again; if it keeps failing, contact support."
 _PROGRESS_INTERVAL = timedelta(seconds=2)
+# How long a checked bundle waits for the import that follows the check.
+_CHECKED_UPLOAD_SECONDS = 24 * 60 * 60
 
 
 def safe_activity[**P, T](
@@ -145,6 +147,20 @@ async def _update(ref: TransferRef, **values: object) -> None:
             )
             .values(**values)
         )
+        await service.session.commit()
+
+
+async def _drop_upload(ref: TransferRef) -> None:
+    """Delete an import's uploaded bundle; it holds a full copy of the cases."""
+    async with _job_service(ref) as service:
+        try:
+            job = await _load(service, ref)
+        except TracecatNotFoundError:
+            return
+        if job.kind != "import" or job.artifact_key is None:
+            return
+        await blob.delete_file(job.artifact_key, transfer_bucket())
+        job.artifact_key = None
         await service.session.commit()
 
 
@@ -333,6 +349,10 @@ async def _run_import(ref: TransferRef, job_id: uuid.UUID) -> int:
         ),
         finished_at=datetime.now(UTC),
     )
+    if params.dry_run:
+        # The import that follows a check reads the same upload.
+        return _CHECKED_UPLOAD_SECONDS
+    await _drop_upload(ref)
     return 0
 
 
@@ -384,11 +404,13 @@ async def case_transfer_fail(ref: TransferRef, message: str | None) -> None:
         error=message or _GENERIC_FAILURE,
         finished_at=datetime.now(UTC),
     )
+    await _drop_upload(ref)
 
 
 @activity.defn
 async def case_transfer_expire(ref: TransferRef) -> None:
-    """Delete an export's bundle once its retention has passed."""
+    """Delete a job's bundle once its retention has passed."""
+    await _drop_upload(ref)
     async with _job_service(ref) as service:
         job = await _load(service, ref)
         if job.artifact_key is None or job.kind != "export":

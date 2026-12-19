@@ -4398,6 +4398,16 @@ export type CaseImportReport = {
 }
 
 /**
+ * Reserve an upload for a bundle of a known size.
+ */
+export type CaseImportUploadCreate = {
+  /**
+   * Exact size of the bundle in bytes. Storage refuses any other.
+   */
+  size: number
+}
+
+/**
  * Where to send a bundle so it can be imported.
  *
  * The bundle goes straight to object storage, not through the API.
@@ -23018,6 +23028,7 @@ export type CasesGetCaseExportDownloadData = {
 export type CasesGetCaseExportDownloadResponse = CaseExportDownload
 
 export type CasesCreateCaseImportUploadData = {
+  requestBody: CaseImportUploadCreate
   workspaceId: string
 }
 

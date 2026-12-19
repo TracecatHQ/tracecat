@@ -571,7 +571,12 @@ class CaseImporter(BaseWorkspaceService):
 
     async def _import_field_values(self) -> None:
         fields = CaseFieldsService(self.session, self.role)
-        known = {column["name"] for column in await fields.list_fields()}
+        # The row's own columns are not fields a bundle may set.
+        known = {
+            column["name"]
+            for column in await fields.list_fields()
+            if column["name"] not in fields._reserved_columns
+        }
         known |= self._fields_planned
         for batch in self._owned(t.CASE_FIELD_VALUES):
             for row in batch:

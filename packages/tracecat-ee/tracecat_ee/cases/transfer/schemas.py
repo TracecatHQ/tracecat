@@ -112,6 +112,16 @@ class CaseExportDownload(Schema):
     expires_in: int = Field(..., description="Seconds until the link stops working.")
 
 
+class CaseImportUploadCreate(Schema):
+    """Reserve an upload for a bundle of a known size."""
+
+    size: int = Field(
+        ...,
+        gt=0,
+        description="Exact size of the bundle in bytes. Storage refuses any other.",
+    )
+
+
 class CaseImportUploadRead(Schema):
     """Where to send a bundle so it can be imported.
 
