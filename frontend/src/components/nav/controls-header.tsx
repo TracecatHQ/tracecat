@@ -2324,14 +2324,6 @@ function getPageConfig(
     }
   }
 
-  if (pagePath === "/general/export-import") {
-    return {
-      title: "Export and import",
-      parent: { label: "Settings" },
-      documentTitle: formatDocumentTitle("Workspace", "Export and import"),
-    }
-  }
-
   if (pagePath === "/members") {
     return {
       title: "Members",
