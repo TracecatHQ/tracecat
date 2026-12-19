@@ -772,8 +772,8 @@ class CaseImporter(BaseWorkspaceService):
 
     def _history_names(self) -> dict[str, str]:
         """Source ID to the ID in this workspace, for every record history
-        names by ID: users, cases, tasks, comments, attachments, tags,
-        dropdowns and dropdown options.
+        names by ID: users, cases, tasks, comments, attachments, title and
+        description versions, tags, dropdowns and dropdown options.
 
         An ID with no record here (an unmatched user, a workflow, a table
         row) is absent, so history keeps it as exported.
@@ -783,7 +783,12 @@ class CaseImporter(BaseWorkspaceService):
             **self._tags,
             **{source: self._new_id(source) for source in self._bundle_cases},
         }
-        for spec in (t.CASE_TASKS, t.CASE_COMMENTS, t.CASE_ATTACHMENTS):
+        for spec in (
+            t.CASE_TASKS,
+            t.CASE_COMMENTS,
+            t.CASE_ATTACHMENTS,
+            t.CASE_VERSIONS,
+        ):
             for batch in self._owned(spec):
                 names.update((row["id"], self._new_id(row["id"])) for row in batch)
         for batch in self._reader.read(t.CASE_DROPDOWNS.name):

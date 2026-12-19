@@ -62,6 +62,7 @@ from tracecat.db.models import (
     CaseEventChange,
     CaseTag,
     CaseTask,
+    CaseVersion,
     ChangeSet,
     ManagedResource,
     OrganizationMembership,
@@ -716,11 +717,24 @@ async def test_history_names_dropdowns_tags_and_comments_of_the_target_workspace
         return definition_id, option_id, tag_id
 
     definition_id, option_id, tag_id = await ids(svc_role)
+    version = CaseVersion(
+        workspace_id=svc_role.workspace_id,
+        case_id=typed_case.id,
+        field="summary",
+        version=99,
+        content="An older title",
+    )
+    session.add(version)
+    await session.flush()
     event = CaseEvent(
         workspace_id=svc_role.workspace_id,
         case_id=typed_case.id,
         type="dropdown_value_changed",
-        data={"definition_id": str(definition_id), "option_id": str(option_id)},
+        data={
+            "definition_id": str(definition_id),
+            "option_id": str(option_id),
+            "version_id": str(version.id),
+        },
     )
     session.add(event)
     await session.flush()
@@ -767,6 +781,13 @@ async def test_history_names_dropdowns_tags_and_comments_of_the_target_workspace
         )
     ).all()
     assert imported_event.data["definition_id"] == str(local_definition)
+    local_version = await session.scalar(
+        select(CaseVersion.id).where(
+            CaseVersion.case_id == case.id, CaseVersion.version == 99
+        )
+    )
+    assert local_version != version.id
+    assert imported_event.data["version_id"] == str(local_version)
     lines = await session.execute(
         select(CaseEventChange.field_key, CaseEventChange.new_value).where(
             CaseEventChange.event_id == imported_event.id
