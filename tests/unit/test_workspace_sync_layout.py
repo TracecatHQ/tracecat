@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionStatement
@@ -46,7 +47,6 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceManifest,
     WorkspaceProjection,
     WorkspaceSpec,
-    manifest_resource_roots,
     workspace_manifest_from_json,
 )
 from tracecat.workspace_sync.serialization import canonical_json_text
@@ -56,19 +56,30 @@ from tracecat.workspace_sync.workflow import serialize_workflow_spec
 WORKFLOW = SyncResourceType.WORKFLOW
 
 
-def test_legacy_case_type_root_and_files_are_ignored() -> None:
-    manifest = workspace_manifest_from_json(
-        '{"version": 2, "resources": {"case_types": "legacy-case-types"}, '
-        '"package": {"explicit": [{"resource_type": "case_type", "source_id": "old"}]}}'
-    )
+def test_unreferenced_case_type_folder_is_ignored() -> None:
     parsed = parse_workspace_spec_files(
-        {"legacy-case-types/invalid.yml": "not valid YAML: [\n"}, manifest=manifest
+        {"case_types/invalid.yml": "not valid YAML: [\n"}, manifest=WorkspaceManifest()
     )
-
     assert not parsed.diagnostics
-    assert "legacy-case-types" not in manifest_resource_roots(manifest)
-    assert manifest.package is not None
-    assert not manifest.package.explicit
+
+
+@pytest.mark.parametrize(
+    ("manifest", "location"),
+    [
+        (
+            '{"version": 2, "resources": {"case_types": "case_types"}}',
+            "resources.case_types",
+        ),
+        (
+            '{"version": 2, "package": {"explicit": '
+            '[{"resource_type": "case_type", "source_id": "old"}]}}',
+            "package.explicit.0.resource_type",
+        ),
+    ],
+)
+def test_manifest_rejects_case_type_metadata(manifest: str, location: str) -> None:
+    with pytest.raises(ValidationError, match=location):
+        workspace_manifest_from_json(manifest)
 
 
 def _workflow(source_id: str, title: str) -> WorkflowResourceSpec:

@@ -1659,7 +1659,7 @@ def _deleted_changes(
     names = {key: label for (key, label), _ in _resource_texts(current)}
     changes: list[RolloutChange] = []
     for row in managed:
-        if row.resource_type in (REGISTRY_RESOURCE_TYPE, "case_type"):
+        if row.resource_type == REGISTRY_RESOURCE_TYPE:
             continue
         if (row.resource_type, row.source_id) in incoming:
             continue
@@ -1816,8 +1816,6 @@ async def _delete_resource(session: AsyncSession, role: Role, row: _RowRef) -> N
     after a service commits the delete but before the managed row goes, and
     the retry must still be able to clear that row.
     """
-    if row.resource_type == "case_type":
-        return
     local_id = row.local_id
     match SyncResourceType(row.resource_type):
         case SyncResourceType.WORKFLOW:
