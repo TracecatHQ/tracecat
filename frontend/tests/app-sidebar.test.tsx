@@ -321,7 +321,7 @@ describe("AppSidebar", () => {
     expect(screen.queryByText("Requires upgrade")).not.toBeInTheDocument()
   })
 
-  it("lists Responses under Monitor alongside Runs and Sessions", () => {
+  it("lists Response under Monitor alongside Runs and Sessions", () => {
     mockPathname = "/workspaces/workspace-1/response-runs"
     mockScopes = {
       "agent:read": true,
@@ -331,7 +331,7 @@ describe("AppSidebar", () => {
 
     renderSidebar()
 
-    const link = screen.getByRole("link", { name: "Responses" })
+    const link = screen.getByRole("link", { name: "Response" })
     expect(link).toHaveAttribute(
       "href",
       "/workspaces/workspace-1/response-runs"
@@ -344,7 +344,7 @@ describe("AppSidebar", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("keeps Response actions under Cases without Responses", () => {
+  it("places Response under Automate without showing it under Cases", () => {
     mockPathname = "/workspaces/workspace-1/response-actions"
     mockScopes = {
       "case:read": true,
@@ -353,18 +353,22 @@ describe("AppSidebar", () => {
 
     renderSidebar()
 
-    const link = screen.getByRole("link", { name: "Response actions" })
+    expect(screen.getByRole("link", { name: "Automate" })).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    const link = screen.getByRole("link", { name: "Response" })
     expect(link).toHaveAttribute(
       "href",
       "/workspaces/workspace-1/response-actions"
     )
     expect(link.closest("[data-active]")).toHaveAttribute("data-active", "true")
     expect(
-      screen.queryByRole("link", { name: "Responses" })
+      screen.queryByRole("link", { name: "Response actions" })
     ).not.toBeInTheDocument()
   })
 
-  it("hides Responses from users who cannot read workflows", () => {
+  it("hides Response under Monitor from users who cannot read workflows", () => {
     mockPathname = "/workspaces/workspace-1/sessions"
     mockScopes = { "agent:read": true }
 
@@ -375,7 +379,7 @@ describe("AppSidebar", () => {
       "/workspaces/workspace-1/sessions"
     )
     expect(
-      screen.queryByRole("link", { name: "Responses" })
+      screen.queryByRole("link", { name: "Response" })
     ).not.toBeInTheDocument()
   })
 
