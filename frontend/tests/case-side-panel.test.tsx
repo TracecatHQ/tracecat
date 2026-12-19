@@ -8,8 +8,14 @@ import type { CaseReadMinimal } from "@/client"
 import { CaseSidePanel } from "@/components/cases/case-side-panel"
 
 jest.mock("@/components/cases/case-panel-view", () => ({
-  CasePanelView: ({ caseId }: { caseId: string }) => (
-    <div>
+  CasePanelView: ({
+    caseId,
+    enableShortcuts,
+  }: {
+    caseId: string
+    enableShortcuts?: boolean
+  }) => (
+    <div data-enable-shortcuts={String(Boolean(enableShortcuts))}>
       <p>Viewing {caseId}</p>
       <div role="tablist" aria-orientation="horizontal">
         <button type="button" role="tab" aria-selected="true">
@@ -82,6 +88,25 @@ describe("CaseSidePanel arrow navigation", () => {
     await user.click(screen.getByRole("textbox", { name: "Summary" }))
     await user.keyboard("{ArrowDown}{ArrowUp}")
     expect(onCaseChange).not.toHaveBeenCalled()
+  })
+
+  it("enables tab digit shortcuts and lets digit keys reach window from inside the drawer", async () => {
+    const user = userEvent.setup()
+    renderPanel()
+    const view = await screen.findByText("Viewing case-2")
+    expect(view.parentElement).toHaveAttribute("data-enable-shortcuts", "true")
+
+    const received: string[] = []
+    const onKeyDown = (event: KeyboardEvent) => received.push(event.key)
+    window.addEventListener("keydown", onKeyDown)
+    try {
+      screen.getByRole("button", { name: "Body control" }).focus()
+      await user.keyboard("0")
+      await user.keyboard("2")
+    } finally {
+      window.removeEventListener("keydown", onKeyDown)
+    }
+    expect(received).toEqual(["0", "2"])
   })
 })
 

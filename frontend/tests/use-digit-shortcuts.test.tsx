@@ -152,6 +152,49 @@ describe("useDigitShortcuts", () => {
     expect(onDigit).not.toHaveBeenCalled()
   })
 
+  it("fires onDigit(0) when includeZero is enabled", () => {
+    renderHook(() =>
+      useDigitShortcuts({ count: 6, includeZero: true, onDigit })
+    )
+
+    const event = press("0")
+
+    expect(onDigit).toHaveBeenCalledTimes(1)
+    expect(onDigit).toHaveBeenCalledWith(0)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it("allows presses inside the host dialog while still blocking other open dialogs", () => {
+    const hostDrawer = document.createElement("div")
+    hostDrawer.setAttribute("role", "dialog")
+    const hostRoot = document.createElement("div")
+    const innerButton = document.createElement("button")
+    hostRoot.appendChild(innerButton)
+    hostDrawer.appendChild(hostRoot)
+    mount(hostDrawer)
+
+    renderHook(() =>
+      useDigitShortcuts({
+        count: 6,
+        includeZero: true,
+        onDigit,
+        hostElement: hostRoot,
+      })
+    )
+
+    press("0", { target: innerButton })
+    expect(onDigit).toHaveBeenCalledTimes(1)
+    expect(onDigit).toHaveBeenLastCalledWith(0)
+
+    const modal = document.createElement("div")
+    modal.setAttribute("role", "dialog")
+    modal.setAttribute("data-state", "open")
+    mount(modal)
+
+    press("2", { target: innerButton })
+    expect(onDigit).toHaveBeenCalledTimes(1)
+  })
+
   it("does not bind while disabled and unbinds on unmount", () => {
     const { rerender, unmount } = renderHook(
       ({ enabled }: { enabled: boolean }) =>

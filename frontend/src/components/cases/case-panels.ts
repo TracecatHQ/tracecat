@@ -2,6 +2,7 @@ import {
   Activity,
   AlignLeft,
   Braces,
+  Info,
   ListChecks,
   ListTree,
   type LucideIcon,
@@ -33,21 +34,45 @@ export const CASE_PANEL_KEYS = [
 /** One key from {@link CASE_PANEL_KEYS}. */
 export type CasePanelKey = (typeof CASE_PANEL_KEYS)[number]
 
+/** Embedded/preview-only panel key holding Timestamps, Properties, Tasks summary, and Fields. */
+export const CASE_PROPERTIES_PANEL_KEY = "properties" as const
+
+/** Key for the preview-only Properties panel. */
+export type CasePropertiesPanelKey = typeof CASE_PROPERTIES_PANEL_KEY
+
+/** Any panel key that can be active in the switcher, including preview-only Properties. */
+export type CaseActivePanelKey = CasePanelKey | CasePropertiesPanelKey
+
 /** Panel shown when `?tab=` is absent, unrecognized, or entitlement-locked. */
 export const DEFAULT_CASE_PANEL: CasePanelKey = "description"
 
-/** Static definition of one switcher panel. */
-export interface CasePanelDefinition {
-  key: CasePanelKey
+/** Static definition of one switcher panel (route or preview-only). */
+export interface CaseActivePanelDefinition<
+  K extends CaseActivePanelKey = CaseActivePanelKey,
+> {
+  key: K
   label: string
   icon: LucideIcon
   /**
-   * 1-based digit shortcut matching the panel's display position. Never
-   * derived from the visible button list, so an entitlement-locked panel never
+   * Digit shortcut matching the panel's display position (`0` for the
+   * preview-only Properties tab, `1`–`9` for route panels). Never derived
+   * from the visible button list, so an entitlement-locked panel never
    * renumbers the others.
    */
   shortcut: number
 }
+
+/** Static definition of one route switcher panel. */
+export type CasePanelDefinition = CaseActivePanelDefinition<CasePanelKey>
+
+/** Preview-only Properties tab definition (shortcut `0`), shown before Description. */
+export const CASE_PROPERTIES_PANEL: CaseActivePanelDefinition<CasePropertiesPanelKey> =
+  {
+    key: CASE_PROPERTIES_PANEL_KEY,
+    label: "Properties",
+    icon: Info,
+    shortcut: 0,
+  }
 
 /** Panel definitions in display order. */
 export const CASE_PANELS: readonly CasePanelDefinition[] = [
@@ -115,12 +140,31 @@ export function parseCasePanelKey(
   return null
 }
 
+/**
+ * Parses a raw tab key for embedded/preview mode, accepting `"properties"` in
+ * addition to all route {@link CASE_PANEL_KEYS}.
+ */
+export function parseCaseEmbeddedPanelKey(
+  value: string | null | undefined
+): CaseActivePanelKey | null {
+  if (value === CASE_PROPERTIES_PANEL_KEY) {
+    return CASE_PROPERTIES_PANEL_KEY
+  }
+  return parseCasePanelKey(value)
+}
+
 /** DOM id for a panel's `role="tab"` button. */
-export function casePanelTabId(idPrefix: string, key: CasePanelKey): string {
+export function casePanelTabId(
+  idPrefix: string,
+  key: CaseActivePanelKey
+): string {
   return `${idPrefix}-tab-${key}`
 }
 
 /** DOM id for the `role="tabpanel"` container a tab controls. */
-export function casePanelPanelId(idPrefix: string, key: CasePanelKey): string {
+export function casePanelPanelId(
+  idPrefix: string,
+  key: CaseActivePanelKey
+): string {
   return `${idPrefix}-panel-${key}`
 }
