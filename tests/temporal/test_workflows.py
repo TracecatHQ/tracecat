@@ -808,6 +808,99 @@ async def test_workflow_env_workspace_id(
     }
 
 
+@pytest.mark.anyio
+async def test_workflow_env_urls(
+    monkeypatch: pytest.MonkeyPatch,
+    test_role: Role,
+    temporal_client: Client,
+    test_worker_factory: WorkerFactory,
+    test_executor_worker_factory: WorkerFactory,
+):
+    """ENV URL fields resolve cleanly without trailing slashes in workflows and subflows."""
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__PUBLIC_APP_URL",
+        "https://app.example.com/",
+    )
+    test_name = test_workflow_env_urls.__name__
+    wf_exec_id = generate_test_exec_id(test_name)
+    child_dsl = DSLInput(
+        title=f"{test_name}:child",
+        description="Return Tracecat URLs from ENV",
+        entrypoint=DSLEntrypoint(ref="a", expects={}),
+        actions=[
+            ActionStatement(
+                ref="a",
+                action="core.transform.reshape",
+                args={
+                    "value": {
+                        "app_url": "${{ ENV.app_url }}",
+                        "workspace_url": "${{ ENV.workspace_url }}",
+                        "workflow_url": "${{ ENV.workflow.url }}",
+                        "execution_url": "${{ ENV.workflow.execution_url }}",
+                        "execution_id": "${{ ENV.workflow.execution_id }}",
+                    }
+                },
+            )
+        ],
+        returns="${{ ACTIONS.a.result }}",
+    )
+    child_workflow = await _create_and_commit_workflow(child_dsl, test_role)
+
+    parent_dsl = DSLInput(
+        title=f"{test_name}:parent",
+        description="Return Tracecat URLs from ENV in the parent and a subflow",
+        entrypoint=DSLEntrypoint(ref="parent", expects={}),
+        actions=[
+            ActionStatement(
+                ref="parent",
+                action="core.transform.reshape",
+                args={
+                    "value": {
+                        "app_url": "${{ ENV.app_url }}",
+                        "workspace_url": "${{ ENV.workspace_url }}",
+                        "workflow_url": "${{ ENV.workflow.url }}",
+                        "execution_url": "${{ ENV.workflow.execution_url }}",
+                    }
+                },
+            ),
+            ActionStatement(
+                ref="child",
+                action="core.workflow.execute",
+                args={
+                    "workflow_id": child_workflow.id,
+                    "wait_strategy": WaitStrategy.WAIT.value,
+                    "trigger_inputs": {},
+                },
+            ),
+        ],
+        returns={
+            "parent": "${{ ACTIONS.parent.result }}",
+            "child": "${{ ACTIONS.child.result }}",
+        },
+    )
+
+    run_args = DSLRunArgs(dsl=parent_dsl, role=test_role, wf_id=TEST_WF_ID)
+    worker = test_worker_factory(temporal_client)
+    executor_worker = test_executor_worker_factory(temporal_client)
+    result = await _run_workflow(wf_exec_id, run_args, worker, executor_worker)
+
+    data = await to_data(result)
+    expected_ws_url = f"https://app.example.com/workspaces/{test_role.workspace_id}"
+    expected_parent_wf_url = f"{expected_ws_url}/workflows/{TEST_WF_ID.short()}"
+    expected_child_wf_url = f"{expected_ws_url}/workflows/{child_workflow.id}"
+    assert data["parent"]["app_url"] == "https://app.example.com"
+    assert data["parent"]["workspace_url"] == expected_ws_url
+    assert data["parent"]["workflow_url"] == expected_parent_wf_url
+    assert data["child"]["app_url"] == "https://app.example.com"
+    assert data["child"]["workspace_url"] == expected_ws_url
+    assert data["child"]["workflow_url"] == expected_child_wf_url
+    child_exec_suffix = data["child"]["execution_id"].split("/", 1)[1]
+    assert (
+        data["child"]["execution_url"]
+        == f"{expected_child_wf_url}/executions/{child_exec_suffix}"
+    )
+
+
 """Child workflow"""
 
 

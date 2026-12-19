@@ -2690,8 +2690,9 @@ Expressions are wrapped in `${{ }}`.
   `list_secrets_metadata`.
 - `VARS.<variable_name>.<key>`: workspace variable.
 - `ENV.<field>`: run metadata: `ENV.workflow.execution_id`,
-  `ENV.workflow.trigger_type`, `ENV.workflow.start_time`, `ENV.environment`,
-  `ENV.workspace_id`.
+  `ENV.workflow.trigger_type`, `ENV.workflow.start_time`, `ENV.workflow.url`,
+  `ENV.workflow.execution_url`, `ENV.environment`, `ENV.workspace_id`,
+  `ENV.app_url`, `ENV.workspace_url`.
 - `var.<name>`: current `for_each` item, bound by
   `${{ for var.<name> in <list> }}`. There is no `LOCAL` context.
 

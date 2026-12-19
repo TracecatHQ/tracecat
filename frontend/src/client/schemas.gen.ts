@@ -23437,6 +23437,14 @@ export const $DSLEnvironment = {
       type: "string",
       title: "Workspace Id",
     },
+    app_url: {
+      type: "string",
+      title: "App Url",
+    },
+    workspace_url: {
+      type: "string",
+      title: "Workspace Url",
+    },
     variables: {
       additionalProperties: true,
       type: "object",

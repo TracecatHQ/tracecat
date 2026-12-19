@@ -7269,6 +7269,8 @@ export type DSLEnvironment = {
   }
   environment?: string
   workspace_id?: string
+  app_url?: string
+  workspace_url?: string
   variables?: {
     [key: string]: unknown
   }

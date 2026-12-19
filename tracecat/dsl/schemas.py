@@ -454,6 +454,12 @@ class DSLEnvironment(TypedDict, total=False):
     workspace_id: str
     """ID of the workspace the workflow runs in."""
 
+    app_url: str
+    """Public base URL of the Tracecat web app, without a trailing slash."""
+
+    workspace_url: str
+    """Public URL of the workspace the workflow runs in."""
+
     variables: dict[str, Any]
     """Environment variables."""
 
