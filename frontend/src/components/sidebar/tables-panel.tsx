@@ -11,6 +11,9 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useMemo, useState } from "react"
 import type { TableFolderRead, TableReadMinimal } from "@/client"
+import { TableActions } from "@/components/tables/table-actions"
+import { DeleteTableDialog } from "@/components/tables/table-delete-dialog"
+import { TableMoveDialog } from "@/components/tables/table-folder-dialogs"
 import {
   Collapsible,
   CollapsibleContent,
@@ -29,6 +32,12 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   SidebarContent,
   SidebarGroup,
@@ -99,6 +108,11 @@ function compareTables(
 
 function formatColumnCount(count: number): string {
   return `${count} ${count === 1 ? "col" : "cols"}`
+}
+
+function formatFolderLabel(folder: TableFolderRead): string {
+  const trimmedPath = folder.path.replace(/^\/|\/$/g, "")
+  return trimmedPath || folder.name
 }
 
 /**
@@ -179,7 +193,7 @@ export function TablesFilterMenu({
                       value={folder.id}
                       className="text-xs"
                     >
-                      {folder.name}
+                      {formatFolderLabel(folder)}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
@@ -348,6 +362,8 @@ function TableAccordionItem({
   isActive,
   isOpen,
   onOpenChange,
+  onDeleteClick,
+  onMoveClick,
 }: {
   table: TableReadMinimal
   workspaceId: string
@@ -355,6 +371,8 @@ function TableAccordionItem({
   isActive: boolean
   isOpen: boolean
   onOpenChange: (open: boolean) => void
+  onDeleteClick: (table: TableReadMinimal) => void
+  onMoveClick: (table: TableReadMinimal) => void
 }) {
   const columnCount = table.column_count
   const columnCountTitle =
@@ -364,48 +382,60 @@ function TableAccordionItem({
 
   return (
     <Collapsible open={isOpen} onOpenChange={onOpenChange}>
-      <SidebarMenuItem>
-        <div className="flex items-center">
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              aria-label={`Toggle ${table.name} columns`}
-              className="flex size-6 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/60 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+      <RowMenuTarget>
+        <SidebarMenuItem>
+          <div className="flex items-center">
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Toggle ${table.name} columns`}
+                className="flex size-6 shrink-0 items-center justify-center rounded-sm text-sidebar-foreground/60 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+              >
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3.5 transition-transform",
+                    isOpen && "rotate-90"
+                  )}
+                />
+              </button>
+            </CollapsibleTrigger>
+            <SidebarMenuButton
+              asChild
+              isActive={isActive}
+              className="min-w-0 flex-1 text-xs [&>svg]:size-3.5"
             >
-              <ChevronRightIcon
-                aria-hidden="true"
-                className={cn(
-                  "size-3.5 transition-transform",
-                  isOpen && "rotate-90"
-                )}
-              />
-            </button>
-          </CollapsibleTrigger>
-          <SidebarMenuButton
-            asChild
-            isActive={isActive}
-            className="min-w-0 flex-1 text-xs [&>svg]:size-3.5"
-          >
-            <Link href={`${tablesPath}/${table.id}`}>
-              <Table2Icon className="shrink-0 text-muted-foreground" />
-              <span className="truncate">{table.name}</span>
-              {columnCount !== undefined ? (
-                <span
-                  title={columnCountTitle}
-                  className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground"
-                >
-                  {formatColumnCount(columnCount)}
-                </span>
-              ) : null}
-            </Link>
-          </SidebarMenuButton>
-        </div>
-        <CollapsibleContent>
-          {isOpen ? (
-            <TableColumnsList workspaceId={workspaceId} tableId={table.id} />
-          ) : null}
-        </CollapsibleContent>
-      </SidebarMenuItem>
+              <Link href={`${tablesPath}/${table.id}`}>
+                <Table2Icon className="shrink-0 text-muted-foreground" />
+                <span className="truncate">{table.name}</span>
+                {columnCount !== undefined ? (
+                  <span
+                    title={columnCountTitle}
+                    className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground"
+                  >
+                    {formatColumnCount(columnCount)}
+                  </span>
+                ) : null}
+              </Link>
+            </SidebarMenuButton>
+            <RowMenu>
+              <RowMenuButton className="shrink-0 opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+              <RowMenuContent>
+                <TableActions
+                  table={table}
+                  onDeleteClick={onDeleteClick}
+                  onMoveClick={onMoveClick}
+                />
+              </RowMenuContent>
+            </RowMenu>
+          </div>
+          <CollapsibleContent>
+            {isOpen ? (
+              <TableColumnsList workspaceId={workspaceId} tableId={table.id} />
+            ) : null}
+          </CollapsibleContent>
+        </SidebarMenuItem>
+      </RowMenuTarget>
     </Collapsible>
   )
 }
@@ -440,6 +470,10 @@ export function TablesPanel({
   })
   const [searchQuery, setSearchQuery] = useState("")
   const [openTableIds, setOpenTableIds] = useState<Set<string>>(() => new Set())
+  const [tableToDelete, setTableToDelete] = useState<TableReadMinimal | null>(
+    null
+  )
+  const [tableToMove, setTableToMove] = useState<TableReadMinimal | null>(null)
 
   const normalizedQuery = searchQuery.trim().toLowerCase()
   const hasFilters = normalizedQuery.length > 0 || folderFilter !== "all"
@@ -479,6 +513,24 @@ export function TablesPanel({
 
   return (
     <SidebarContent>
+      {tableToDelete ? (
+        <DeleteTableDialog
+          table={tableToDelete}
+          open
+          onOpenChange={(open) => {
+            if (!open) setTableToDelete(null)
+          }}
+        />
+      ) : null}
+      {tableToMove ? (
+        <TableMoveDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setTableToMove(null)
+          }}
+          table={tableToMove}
+        />
+      ) : null}
       <SidebarGroup className="pb-1 pt-0">
         <SidebarGroupContent>
           <div className="relative flex items-center">
@@ -536,6 +588,8 @@ export function TablesPanel({
                 isActive={table.id === activeTableId}
                 isOpen={openTableIds.has(table.id)}
                 onOpenChange={(open) => setTableOpen(table.id, open)}
+                onDeleteClick={setTableToDelete}
+                onMoveClick={setTableToMove}
               />
             ))}
           </SidebarMenu>
