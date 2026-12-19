@@ -1,16 +1,14 @@
 "use client"
 
+import { Columns3Icon } from "lucide-react"
 import type { ReactNode } from "react"
 import type { TableColumnRead } from "@/client"
+import {
+  IconFilterSelect,
+  ListCount,
+} from "@/components/dashboard/list-controls"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 
 /** Props for {@link TableRowSearchBar}. */
 export interface TableRowSearchBarProps {
@@ -29,8 +27,8 @@ export interface TableRowSearchBarProps {
 }
 
 /**
- * The table detail toolbar: search and count above selection, search scope,
- * and pagination.
+ * The table detail toolbar: search, count, pagination, and the column-scope
+ * select; row selection below.
  */
 export function TableRowSearchBar({
   searchableColumns,
@@ -48,11 +46,27 @@ export function TableRowSearchBar({
     <>
       <PageToolbar
         actions={
-          rowCount !== undefined && rowCount > 0 ? (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {rowCount} {rowCount === 1 ? "row" : "rows"}
-            </span>
-          ) : undefined
+          <>
+            {rowCount !== undefined && rowCount > 0 ? (
+              <ListCount
+                count={rowCount}
+                label={rowCount === 1 ? "row" : "rows"}
+              />
+            ) : null}
+            {pagination}
+            {canSearch && column ? (
+              <IconFilterSelect
+                label="Column"
+                icon={Columns3Icon}
+                value={column}
+                options={searchableColumns.map(({ name }) => ({
+                  value: name,
+                  label: name,
+                }))}
+                onChange={onColumnChange}
+              />
+            ) : null}
+          </>
         }
       >
         <ListHeaderSearch
@@ -66,25 +80,9 @@ export function TableRowSearchBar({
           disabled={!canSearch}
         />
       </PageToolbar>
-      <PageFilterBar selection={{ selectAll }} trailing={pagination}>
-        {canSearch && column && (
-          <Select value={column} onValueChange={onColumnChange}>
-            <SelectTrigger
-              aria-label="Column to search"
-              className="h-6 w-auto max-w-48 gap-1.5 px-2 text-xs font-medium shadow-none"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              {searchableColumns.map((option) => (
-                <SelectItem key={option.id} value={option.name}>
-                  {option.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </PageFilterBar>
+      {selectAll ? (
+        <PageFilterBar selection={{ selectAll }}>{null}</PageFilterBar>
+      ) : null}
     </>
   )
 }

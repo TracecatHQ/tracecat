@@ -9,7 +9,7 @@ const column: TableColumnRead = {
   type: "TEXT",
 }
 
-it("puts row selection before the column filter and reuses the pagination band", () => {
+it("keeps search, pagination, and the column filter in the top band", () => {
   render(
     <TableRowSearchBar
       searchableColumns={[column]}
@@ -17,6 +17,7 @@ it("puts row selection before the column filter and reuses the pagination band",
       onTermChange={jest.fn()}
       column={column.name}
       onColumnChange={jest.fn()}
+      rowCount={5}
       selectAll={<ListSelectionCheckbox aria-label="Select all visible rows" />}
       pagination={<button type="button">Next page</button>}
     />
@@ -26,19 +27,40 @@ it("puts row selection before the column filter and reuses the pagination band",
   expect(
     within(searchBand).getByRole("textbox", { name: "Search rows" })
   ).toBeInTheDocument()
+  expect(within(searchBand).getByText("5 rows")).toBeInTheDocument()
+  expect(
+    within(searchBand).getByRole("button", { name: "Next page" })
+  ).toBeInTheDocument()
+  const columnFilter = within(searchBand).getByRole("combobox", {
+    name: "Column",
+  })
+  const nextPage = within(searchBand).getByRole("button", { name: "Next page" })
+  expect(nextPage.compareDocumentPosition(columnFilter)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING
+  )
   expect(within(searchBand).queryByRole("checkbox")).not.toBeInTheDocument()
   const filterBand = searchBand.nextElementSibling
   const selectAll = screen.getByRole("checkbox", {
     name: "Select all visible rows",
   })
-  const columnFilter = screen.getByRole("combobox", {
-    name: "Column to search",
-  })
-  const pagination = screen.getByRole("button", { name: "Next page" })
   expect(filterBand).toContainElement(selectAll)
-  expect(filterBand).toContainElement(columnFilter)
-  expect(filterBand).toContainElement(pagination)
   expect(selectAll.compareDocumentPosition(columnFilter)).toBe(
-    Node.DOCUMENT_POSITION_FOLLOWING
+    Node.DOCUMENT_POSITION_PRECEDING
   )
+})
+
+it("omits the selection band when there are no rows to select", () => {
+  render(
+    <TableRowSearchBar
+      searchableColumns={[column]}
+      term=""
+      onTermChange={jest.fn()}
+      column={column.name}
+      onColumnChange={jest.fn()}
+      pagination={<button type="button">Next page</button>}
+    />
+  )
+
+  const searchBand = screen.getByRole("banner")
+  expect(searchBand.nextElementSibling).toBeNull()
 })
