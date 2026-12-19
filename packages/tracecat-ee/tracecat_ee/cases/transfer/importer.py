@@ -29,7 +29,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
+from tracecat.case_types.schemas import (
+    CaseTypeCreate,
+    CaseTypeDefinition,
+    CaseTypeTask,
+)
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
+from tracecat.cases.schemas import CaseFieldCreate
 from tracecat.cases.service import CaseFieldsService
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import (
@@ -67,6 +73,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import TracecatException
+from tracecat.managed_resources.guard import hold_for_customer_write
 from tracecat.service import BaseWorkspaceService
 from tracecat.storage import blob
 from tracecat_ee.cases.transfer import tables as t
@@ -152,6 +159,12 @@ class CaseImporter(BaseWorkspaceService):
         self._skipped_cases: set[uuid.UUID] = set()
         self._skipped_sessions: set[uuid.UUID] = set()
         self._dropped: set[uuid.UUID] = set()
+        # Definitions a check would create: it writes nothing, so later steps
+        # read them from here.
+        self._fields_planned: set[str] = set()
+        self._dropdowns: dict[str, uuid.UUID] = {}
+        self._dropdown_options: dict[tuple[str, str], uuid.UUID] = {}
+        self._type_versions: dict[tuple[str, int], uuid.UUID] = {}
 
     def _new_id(self, source_id: uuid.UUID) -> uuid.UUID:
         """ID a source row gets in this workspace; stable across runs."""
@@ -215,6 +228,9 @@ class CaseImporter(BaseWorkspaceService):
         if report.cases_in_bundle > config.TRACECAT__CASE_TRANSFER_MAX_CASES:
             raise BundleError("The bundle holds more cases than one import allows")
         await self._map_users(report)
+        await self._create_fields()
+        await self._create_dropdowns()
+        await self._create_case_types()
         await self._import_cases(report)
         if report.blocking:
             report.issues = list(self._issues.lines.values())
@@ -267,13 +283,301 @@ class CaseImporter(BaseWorkspaceService):
                     email,
                 )
 
+    async def _create_fields(self) -> None:
+        """Create the custom fields of the bundle that this workspace lacks."""
+        fields = CaseFieldsService(self.session, self.role)
+        known = {column["name"] for column in await fields.list_fields()}
+        for batch in self._reader.read(t.CASE_FIELDS.name):
+            for row in batch:
+                if row["name"] in known:
+                    continue
+                try:
+                    params = CaseFieldCreate.model_validate(
+                        {
+                            "name": row["name"],
+                            "display_name": row["display_name"],
+                            "type": row["type"],
+                            "kind": row["kind"],
+                            "options": row["options"],
+                        }
+                    )
+                    if self._dry:
+                        self._fields_planned.add(params.name)
+                    else:
+                        # A savepoint keeps one bad field from failing the import.
+                        async with self.session.begin_nested():
+                            await self._create_field(fields, params)
+                except (TracecatException, ValueError, StatementError):
+                    # Its values are reported as a field that does not exist.
+                    continue
+                known.add(params.name)
+                self._issues.add(
+                    "field_created",
+                    "Custom fields that do not exist in this workspace are created.",
+                    params.name,
+                )
+
+    async def _create_field(
+        self, fields: CaseFieldsService, params: CaseFieldCreate
+    ) -> None:
+        """Add a field's column and schema entry without committing."""
+        await hold_for_customer_write(self.session, self.workspace_id)
+        await fields._ensure_schema_ready()
+        await fields.editor.create_column(params)
+        # The stored schema entry is an open JSON document.
+        entry: dict[str, Any] = {
+            "type": params.type.value,
+            "display_name": params.display_name or params.name,
+        }
+        if params.options:
+            entry["options"] = params.options
+        if params.kind is not None:
+            entry["kind"] = params.kind.value
+        await fields._update_field_schema(params.name, entry)
+
+    async def _create_dropdowns(self) -> None:
+        """Create the dropdowns and options of the bundle that are missing here."""
+        existing = await self.session.execute(
+            select(
+                CaseDropdownDefinition.ref,
+                CaseDropdownDefinition.id,
+                CaseDropdownOption.ref,
+                CaseDropdownOption.id,
+            )
+            .outerjoin(
+                CaseDropdownOption,
+                CaseDropdownOption.definition_id == CaseDropdownDefinition.id,
+            )
+            .where(CaseDropdownDefinition.workspace_id == self.workspace_id)
+        )
+        for definition_ref, definition_id, option_ref, option_id in existing.tuples():
+            self._dropdowns[definition_ref] = definition_id
+            if option_ref is not None:
+                self._dropdown_options[(definition_ref, option_ref)] = option_id
+        definitions: list[Row] = []
+        for batch in self._reader.read(t.CASE_DROPDOWNS.name):
+            for row in batch:
+                if row["ref"] in self._dropdowns:
+                    continue
+                self._dropdowns[row["ref"]] = self._new_id(row["id"])
+                definitions.append(
+                    {
+                        "id": self._new_id(row["id"]),
+                        "workspace_id": self.workspace_id,
+                        "ref": row["ref"],
+                        "name": row["name"],
+                        "is_ordered": bool(row["is_ordered"]),
+                        "icon_name": row["icon_name"],
+                        "position": row["position"] or 0,
+                    }
+                )
+                self._issues.add(
+                    "dropdown_created",
+                    "Dropdowns and options that do not exist in this workspace"
+                    " are created.",
+                    row["name"],
+                )
+        options: list[Row] = []
+        for batch in self._reader.read(t.CASE_DROPDOWN_OPTIONS.name):
+            for row in batch:
+                key = (row["definition_ref"], row["ref"])
+                definition_id = self._dropdowns.get(row["definition_ref"])
+                if definition_id is None or key in self._dropdown_options:
+                    continue
+                self._dropdown_options[key] = self._new_id(row["id"])
+                options.append(
+                    {
+                        "id": self._new_id(row["id"]),
+                        "definition_id": definition_id,
+                        "ref": row["ref"],
+                        "label": row["label"],
+                        "icon_name": row["icon_name"],
+                        "color": row["color"],
+                        "position": row["position"] or 0,
+                    }
+                )
+                self._issues.add(
+                    "dropdown_created",
+                    "Dropdowns and options that do not exist in this workspace"
+                    " are created.",
+                    f"{row['definition_ref']}: {row['label']}",
+                )
+        if self._dry or not (definitions or options):
+            return
+        await hold_for_customer_write(self.session, self.workspace_id)
+        await self._insert(CaseDropdownDefinition, definitions)
+        await self._insert(CaseDropdownOption, options)
+
+    async def _local_definition(self, row: Row) -> CaseTypeCreate:
+        """A bundle's case type version as this workspace can store it.
+
+        Fields, tables and response actions it names that do not exist here
+        are left out: an import never creates tables or anything that runs.
+
+        Raises:
+            ValueError: If what is left is not a valid case type.
+        """
+        definition = CaseTypeDefinition.model_validate(row["definition"] or {})
+        label = f"{row['ref']} v{row['version']}"
+        fields = CaseFieldsService(self.session, self.role)
+        known_fields = {column["name"] for column in await fields.list_fields()}
+        known_fields |= self._fields_planned
+        tables = await self.session.scalars(
+            select(Table.name).where(
+                Table.workspace_id == self.workspace_id,
+                Table.name.in_(definition.tables),
+            )
+        )
+        known_tables = set(tables.all())
+        actions = await self.session.execute(
+            select(ResponseAction.ref, ResponseAction.id).where(
+                ResponseAction.workspace_id == self.workspace_id
+            )
+        )
+        action_ids = dict(actions.tuples().all())
+        reduced = False
+
+        def local(task: CaseTypeTask) -> CaseTypeTask:
+            nonlocal reduced
+            if task.response_action is None:
+                return task
+            if (action_id := action_ids.get(str(task.response_action))) is not None:
+                return task.model_copy(update={"response_action": action_id})
+            reduced = True
+            return task.model_copy(update={"response_action": None, "args": None})
+
+        kept_fields = [name for name in definition.fields if name in known_fields]
+        kept_tables = [name for name in definition.tables if name in known_tables]
+        reduced = len(kept_fields) < len(definition.fields) or len(kept_tables) < len(
+            definition.tables
+        )
+        document = definition.model_copy(
+            update={
+                "fields": kept_fields,
+                "tables": kept_tables,
+                "task_groups": [
+                    group.model_copy(
+                        update={"tasks": [local(task) for task in group.tasks]}
+                    )
+                    for group in definition.task_groups
+                ],
+                "tasks": [local(task) for task in definition.tasks],
+            }
+        ).model_dump(mode="json")
+        # Validated again: task text may name a field or table left out above.
+        params = CaseTypeCreate.model_validate(
+            {
+                "ref": row["ref"],
+                "name": row["name"],
+                "description": row["description"],
+                "icon": row["icon"],
+                "icon_color": row["icon_color"],
+                "definition": document,
+            }
+        )
+        if reduced:
+            self._issues.add(
+                "case_type_reduced",
+                "Case types created without the fields, tables or response"
+                " actions that do not exist in this workspace.",
+                label,
+            )
+        return params
+
+    async def _create_case_types(self) -> None:
+        """Create the case type versions of the bundle that are missing here."""
+        existing = await self.session.execute(
+            select(
+                CaseType.ref,
+                CaseType.id,
+                CaseType.latest_version,
+                CaseTypeVersion.version,
+            )
+            .outerjoin(CaseTypeVersion, CaseTypeVersion.case_type_id == CaseType.id)
+            .where(CaseType.workspace_id == self.workspace_id)
+        )
+        types: dict[str, uuid.UUID] = {}
+        latest: dict[str, int] = {}
+        versions: set[tuple[str, int | None]] = set()
+        for ref, type_id, latest_version, version in existing.tuples():
+            types[ref] = type_id
+            latest[ref] = latest_version
+            versions.add((ref, version))
+        new_types: dict[str, Row] = {}
+        new_versions: list[Row] = []
+        raised: dict[str, int] = {}
+        for batch in self._reader.read(t.CASE_TYPES.name):
+            for row in batch:
+                ref, number = row["ref"], row["version"]
+                if (ref, number) in versions:
+                    continue
+                try:
+                    params = await self._local_definition(row)
+                except ValueError:
+                    # Its cases are reported and get the default type.
+                    continue
+                if ref not in types:
+                    types[ref] = uuid.uuid5(
+                        self.workspace_id, f"{self._source}:case_type:{ref}"
+                    )
+                    new_types[ref] = {
+                        "id": types[ref],
+                        "workspace_id": self.workspace_id,
+                        "ref": ref,
+                        "name": params.name,
+                        "description": params.description,
+                        "icon": params.icon,
+                        "icon_color": params.icon_color,
+                        "latest_version": number,
+                    }
+                elif ref in new_types:
+                    new_types[ref]["latest_version"] = max(
+                        new_types[ref]["latest_version"], number
+                    )
+                elif number > latest[ref]:
+                    # New cases of a type are created with its latest version.
+                    raised[ref] = latest[ref] = number
+                versions.add((ref, number))
+                self._type_versions[(ref, number)] = self._new_id(row["version_id"])
+                new_versions.append(
+                    {
+                        "id": self._new_id(row["version_id"]),
+                        "workspace_id": self.workspace_id,
+                        "case_type_id": types[ref],
+                        "version": number,
+                        "definition": params.definition.model_dump(mode="json"),
+                        "created_at": row["created_at"],
+                        "updated_at": row["updated_at"],
+                    }
+                )
+                self._issues.add(
+                    "case_type_created",
+                    "Case type versions that do not exist in this workspace"
+                    " are created.",
+                    f"{ref} v{number}",
+                )
+        if self._dry or not new_versions:
+            return
+        await hold_for_customer_write(self.session, self.workspace_id)
+        await self._insert(CaseType, list(new_types.values()))
+        await self._insert(CaseTypeVersion, new_versions)
+        for ref, number in raised.items():
+            await self.session.execute(
+                sa.update(CaseType)
+                .where(CaseType.id == types[ref])
+                .values(latest_version=number)
+            )
+
     async def _import_cases(self, report: CaseImportReport) -> None:
         versions = await self.session.execute(
             select(CaseType.ref, CaseTypeVersion.version, CaseTypeVersion.id)
             .join(CaseType, CaseType.id == CaseTypeVersion.case_type_id)
             .where(CaseTypeVersion.workspace_id == self.workspace_id)
         )
-        type_versions = {(ref, number): id for ref, number, id in versions.tuples()}
+        type_versions = {
+            **self._type_versions,
+            **{(ref, number): id for ref, number, id in versions.tuples()},
+        }
         renumber = self._params.on_case_number_conflict == "renumber"
         if renumber and not self._dry:
             # Numbers the database allocates must not land on a number a later
@@ -421,6 +725,7 @@ class CaseImporter(BaseWorkspaceService):
     async def _import_field_values(self) -> None:
         fields = CaseFieldsService(self.session, self.role)
         known = {column["name"] for column in await fields.list_fields()}
+        known |= self._fields_planned
         for batch in self._owned(t.CASE_FIELD_VALUES):
             for row in batch:
                 values: Row = {}
@@ -434,6 +739,12 @@ class CaseImporter(BaseWorkspaceService):
                         " their values were not imported.",
                         name,
                     )
+                # A field the check would create has no column to check against.
+                values = {
+                    name: value
+                    for name, value in values.items()
+                    if name not in self._fields_planned
+                }
                 # Each value is checked alone, in the check as well, so one
                 # rejected value is reported and does not drop the others.
                 normalized: Row = {}
@@ -509,25 +820,7 @@ class CaseImporter(BaseWorkspaceService):
             await self._insert(CaseTagLink, links, skip_conflicts=True)
 
     async def _import_dropdowns(self) -> None:
-        options = await self.session.execute(
-            select(
-                CaseDropdownDefinition.ref,
-                CaseDropdownDefinition.id,
-                CaseDropdownOption.ref,
-                CaseDropdownOption.id,
-            )
-            .outerjoin(
-                CaseDropdownOption,
-                CaseDropdownOption.definition_id == CaseDropdownDefinition.id,
-            )
-            .where(CaseDropdownDefinition.workspace_id == self.workspace_id)
-        )
-        definitions: dict[str, uuid.UUID] = {}
-        option_ids: dict[tuple[str, str], uuid.UUID] = {}
-        for definition_ref, definition_id, option_ref, option_id in options.tuples():
-            definitions[definition_ref] = definition_id
-            if option_ref is not None:
-                option_ids[(definition_ref, option_ref)] = option_id
+        definitions, option_ids = self._dropdowns, self._dropdown_options
         for batch in self._owned(t.CASE_DROPDOWN_VALUES):
             values: list[Row] = []
             for row in batch:

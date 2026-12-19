@@ -251,12 +251,48 @@ CASE_TYPES = TableSpec(
         *_TIMESTAMPS,
     ),
 )
+CASE_FIELDS = TableSpec(
+    "case_fields",
+    (
+        Column("name", "str"),
+        Column("display_name", "str"),
+        Column("type", "str"),
+        Column("kind", "str"),
+        Column("options", "json"),
+    ),
+)
+CASE_DROPDOWNS = TableSpec(
+    "case_dropdowns",
+    (
+        Column("id", "uuid"),
+        Column("ref", "str"),
+        Column("name", "str"),
+        Column("is_ordered", "bool"),
+        Column("icon_name", "str"),
+        Column("position", "int"),
+    ),
+)
+CASE_DROPDOWN_OPTIONS = TableSpec(
+    "case_dropdown_options",
+    (
+        Column("id", "uuid"),
+        Column("definition_ref", "str"),
+        Column("ref", "str"),
+        Column("label", "str"),
+        Column("icon_name", "str"),
+        Column("color", "str"),
+        Column("position", "int"),
+    ),
+)
 
 SESSION_TABLES: tuple[TableSpec, ...] = (AGENT_SESSIONS, AGENT_SESSION_HISTORY)
 
 #: Every table a bundle may hold, in the order import writes them.
 TABLES: tuple[TableSpec, ...] = (
     USERS,
+    CASE_FIELDS,
+    CASE_DROPDOWNS,
+    CASE_DROPDOWN_OPTIONS,
     CASE_TYPES,
     CASES,
     CASE_FIELD_VALUES,

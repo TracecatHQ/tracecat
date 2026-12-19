@@ -28,9 +28,32 @@ from tracecat_ee.cases.transfer.types import BUNDLE_SCHEMA_VERSION, BundleError
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.case_types.schemas import (
+    CaseTypeCreate,
+    CaseTypeDefinition,
+    CaseTypeTask,
+)
+from tracecat.case_types.service import CaseTypesService
+from tracecat.case_types.store import get_pinned_case_type
+from tracecat.cases.dropdowns.schemas import (
+    CaseDropdownDefinitionCreate,
+    CaseDropdownOptionCreate,
+    CaseDropdownValueInput,
+)
+from tracecat.cases.dropdowns.service import CaseDropdownDefinitionsService
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
-from tracecat.cases.schemas import CaseCommentCreate, CaseCreate, CaseTaskCreate
-from tracecat.cases.service import CaseCommentsService, CasesService, CaseTasksService
+from tracecat.cases.schemas import (
+    CaseCommentCreate,
+    CaseCreate,
+    CaseFieldCreate,
+    CaseTaskCreate,
+)
+from tracecat.cases.service import (
+    CaseCommentsService,
+    CaseFieldsService,
+    CasesService,
+    CaseTasksService,
+)
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.db.models import (
     AgentSession,
@@ -39,6 +62,9 @@ from tracecat.db.models import (
     Case,
     CaseAgentSessionInteraction,
     CaseComment,
+    CaseDropdownDefinition,
+    CaseDropdownOption,
+    CaseDropdownValue,
     CaseEvent,
     CaseEventChange,
     CaseTag,
@@ -48,6 +74,7 @@ from tracecat.db.models import (
     User,
     Workspace,
 )
+from tracecat.tables.enums import SqlType
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -561,3 +588,99 @@ async def test_history_keeps_its_actors_and_names_ids_of_the_target_workspace(
     # The agent's chat is not in the bundle, so there is no session to name.
     assert actor.actor_id is None
     assert actor.on_behalf_of_user_id == member.id
+
+
+@pytest.fixture
+async def typed_case(session: AsyncSession, svc_role: Role) -> Case:
+    """A case of a custom type with a custom field value and a dropdown value."""
+    await CaseFieldsService(session, svc_role).create_field(
+        CaseFieldCreate(name="asset", display_name="Asset", type=SqlType.TEXT)
+    )
+    await CaseDropdownDefinitionsService(session, svc_role).create_definition(
+        CaseDropdownDefinitionCreate(
+            name="Environment",
+            ref="environment",
+            options=[CaseDropdownOptionCreate(label="Production", ref="production")],
+        )
+    )
+    await CaseTypesService(session, svc_role).create_case_type(
+        CaseTypeCreate(
+            ref="phishing",
+            name="Phishing",
+            definition=CaseTypeDefinition(
+                fields=["asset"],
+                tasks=[CaseTypeTask(title="Check ${{ case.fields.asset }}")],
+            ),
+        )
+    )
+    case = await CasesService(session, svc_role).create_case(
+        CaseCreate(
+            summary="Reported email",
+            description="Forwarded by the user",
+            status=CaseStatus.NEW,
+            priority=CasePriority.HIGH,
+            severity=CaseSeverity.MEDIUM,
+            case_type="phishing",
+            fields={"asset": "host-1"},
+            dropdown_values=[
+                CaseDropdownValueInput(
+                    definition_ref="environment", option_ref="production"
+                )
+            ],
+        )
+    )
+    await session.commit()
+    return case
+
+
+async def test_import_creates_missing_case_type_field_and_dropdown(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    typed_case: Case,
+    tmp_path: Path,
+) -> None:
+    bundle = await _export(session, svc_role, tmp_path)
+    work = tmp_path / "import"
+    work.mkdir()
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as reader:
+        check = await _import(session, target_role, reader, uuid.uuid4(), dry_run=True)
+        fields = CaseFieldsService(session, target_role)
+        assert await fields.list_field_definitions() == []
+        created = {issue.code for issue in check.issues}
+        assert {"field_created", "dropdown_created", "case_type_created"} <= created
+        assert "field_unmatched" not in created
+
+        report = await _import(session, target_role, reader, uuid.uuid4())
+        await _import(session, target_role, reader, uuid.uuid4())
+
+    assert {issue.code for issue in report.issues} == {
+        "field_created",
+        "dropdown_created",
+        "case_type_created",
+    }
+    [case] = await _cases(session, target_role)
+    assert target_role.workspace_id is not None
+    assert case.case_type_version_id is not None
+    pinned = await get_pinned_case_type(
+        session, target_role.workspace_id, case.case_type_version_id
+    )
+    assert (pinned.case_type.ref, pinned.version.version) == ("phishing", 1)
+    assert pinned.case_type.latest_version == 1
+    assert pinned.definition.fields == ["asset"]
+    values = await fields.batch_get_all_fields([case.id])
+    assert values[case.id]["asset"] == "host-1"
+    [definition] = [
+        field for field in await fields.list_field_definitions() if not field.reserved
+    ]
+    assert (definition.name, definition.display_name) == ("asset", "Asset")
+    labels = await session.execute(
+        select(CaseDropdownDefinition.name, CaseDropdownOption.label)
+        .join(
+            CaseDropdownValue,
+            CaseDropdownValue.definition_id == CaseDropdownDefinition.id,
+        )
+        .join(CaseDropdownOption, CaseDropdownOption.id == CaseDropdownValue.option_id)
+        .where(CaseDropdownValue.case_id == case.id)
+    )
+    assert labels.tuples().all() == [("Environment", "Production")]

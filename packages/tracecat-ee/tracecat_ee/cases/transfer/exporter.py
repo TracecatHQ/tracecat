@@ -52,6 +52,28 @@ from tracecat_ee.cases.transfer.schemas import CaseExportJobCreate
 from tracecat_ee.cases.transfer.types import BundleError, Row, TableSpec
 
 EXPORT_BATCH_SIZE = 1_000
+
+
+def _portable(definition: object, action_refs: dict[str, str]) -> object:
+    """A stored case type definition with its response actions named by ref.
+
+    A version stores response action IDs, which mean nothing in another
+    workspace.
+    """
+    match definition:
+        case dict():
+            return {
+                key: action_refs.get(value, value)
+                if key == "response_action" and isinstance(value, str)
+                else _portable(value, action_refs)
+                for key, value in definition.items()
+            }
+        case list():
+            return [_portable(item, action_refs) for item in definition]
+        case _:
+            return definition
+
+
 _HISTORY_BATCH_SIZE = 500
 _ID_CHUNK = 500
 
@@ -613,29 +635,85 @@ class CaseExporter(BaseWorkspaceService):
                     .order_by(users.id),
                 ),
             )
+        fields = CaseFieldsService(self.session, self.role)
+        writer.write(
+            t.CASE_FIELDS.name,
+            [
+                {
+                    "name": definition.name,
+                    "display_name": definition.display_name,
+                    "type": definition.type.value,
+                    "kind": definition.kind.value if definition.kind else None,
+                    "options": definition.options,
+                }
+                for definition in await fields.list_field_definitions()
+                if not definition.reserved
+            ],
+        )
+        await self._write(
+            writer,
+            t.CASE_DROPDOWNS,
+            select(
+                CaseDropdownDefinition.id,
+                CaseDropdownDefinition.ref,
+                CaseDropdownDefinition.name,
+                CaseDropdownDefinition.is_ordered,
+                CaseDropdownDefinition.icon_name,
+                CaseDropdownDefinition.position,
+            )
+            .where(CaseDropdownDefinition.workspace_id == self.workspace_id)
+            .order_by(CaseDropdownDefinition.position, CaseDropdownDefinition.ref),
+            state,
+        )
+        await self._write(
+            writer,
+            t.CASE_DROPDOWN_OPTIONS,
+            select(
+                CaseDropdownOption.id,
+                CaseDropdownDefinition.ref,
+                CaseDropdownOption.ref,
+                CaseDropdownOption.label,
+                CaseDropdownOption.icon_name,
+                CaseDropdownOption.color,
+                CaseDropdownOption.position,
+            )
+            .join(
+                CaseDropdownDefinition,
+                CaseDropdownDefinition.id == CaseDropdownOption.definition_id,
+            )
+            .where(CaseDropdownDefinition.workspace_id == self.workspace_id)
+            .order_by(CaseDropdownDefinition.ref, CaseDropdownOption.position),
+            state,
+        )
+        actions = await self.session.execute(
+            select(ResponseAction.id, ResponseAction.ref).where(
+                ResponseAction.workspace_id == self.workspace_id
+            )
+        )
+        action_refs = {str(action_id): ref for action_id, ref in actions.tuples()}
         version_ids = sorted(state.case_type_version_ids)
         for start in range(0, len(version_ids), _ID_CHUNK):
-            writer.write(
-                t.CASE_TYPES.name,
-                await self._rows(
-                    t.CASE_TYPES,
-                    select(
-                        CaseTypeVersion.id,
-                        CaseType.ref,
-                        CaseType.name,
-                        CaseType.description,
-                        CaseType.icon,
-                        CaseType.icon_color,
-                        CaseTypeVersion.version,
-                        CaseTypeVersion.definition,
-                        CaseTypeVersion.created_at,
-                        CaseTypeVersion.updated_at,
-                    )
-                    .join(CaseType, CaseType.id == CaseTypeVersion.case_type_id)
-                    .where(
-                        CaseTypeVersion.workspace_id == self.workspace_id,
-                        CaseTypeVersion.id.in_(version_ids[start : start + _ID_CHUNK]),
-                    )
-                    .order_by(CaseType.ref, CaseTypeVersion.version),
-                ),
+            rows = await self._rows(
+                t.CASE_TYPES,
+                select(
+                    CaseTypeVersion.id,
+                    CaseType.ref,
+                    CaseType.name,
+                    CaseType.description,
+                    CaseType.icon,
+                    CaseType.icon_color,
+                    CaseTypeVersion.version,
+                    CaseTypeVersion.definition,
+                    CaseTypeVersion.created_at,
+                    CaseTypeVersion.updated_at,
+                )
+                .join(CaseType, CaseType.id == CaseTypeVersion.case_type_id)
+                .where(
+                    CaseTypeVersion.workspace_id == self.workspace_id,
+                    CaseTypeVersion.id.in_(version_ids[start : start + _ID_CHUNK]),
+                )
+                .order_by(CaseType.ref, CaseTypeVersion.version),
             )
+            for row in rows:
+                row["definition"] = _portable(row["definition"], action_refs)
+            writer.write(t.CASE_TYPES.name, rows)
