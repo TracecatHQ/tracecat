@@ -947,6 +947,7 @@ class WorkspaceSyncService(SyncMappingService):
             remote_tree.files,
             commit_sha=remote_tree.commit_sha,
             tree_sha=remote_tree.tree_sha,
+            blob_paths=remote_tree.blob_paths,
         )
         resource_counts = self._resource_counts_from_spec(snapshot.spec)
         # Parse/manifest problems abort before we touch the database.
@@ -1394,6 +1395,7 @@ class WorkspaceSyncService(SyncMappingService):
         *,
         commit_sha: str = "",
         tree_sha: str | None = None,
+        blob_paths: Iterable[str] = (),
     ) -> tuple[WorkspaceRemoteSnapshot, list[PullDiagnostic]]:
         """Parse repository files into a remote snapshot and any diagnostics.
 
@@ -1406,7 +1408,9 @@ class WorkspaceSyncService(SyncMappingService):
         manifest = WorkspaceManifest()
         if manifest_content := files.get(MANIFEST_FILENAME):
             try:
-                manifest = workspace_manifest_from_json(manifest_content)
+                manifest = workspace_manifest_from_json(
+                    manifest_content, blob_paths=blob_paths or files
+                )
             except Exception as e:
                 diagnostics.append(
                     PullDiagnostic(
