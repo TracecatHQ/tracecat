@@ -1,6 +1,6 @@
 "use client"
 
-import { Maximize2, X } from "lucide-react"
+import { ExternalLink, X } from "lucide-react"
 import Link from "next/link"
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -218,13 +218,15 @@ export function CaseSidePanel({
                     >
                       <Link
                         href={caseHref(workspaceId, caseId)}
-                        aria-label="Open full page"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Open in new tab"
                       >
-                        <Maximize2 className="size-3.5" />
+                        <ExternalLink className="size-3.5" />
                       </Link>
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Open full page</TooltipContent>
+                  <TooltipContent>Open in new tab</TooltipContent>
                 </Tooltip>
               )}
               <DrawerClose
