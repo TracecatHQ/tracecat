@@ -3,6 +3,7 @@
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -10,55 +11,90 @@ import {
 import { useSidebar } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
 
-const STORAGE_KEY = "tracecat:app-sidebar-width"
-/** Icon rail plus the secondary panel, in px. */
+/** Width modes for page-link and item-list panels. */
+export type AppSidebarWidthMode = "pages" | "list"
+
+const STORAGE_KEYS: Record<AppSidebarWidthMode, string> = {
+  pages: "tracecat:app-sidebar-width",
+  list: "tracecat:app-sidebar-width:list",
+}
+
+/** Default expanded width in px for both modes. */
 export const APP_SIDEBAR_DEFAULT_WIDTH = 240
+/** Minimum expanded width in px for both modes. */
 export const APP_SIDEBAR_MIN_WIDTH = 208
-export const APP_SIDEBAR_MAX_WIDTH = 640
+/** Maximum expanded width in px for each mode. */
+export const APP_SIDEBAR_MAX_WIDTHS: Record<AppSidebarWidthMode, number> = {
+  pages: 416,
+  list: 560,
+}
 /** Dragging this far below the minimum width closes the panel. */
 const CLOSE_OVERSHOOT = 48
 /** Pointer travel below this counts as a click, not a drag. */
 const CLICK_TOLERANCE = 3
 
 const listeners = new Set<() => void>()
-let currentWidth: number | null = null
+const currentWidths: Record<AppSidebarWidthMode, number | null> = {
+  pages: null,
+  list: null,
+}
+let activeMode: AppSidebarWidthMode = "pages"
 
-function clampWidth(width: number): number {
+function clampWidth(width: number, mode: AppSidebarWidthMode): number {
   return Math.min(
-    APP_SIDEBAR_MAX_WIDTH,
+    APP_SIDEBAR_MAX_WIDTHS[mode],
     Math.max(APP_SIDEBAR_MIN_WIDTH, Math.round(width))
   )
 }
 
-function readWidth(): number {
+function readWidth(mode: AppSidebarWidthMode): number {
+  const currentWidth = currentWidths[mode]
   if (currentWidth !== null) {
     return currentWidth
   }
   let stored = Number.NaN
   try {
-    stored = Number(window.localStorage.getItem(STORAGE_KEY))
+    stored = Number(window.localStorage.getItem(STORAGE_KEYS[mode]))
   } catch {
     // Storage can be unavailable; fall back to the default width.
   }
-  currentWidth =
+  const width =
     Number.isFinite(stored) && stored > 0
-      ? clampWidth(stored)
+      ? clampWidth(stored, mode)
       : APP_SIDEBAR_DEFAULT_WIDTH
-  return currentWidth
+  currentWidths[mode] = width
+  return width
 }
 
-function writeWidth(width: number, persist: boolean) {
-  currentWidth = clampWidth(width)
+function notifyListeners() {
+  for (const listener of listeners) {
+    listener()
+  }
+}
+
+function writeWidth(
+  width: number,
+  mode: AppSidebarWidthMode,
+  persist: boolean
+) {
+  const clampedWidth = clampWidth(width, mode)
+  currentWidths[mode] = clampedWidth
   if (persist) {
     try {
-      window.localStorage.setItem(STORAGE_KEY, String(currentWidth))
+      window.localStorage.setItem(STORAGE_KEYS[mode], String(clampedWidth))
     } catch {
       // The width still applies for this page load.
     }
   }
-  for (const listener of listeners) {
-    listener()
+  notifyListeners()
+}
+
+function setActiveWidthMode(mode: AppSidebarWidthMode) {
+  if (activeMode === mode) {
+    return
   }
+  activeMode = mode
+  notifyListeners()
 }
 
 function subscribe(listener: () => void) {
@@ -69,15 +105,12 @@ function subscribe(listener: () => void) {
 }
 
 /**
- * Sidebar widths for the workspace `SidebarProvider`: expanded is the icon
- * rail plus the secondary panel at the width the user dragged it to; the
- * inset variant adds 1rem to the collapsed width, which leaves exactly the
- * icon rail.
+ * Returns the shared sidebar styles for the active pages or list width.
  */
 export function useAppSidebarStyle(): Record<string, string> {
   const width = useSyncExternalStore(
     subscribe,
-    readWidth,
+    () => readWidth(activeMode),
     () => APP_SIDEBAR_DEFAULT_WIDTH
   )
   return useMemo(
@@ -90,11 +123,15 @@ export function useAppSidebarStyle(): Record<string, string> {
 }
 
 /**
- * The secondary panel's right border. Drag it to resize the panel between
- * its minimum and maximum width, drag past the minimum to close the panel,
- * and click it to close or reopen the panel.
+ * Resize handle for a pages or list sidebar panel.
  */
-export function AppSidebarResizeHandle({ className }: { className?: string }) {
+export function AppSidebarResizeHandle({
+  className,
+  mode = "pages",
+}: {
+  className?: string
+  mode?: AppSidebarWidthMode
+}) {
   const { open, setOpen, toggleSidebar } = useSidebar()
   const drag = useRef<{
     startX: number
@@ -104,6 +141,10 @@ export function AppSidebarResizeHandle({ className }: { className?: string }) {
     moved: boolean
     closed: boolean
   }>()
+
+  useLayoutEffect(() => {
+    setActiveWidthMode(mode)
+  }, [mode])
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -115,14 +156,14 @@ export function AppSidebarResizeHandle({ className }: { className?: string }) {
         startX: event.clientX,
         // A closed panel reopens from its narrowest width.
         startWidth: open
-          ? readWidth()
+          ? readWidth(mode)
           : APP_SIDEBAR_MIN_WIDTH - CLOSE_OVERSHOOT,
-        restoreWidth: readWidth(),
+        restoreWidth: readWidth(mode),
         moved: false,
         closed: !open,
       }
     },
-    [open]
+    [mode, open]
   )
 
   const onPointerMove = useCallback(
@@ -151,9 +192,9 @@ export function AppSidebarResizeHandle({ className }: { className?: string }) {
         setOpen(true)
       }
       state.closed = false
-      writeWidth(width, false)
+      writeWidth(width, mode, false)
     },
-    [open, setOpen]
+    [mode, open, setOpen]
   )
 
   const onPointerUp = useCallback(
@@ -167,12 +208,16 @@ export function AppSidebarResizeHandle({ className }: { className?: string }) {
         return
       }
       if (state.moved) {
-        writeWidth(state.closed ? state.restoreWidth : readWidth(), true)
+        writeWidth(
+          state.closed ? state.restoreWidth : readWidth(mode),
+          mode,
+          true
+        )
       } else {
         toggleSidebar()
       }
     },
-    [toggleSidebar]
+    [mode, toggleSidebar]
   )
 
   return (

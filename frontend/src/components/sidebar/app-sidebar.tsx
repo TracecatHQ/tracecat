@@ -47,7 +47,10 @@ import { InboxNavItem } from "@/components/notifications/inbox-nav-item"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { AppMenu } from "@/components/sidebar/app-menu"
-import { AppSidebarResizeHandle } from "@/components/sidebar/app-sidebar-width"
+import {
+  AppSidebarResizeHandle,
+  type AppSidebarWidthMode,
+} from "@/components/sidebar/app-sidebar-width"
 import {
   ChatSessionsFilterMenu,
   ChatSessionsPanel,
@@ -1003,6 +1006,10 @@ export function AppSidebar({
       (isSettingsRoute && showSettings ? settingsSection : undefined) ??
       allSections.find((section) => !section.isLocked && !section.isPending))
   const showPanel = activeSection !== undefined && hasPanel(activeSection)
+  const appSidebarWidthMode: AppSidebarWidthMode =
+    activeSection?.listsChatSessions || activeSection?.listsTables
+      ? "list"
+      : "pages"
 
   return (
     <Sidebar
@@ -1081,7 +1088,7 @@ export function AppSidebar({
           <SectionPanel section={activeSection} />
         ) : null}
       </div>
-      {showPanel ? <AppSidebarResizeHandle /> : null}
+      {showPanel ? <AppSidebarResizeHandle mode={appSidebarWidthMode} /> : null}
     </Sidebar>
   )
 }
