@@ -8,8 +8,9 @@ import {
 import type { CaseTaskRead } from "@/client"
 import {
   CASE_PANELS,
-  type CasePanelDefinition,
-  type CasePanelKey,
+  CASE_PROPERTIES_PANEL,
+  type CaseActivePanelDefinition,
+  type CaseActivePanelKey,
   casePanelPanelId,
   casePanelTabId,
 } from "@/components/cases/case-panels"
@@ -34,9 +35,9 @@ export interface CaseTaskProgress {
 /** Props for {@link CasePanelSwitcher}. */
 export interface CasePanelSwitcherProps {
   /** Panel whose tab renders selected. */
-  activePanel: CasePanelKey
+  activePanel: CaseActivePanelKey
   /** Called with the clicked panel's key. */
-  onPanelChange: (panel: CasePanelKey) => void
+  onPanelChange: (panel: CaseActivePanelKey) => void
   /**
    * Unique prefix (from `useId()`) for tab/tabpanel DOM ids, so the case
    * route and an embedded chat artifact instance never collide.
@@ -51,10 +52,14 @@ export interface CasePanelSwitcherProps {
    */
   tasks?: CaseTaskRead[]
   /**
-   * Embedded (chat artifact) density: `size-6` buttons, ring only with no
-   * count text, and no shortcut hints — digit shortcuts bind route-side only.
+   * Embedded (preview / chat artifact) density: `size-6` buttons and ring only
+   * with no count text.
    */
   compact?: boolean
+  /** Prepend the preview-only Properties (`0`) tab before Description (`1`). */
+  showPropertiesTab?: boolean
+  /** Show digit shortcut `<Kbd>` hints in hover cards. Defaults to `!compact`. */
+  showShortcuts?: boolean
   /** Stack the tabs top to bottom (the route view's left rail). */
   orientation?: "horizontal" | "vertical"
   /** Extra classes for the tablist row (optical alignment at the call site). */
@@ -82,10 +87,16 @@ export function CasePanelSwitcher({
   taskProgress,
   tasks,
   compact = false,
+  showPropertiesTab = false,
+  showShortcuts,
   orientation = "horizontal",
   className,
 }: CasePanelSwitcherProps) {
   const vertical = orientation === "vertical"
+  const shortcutsVisible = showShortcuts ?? !compact
+  const panels: readonly CaseActivePanelDefinition[] = showPropertiesTab
+    ? [CASE_PROPERTIES_PANEL, ...CASE_PANELS]
+    : CASE_PANELS
   const previousKey = vertical ? "ArrowUp" : "ArrowLeft"
   const nextKey = vertical ? "ArrowDown" : "ArrowRight"
   const tablistRef = useRef<HTMLDivElement>(null)
@@ -138,7 +149,7 @@ export function CasePanelSwitcher({
       )}
       onKeyDown={handleTablistKeyDown}
     >
-      {CASE_PANELS.map((definition) => (
+      {panels.map((definition) => (
         <CasePanelTabButton
           key={definition.key}
           definition={definition}
@@ -148,6 +159,7 @@ export function CasePanelSwitcher({
           taskProgress={definition.key === "tasks" ? taskProgress : undefined}
           tasks={definition.key === "tasks" ? tasks : undefined}
           compact={compact}
+          showShortcuts={shortcutsVisible}
           vertical={vertical}
         />
       ))}
@@ -156,13 +168,14 @@ export function CasePanelSwitcher({
 }
 
 interface CasePanelTabButtonProps {
-  definition: CasePanelDefinition
+  definition: CaseActivePanelDefinition
   selected: boolean
-  onSelect: (panel: CasePanelKey) => void
+  onSelect: (panel: CaseActivePanelKey) => void
   idPrefix: string
   taskProgress?: CaseTaskProgress
   tasks?: CaseTaskRead[]
   compact: boolean
+  showShortcuts: boolean
   vertical: boolean
 }
 
@@ -174,6 +187,7 @@ function CasePanelTabButton({
   taskProgress,
   tasks,
   compact,
+  showShortcuts,
   vertical,
 }: CasePanelTabButtonProps) {
   const Icon = definition.icon
@@ -217,7 +231,7 @@ function CasePanelTabButton({
             {taskProgress.done}/{taskProgress.total}
           </span>
         )}
-        {!compact &&
+        {showShortcuts &&
           parseShortcutKeys({
             shortcutKeys: String(definition.shortcut),
           }).map((shortcutKey) => <Kbd key={shortcutKey}>{shortcutKey}</Kbd>)}

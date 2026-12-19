@@ -6,10 +6,19 @@ import { useEffect } from "react"
 export interface UseDigitShortcutsOptions {
   /** Number of digits to bind, starting at `1`. `count: 6` binds `1`–`6`. */
   count: number
-  /** Called with the 1-based digit that was pressed. */
+  /** Also bind `0` when `true`. Defaults to `false`. */
+  includeZero?: boolean
+  /** Called with the digit that was pressed. */
   onDigit: (digit: number) => void
   /** Binds the window listener only while `true`. Defaults to `true`. */
   enabled?: boolean
+  /**
+   * Optional root element of the view owning these shortcuts. When the view is
+   * mounted inside a non-modal drawer (`role="dialog"`), keydowns targeted
+   * inside that enclosing dialog are allowed while any other dialog layered
+   * over the view still blocks shortcuts.
+   */
+  hostElement?: HTMLElement | null
 }
 
 /**
@@ -45,14 +54,18 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * `window` listener with a non-editable target — without this check, pressing
  * a digit inside a dialog would switch the panel behind it.
  */
-function isBlockedByLayer(target: EventTarget | null): boolean {
-  if (
-    target instanceof HTMLElement &&
-    target.closest(
-      "[role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper]"
-    )
-  ) {
-    return true
+function isBlockedByLayer(
+  target: EventTarget | null,
+  hostElement?: HTMLElement | null
+): boolean {
+  if (target instanceof HTMLElement) {
+    if (target.closest("[data-radix-popper-content-wrapper]")) {
+      return true
+    }
+    const dialog = target.closest("[role='dialog'], [role='alertdialog']")
+    if (dialog && (!hostElement || !dialog.contains(hostElement))) {
+      return true
+    }
   }
   return Boolean(
     document.querySelector(
@@ -74,13 +87,16 @@ function isBlockedByLayer(target: EventTarget | null): boolean {
  */
 export function useDigitShortcuts({
   count,
+  includeZero = false,
   onDigit,
   enabled = true,
+  hostElement,
 }: UseDigitShortcutsOptions): void {
   useEffect(() => {
-    if (!enabled || count < 1) {
+    if (!enabled || (count < 1 && !includeZero)) {
       return
     }
+    const minDigit = includeZero ? 0 : 1
     const maxDigit = Math.min(count, 9)
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -97,10 +113,13 @@ export function useDigitShortcuts({
         return
       }
       const digit = event.key.charCodeAt(0) - "0".charCodeAt(0)
-      if (digit < 1 || digit > maxDigit) {
+      if (digit < minDigit || digit > maxDigit) {
         return
       }
-      if (isEditableTarget(event.target) || isBlockedByLayer(event.target)) {
+      if (
+        isEditableTarget(event.target) ||
+        isBlockedByLayer(event.target, hostElement)
+      ) {
         return
       }
       event.preventDefault()
@@ -109,5 +128,5 @@ export function useDigitShortcuts({
 
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [count, onDigit, enabled])
+  }, [count, includeZero, onDigit, enabled, hostElement])
 }
