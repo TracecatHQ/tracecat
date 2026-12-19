@@ -309,7 +309,12 @@ function ThreadRepliesBar({
             ) : null}
           </span>
         ) : null}
-        <span className="font-medium text-primary group-hover/replies:underline">
+        <span
+          className={cn(
+            "font-medium text-muted-foreground transition-colors group-hover/replies:text-foreground",
+            isActive && "text-foreground"
+          )}
+        >
           {formatReplyCount(replyCount)}
         </span>
         <ChevronRight
