@@ -2,6 +2,7 @@
 
 import {
   ChevronRightIcon,
+  FolderIcon,
   ListFilterIcon,
   SearchIcon,
   Table2Icon,
@@ -174,6 +175,10 @@ export function TablesFilterMenu({
           <>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger className="text-xs">
+                <FolderIcon
+                  aria-hidden="true"
+                  className="mr-2 size-3.5 text-muted-foreground"
+                />
                 Folder
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
