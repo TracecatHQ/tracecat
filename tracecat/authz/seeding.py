@@ -351,6 +351,12 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
     ScopeDefinition("case:create", "case", "create", "Create new cases"),
     ScopeDefinition("case:update", "case", "update", "Modify existing cases"),
     ScopeDefinition("case:delete", "case", "delete", "Delete cases"),
+    ScopeDefinition(
+        "case:export", "case", "export", "Export cases and their history to a bundle"
+    ),
+    ScopeDefinition(
+        "case:import", "case", "import", "Import cases and their history from a bundle"
+    ),
     # Form scopes
     ScopeDefinition("form:read", "form", "read", "View forms"),
     ScopeDefinition("form:create", "form", "create", "Create new forms"),

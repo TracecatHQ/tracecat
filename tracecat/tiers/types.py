@@ -164,6 +164,14 @@ class EntitlementsDict(TypedDict, total=False):
             " agent sessions",
         ),
     ]
+    case_import_export: Annotated[
+        bool,
+        Field(
+            title="Case import and export",
+            description="Whether workspace admins may export cases to a bundle and"
+            " import a bundle into a workspace",
+        ),
+    ]
 
 
 @dataclass(frozen=True, slots=True)

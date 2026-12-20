@@ -27,6 +27,7 @@ class Entitlement(StrEnum):
     TABLE_TRIGGERS = "table_triggers"
     CUSTOM_BRANDING = "custom_branding"
     CUSTOM_VIEWS = "custom_views"
+    CASE_IMPORT_EXPORT = "case_import_export"
 
 
 class ConcurrencyLimitName(StrEnum):

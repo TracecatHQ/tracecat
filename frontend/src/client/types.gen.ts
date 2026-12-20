@@ -2995,6 +2995,8 @@ export type BuildEdition = "oss" | "ee"
 
 export type BuiltinCaseViewId = "assigned_to_me"
 
+export type BundleFormat = "parquet" | "csv"
+
 /**
  * Lifecycle state for the durable backfill operation.
  */
@@ -4030,6 +4032,101 @@ export type CaseEventsWithUsers = {
 }
 
 /**
+ * A short-lived link to an export bundle.
+ */
+export type CaseExportDownload = {
+  url: string
+  file_name: string
+  /**
+   * Seconds until the link stops working.
+   */
+  expires_in: number
+}
+
+/**
+ * Which cases to export and what to put in the bundle.
+ */
+export type CaseExportJobCreate = {
+  /**
+   * Only cases created at or after this time.
+   */
+  created_after?: string | null
+  /**
+   * Only cases created before this time.
+   */
+  created_before?: string | null
+  /**
+   * Parquet bundles can be imported. CSV bundles are export-only.
+   */
+  format?: BundleFormat
+  /**
+   * Include agent chat sessions of the cases. Tool output in a session can hold sensitive data.
+   */
+  include_sessions?: boolean
+  /**
+   * Include attachment contents, not only their names and hashes.
+   */
+  include_attachment_bytes?: boolean
+  /**
+   * Days the finished bundle stays downloadable.
+   */
+  retention_days?: number
+}
+
+/**
+ * An export job.
+ */
+export type CaseExportJobRead = {
+  id: string
+  status: TransferStatus
+  params: CaseExportJobCreate
+  progress: CaseExportProgress
+  result?: CaseExportResult | null
+  error?: string | null
+  created_by: string
+  created_at: string
+  started_at?: string | null
+  finished_at?: string | null
+  /**
+   * When the bundle is deleted.
+   */
+  expires_at?: string | null
+  can_download?: boolean
+}
+
+/**
+ * How far an export has got.
+ */
+export type CaseExportProgress = {
+  total_cases?: number
+  exported_cases?: number
+}
+
+/**
+ * What a finished export bundle holds.
+ */
+export type CaseExportResult = {
+  cases?: number
+  rows?: {
+    [key: string]: number
+  }
+  attachment_files?: number
+  attachment_bytes?: number
+  /**
+   * Attachments whose contents were not in storage.
+   */
+  missing_attachments?: number
+  /**
+   * Bundle size in bytes.
+   */
+  size?: number
+  /**
+   * SHA-256 of the bundle.
+   */
+  sha256?: string | null
+}
+
+/**
  * Create a new case field.
  */
 export type CaseFieldCreate = {
@@ -4178,6 +4275,167 @@ export type CaseFilterMetadata = {
 }
 
 /**
+ * One line of the migration log: something that was not carried over as is.
+ */
+export type CaseImportIssue = {
+  code:
+    | "user_unmatched"
+    | "case_number_conflict"
+    | "case_exists"
+    | "field_created"
+    | "dropdown_created"
+    | "parent_unresolved"
+    | "mention_dropped"
+    | "tag_created"
+    | "dropdown_unmatched"
+    | "field_unmatched"
+    | "field_value_rejected"
+    | "workflow_unlinked"
+    | "response_action_unlinked"
+    | "linked_row_unresolved"
+    | "attachment_bytes_missing"
+    | "attachment_rejected"
+    | "agent_preset_unlinked"
+  message: string
+  count?: number
+  examples?: Array<string>
+}
+
+export type code =
+  | "user_unmatched"
+  | "case_number_conflict"
+  | "case_exists"
+  | "field_created"
+  | "dropdown_created"
+  | "parent_unresolved"
+  | "mention_dropped"
+  | "tag_created"
+  | "dropdown_unmatched"
+  | "field_unmatched"
+  | "field_value_rejected"
+  | "workflow_unlinked"
+  | "response_action_unlinked"
+  | "linked_row_unresolved"
+  | "attachment_bytes_missing"
+  | "attachment_rejected"
+  | "agent_preset_unlinked"
+
+/**
+ * Start a dry run or an import of an uploaded bundle.
+ */
+export type CaseImportJobCreate = {
+  /**
+   * ID returned by the bundle upload.
+   */
+  upload_id: string
+  /**
+   * Validate the bundle and report what would happen; write nothing.
+   */
+  dry_run?: boolean
+  /**
+   * When a case number is already used in this workspace: `fail` the job before writing, or `renumber` the imported case.
+   */
+  on_case_number_conflict?: CaseNumberConflict
+  file_name?: string | null
+}
+
+/**
+ * An import job.
+ */
+export type CaseImportJobRead = {
+  id: string
+  status: TransferStatus
+  dry_run: boolean
+  on_case_number_conflict: CaseNumberConflict
+  file_name?: string | null
+  progress: CaseImportProgress
+  report?: CaseImportReport | null
+  error?: string | null
+  created_by: string
+  created_at: string
+  started_at?: string | null
+  finished_at?: string | null
+  can_undo?: boolean
+}
+
+/**
+ * How far an import has got.
+ */
+export type CaseImportProgress = {
+  stage?: string
+  total_cases?: number
+  imported_cases?: number
+}
+
+/**
+ * Result of a dry run or an import.
+ */
+export type CaseImportReport = {
+  dry_run: boolean
+  source_workspace_id: string
+  source_exported_at: string
+  cases_in_bundle?: number
+  cases_imported?: number
+  /**
+   * Cases already imported from the same source.
+   */
+  cases_skipped?: number
+  cases_renumbered?: number
+  /**
+   * Rows per bundle table.
+   */
+  rows?: {
+    [key: string]: number
+  }
+  users_matched?: number
+  users_unmatched?: number
+  sessions_imported?: number
+  /**
+   * True when the import cannot run as configured.
+   */
+  blocking?: boolean
+  issues?: Array<CaseImportIssue>
+}
+
+/**
+ * Reserve an upload for a bundle of a known size.
+ */
+export type CaseImportUploadCreate = {
+  /**
+   * Exact size of the bundle in bytes. Storage refuses any other.
+   */
+  size: number
+}
+
+/**
+ * Where to send a bundle so it can be imported.
+ *
+ * The bundle goes straight to object storage, not through the API.
+ */
+export type CaseImportUploadRead = {
+  upload_id: string
+  /**
+   * Short-lived link to send the bundle to.
+   */
+  upload_url: string
+  method?: "PUT"
+  /**
+   * Headers the upload request must carry.
+   */
+  headers: {
+    [key: string]: string
+  }
+  /**
+   * Seconds until the link stops working.
+   */
+  expires_in: number
+  /**
+   * Largest bundle an import accepts.
+   */
+  max_bytes: number
+}
+
+/**
  * One table linked to a case.
  *
  * ``row_count`` counts links, including links whose source row was deleted.
@@ -4198,6 +4456,8 @@ export type CaseLinkedTableRead = {
  * How the cases page lays out the case list.
  */
 export type CaseListLayout = "minimal" | "columns"
+
+export type CaseNumberConflict = "fail" | "renumber"
 
 /**
  * Summary of a sub-case's parent case.
@@ -4843,6 +5103,13 @@ export type CaseTaskUpdate = {
   default_trigger_values?: {
     [key: string]: unknown
   } | null
+}
+
+/**
+ * Error body of the case export and import endpoints.
+ */
+export type CaseTransferError = {
+  detail: string
 }
 
 export type CaseTriggerConfig = {
@@ -7803,6 +8070,10 @@ export type EffectiveEntitlements = {
    * Whether users may save custom views of workflow runs and agent sessions
    */
   custom_views?: boolean
+  /**
+   * Whether workspace admins may export cases to a bundle and import a bundle into a workspace
+   */
+  case_import_export?: boolean
 }
 
 /**
@@ -7899,6 +8170,7 @@ export type Entitlement =
   | "table_triggers"
   | "custom_branding"
   | "custom_views"
+  | "case_import_export"
 
 /**
  * TypedDict for tier entitlements stored in JSONB.
@@ -7990,6 +8262,10 @@ export type EntitlementsDict = {
    * Whether users may save custom views of workflow runs and agent sessions
    */
   custom_views?: boolean
+  /**
+   * Whether workspace admins may export cases to a bundle and import a bundle into a workspace
+   */
+  case_import_export?: boolean
 }
 
 export type ErrorModel = {
@@ -11617,6 +11893,30 @@ export type Page_AgentPeerGroupMemberRead_ = {
 
 export type Page_AgentPeerGroupRead_ = {
   items: Array<AgentPeerGroupRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_CaseExportJobRead_ = {
+  items: Array<CaseExportJobRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_CaseImportJobRead_ = {
+  items: Array<CaseImportJobRead>
   /**
    * Next-page cursor
    */
@@ -17263,6 +17563,15 @@ export type ToolUseBlock = {
   }
 }
 
+export type TransferStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "undoing"
+  | "undone"
+  | "expired"
+
 export type Trigger = {
   type: "schedule" | "webhook"
   ref: string
@@ -22691,6 +23000,71 @@ export type CaseViewsUnpinCaseViewData = {
 }
 
 export type CaseViewsUnpinCaseViewResponse = void
+
+export type CasesCreateCaseExportJobData = {
+  requestBody: CaseExportJobCreate
+  workspaceId: string
+}
+
+export type CasesCreateCaseExportJobResponse = CaseExportJobRead
+
+export type CasesListCaseExportJobsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type CasesListCaseExportJobsResponse = Page_CaseExportJobRead_
+
+export type CasesGetCaseExportJobData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseExportJobResponse = CaseExportJobRead
+
+export type CasesGetCaseExportDownloadData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseExportDownloadResponse = CaseExportDownload
+
+export type CasesCreateCaseImportUploadData = {
+  requestBody: CaseImportUploadCreate
+  workspaceId: string
+}
+
+export type CasesCreateCaseImportUploadResponse = CaseImportUploadRead
+
+export type CasesCreateCaseImportJobData = {
+  requestBody: CaseImportJobCreate
+  workspaceId: string
+}
+
+export type CasesCreateCaseImportJobResponse = CaseImportJobRead
+
+export type CasesListCaseImportJobsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type CasesListCaseImportJobsResponse = Page_CaseImportJobRead_
+
+export type CasesGetCaseImportJobData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseImportJobResponse = CaseImportJobRead
+
+export type CasesUndoCaseImportJobData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesUndoCaseImportJobResponse = CaseImportJobRead
 
 export type CasesListCasesData = {
   /**
@@ -31149,6 +31523,245 @@ export type $OpenApiTs = {
          * Validation Error
          */
         422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/export-jobs": {
+    post: {
+      req: CasesCreateCaseExportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: CaseExportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: CaseTransferError
+      }
+    }
+    get: {
+      req: CasesListCaseExportJobsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_CaseExportJobRead_
+        /**
+         * Bad Request
+         */
+        400: CaseTransferError
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/export-jobs/{job_id}": {
+    get: {
+      req: CasesGetCaseExportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseExportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/export-jobs/{job_id}/download": {
+    get: {
+      req: CasesGetCaseExportDownloadData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseExportDownload
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-uploads": {
+    post: {
+      req: CasesCreateCaseImportUploadData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseImportUploadRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-jobs": {
+    post: {
+      req: CasesCreateCaseImportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: CaseImportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: CaseTransferError
+      }
+    }
+    get: {
+      req: CasesListCaseImportJobsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_CaseImportJobRead_
+        /**
+         * Bad Request
+         */
+        400: CaseTransferError
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-jobs/{job_id}": {
+    get: {
+      req: CasesGetCaseImportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseImportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-jobs/{job_id}/cases": {
+    delete: {
+      req: CasesUndoCaseImportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: CaseImportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: CaseTransferError
       }
     }
   }

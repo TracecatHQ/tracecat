@@ -2426,6 +2426,37 @@ class CaseFieldsService(CustomFieldsService):
             for row in rows
         }
 
+    async def batch_get_row_timestamps(
+        self, case_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[datetime, datetime]]:
+        """When each case's field value row was created and last updated."""
+        if not case_ids or await self.get_columns() is None:
+            return {}
+        conn = await self.session.connection()
+        stmt = (
+            sa.select(
+                sa.column("case_id"), sa.column("created_at"), sa.column("updated_at")
+            )
+            .select_from(sa.table(self.sanitized_table_name, schema=self.schema_name))
+            .where(sa.column("case_id").in_(case_ids))
+        )
+        result = await conn.execute(stmt)
+        return {
+            case_id: (created_at, updated_at)
+            for case_id, created_at, updated_at in result.tuples()
+        }
+
+    async def set_row_timestamps(
+        self, row_id: uuid.UUID, *, created_at: datetime, updated_at: datetime
+    ) -> None:
+        """Set a field value row's timestamps, for rows copied from elsewhere."""
+        table = self._table_definition()
+        await self.session.execute(
+            sa.update(table)
+            .where(table.c.id == row_id)
+            .values(created_at=created_at, updated_at=updated_at)
+        )
+
     async def batch_get_all_fields(
         self, case_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, dict[str, Any]]:

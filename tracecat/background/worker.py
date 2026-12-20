@@ -6,6 +6,8 @@ from datetime import timedelta
 
 import uvloop
 from temporalio.worker import Worker
+from tracecat_ee.cases.transfer.activities import CASE_TRANSFER_ACTIVITIES
+from tracecat_ee.cases.transfer.workflows import CaseTransferWorkflow
 
 from tracecat import config
 from tracecat.agent.usage.partitions import agent_usage_event_partitions_lifespan
@@ -107,6 +109,7 @@ BACKGROUND_WORKFLOWS: tuple[type, ...] = (
     ScheduleTriggerWorkflow,
     CaseDurationMoveWorkflow,
     TriggerEmissionReceiptRetentionWorkflow,
+    CaseTransferWorkflow,
 )
 
 
@@ -157,6 +160,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     move_case_duration_definitions_activity,
                     case_duration_move_done_activity,
                     prune_trigger_emission_receipts_activity,
+                    *CASE_TRANSFER_ACTIVITIES,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
                 disable_eager_activity_execution=True,

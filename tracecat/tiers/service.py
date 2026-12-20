@@ -215,6 +215,7 @@ class TierService(BaseService):
             table_triggers=resolve_entitlement("table_triggers"),
             custom_branding=resolve_entitlement("custom_branding"),
             custom_views=resolve_entitlement("custom_views"),
+            case_import_export=resolve_entitlement("case_import_export"),
         )
 
 

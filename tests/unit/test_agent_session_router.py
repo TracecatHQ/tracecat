@@ -138,6 +138,7 @@ def _agent_session_stub(**overrides: Any) -> SimpleNamespace:
         "artifacts": [],
         "parent_session_id": None,
         "spawned_by_session_id": None,
+        "imported_at": None,
         "forked_from_session_id": None,
     }
     values.update(overrides)
@@ -1709,6 +1710,7 @@ async def test_stream_session_events_lifecycle(
         id=session_id,
         parent_session_id=None,
         spawned_by_session_id=None,
+        imported_at=None,
         forked_from_session_id=None,
         entity_type=AgentSessionEntity.AGENT_PRESET,
         last_stream_id=None,
@@ -2374,6 +2376,7 @@ def test_a_teammate_may_act_only_on_shared_sessions(
         entity_type=entity_type,
         created_by=None if ownerless else uuid.uuid4(),
         spawned_by_session_id=uuid.uuid4() if subagent else None,
+        imported_at=None,
     )
     read = _session_read(
         session_stub,

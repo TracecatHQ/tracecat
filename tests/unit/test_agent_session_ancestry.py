@@ -433,3 +433,62 @@ async def test_child_session_messages_remain_readable(entitled: bool) -> None:
     assert payload["spawned_by_session_id"] == str(parent.id)
     assert [message["role"] for message in payload["messages"]] == ["user"]
     assert "Summarize the alerts" in str(payload["messages"])
+
+
+IMPORTED_TURN_REJECTION = (
+    "Imported chat sessions are read-only and cannot receive new messages"
+)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "turn_request",
+    [
+        BasicChatRequest(message="Hi"),
+        _user_message(),
+        ContinueRunRequest(
+            decisions=[ApprovalDecision(tool_call_id="call-1", action="approve")]
+        ),
+    ],
+    ids=["basic", "vercel", "continuation"],
+)
+async def test_imported_sessions_reject_direct_turns(
+    turn_request: BasicChatRequest | VercelChatRequest | ContinueRunRequest,
+) -> None:
+    service, db, role = _service()
+    imported = _session_row(role, imported_at=datetime.now(UTC))
+    with (
+        patch.object(service, "get_session", AsyncMock(return_value=imported)),
+        patch("tracecat.agent.session.service.get_agent_backend") as resolve,
+    ):
+        with pytest.raises(ValueError, match=IMPORTED_TURN_REJECTION):
+            await service.run_turn(imported.id, turn_request)
+    resolve.assert_not_called()
+    db.add.assert_not_called()
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_imported_sessions_reject_caller_owned_turns() -> None:
+    service, db, role = _service()
+    imported = _session_row(role, imported_at=datetime.now(UTC))
+    with patch.object(service, "get_session", AsyncMock(return_value=imported)):
+        with pytest.raises(ValueError, match=IMPORTED_TURN_REJECTION):
+            await service.prepare_new_turn(imported.id, "Hi")
+    db.add.assert_not_called()
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_imported_sessions_cannot_be_forked() -> None:
+    service, db, role = _service()
+    imported = _session_row(role, imported_at=datetime.now(UTC))
+    result = Mock()
+    result.tuples.return_value.one_or_none.return_value = (imported, None)
+    db.execute.return_value = result
+
+    with pytest.raises(ValueError, match="cannot be forked"):
+        await service.fork_session(imported.id)
+
+    db.add.assert_not_called()
+    db.commit.assert_not_awaited()

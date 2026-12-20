@@ -180,7 +180,7 @@ describe("AdminTiersTable", () => {
 
     await userEvent.click(
       within(enterpriseRow as HTMLElement).getByRole("button", {
-        name: /3 of 21 features enabled on Enterprise/,
+        name: /3 of 22 features enabled on Enterprise/,
       })
     )
     expect(await screen.findByText("Enterprise features")).toBeInTheDocument()
