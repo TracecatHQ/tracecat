@@ -442,7 +442,7 @@ function CaseImportSettings({ workspaceId }: { workspaceId: string }) {
               type="file"
               accept=".zip,application/zip"
               aria-label="Bundle"
-              className="h-8 w-64 text-xs"
+              className="h-8 w-40 text-xs sm:w-64"
               onChange={(event) => {
                 setFile(event.target.files?.[0] ?? null)
                 setChecked(null)
