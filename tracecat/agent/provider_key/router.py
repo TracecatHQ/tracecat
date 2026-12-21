@@ -11,6 +11,7 @@ from tracecat.agent.exceptions import ProviderKeyCheckError
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
     AgentProviderKeyBindingRead,
+    AgentProviderKeyBindingUpdate,
     AgentProviderKeyCreate,
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
@@ -148,6 +149,26 @@ async def create_agent_provider_key_binding(
     service = AgentProviderKeyService(session, role=role)
     with _http_errors():
         binding = await service.create_binding(params)
+        await session.commit()
+    return binding
+
+
+@router.put("/agent-provider-key-bindings/{binding_id}")
+@require_scope("agent:update")
+async def replace_agent_provider_key_binding_key(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+    binding_id: UUID,
+    params: AgentProviderKeyBindingUpdate,
+) -> AgentProviderKeyBindingRead:
+    """Replace the key a workspace or agent preset uses for the binding's provider.
+
+    A null key blocks the organization's default credentials there instead.
+    """
+    service = AgentProviderKeyService(session, role=role)
+    with _http_errors():
+        binding = await service.replace_binding_key(binding_id, params)
         await session.commit()
     return binding
 

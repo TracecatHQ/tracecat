@@ -429,12 +429,13 @@ async def _load_runtime_credentials(
         else:
             message = f"The stored {provider} credentials cannot be read."
         raise AgentProviderCredentialsNotFoundError(
-            f"{message} An admin can re-enter them."
+            f"{message} Ask an organization admin to re-enter them."
         ) from e
     if not values and bound_to is not None:
         # A bound key never falls back, so it is not a missing source.
         raise AgentProviderCredentialsNotFoundError(
-            f"The {provider} key bound to this {bound_to} has no values."
+            f"The {provider} key bound to this {bound_to} has no values. "
+            "Ask an organization admin to re-enter them."
         )
     if values is not None and source is ProviderCredentialSource.WORKSPACE_SECRET:
         # Workspace members can edit this secret, so its external ID never wins.

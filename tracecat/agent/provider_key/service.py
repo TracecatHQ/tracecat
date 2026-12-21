@@ -33,6 +33,7 @@ from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
     AgentProviderKeyBindingRead,
+    AgentProviderKeyBindingUpdate,
     AgentProviderKeyCreate,
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
@@ -471,6 +472,48 @@ class AgentProviderKeyService(BaseOrgService):
             if is_foreign_key_violation(e, *_BINDING_REFERENCE_CONSTRAINTS):
                 raise TracecatNotFoundError(
                     f"The provider key or {target} was deleted"
+                ) from e
+            raise
+        await self.session.refresh(binding)
+        return AgentProviderKeyBindingRead.model_validate(binding)
+
+    @require_scope("agent:update")
+    @audit_log(
+        resource_type="agent_provider_key_binding",
+        action="update",
+        resource_id_attr="binding_id",
+    )
+    async def replace_binding_key(
+        self, binding_id: UUID, params: AgentProviderKeyBindingUpdate
+    ) -> AgentProviderKeyBindingRead:
+        """Point a binding at another key for its provider, or at none to block defaults."""
+        binding = await self.session.scalar(
+            sa.select(AgentProviderKeyBinding)
+            .where(
+                AgentProviderKeyBinding.organization_id == self.organization_id,
+                AgentProviderKeyBinding.id == binding_id,
+            )
+            .with_for_update()
+        )
+        if binding is None:
+            raise TracecatNotFoundError(f"Provider key binding {binding_id} not found")
+        if params.key_id is None:
+            binding.key_id = None
+        else:
+            key = await self._get_key(params.key_id)
+            if key.provider != binding.provider:
+                raise TracecatValidationError(
+                    f"Provider key {key.id} is for {key.provider}, "
+                    f"not the binding's {binding.provider}"
+                )
+            binding.key_id = key.id
+        try:
+            async with self.session.begin_nested():
+                await self.session.flush()
+        except IntegrityError as e:
+            if is_foreign_key_violation(e, *_BINDING_REFERENCE_CONSTRAINTS):
+                raise TracecatNotFoundError(
+                    f"Provider key {params.key_id} was deleted"
                 ) from e
             raise
         await self.session.refresh(binding)

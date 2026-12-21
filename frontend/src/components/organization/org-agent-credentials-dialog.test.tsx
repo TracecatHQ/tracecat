@@ -69,6 +69,14 @@ const OPENAI_PROVIDER_CONFIG = {
       auth_method: "api_key" as const,
     },
     {
+      key: "OPENAI_PASSTHROUGH",
+      label: "Passthrough",
+      description: "Send requests straight to OpenAI",
+      type: "boolean",
+      required: false,
+      auth_method: "api_key" as const,
+    },
+    {
       key: "OPENAI_IDENTITY_PROVIDER_ID",
       label: "Identity provider ID",
       description: "OpenAI identity provider ID",
@@ -240,5 +248,97 @@ describe("AgentCredentialsForm workload identity", () => {
         "OpenAI workload identity requires OPENAI_IDENTITY_PROVIDER_ID."
       )
     ).toBeInTheDocument()
+  })
+
+  it("saves a named key through onSave, keeping blank values", async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined)
+
+    render(
+      <AgentCredentialsForm
+        layout="inline"
+        provider="openai"
+        providerConfigured={false}
+        onSuccess={jest.fn()}
+        onSave={onSave}
+        valuesOptional
+        initialAuthMethod="workload_identity"
+      />
+    )
+
+    const inputs = screen.getAllByPlaceholderText(
+      "Leave blank to keep the current value"
+    )
+    expect(inputs).toHaveLength(2)
+    fireEvent.change(inputs[1], { target: { value: "sa_2" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        credentials: {
+          OPENAI_IDENTITY_PROVIDER_ID: "",
+          OPENAI_SERVICE_ACCOUNT_ID: "sa_2",
+        },
+        authMethod: "workload_identity",
+      })
+    })
+    expect(mockCreateProviderCredentials).not.toHaveBeenCalled()
+    expect(mockUpdateProviderCredentials).not.toHaveBeenCalled()
+  })
+
+  it("keeps a stored on/off value unless the admin picks one", async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined)
+
+    render(
+      <AgentCredentialsForm
+        layout="inline"
+        provider="openai"
+        providerConfigured={false}
+        onSuccess={jest.fn()}
+        onSave={onSave}
+        valuesOptional
+        initialAuthMethod="api_key"
+      />
+    )
+
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("combobox", { name: "Passthrough" })
+    ).toHaveTextContent("Keep current")
+    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        credentials: { OPENAI_API_KEY: "", OPENAI_PASSTHROUGH: "" },
+        authMethod: "api_key",
+      })
+    })
+  })
+
+  it("leaves a removed stored field out of the saved values", async () => {
+    const onSave = jest.fn().mockResolvedValue(undefined)
+
+    render(
+      <AgentCredentialsForm
+        layout="inline"
+        provider="openai"
+        providerConfigured={false}
+        onSuccess={jest.fn()}
+        onSave={onSave}
+        valuesOptional
+        initialAuthMethod="api_key"
+        removableKeys={["OPENAI_API_KEY"]}
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }))
+    expect(screen.getByPlaceholderText("Removed when you save")).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Save credentials" }))
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        credentials: { OPENAI_PASSTHROUGH: "" },
+        authMethod: "api_key",
+      })
+    })
   })
 })
