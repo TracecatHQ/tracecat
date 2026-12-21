@@ -3340,128 +3340,137 @@ export function OrgSettingsAgentForm() {
                   {customSourceCards
                     .filter((source) => source.id === selectedSourceId)
                     .map((source) => (
-              <div key={source.id}>
-                <SettingsRow
-                  label={
-                    <span className="flex items-center gap-2">
-                      <ProviderIcon
-                        className="size-6 rounded-md"
-                        providerId={getCustomSourceIconId(source)}
-                      />
-                      <span className="truncate">{source.display_name}</span>
-                    </span>
-                  }
-                  description={
-                    <>
-                      <span className="block">
-                        {getCustomSourceTypeLabel(source.type)}
-                        {getCustomSourceFlavorLabel(source.flavor)
-                          ? ` · ${getCustomSourceFlavorLabel(source.flavor)}`
-                          : ""}
-                        {` · ${formatStatus(source.discovery_status)}`}
-                      </span>
-                      <span className="block">
-                        Last refreshed:{" "}
-                        {formatDateTime(source.last_refreshed_at)}
-                      </span>
-                      {source.base_url && (
-                        <span className="block break-all font-mono">
-                          {source.base_url}
-                        </span>
-                      )}
-                    </>
-                  }
-                >
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      disabled={
-                        refreshProviderMutation.isPending ||
-                        deleteCustomProviderMutation.isPending
-                      }
-                      onClick={() => {
-                        setEditingProvider(source.provider)
-                        setCustomProviderDialogOpen(true)
-                      }}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      disabled={
-                        refreshProviderMutation.isPending ||
-                        deleteCustomProviderMutation.isPending
-                      }
-                      onClick={() => {
-                        void handleRefreshCustomProvider(source)
-                      }}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Refresh
-                    </Button>
-                    <Button
-                      disabled={
-                        refreshProviderMutation.isPending ||
-                        deleteCustomProviderMutation.isPending
-                      }
-                      onClick={() => setDeletingProvider(source.provider)}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Delete
-                    </Button>
-                  </div>
-                </SettingsRow>
-                <div className="divide-y divide-border/60 border-t border-border/60">
-                  {source.last_error ? (
-                    <div
-                      role="alert"
-                      className="px-4 py-3 text-sm text-destructive"
-                    >
-                      {source.last_error}
-                    </div>
-                  ) : null}
+                      <div key={source.id}>
+                        <SettingsRow
+                          label={
+                            <span className="flex items-center gap-2">
+                              <ProviderIcon
+                                className="size-6 rounded-md"
+                                providerId={getCustomSourceIconId(source)}
+                              />
+                              <span className="truncate">
+                                {source.display_name}
+                              </span>
+                            </span>
+                          }
+                          description={
+                            <>
+                              <span className="block">
+                                {getCustomSourceTypeLabel(source.type)}
+                                {getCustomSourceFlavorLabel(source.flavor)
+                                  ? ` · ${getCustomSourceFlavorLabel(source.flavor)}`
+                                  : ""}
+                                {` · ${formatStatus(source.discovery_status)}`}
+                              </span>
+                              <span className="block">
+                                Last refreshed:{" "}
+                                {formatDateTime(source.last_refreshed_at)}
+                              </span>
+                              {source.base_url && (
+                                <span className="block break-all font-mono">
+                                  {source.base_url}
+                                </span>
+                              )}
+                            </>
+                          }
+                        >
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              disabled={
+                                refreshProviderMutation.isPending ||
+                                deleteCustomProviderMutation.isPending
+                              }
+                              onClick={() => {
+                                setEditingProvider(source.provider)
+                                setCustomProviderDialogOpen(true)
+                              }}
+                              size="sm"
+                              variant="outline"
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              disabled={
+                                refreshProviderMutation.isPending ||
+                                deleteCustomProviderMutation.isPending
+                              }
+                              onClick={() => {
+                                void handleRefreshCustomProvider(source)
+                              }}
+                              size="sm"
+                              variant="outline"
+                            >
+                              Refresh
+                            </Button>
+                            <Button
+                              disabled={
+                                refreshProviderMutation.isPending ||
+                                deleteCustomProviderMutation.isPending
+                              }
+                              onClick={() =>
+                                setDeletingProvider(source.provider)
+                              }
+                              size="sm"
+                              variant="outline"
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        </SettingsRow>
+                        <div className="divide-y divide-border/60 border-t border-border/60">
+                          {source.last_error ? (
+                            <div
+                              role="alert"
+                              className="px-4 py-3 text-sm text-destructive"
+                            >
+                              {source.last_error}
+                            </div>
+                          ) : null}
 
-                  {!source.base_url ? (
-                    <div className="px-4 py-3 text-sm text-muted-foreground">
-                      Set a base URL before refreshing this custom endpoint.
-                    </div>
-                  ) : null}
+                          {!source.base_url ? (
+                            <div className="px-4 py-3 text-sm text-muted-foreground">
+                              Set a base URL before refreshing this custom
+                              endpoint.
+                            </div>
+                          ) : null}
 
-                  {source.models.length ? (
-                    <>
-                      {!agentAddonsEnabled ? (
-                        <div className="px-4 py-3 text-sm text-muted-foreground">
-                          Upgrade to enable or disable specific source-backed
-                          models for presets and defaults.
+                          {source.models.length ? (
+                            <>
+                              {!agentAddonsEnabled ? (
+                                <div className="px-4 py-3 text-sm text-muted-foreground">
+                                  Upgrade to enable or disable specific
+                                  source-backed models for presets and defaults.
+                                </div>
+                              ) : null}
+                              {source.models.map((model) => (
+                                <CustomSourceModelRow
+                                  disabled={
+                                    !agentAddonsEnabled || isSelectionUpdating
+                                  }
+                                  key={getModelSelectionKey(
+                                    toModelSelection(model)
+                                  )}
+                                  model={model}
+                                  onClearMatch={async (target) => {
+                                    await handleClearModelMatch(
+                                      target.id,
+                                      target.model_name
+                                    )
+                                  }}
+                                  onOpenMatchPicker={setMatchingCatalogEntry}
+                                  onToggle={handleModelToggle}
+                                />
+                              ))}
+                            </>
+                          ) : (
+                            <ListEmptyState
+                              className="!min-h-40"
+                              title="No models"
+                              description="Refresh this source to discover its models."
+                            />
+                          )}
                         </div>
-                      ) : null}
-                      {source.models.map((model) => (
-                        <CustomSourceModelRow
-                          disabled={!agentAddonsEnabled || isSelectionUpdating}
-                          key={getModelSelectionKey(toModelSelection(model))}
-                          model={model}
-                          onClearMatch={async (target) => {
-                            await handleClearModelMatch(
-                              target.id,
-                              target.model_name
-                            )
-                          }}
-                          onOpenMatchPicker={setMatchingCatalogEntry}
-                          onToggle={handleModelToggle}
-                        />
-                      ))}
-                    </>
-                  ) : (
-                    <ListEmptyState
-                      className="!min-h-40"
-                      title="No models"
-                      description="Refresh this source to discover its models."
-                    />
-                  )}
-                </div>
-              </div>
+                      </div>
                     ))}
                 </SettingsCard>
               ) : null}
