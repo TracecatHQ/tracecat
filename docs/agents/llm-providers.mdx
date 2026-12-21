@@ -26,7 +26,7 @@ Tracecat lists providers in this order in Organization settings > Agent > Config
 | Ollama | Optional API key | Defaults to `http://localhost:11434/v1` | Off |
 | vLLM | Optional API key | Required, e.g. `http://vllm:8000/v1` | Off |
 | LiteLLM | Optional API key | Required, e.g. `http://litellm:4000/v1` | On |
-| OpenRouter | API key | Defaults to `https://openrouter.ai/api/v1`, optional override | Off |
+| OpenRouter | API key or workload identity | Defaults to `https://openrouter.ai/api/v1`, optional override | Off |
 
 Ollama, vLLM, and LiteLLM base URLs must include the `/v1` segment and be reachable from the Tracecat services. Inside a container, `localhost` points at the container itself, not your host. Base URLs that resolve to a private address also require `TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS`; see [Private endpoints](#private-endpoints).
 
@@ -66,7 +66,7 @@ Click Configure on a connected provider to rotate credentials, or expand the row
 
 ## Workload identity federation
 
-OpenAI, Anthropic, Azure OpenAI, and Azure AI organization credentials can authenticate without a stored API key or client secret. The Tracecat API signs a short-lived JWT and exchanges it with the provider for a short-lived access token whenever the LLM gateway needs one. The gateway reaches the API at `TRACECAT__API_URL`; if you run your own ingress, do not expose `/api/internal/*` (the API's `/internal/*` routes) publicly. Workspace secrets cannot use workload identity.
+OpenAI, Anthropic, Azure OpenAI, Azure AI, and OpenRouter organization credentials can authenticate without a stored API key or client secret. The Tracecat API signs a short-lived JWT and exchanges it with the provider for a short-lived access token whenever the LLM gateway needs one. The gateway reaches the API at `TRACECAT__API_URL`; if you run your own ingress, do not expose `/api/internal/*` (the API's `/internal/*` routes) publicly. Workspace secrets cannot use workload identity.
 
 Register this issuer with the provider:
 
@@ -76,7 +76,7 @@ Register this issuer with the provider:
 | JWKS URL | `<your Tracecat API URL>/oauth/workload-identity/.well-known/jwks.json` |
 | Subject (`sub`) | `organization:<organization-id>` |
 
-The JWT also carries an `organization_id` claim; identity is organization-scoped and assertions do not carry a `workspace_id` claim. Control which workspaces can use the provider's models with model access in Tracecat. Its audience is `https://api.openai.com/v1` for OpenAI, `https://api.anthropic.com` for Anthropic, and `api://AzureADTokenExchange` for Azure.
+The JWT also carries an `organization_id` claim; identity is organization-scoped and assertions do not carry a `workspace_id` claim. Control which workspaces can use the provider's models with model access in Tracecat. Its audience is `https://api.openai.com/v1` for OpenAI, `https://api.anthropic.com` for Anthropic, `api://AzureADTokenExchange` for Azure, and `https://openrouter.ai` for OpenRouter.
 
 <Warning>
   On Tracecat Cloud every organization shares this issuer. Always match the subject exactly. A rule that checks only the issuer and audience trusts every Tracecat organization.
@@ -89,8 +89,9 @@ The provider's credentials dialog shows these values with copy buttons when you 
 | OpenAI | Identity Provider ID, Service Account ID |
 | Anthropic | Organization ID, Federation Rule ID, Service Account ID, and Workspace ID when the rule covers more than one workspace |
 | Azure OpenAI, Azure AI | Tenant ID, Client ID; add one federated credential to the Entra app with the issuer and subject above |
+| OpenRouter | Federation Policy ID, from a policy that acts as an inference API key, with the audience above and Subject set to exactly `organization:<organization-id>`. Never use a Condition-only policy. Requires an OpenRouter Business or Enterprise plan. OpenRouter fetches keys from the issuer URL, so your Tracecat API must be reachable from the internet |
 
-Saving workload identity removes the provider's stored API key, Entra token, and client secret. Switching back to API key removes the OpenAI and Anthropic federation IDs; Azure tenant and client IDs stay because Entra client-secret auth uses them. Federated OpenAI and Anthropic tokens are only sent to the provider's official API host, so a custom base URL on the credentials or an agent preset is rejected. Semantic search does not use federated OpenAI credentials yet and falls back to the next configured embedding provider.
+Saving workload identity removes the provider's stored API key, Entra token, and client secret. Switching back to API key removes the OpenAI, Anthropic, and OpenRouter federation IDs; Azure tenant and client IDs stay because Entra client-secret auth uses them. Federated OpenAI, Anthropic, and OpenRouter tokens are only sent to the provider's official API host, so a custom base URL on the credentials or an agent preset is rejected; OpenRouter ignores preset base URLs and uses the credentials' base URL. OpenRouter workload identity cannot be combined with passthrough, and its federation policy ID must be a UUID. Semantic search does not use federated OpenAI credentials yet and falls back to the next configured embedding provider.
 
 ### Rotating signing keys
 

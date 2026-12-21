@@ -23,6 +23,7 @@ from tracecat.agent.exceptions import (
     ProviderKeyCheckErrorCode,
     ProviderKeyNameTakenError,
 )
+from tracecat.agent.federation.credentials import FEDERATED_PROVIDERS
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.provider_key import service as provider_key_service_module
 from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
@@ -331,6 +332,11 @@ WORKLOAD_IDENTITY_SETTINGS: dict[str, dict[str, str]] = {
         "AZURE_TENANT_ID": "tenant",
         "AZURE_CLIENT_ID": "client",
     },
+    "openrouter": {
+        "OPENROUTER_FEDERATION_POLICY_ID": "4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b",
+        "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
+        "OPENROUTER_PASSTHROUGH": "false",
+    },
 }
 
 
@@ -370,6 +376,7 @@ async def test_workload_identity_key_stores_settings_and_binds(
     assert created.workload_identity.subject == (
         f"organization:{svc_workspace.organization_id}"
     )
+    assert created.workload_identity.audience == FEDERATED_PROVIDERS[provider].audience
     assert binding.key_id == created.id
     # Settings are not secrets, so the provider is not called to check them.
     assert CHECKED_KEYS == []
@@ -1009,3 +1016,18 @@ async def test_binding_needs_a_key_or_a_known_provider_that_matches_it(
             )
         )
     assert (await service.list_bindings(PageParams())).items == []
+
+
+@pytest.mark.anyio
+async def test_key_whose_provider_stopped_federating_still_lists(
+    service: AgentProviderKeyService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await service.create_key(
+        _workload_identity_key(
+            "openrouter", "federated", WORKLOAD_IDENTITY_SETTINGS["openrouter"]
+        )
+    )
+    monkeypatch.delitem(FEDERATED_PROVIDERS, "openrouter")
+
+    (listed,) = (await service.list_keys(PageParams())).items
+    assert listed.workload_identity is None

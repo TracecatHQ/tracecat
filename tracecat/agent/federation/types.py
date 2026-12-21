@@ -25,7 +25,14 @@ class AzureFederation:
     client_id: str
 
 
-type FederationSettings = OpenAIFederation | AnthropicFederation | AzureFederation
+@dataclass(frozen=True, slots=True)
+class OpenRouterFederation:
+    federation_policy_id: str
+
+
+type FederationSettings = (
+    OpenAIFederation | AnthropicFederation | AzureFederation | OpenRouterFederation
+)
 
 
 @dataclass(frozen=True, slots=True)

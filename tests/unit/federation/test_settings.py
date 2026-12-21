@@ -11,6 +11,7 @@ from tests.unit.federation.conftest import (
     ANTHROPIC_FEDERATED,
     AZURE_FEDERATED,
     OPENAI_FEDERATED,
+    OPENROUTER_FEDERATED,
 )
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
 from tracecat.agent.exceptions import ProviderFederationSettingsError
@@ -20,6 +21,7 @@ from tracecat.agent.federation.types import (
     AzureFederation,
     FederationSettings,
     OpenAIFederation,
+    OpenRouterFederation,
 )
 from tracecat.agent.schemas import ProviderAuthMethod
 from tracecat.auth.secrets import get_db_encryption_key
@@ -58,6 +60,25 @@ from tracecat.secrets.schemas import SecretKeyValue
             "azure_ai",
             AZURE_FEDERATED,
             AzureFederation(tenant_id="tenant", client_id="client"),
+        ),
+        ("openrouter", {"OPENROUTER_API_KEY": "sk-or-1"}, None),
+        (
+            "openrouter",
+            {
+                "OPENROUTER_FEDERATION_POLICY_ID": (
+                    "urn:uuid:4B2F7D1E-8C3A-4E5F-9A6B-1C2D3E4F5A6B"
+                )
+            },
+            OpenRouterFederation(
+                federation_policy_id="4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b"
+            ),
+        ),
+        (
+            "openrouter",
+            OPENROUTER_FEDERATED,
+            OpenRouterFederation(
+                federation_policy_id="4b2f7d1e-8c3a-4e5f-9a6b-1c2d3e4f5a6b"
+            ),
         ),
         ("gemini", {"GEMINI_API_KEY": "k"}, None),
     ],
@@ -125,11 +146,49 @@ def test_parse_federation_settings_single_runtime_gate(
             "requires AZURE_TENANT_ID",
         ),
         (
+            "openrouter",
+            "workload_identity",
+            {"OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1"},
+            "OPENROUTER_FEDERATION_POLICY_ID",
+            "requires OPENROUTER_FEDERATION_POLICY_ID",
+        ),
+        (
+            "openrouter",
+            "workload_identity",
+            {
+                **OPENROUTER_FEDERATED,
+                "OPENROUTER_BASE_URL": "https://gateway.example.com/api/v1",
+            },
+            "OPENROUTER_BASE_URL",
+            "official base URL",
+        ),
+        (
+            "openrouter",
+            "workload_identity",
+            {"OPENROUTER_FEDERATION_POLICY_ID": "policy-1"},
+            "OPENROUTER_FEDERATION_POLICY_ID",
+            "must be a UUID",
+        ),
+        (
+            "openrouter",
+            "workload_identity",
+            {**OPENROUTER_FEDERATED, "OPENROUTER_PASSTHROUGH": "true"},
+            "OPENROUTER_PASSTHROUGH",
+            "cannot be combined with passthrough",
+        ),
+        (
             "openai",
             "api_key",
             {},
             "OPENAI_API_KEY",
             "OpenAI requires an API key",
+        ),
+        (
+            "openrouter",
+            "api_key",
+            {"OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1"},
+            "OPENROUTER_API_KEY",
+            "OpenRouter requires an API key",
         ),
         (
             "azure_ai",
@@ -203,6 +262,16 @@ def test_prepare_credentials_for_save_keeps_shared_base_url_and_drops_opposite_f
     assert azure_static["AZURE_API_KEY"] == "k"
     assert azure_static["AZURE_TENANT_ID"] == "tenant"
 
+    openrouter_shared = {
+        "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
+        "OPENROUTER_PASSTHROUGH": "false",
+    }
+    assert credentials_module.prepare_credentials_for_save(
+        "openrouter",
+        "workload_identity",
+        {**OPENROUTER_FEDERATED, **openrouter_shared, "OPENROUTER_API_KEY": "sk-or"},
+    ) == {**OPENROUTER_FEDERATED, **openrouter_shared}
+
 
 def test_field_auth_method_tags_every_provider_field() -> None:
     openai_fields = {f.key for f in PROVIDER_CREDENTIAL_CONFIGS["openai"].fields}
@@ -223,6 +292,7 @@ def test_field_auth_method_tags_every_provider_field() -> None:
         ("openai", OPENAI_FEDERATED, "OPENAI_IDENTITY_PROVIDER_ID"),
         ("anthropic", ANTHROPIC_FEDERATED, "ANTHROPIC_ORGANIZATION_ID"),
         ("azure_openai", AZURE_FEDERATED, "AZURE_USE_WORKLOAD_IDENTITY"),
+        ("openrouter", OPENROUTER_FEDERATED, "OPENROUTER_FEDERATION_POLICY_ID"),
     ],
 )
 def test_workspace_credentials_never_federate(

@@ -59,7 +59,7 @@
 <ResponseField name="create_workload_identity_agent_provider_key" type="tool">
   Create a workload identity LLM provider key, which stores no secret.
 
-  Its LLM calls exchange a Tracecat-issued assertion for a short-lived token; configure the provider to trust the returned `workload_identity` issuer and subject. API keys cannot be set through MCP. Requires organization-level `agent:update`.
+  Its LLM calls exchange a Tracecat-issued assertion for a short-lived token; configure the provider to trust the returned `workload_identity` issuer, subject and audience. API keys cannot be set through MCP. Requires organization-level `agent:update`.
 </ResponseField>
 
 <ResponseField name="update_workload_identity_agent_provider_key" type="tool">
