@@ -433,14 +433,18 @@ async def test_provider_validation_service_blocks_private_destination(
 async def test_gateway_hook_installs_guard_for_custom_provider(
     network: RecordingBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tracecat.agent.gateway import _CachedProviderCredentials
+
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials",
+        "tracecat.agent.gateway._get_cached_provider_credentials",
         AsyncMock(
-            return_value={
-                "CUSTOM_MODEL_PROVIDER_BASE_URL": "http://127.0.0.1/v1",
-                "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic",
-                "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "vendor/synthetic-model",
-            }
+            return_value=_CachedProviderCredentials(
+                values={
+                    "CUSTOM_MODEL_PROVIDER_BASE_URL": "http://127.0.0.1/v1",
+                    "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic",
+                    "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "vendor/synthetic-model",
+                }
+            )
         ),
     )
     handler = TracecatCallbackHandler()
@@ -590,8 +594,11 @@ async def test_gateway_credential_urls_use_guarded_transport(
         "AZURE_DEPLOYMENT_NAME": "synthetic-model",
         "AZURE_AI_MODEL_NAME": "synthetic-model",
     }
+    from tracecat.agent.gateway import _CachedProviderCredentials
+
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials", AsyncMock(return_value=creds)
+        "tracecat.agent.gateway._get_cached_provider_credentials",
+        AsyncMock(return_value=_CachedProviderCredentials(values=creds)),
     )
     handler = TracecatCallbackHandler()
     data = await handler.async_pre_call_hook(

@@ -639,6 +639,7 @@ async def test_retry_does_not_inherit_an_earlier_provider_quota_failure(
             RuntimeErrorKind.AGENT_LLM_PROVIDER_AUTH_FAILED,
         ),
         ("budget_exceeded", 429, RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED),
+        ("model_unpriced", 400, RuntimeErrorKind.AGENT_LLM_MODEL_UNPRICED),
     ],
 )
 async def test_anthropic_endpoint_preserves_gateway_error_codes(

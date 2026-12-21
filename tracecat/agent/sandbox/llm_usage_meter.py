@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -44,8 +46,11 @@ _USAGE_PARSERS: dict[str, Callable[[Mapping[str, Any]], LLMUsage]] = {
 }
 # Frames worth parsing: those carrying a usage object, or the Messages stop.
 _METERED_FRAME = re.compile(rb'"usage"\s*:\s*\{|"message_stop"')
-# How long stopping the proxy waits for in-flight usage writes.
-_USAGE_RECORD_DRAIN_SECONDS = 5.0
+
+
+def is_metered_route_path(route_path: str) -> bool:
+    """Whether ``route_path`` is an inference endpoint subject to metering and budgets."""
+    return route_path in _USAGE_PARSERS
 
 
 def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -219,6 +224,38 @@ def _verified_caller_claims(
     return claims
 
 
+def metered_body(
+    chunks: AsyncIterable[bytes],
+    response: httpx.Response,
+    *,
+    method: str,
+    route_path: str,
+    on_usage: Callable[[LLMUsage], None],
+) -> AsyncIterable[bytes]:
+    """Relay a response body, passing its usage to ``on_usage`` when it is inference."""
+    meter = LLMUsageMeter.for_response(
+        method=method,
+        route_path=route_path,
+        status_code=response.status_code,
+        content_type=response.headers.get("content-type", ""),
+    )
+    if meter is None:
+        return chunks
+    return _relay_metered(chunks, meter, on_usage)
+
+
+async def _relay_metered(
+    chunks: AsyncIterable[bytes],
+    meter: LLMUsageMeter,
+    on_usage: Callable[[LLMUsage], None],
+) -> AsyncIterator[bytes]:
+    async for chunk in chunks:
+        meter.observe(chunk)
+        yield chunk
+    if (usage := meter.finish()) is not None:
+        on_usage(usage)
+
+
 class LLMUsageRecorder:
     """Charge each direct call to the agent whose token is on the request, off the response path.
 
@@ -257,7 +294,7 @@ class LLMUsageRecorder:
         )
 
     def _usage_owner(
-        self, headers: Mapping[str, str], request_model: object
+        self, headers: Mapping[str, str], request_model: str | None
     ) -> tuple[LLMUsageAttribution, AgentPresetVersionRef | None]:
         """Who this call is charged to: the calling agent when its token is trusted, else the root."""
         try:
@@ -275,68 +312,33 @@ class LLMUsageRecorder:
             route.agent_preset if route is not None else None,
         )
 
-    def metered(
+    def record(
         self,
-        chunks: AsyncIterable[bytes],
-        response: httpx.Response,
+        usage: LLMUsage,
         *,
-        method: str,
-        route_path: str,
+        target: LLMCallTarget,
+        call_id: uuid.UUID,
+        created_at: datetime,
         headers: Mapping[str, str],
-        request_model: object,
-        target: LLMCallTarget,
-    ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference."""
-        meter = LLMUsageMeter.for_response(
-            method=method,
-            route_path=route_path,
-            status_code=response.status_code,
-            content_type=response.headers.get("content-type", ""),
-        )
-        if meter is None:
-            return chunks
+        request_model: str | None = None,
+    ) -> None:
+        """Write one direct call's usage in the background."""
         attribution, subagent_preset = self._usage_owner(headers, request_model)
-        return self._relay(
-            chunks,
-            meter,
-            target=replace(target, subagent_preset=subagent_preset),
-            attribution=attribution,
-        )
-
-    async def _relay(
-        self,
-        chunks: AsyncIterable[bytes],
-        meter: LLMUsageMeter,
-        *,
-        target: LLMCallTarget,
-        attribution: LLMUsageAttribution,
-    ) -> AsyncIterator[bytes]:
-        async for chunk in chunks:
-            meter.observe(chunk)
-            yield chunk
-        if (usage := meter.finish()) is None:
-            return
+        target = replace(target, subagent_preset=subagent_preset)
         task = asyncio.create_task(
             record_llm_usage(
                 attribution,
                 service_id="tracecat-agent-executor",
                 target=target,
                 usage=usage,
+                call_id=call_id,
+                created_at=created_at,
             )
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def drain(self) -> None:
-        """Wait, bounded, for in-flight usage writes."""
-        if not self._tasks:
-            return
-        _, pending = await asyncio.wait(
-            tuple(self._tasks), timeout=_USAGE_RECORD_DRAIN_SECONDS
-        )
-        if pending:
-            logger.warning(
-                "LLM usage writes still pending at proxy stop",
-                pending=len(pending),
-                session_id=str(self._attribution.session_id),
-            )
+        """Flush every in-flight usage write (including retries) before exit."""
+        while self._tasks:
+            await asyncio.gather(*tuple(self._tasks), return_exceptions=True)

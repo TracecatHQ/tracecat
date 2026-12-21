@@ -6,6 +6,8 @@ import signal
 from dataclasses import dataclass
 
 from tracecat.agent.common.exceptions import (
+    AgentBudgetExceededError,
+    AgentModelUnpricedError,
     AgentPreparationError,
     AgentSandboxProcessExitError,
     AgentToolLimitExceededError,
@@ -523,11 +525,14 @@ def agent_llm_model_not_enabled() -> RuntimeErrorClassification:
 
 def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
     """Classify an explicit budget denial that needs a limit or billing change."""
-    return RuntimeErrorClassification.user(
-        kind=RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
-        message="LLM budget exhausted; check the configured budget or billing limits",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
-    )
+    return AgentBudgetExceededError.classify()
+
+
+def agent_llm_model_unpriced(
+    error: Exception | None = None,
+) -> RuntimeErrorClassification:
+    """Classify an unpriced model refused because an active USD budget covers the run."""
+    return AgentModelUnpricedError.classify(error)
 
 
 def agent_llm_context_window_exceeded(

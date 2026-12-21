@@ -664,6 +664,10 @@ import type {
   DeleteCatalogEntryResponse,
   DeleteCustomProviderData,
   DeleteCustomProviderResponse,
+  DeleteOrganizationAgentBudgetData,
+  DeleteOrganizationAgentBudgetResponse,
+  DeleteWorkspaceAgentBudgetData,
+  DeleteWorkspaceAgentBudgetResponse,
   DisableModelData,
   DisableModelResponse,
   EditorFieldSchemaData,
@@ -731,6 +735,14 @@ import type {
   GetCatalogModelMatchResponse,
   GetCustomProviderData,
   GetCustomProviderResponse,
+  GetOrganizationAgentBudgetData,
+  GetOrganizationAgentBudgetResponse,
+  GetOrganizationAgentUsageData,
+  GetOrganizationAgentUsageResponse,
+  GetSessionAgentUsageData,
+  GetSessionAgentUsageResponse,
+  GetWorkspaceAgentUsageData,
+  GetWorkspaceAgentUsageResponse,
   GetWorkspaceModelAccessData,
   GetWorkspaceModelAccessResponse,
   GetWorkspaceModelsData,
@@ -781,6 +793,10 @@ import type {
   ListCustomProvidersResponse,
   ListEnabledModelsData,
   ListEnabledModelsResponse,
+  ListOrganizationAgentBudgetsData,
+  ListOrganizationAgentBudgetsResponse,
+  ListWorkspaceAgentBudgetsData,
+  ListWorkspaceAgentBudgetsResponse,
   ManagedResourcesDetachManagedResourceData,
   ManagedResourcesDetachManagedResourceResponse,
   ManagedResourcesListDetachedCopiesData,
@@ -1356,6 +1372,10 @@ import type {
   UpdateCustomProviderResponse,
   UpdateWorkspaceModelAccessData,
   UpdateWorkspaceModelAccessResponse,
+  UpsertOrganizationAgentBudgetData,
+  UpsertOrganizationAgentBudgetResponse,
+  UpsertWorkspaceAgentBudgetData,
+  UpsertWorkspaceAgentBudgetResponse,
   UsersChangeCurrentUserPasswordData,
   UsersChangeCurrentUserPasswordResponse,
   UsersGetCurrentUserLoginMethodsResponse,
@@ -3791,6 +3811,205 @@ export const agentGetWorkspaceProvidersStatus = (
     url: "/workspaces/{workspace_id}/agent/workspace/providers/status",
     path: {
       workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Organization Agent Budgets
+ * List organization agent LLM budgets with current-period spend.
+ * @param data The data for the request.
+ * @param data.scopeType
+ * @param data.scopeId
+ * @param data.workspaceId
+ * @param data.period
+ * @param data.includeDisabled
+ * @param data.cursor
+ * @param data.limit
+ * @returns AgentBudgetListResponse Successful Response
+ * @throws ApiError
+ */
+export const listOrganizationAgentBudgets = (
+  data: ListOrganizationAgentBudgetsData = {}
+): CancelablePromise<ListOrganizationAgentBudgetsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-budgets",
+    query: {
+      scope_type: data.scopeType,
+      scope_id: data.scopeId,
+      workspace_id: data.workspaceId,
+      period: data.period,
+      include_disabled: data.includeDisabled,
+      cursor: data.cursor,
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Upsert Organization Agent Budget
+ * Create or update an agent LLM budget at any scope in the organization.
+ *
+ * Subagent spend counts against the root session and the root session's preset,
+ * not against a preset used only as a subagent.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns AgentBudgetMutationResponse Successful Response
+ * @throws ApiError
+ */
+export const upsertOrganizationAgentBudget = (
+  data: UpsertOrganizationAgentBudgetData
+): CancelablePromise<UpsertOrganizationAgentBudgetResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/organization/agent-budgets",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Organization Agent Budget
+ * Get one agent LLM budget with its current-period spend.
+ * @param data The data for the request.
+ * @param data.budgetId
+ * @returns AgentBudgetRead Successful Response
+ * @throws ApiError
+ */
+export const getOrganizationAgentBudget = (
+  data: GetOrganizationAgentBudgetData
+): CancelablePromise<GetOrganizationAgentBudgetResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-budgets/{budget_id}",
+    path: {
+      budget_id: data.budgetId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Organization Agent Budget
+ * Delete an organization-level agent LLM budget.
+ * @param data The data for the request.
+ * @param data.budgetId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const deleteOrganizationAgentBudget = (
+  data: DeleteOrganizationAgentBudgetData
+): CancelablePromise<DeleteOrganizationAgentBudgetResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/agent-budgets/{budget_id}",
+    path: {
+      budget_id: data.budgetId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Agent Budgets
+ * List workspace, preset, and session budgets in this workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.scopeType
+ * @param data.scopeId
+ * @param data.period
+ * @param data.includeDisabled
+ * @param data.cursor
+ * @param data.limit
+ * @returns AgentBudgetListResponse Successful Response
+ * @throws ApiError
+ */
+export const listWorkspaceAgentBudgets = (
+  data: ListWorkspaceAgentBudgetsData
+): CancelablePromise<ListWorkspaceAgentBudgetsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-budgets",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      scope_type: data.scopeType,
+      scope_id: data.scopeId,
+      period: data.period,
+      include_disabled: data.includeDisabled,
+      cursor: data.cursor,
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Upsert Workspace Agent Budget
+ * Create or update a workspace-level preset or root-session LLM budget.
+ *
+ * Organization, credential, and workspace budgets are managed on organization
+ * endpoints; workspace-level rows cannot overwrite or disable org-level rows.
+ * Subagent spend counts against the root session and the root session's preset,
+ * not against a preset used only as a subagent.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentBudgetMutationResponse Successful Response
+ * @throws ApiError
+ */
+export const upsertWorkspaceAgentBudget = (
+  data: UpsertWorkspaceAgentBudgetData
+): CancelablePromise<UpsertWorkspaceAgentBudgetResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/agent-budgets",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Workspace Agent Budget
+ * Delete a workspace-level preset or session LLM budget.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.budgetId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const deleteWorkspaceAgentBudget = (
+  data: DeleteWorkspaceAgentBudgetData
+): CancelablePromise<DeleteWorkspaceAgentBudgetResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent-budgets/{budget_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      budget_id: data.budgetId,
     },
     errors: {
       422: "Validation Error",
@@ -7782,6 +8001,85 @@ export const agentTagsDeleteAgentTag = (
     url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
     path: {
       tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Organization Agent Usage
+ * Get organization LLM usage totals and breakdowns by workspace, key, preset, and model.
+ * @param data The data for the request.
+ * @param data.period
+ * @param data.month
+ * @returns OrganizationAgentUsageRead Successful Response
+ * @throws ApiError
+ */
+export const getOrganizationAgentUsage = (
+  data: GetOrganizationAgentUsageData = {}
+): CancelablePromise<GetOrganizationAgentUsageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-usage",
+    query: {
+      period: data.period,
+      month: data.month,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workspace Agent Usage
+ * Get workspace LLM usage totals and breakdowns by key, preset, and model.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.period
+ * @param data.month
+ * @returns WorkspaceAgentUsageRead Successful Response
+ * @throws ApiError
+ */
+export const getWorkspaceAgentUsage = (
+  data: GetWorkspaceAgentUsageData
+): CancelablePromise<GetWorkspaceAgentUsageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-usage",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      period: data.period,
+      month: data.month,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Session Agent Usage
+ * Get an agent session's cumulative LLM usage including its subagents.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns SessionAgentUsageRead Successful Response
+ * @throws ApiError
+ */
+export const getSessionAgentUsage = (
+  data: GetSessionAgentUsageData
+): CancelablePromise<GetSessionAgentUsageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/usage",
+    path: {
+      session_id: data.sessionId,
       workspace_id: data.workspaceId,
     },
     errors: {

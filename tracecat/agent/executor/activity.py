@@ -55,6 +55,7 @@ from tracecat.agent.common.config import (
     TRACECAT__EXECUTOR_BACKEND,
 )
 from tracecat.agent.common.exceptions import (
+    AgentModelUnpricedError,
     AgentSandboxExecutionError,
     AgentSandboxValidationError,
 )
@@ -73,6 +74,7 @@ from tracecat.agent.diagnostics import LLMErrorDiagnostics
 from tracecat.agent.error_policy import (
     agent_executor_protocol_failed,
     agent_executor_timed_out,
+    agent_llm_model_unpriced,
     agent_provider_credentials_missing,
     agent_runtime_failure,
     invalid_agent_configuration,
@@ -122,6 +124,7 @@ from tracecat.agent.runtime_services import (
 from tracecat.agent.sandbox.llm_proxy import (
     LLM_SOCKET_NAME,
     LLMProxyError,
+    LLMRoutingPlan,
     LLMSocketProxy,
     build_llm_routing_plan,
 )
@@ -145,6 +148,9 @@ from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
+from tracecat.agent.usage.budget import RunBudget, budgeted_agents
+from tracecat.agent.usage.budget_service import load_run_budget
+from tracecat.agent.usage.types import BudgetScopes
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.concurrency import (
@@ -416,6 +422,7 @@ _MODEL_ERROR_KINDS = frozenset(
         RuntimeErrorKind.AGENT_LLM_PROVIDER_AUTH_FAILED,
         RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
         RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
+        RuntimeErrorKind.AGENT_LLM_MODEL_UNPRICED,
         RuntimeErrorKind.AGENT_LLM_RATE_LIMITED,
         RuntimeErrorKind.AGENT_LLM_READ_TIMEOUT,
         RuntimeErrorKind.AGENT_LLM_STREAM_INTERRUPTED,
@@ -619,6 +626,7 @@ class SandboxedAgentExecutor:
     _job_dir: Path | None = field(default=None, init=False, repr=False)
     _platform_plugin_dir: Path | None = field(default=None, init=False, repr=False)
     _llm_proxy: LLMSocketProxy | None = field(default=None, init=False, repr=False)
+    _run_budget: RunBudget | None = field(default=None, init=False, repr=False)
     _otel_receiver: OtelSocketReceiver | None = field(
         default=None, init=False, repr=False
     )
@@ -643,20 +651,13 @@ class SandboxedAgentExecutor:
         )
 
     async def _create_llm_socket_proxy(
-        self, socket_path: Path, init_payload: RuntimeInitPayload
+        self, socket_path: Path, routing_plan: LLMRoutingPlan
     ) -> LLMSocketProxy:
         """Create the host-side LiteLLM transport proxy for this execution."""
 
         def on_error(error: LLMProxyError) -> None:
             self._fatal_error = error
             self._fatal_error_event.set()
-
-        routing_plan = build_llm_routing_plan(
-            init_payload.config, init_payload.subagents
-        )
-        runtime_routing_plan = await materialize_routing_plan(
-            routing_plan, self.input.role
-        )
 
         logger.info(
             "Creating LLM socket proxy",
@@ -665,10 +666,73 @@ class SandboxedAgentExecutor:
 
         return LLMSocketProxy(
             socket_path=socket_path,
-            routing_plan=runtime_routing_plan,
+            routing_plan=routing_plan,
             on_error=on_error,
             backend=_CLAUDE_CODE_BACKEND,
             usage_recorder=self._llm_usage_recorder(),
+            run_budget=self._run_budget,
+        )
+
+    async def _resolve_run_budget(
+        self, init_payload: RuntimeInitPayload, routing_plan: LLMRoutingPlan
+    ) -> RunBudget | None:
+        """Load active budgets and durable spend from Postgres for this activity.
+
+        Called on every activity start, including approval continuations and
+        retries, so spend carries over instead of resetting to zero.
+
+        Raises:
+            AgentModelUnpricedError: An active USD budget covers an unpriced model.
+        """
+        org_id = self.input.role.organization_id
+        try:
+            claims = verify_llm_token(self.input.llm_gateway_auth_token)
+        except ValueError:
+            logger.warning(
+                "LLM gateway token failed verification; resolving run budget without token claims",
+                session_id=self.input.session_id,
+            )
+            claims = None
+
+        if org_id is None and claims is not None:
+            org_id = claims.organization_id
+        workspace_id = (
+            claims.workspace_id if claims is not None else self.input.role.workspace_id
+        )
+        if org_id is None or workspace_id is None:
+            return None
+
+        scopes = (
+            BudgetScopes.from_source(
+                claims.usage,
+                organization_id=org_id,
+                workspace_id=workspace_id,
+                session_id=self.input.session_id,
+            )
+            if claims is not None
+            else BudgetScopes.resolve(
+                organization_id=org_id,
+                workspace_id=workspace_id,
+                session_id=self.input.session_id,
+            )
+        )
+        root_model, agents = budgeted_agents(
+            init_payload.config, init_payload.subagents
+        )
+        has_direct_routes = init_payload.config.passthrough or any(
+            subagent.config.passthrough for subagent in init_payload.subagents
+        )
+        materialized_credentials = {
+            model: route.credential_id
+            for model, route in routing_plan.direct_routes.items()
+        }
+        return await load_run_budget(
+            role=self.input.role,
+            scopes=scopes,
+            root_model=root_model,
+            agents=agents,
+            materialized_credentials=materialized_credentials,
+            allow_empty=has_direct_routes,
         )
 
     def _llm_usage_recorder(self) -> LLMUsageRecorder | None:
@@ -848,13 +912,19 @@ class SandboxedAgentExecutor:
             # Create job directory with sockets
             self._job_dir = await self._create_job_directory()
             socket_dir = self._job_dir / "sockets"
-            init_payload = self._build_runtime_init_payload()
             self._log_benchmark_phase(
                 "job_dir_ready",
                 job_dir=str(self._job_dir),
                 socket_dir=str(socket_dir),
             )
+            init_payload = self._build_runtime_init_payload()
             init_payload = await self._with_catalog_model_facts(init_payload)
+            routing_plan = await materialize_routing_plan(
+                build_llm_routing_plan(init_payload.config, init_payload.subagents),
+                self.input.role,
+            )
+            run_budget = await self._resolve_run_budget(init_payload, routing_plan)
+            self._run_budget = run_budget
 
             # Resolve Agent OTel config inside the activity (org settings + headers
             # decryption stay trusted-side, never cross Temporal payload boundary).
@@ -908,7 +978,7 @@ class SandboxedAgentExecutor:
 
             llm_socket_path = socket_dir / LLM_SOCKET_NAME
             self._llm_proxy = await self._create_llm_socket_proxy(
-                llm_socket_path, init_payload
+                llm_socket_path, routing_plan
             )
             artifact_working_set = await self._load_artifact_working_set()
 
@@ -920,11 +990,17 @@ class SandboxedAgentExecutor:
                 llm_socket_path=llm_socket_path,
                 artifact_working_set=artifact_working_set,
                 otel_socket_path=otel_socket_path,
+                run_budget=run_budget,
             )
 
         except AgentProviderCredentialsNotFoundError as e:
             logger.error("Agent provider credentials are missing", error=str(e))
             _record_failure(result, str(e), agent_provider_credentials_missing(e))
+        except AgentModelUnpricedError as e:
+            logger.error(
+                "Agent model has no price under active USD budget", error=str(e)
+            )
+            _record_failure(result, str(e), agent_llm_model_unpriced(e))
         except AgentSandboxValidationError as e:
             logger.error("Agent configuration is invalid", error=str(e))
             _record_failure(result, str(e), invalid_agent_configuration(e))
@@ -1039,6 +1115,7 @@ class SandboxedAgentExecutor:
         llm_socket_path: Path,
         artifact_working_set: ArtifactWorkingSetInput | None,
         otel_socket_path: Path | None,
+        run_budget: RunBudget | None = None,
     ) -> None:
         """Execute the Claude turn through the worker-global warm broker."""
         if self._job_dir is None:
@@ -1083,6 +1160,7 @@ class SandboxedAgentExecutor:
             if _agent_fs_persistence_enabled()
             else None,
             otel_socket_path=otel_socket_path,
+            run_budget=run_budget,
         )
 
         async def wait_fatal_error() -> LLMProxyError:
