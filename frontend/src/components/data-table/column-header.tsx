@@ -2,6 +2,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CaretSortIcon,
+  Cross2Icon,
   EyeNoneIcon,
 } from "@radix-ui/react-icons"
 import type { Column } from "@tanstack/react-table"
@@ -82,6 +83,15 @@ export function DataTableColumnHeader<TData, TValue>({
             <ArrowDownIcon className="mr-2 size-3.5 text-muted-foreground/70" />
             Descending
           </DropdownMenuItem>
+          {column.getIsSorted() && (
+            <DropdownMenuItem
+              onClick={() => column.clearSorting()}
+              className="text-xs"
+            >
+              <Cross2Icon className="mr-2 size-3.5 text-muted-foreground/70" />
+              Clear sort
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onClick={() => column.toggleVisibility(false)}
