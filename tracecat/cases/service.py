@@ -2475,25 +2475,32 @@ class CaseFieldsService(CustomFieldsService):
             dict(definition.schema or {}) if definition else {}
         )
 
-        # Leave any unchanged trailing suffix of unpositioned *managed* fields
-        # untouched so unpositioned managed fields staying in place do not
-        # block swaps of earlier local fields, while local trailing fields
-        # still receive contiguous positions.
-        trailing_unpositioned_start = len(final_order)
-        while trailing_unpositioned_start > 0:
-            idx = trailing_unpositioned_start - 1
+        # Leave any unchanged trailing suffix of unpositioned fields starting
+        # at the earliest unpositioned managed field untouched so unpositioned
+        # managed fields staying in place do not block swaps of earlier local
+        # fields (and later unpositioned local fields stay after them in table
+        # order). When no managed field is in the trailing suffix, every field
+        # receives a contiguous 0..N-1 position.
+        unchanged_unpos_tail_start = len(final_order)
+        while unchanged_unpos_tail_start > 0:
+            idx = unchanged_unpos_tail_start - 1
             fid = final_order[idx]
             existing_def = current_schema.get(fid)
             existing_pos = (
                 existing_def.get("position") if isinstance(existing_def, dict) else None
             )
             if existing_pos is None and current_custom_order[idx] == fid:
-                try:
-                    await self._ensure_field_unmanaged(fid)
-                except ManagedResourceLockedError:
-                    trailing_unpositioned_start = idx
-                    continue
-            break
+                unchanged_unpos_tail_start = idx
+            else:
+                break
+
+        trailing_unpositioned_start = len(final_order)
+        for idx in range(unchanged_unpos_tail_start, len(final_order)):
+            try:
+                await self._ensure_field_unmanaged(final_order[idx])
+            except ManagedResourceLockedError:
+                trailing_unpositioned_start = idx
+                break
 
         # Verify managed locks before mutating any field.
         for new_position, fid in enumerate(final_order[:trailing_unpositioned_start]):

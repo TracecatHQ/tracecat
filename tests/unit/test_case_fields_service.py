@@ -679,7 +679,7 @@ class TestCaseFieldsService:
         self, case_fields_service: CaseFieldsService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Swapping local fields before an unpositioned managed field does not mutate or reject it."""
-        for name in ("local_a", "local_b", "managed_tail"):
+        for name in ("local_a", "local_b", "managed_tail", "local_after_managed"):
             await case_fields_service.create_field(
                 CaseFieldCreate(
                     name=name,
@@ -696,11 +696,12 @@ class TestCaseFieldsService:
             case_fields_service, "_ensure_field_unmanaged", _check_unmanaged
         )
 
-        # Swapping local_a and local_b leaves managed_tail in its trailing unpositioned slot.
+        # Swapping local_a and local_b leaves managed_tail (and the trailing
+        # unpositioned local field after it) in their original slots.
         reordered = [
             f
             for f in await case_fields_service.reorder_fields(
-                ["local_b", "local_a", "managed_tail"]
+                ["local_b", "local_a", "managed_tail", "local_after_managed"]
             )
             if not f.reserved
         ]
@@ -708,10 +709,11 @@ class TestCaseFieldsService:
             ("local_b", 0),
             ("local_a", 1),
             ("managed_tail", None),
+            ("local_after_managed", None),
         ]
 
         # Moving managed_tail out of its trailing slot is still rejected.
         with pytest.raises(ManagedResourceLockedError):
             await case_fields_service.reorder_fields(
-                ["managed_tail", "local_b", "local_a"]
+                ["managed_tail", "local_b", "local_a", "local_after_managed"]
             )
