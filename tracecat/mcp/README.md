@@ -526,9 +526,10 @@ There is no tool to delete a subscription; set `state` to `muted` instead.
 
 ## Case field tools
 
-- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `name` (the `field_id` of `update_case_field`), `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, `required_on_closure`, and optional `kind`
-- `create_case_field(workspace_id, name, type, display_name=None, kind=None, options=None)` where `kind` is create-only; valid values are `LONG_TEXT` with `type=TEXT` and `URL` with `type=JSONB`
-- `update_case_field(workspace_id, field_id, name=None, display_name=None, type=None, options=None)`
+- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects ordered by `position` (then table order) with `name` (the `field_id` of `update_case_field`), `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, `required_on_closure`, and optional `kind` and `position`
+- `create_case_field(workspace_id, name, type, display_name=None, kind=None, options=None, position=None)` where `kind` is create-only; valid values are `LONG_TEXT` with `type=TEXT` and `URL` with `type=JSONB`
+- `update_case_field(workspace_id, field_id, name=None, display_name=None, type=None, options=None, position=None)`
+- `reorder_case_fields(workspace_id, field_ids)` assigns contiguous 0-based `position` values to custom fields in the requested order (unlisted custom fields follow in their existing order)
 
 Case field and table `type` values are:
 - `TEXT`

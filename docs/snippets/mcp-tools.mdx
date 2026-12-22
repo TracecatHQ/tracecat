@@ -763,9 +763,15 @@
 </ResponseField>
 
 <ResponseField name="update_case_field" type="tool">
-  Rename a custom case field or change its display name, type or options; omitted fields keep their value.
+  Rename a custom case field or change its display name, type, options or position; omitted fields keep their value.
 
   Changing `type` converts the column for every case. `kind` cannot be changed. Requires `case:update`.
+</ResponseField>
+
+<ResponseField name="reorder_case_fields" type="tool">
+  Set the display order of custom case fields in a workspace.
+
+  Requires `case:update`.
 </ResponseField>
 
 <ResponseField name="list_case_duration_definitions" type="tool">

@@ -32,13 +32,17 @@ import { getCaseFieldTypeConfig } from "@/lib/data-type"
 interface CustomFieldsTableProps {
   fields: CaseFieldReadMinimal[]
   onDeleteField: (fieldId: string) => Promise<void>
+  onReorderFields?: (fieldIds: string[]) => Promise<void>
   isDeleting?: boolean
+  isReordering?: boolean
 }
 
 export function CustomFieldsTable({
   fields,
   onDeleteField,
+  onReorderFields,
   isDeleting,
+  isReordering,
 }: CustomFieldsTableProps) {
   const [selectedField, setSelectedField] =
     useState<CaseFieldReadMinimal | null>(null)
@@ -60,6 +64,16 @@ export function CustomFieldsTable({
       >
         <DataTable
           data={fields.filter((field) => !field.reserved)}
+          getRowId={(field) => field.id}
+          rowReordering={
+            onReorderFields
+              ? {
+                  onReorder: onReorderFields,
+                  isRowDisabled: (field) => isManaged("case_field", field.id),
+                  disabled: isReordering,
+                }
+              : undefined
+          }
           columns={[
             {
               accessorKey: "display_name",
@@ -211,6 +225,28 @@ export function CustomFieldsTable({
                 )
               },
               enableSorting: false,
+              enableHiding: false,
+            },
+            {
+              accessorKey: "position",
+              header: ({ column }) => (
+                <DataTableColumnHeader
+                  className="text-xs"
+                  column={column}
+                  title="Order"
+                />
+              ),
+              cell: ({ row }) => {
+                const position = row.original.position
+                return (
+                  <div className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {position !== null && position !== undefined
+                      ? position
+                      : "-"}
+                  </div>
+                )
+              },
+              enableSorting: true,
               enableHiding: false,
             },
             {

@@ -107,6 +107,13 @@ const caseFieldFormSchema = z
     default: z.string().nullable().optional(),
     defaultMulti: z.array(z.string()).optional(), // For MULTI_SELECT defaults
     options: z.array(z.string().min(1, "Option cannot be empty")).optional(),
+    position: z
+      .string()
+      .optional()
+      .refine((value) => {
+        if (!value || value.trim() === "") return true
+        return /^-?\d+$/.test(value.trim())
+      }, "Display order must be a whole number"),
   })
   .superRefine((data, ctx) => {
     if (isSelectableColumnType(data.type)) {
@@ -173,6 +180,7 @@ export function AddCustomFieldDialog({
       default: null,
       defaultMulti: [],
       options: [],
+      position: "",
     },
   })
   const selectedType = form.watch("type")
@@ -307,6 +315,10 @@ export function AddCustomFieldDialog({
         }
       }
 
+      const trimmedPosition = data.position?.trim() ?? ""
+      const parsedPosition =
+        trimmedPosition.length > 0 ? Number.parseInt(trimmedPosition, 10) : null
+
       await casesCreateField({
         workspaceId,
         requestBody: {
@@ -322,6 +334,7 @@ export function AddCustomFieldDialog({
             ? sanitizeColumnOptions(data.options)
             : null,
           kind: data.kind ?? null,
+          position: parsedPosition,
         },
       })
 
@@ -513,6 +526,30 @@ export function AddCustomFieldDialog({
                     )}
                   />
                 ))}
+
+              <FormField
+                control={form.control}
+                name="position"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Display order (optional)</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Default"
+                        {...field}
+                        value={field.value ?? ""}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      Lower numbers appear first in cases. Leave blank for
+                      default order.
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             </DialogBody>
             <DialogFooter>
               <Button size="sm" type="submit" disabled={isSubmitting}>

@@ -1876,6 +1876,27 @@ class CasesService(BaseWorkspaceService):
 _REMOVED_VALUES_BATCH_SIZE = 1_000
 
 
+def _sort_case_field_definitions(
+    definitions: list[CaseFieldReadMinimal],
+) -> list[CaseFieldReadMinimal]:
+    """Sort case field definitions by explicit position, then table column order.
+
+    Reserved columns stay first in their original table order. Positioned custom
+    fields follow in ascending ``position`` order, and unpositioned custom fields
+    follow in their original table order. Ties preserve original table order.
+    """
+
+    def _sort_key(indexed: tuple[int, CaseFieldReadMinimal]) -> tuple[int, int, int]:
+        idx, field = indexed
+        if field.reserved:
+            return (0, 0, idx)
+        if field.position is not None:
+            return (1, field.position, idx)
+        return (2, 0, idx)
+
+    return [field for _, field in sorted(enumerate(definitions), key=_sort_key)]
+
+
 class CaseFieldsService(CustomFieldsService):
     """Service that manages workspace-scoped case fields.
 
@@ -1948,6 +1969,9 @@ class CaseFieldsService(CustomFieldsService):
 
             if params.required_on_closure:
                 field_def["required_on_closure"] = True
+
+            if params.position is not None:
+                field_def["position"] = params.position
 
         await self._update_field_schema(params.name, field_def)
         await self.session.commit()
@@ -2180,6 +2204,18 @@ class CaseFieldsService(CustomFieldsService):
             elif current_field_def.get("required_on_closure"):
                 new_field_def["required_on_closure"] = True
 
+            # Handle position metadata: omit preserves, null clears, int sets
+            if (
+                isinstance(params, CaseFieldUpdate)
+                and "position" in params.model_fields_set
+            ):
+                if params.position is not None:
+                    new_field_def["position"] = params.position
+            elif isinstance(
+                raw_pos := current_field_def.get("position"), int
+            ) and not isinstance(raw_pos, bool):
+                new_field_def["position"] = raw_pos
+
             # If field was renamed, remove old entry
             if new_field_id != field_id:
                 await self._update_field_schema(field_id, None)
@@ -2349,14 +2385,104 @@ class CaseFieldsService(CustomFieldsService):
         # Read after the columns: their read locks the table, so a field rename
         # (column DDL plus schema update, one transaction) cannot commit between.
         field_schema = await self.get_field_schema()
-        return [
+        definitions = [
             CaseFieldReadMinimal.from_column(column, field_schema=field_schema)
             for column in columns
         ]
+        return _sort_case_field_definitions(definitions)
 
     async def list_field_definitions(self) -> list[CaseFieldReadMinimal]:
-        """Return the workspace's case field definitions, in table order."""
+        """Return the workspace's case field definitions, ordered by position then table order."""
         return await self._definitions(await self.list_fields())
+
+    @require_scope("case:update")
+    async def reorder_fields(
+        self, field_ids: Sequence[str]
+    ) -> list[CaseFieldReadMinimal]:
+        """Set contiguous 0-based positions for custom case fields.
+
+        Listed fields are placed first in the given order; any unlisted custom
+        fields follow in their current display order. Rejects duplicates,
+        reserved fields, unknown field names, and managed fields whose position
+        would change.
+        """
+        await hold_for_customer_write(self.session, self.workspace_id)
+        if not field_ids:
+            raise TracecatValidationError("At least one field ID must be provided")
+
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for fid in field_ids:
+            if fid in seen:
+                duplicates.append(fid)
+            seen.add(fid)
+        if duplicates:
+            raise TracecatValidationError(
+                f"Duplicate field IDs in order: {', '.join(duplicates)}"
+            )
+
+        await self._ensure_schema_ready()
+        columns = await self.list_fields()
+        custom_columns = {
+            col["name"]: col
+            for col in columns
+            if col["name"] not in self._reserved_columns
+        }
+
+        for fid in field_ids:
+            self._assert_user_field_name_allowed(fid)
+            if fid in self._reserved_columns:
+                raise TracecatValidationError(f"Field '{fid}' is a reserved field")
+            if fid not in custom_columns:
+                raise TracecatValidationError(f"Unknown case field '{fid}'")
+
+        current_definitions = await self._definitions(columns)
+        current_custom_order = [
+            defn.id for defn in current_definitions if not defn.reserved
+        ]
+        final_order = [
+            *field_ids,
+            *(fid for fid in current_custom_order if fid not in seen),
+        ]
+
+        stmt = sa.select(CaseFields).where(CaseFields.workspace_id == self.workspace_id)
+        definition = (await self.session.execute(stmt)).scalar_one_or_none()
+        current_schema: dict[str, Any] = (
+            dict(definition.schema or {}) if definition else {}
+        )
+
+        # Verify managed locks before mutating any field.
+        for new_position, fid in enumerate(final_order):
+            existing_def = current_schema.get(fid)
+            existing_pos = (
+                existing_def.get("position") if isinstance(existing_def, dict) else None
+            )
+            if existing_pos != new_position:
+                await self._ensure_field_unmanaged(fid)
+
+        if definition is None:
+            definition = CaseFields(workspace_id=self.workspace_id, schema={})
+            self.session.add(definition)
+            await self.session.flush()
+
+        for new_position, fid in enumerate(final_order):
+            existing_def = current_schema.get(fid)
+            updated_def: dict[str, Any] = (
+                dict(existing_def) if isinstance(existing_def, dict) else {}
+            )
+            if "type" not in updated_def:
+                updated_def["type"] = _normalize_case_field_read_type(
+                    custom_columns[fid]["type"]
+                ).value
+            if not updated_def.get("display_name"):
+                updated_def["display_name"] = fid
+            updated_def["position"] = new_position
+            current_schema[fid] = updated_def
+
+        definition.schema = current_schema
+        flag_modified(definition, "schema")
+        await self.session.commit()
+        return await self._definitions(columns)
 
     async def read_fields(self, case: Case) -> list[CaseFieldRead]:
         """Return the case's field definitions with its values."""

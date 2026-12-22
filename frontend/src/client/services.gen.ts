@@ -612,6 +612,8 @@ import type {
   CasesUpdateCommentResponse,
   CasesUpdateFieldData,
   CasesUpdateFieldResponse,
+  CasesUpdateFieldsOrderData,
+  CasesUpdateFieldsOrderResponse,
   CasesUpdateTaskData,
   CasesUpdateTaskResponse,
   CaseTagsCreateCaseTagData,
@@ -10495,6 +10497,32 @@ export const casesCreateField = (
   return __request(OpenAPI, {
     method: "POST",
     url: "/workspaces/{workspace_id}/case-fields",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Fields Order
+ * Set the display order of custom case fields.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseFieldReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const casesUpdateFieldsOrder = (
+  data: CasesUpdateFieldsOrderData
+): CancelablePromise<CasesUpdateFieldsOrderResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/case-fields/order",
     path: {
       workspace_id: data.workspaceId,
     },

@@ -14107,6 +14107,19 @@ export const $CaseFieldCreate = {
       title: "Required On Closure",
       default: false,
     },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Omit to append after positioned fields in table order.",
+    },
   },
   type: "object",
   required: ["name", "type"],
@@ -14195,6 +14208,19 @@ export const $CaseFieldRead = {
       type: "boolean",
       title: "Required On Closure",
       default: false,
+    },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.",
     },
     value: {
       title: "Value",
@@ -14287,6 +14313,19 @@ export const $CaseFieldReadMinimal = {
       type: "boolean",
       title: "Required On Closure",
       default: false,
+    },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.",
     },
   },
   type: "object",
@@ -14424,10 +14463,42 @@ export const $CaseFieldUpdate = {
       ],
       title: "Required On Closure",
     },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Omit to keep current position; pass null to clear.",
+    },
   },
   type: "object",
   title: "CaseFieldUpdate",
   description: "Update a case field.",
+} as const
+
+export const $CaseFieldsOrderUpdate = {
+  properties: {
+    field_ids: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      minItems: 1,
+      title: "Field Ids",
+      description:
+        "Ordered list of custom field names. Listed fields are assigned contiguous positions starting at 0; unlisted custom fields follow in their existing order.",
+    },
+  },
+  type: "object",
+  required: ["field_ids"],
+  title: "CaseFieldsOrderUpdate",
+  description: "Set the display order of custom case fields.",
 } as const
 
 export const $CaseFilterField = {

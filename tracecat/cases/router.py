@@ -50,6 +50,7 @@ from tracecat.cases.schemas import (
     CaseCreate,
     CaseFieldCreate,
     CaseFieldReadMinimal,
+    CaseFieldsOrderUpdate,
     CaseFieldUpdate,
     CaseHierarchyFilter,
     CaseRead,
@@ -1001,12 +1002,30 @@ async def list_fields(
 ) -> list[CaseFieldReadMinimal]:
     """List all case fields."""
     service = CaseFieldsService(session, role)
-    columns = await service.list_fields()
-    field_schema = await service.get_field_schema()
-    return [
-        CaseFieldReadMinimal.from_column(column, field_schema=field_schema)
-        for column in columns
-    ]
+    return await service.list_field_definitions()
+
+
+@case_fields_router.put("/order", status_code=HTTP_200_OK)
+@require_scope("case:update")
+async def update_fields_order(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    params: CaseFieldsOrderUpdate,
+) -> list[CaseFieldReadMinimal]:
+    """Set the display order of custom case fields."""
+    service = CaseFieldsService(session, role)
+    try:
+        return await service.reorder_fields(params.field_ids)
+    except TracecatNotFoundError as exc:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except TracecatConflictError as exc:
+        raise HTTPException(
+            status_code=HTTP_409_CONFLICT,
+            detail={"message": str(exc), **(exc.detail or {})},
+        ) from exc
+    except (ValueError, TracecatValidationError) as exc:
+        _raise_case_field_http_error(exc)
 
 
 @case_fields_router.post("", status_code=HTTP_201_CREATED)

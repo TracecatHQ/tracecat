@@ -4148,6 +4148,10 @@ export type CaseFieldCreate = {
   display_name?: string | null
   kind?: CaseFieldKind | null
   required_on_closure?: boolean
+  /**
+   * Optional display order position (lower values appear first). Omit to append after positioned fields in table order.
+   */
+  position?: number | null
 }
 
 /**
@@ -4179,6 +4183,10 @@ export type CaseFieldRead = {
   options?: Array<string> | null
   kind?: CaseFieldKind | null
   required_on_closure?: boolean
+  /**
+   * Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.
+   */
+  position?: number | null
   value: unknown
 }
 
@@ -4203,6 +4211,10 @@ export type CaseFieldReadMinimal = {
   options?: Array<string> | null
   kind?: CaseFieldKind | null
   required_on_closure?: boolean
+  /**
+   * Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.
+   */
+  position?: number | null
 }
 
 /**
@@ -4247,6 +4259,20 @@ export type CaseFieldUpdate = {
   options?: Array<string> | null
   display_name?: string | null
   required_on_closure?: boolean | null
+  /**
+   * Optional display order position (lower values appear first). Omit to keep current position; pass null to clear.
+   */
+  position?: number | null
+}
+
+/**
+ * Set the display order of custom case fields.
+ */
+export type CaseFieldsOrderUpdate = {
+  /**
+   * Ordered list of custom field names. Listed fields are assigned contiguous positions starting at 0; unlisted custom fields follow in their existing order.
+   */
+  field_ids: Array<string>
 }
 
 /**
@@ -23667,6 +23693,13 @@ export type CasesCreateFieldData = {
 
 export type CasesCreateFieldResponse = CaseFieldReadMinimal
 
+export type CasesUpdateFieldsOrderData = {
+  requestBody: CaseFieldsOrderUpdate
+  workspaceId: string
+}
+
+export type CasesUpdateFieldsOrderResponse = Array<CaseFieldReadMinimal>
+
 export type CasesUpdateFieldData = {
   fieldId: string
   requestBody: CaseFieldUpdate
@@ -32330,6 +32363,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: CaseFieldReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-fields/order": {
+    put: {
+      req: CasesUpdateFieldsOrderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<CaseFieldReadMinimal>
         /**
          * Validation Error
          */
