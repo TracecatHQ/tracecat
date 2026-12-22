@@ -184,7 +184,11 @@ from tracecat.expressions.expectations import (
     create_expectation_model,
 )
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowUUID, generate_exec_id
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    ManagedResourceLockedError,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
@@ -2151,6 +2155,11 @@ class CaseFieldsService(CustomFieldsService):
         await self._ensure_field_unmanaged(field_id)
         await self._ensure_schema_ready()
 
+        # Update the physical column first so lock ordering (cases table lock
+        # before CaseFields row FOR UPDATE) matches reorder_fields and avoids
+        # AB/BA deadlocks.
+        await self.editor.update_column(field_id, params)
+
         # Lock the workspace schema row before reading so concurrent metadata
         # updates (e.g. display_name edits vs reorder_fields) serialize cleanly.
         locked_definition = (
@@ -2164,9 +2173,6 @@ class CaseFieldsService(CustomFieldsService):
             dict(locked_definition.schema or {}) if locked_definition else {}
         )
         current_field_def = current_schema.get(field_id, {})
-
-        # Update the physical column (name, default, etc.)
-        await self.editor.update_column(field_id, params)
 
         # Determine the new field name (if renamed)
         new_field_id = params.name if params.name is not None else field_id
@@ -2469,9 +2475,10 @@ class CaseFieldsService(CustomFieldsService):
             dict(definition.schema or {}) if definition else {}
         )
 
-        # Leave any unchanged trailing suffix of unpositioned fields untouched
-        # so unpositioned managed fields that stay in place do not block swaps
-        # of earlier local fields.
+        # Leave any unchanged trailing suffix of unpositioned *managed* fields
+        # untouched so unpositioned managed fields staying in place do not
+        # block swaps of earlier local fields, while local trailing fields
+        # still receive contiguous positions.
         trailing_unpositioned_start = len(final_order)
         while trailing_unpositioned_start > 0:
             idx = trailing_unpositioned_start - 1
@@ -2481,9 +2488,12 @@ class CaseFieldsService(CustomFieldsService):
                 existing_def.get("position") if isinstance(existing_def, dict) else None
             )
             if existing_pos is None and current_custom_order[idx] == fid:
-                trailing_unpositioned_start = idx
-            else:
-                break
+                try:
+                    await self._ensure_field_unmanaged(fid)
+                except ManagedResourceLockedError:
+                    trailing_unpositioned_start = idx
+                    continue
+            break
 
         # Verify managed locks before mutating any field.
         for new_position, fid in enumerate(final_order[:trailing_unpositioned_start]):

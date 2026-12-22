@@ -25,6 +25,7 @@ from tracecat.cases.service import CaseFieldsService, _sort_case_field_definitio
 from tracecat.custom_fields.types import CustomFieldColumn
 from tracecat.db.models import Case
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.managed_resources.guard import ManagedResourceLockedError
 from tracecat.tables.enums import SqlType
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -687,12 +688,9 @@ class TestCaseFieldsService:
                 )
             )
 
-        checked: list[str] = []
-
         async def _check_unmanaged(field_id: str) -> None:
-            checked.append(field_id)
             if field_id == "managed_tail":
-                raise TracecatValidationError("Managed field locked")
+                raise ManagedResourceLockedError("case_field", uuid.uuid4())
 
         monkeypatch.setattr(
             case_fields_service, "_ensure_field_unmanaged", _check_unmanaged
@@ -711,10 +709,9 @@ class TestCaseFieldsService:
             ("local_a", 1),
             ("managed_tail", None),
         ]
-        assert "managed_tail" not in checked
 
         # Moving managed_tail out of its trailing slot is still rejected.
-        with pytest.raises(TracecatValidationError, match="Managed field locked"):
+        with pytest.raises(ManagedResourceLockedError):
             await case_fields_service.reorder_fields(
                 ["managed_tail", "local_b", "local_a"]
             )
