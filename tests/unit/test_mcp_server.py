@@ -5014,8 +5014,14 @@ async def test_update_case_rejects_invalid_verdict(monkeypatch):
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("resolved_workspace")
 async def test_create_case_field_parses_kind(monkeypatch):
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(scopes=frozenset({"case:create"}))
+
+    async def _resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     captured: dict[str, Any] = {}
 
     async def _create_field(params):
@@ -5045,8 +5051,14 @@ async def test_create_case_field_parses_kind(monkeypatch):
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("resolved_workspace")
 async def test_create_case_field_rejects_invalid_kind_pair(monkeypatch):
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(scopes=frozenset({"case:create"}))
+
+    async def _resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     field_service = SimpleNamespace(create_field=lambda _params: None)
 
     monkeypatch.setattr(
@@ -5065,10 +5077,16 @@ async def test_create_case_field_rejects_invalid_kind_pair(monkeypatch):
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("resolved_workspace")
 async def test_case_field_tools_return_definitions_and_keep_empty_options(
     monkeypatch,
 ):
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(scopes=frozenset({"case:read", "case:update"}))
+
+    async def _resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     updates: list[tuple[str, Any]] = []
 
     async def _list_field_definitions():
@@ -5183,7 +5201,24 @@ async def test_case_field_position_and_reorder_tools(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
 
-    # Viewer role is rejected before reaching the service.
+    # Viewer role is rejected before reaching the service on create, update, and reorder.
+    with pytest.raises(ToolError, match="Missing required scope: case:create"):
+        await _tool(mcp_server.create_case_field)(
+            workspace_id=str(workspace_id),
+            name="priority_score",
+            type="INTEGER",
+            position=3,
+        )
+    assert created == []
+
+    with pytest.raises(ToolError, match="Missing required scope: case:update"):
+        await _tool(mcp_server.update_case_field)(
+            workspace_id=str(workspace_id),
+            field_id="priority_score",
+            position=0,
+        )
+    assert updated == []
+
     with pytest.raises(ToolError, match="Missing required scope: case:update"):
         await _tool(mcp_server.reorder_case_fields)(
             workspace_id=str(workspace_id),
@@ -5191,7 +5226,7 @@ async def test_case_field_position_and_reorder_tools(monkeypatch):
         )
     assert reordered == []
 
-    # Authorized caller can create/update with position and reorder.
+    # Authorized caller can create/update/clear position and reorder.
     role.scopes = frozenset({"case:create", "case:update", "case:read"})
     await _tool(mcp_server.create_case_field)(
         workspace_id=str(workspace_id),
@@ -5208,6 +5243,22 @@ async def test_case_field_position_and_reorder_tools(monkeypatch):
     )
     assert updated[-1][1].model_fields_set == {"position"}
     assert updated[-1][1].position == 0
+
+    await _tool(mcp_server.update_case_field)(
+        workspace_id=str(workspace_id),
+        field_id="priority_score",
+        clear_position=True,
+    )
+    assert updated[-1][1].model_fields_set == {"position"}
+    assert updated[-1][1].position is None
+
+    with pytest.raises(ToolError, match="clear_position"):
+        await _tool(mcp_server.update_case_field)(
+            workspace_id=str(workspace_id),
+            field_id="priority_score",
+            position=1,
+            clear_position=True,
+        )
 
     result = _payload(
         await _tool(mcp_server.reorder_case_fields)(

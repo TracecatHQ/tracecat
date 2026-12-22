@@ -3572,6 +3572,7 @@ def _build_case_field_update_params(
     options: list[str] | None = None,
     options_provided: bool = False,
     position: int | None = None,
+    position_provided: bool = False,
 ) -> CaseFieldUpdate:
     """Build a partial case-field update payload from provided arguments only."""
     update_kwargs: dict[str, Any] = {}
@@ -3583,7 +3584,7 @@ def _build_case_field_update_params(
         update_kwargs["type"] = type
     if options_provided:
         update_kwargs["options"] = options
-    if position is not None:
+    if position_provided:
         update_kwargs["position"] = position
     return CaseFieldUpdate(**update_kwargs)
 
@@ -12485,6 +12486,7 @@ async def create_case_field(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:create")
         parsed_type = _parse_sql_type_arg(type)
         parsed_kind = CaseFieldKind(kind) if kind is not None else None
         async with CaseFieldsService.with_session(role=role) as svc:
@@ -12530,6 +12532,12 @@ async def update_case_field(
             description="Optional display order position (lower values appear first)."
         ),
     ] = None,
+    clear_position: Annotated[
+        bool,
+        Field(
+            description="Set to `true` to clear `position` back to default table order."
+        ),
+    ] = False,
 ) -> MCPMessageResponse:
     """Rename a custom case field or change its display name, type, options
     or position; omitted fields keep their value.
@@ -12540,7 +12548,11 @@ async def update_case_field(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
+        if clear_position and position is not None:
+            raise ToolError("Cannot pass both `position` and `clear_position=true`")
         options_provided = options is not None
+        position_provided = clear_position or position is not None
         parsed_type = _parse_sql_type_arg(type) if type is not None else None
         async with CaseFieldsService.with_session(role=role) as svc:
             await svc.update_field(
@@ -12551,7 +12563,8 @@ async def update_case_field(
                     type=parsed_type,
                     options=options,
                     options_provided=options_provided,
-                    position=position,
+                    position=None if clear_position else position,
+                    position_provided=position_provided,
                 ),
             )
             return MCPMessageResponse(

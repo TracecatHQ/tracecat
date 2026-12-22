@@ -124,7 +124,7 @@ function SortableDragHandle({ disabledReason }: { disabledReason?: string }) {
         "flex size-6 items-center justify-center rounded text-muted-foreground/60 transition-colors",
         isDisabled
           ? "cursor-not-allowed opacity-40"
-          : "cursor-grab hover:text-foreground active:cursor-grabbing"
+          : "touch-none cursor-grab hover:text-foreground active:cursor-grabbing"
       )}
     >
       <GripVertical className="size-3.5" />

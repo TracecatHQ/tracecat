@@ -673,3 +673,48 @@ class TestCaseFieldsService:
 
         with pytest.raises(TracecatValidationError, match="Unknown case field"):
             await case_fields_service.reorder_fields(["does_not_exist"])
+
+    async def test_reorder_fields_keeps_trailing_unpositioned_managed_field_unlocked(
+        self, case_fields_service: CaseFieldsService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Swapping local fields before an unpositioned managed field does not mutate or reject it."""
+        for name in ("local_a", "local_b", "managed_tail"):
+            await case_fields_service.create_field(
+                CaseFieldCreate(
+                    name=name,
+                    display_name=name.title(),
+                    type=SqlType.TEXT,
+                )
+            )
+
+        checked: list[str] = []
+
+        async def _check_unmanaged(field_id: str) -> None:
+            checked.append(field_id)
+            if field_id == "managed_tail":
+                raise TracecatValidationError("Managed field locked")
+
+        monkeypatch.setattr(
+            case_fields_service, "_ensure_field_unmanaged", _check_unmanaged
+        )
+
+        # Swapping local_a and local_b leaves managed_tail in its trailing unpositioned slot.
+        reordered = [
+            f
+            for f in await case_fields_service.reorder_fields(
+                ["local_b", "local_a", "managed_tail"]
+            )
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in reordered] == [
+            ("local_b", 0),
+            ("local_a", 1),
+            ("managed_tail", None),
+        ]
+        assert "managed_tail" not in checked
+
+        # Moving managed_tail out of its trailing slot is still rejected.
+        with pytest.raises(TracecatValidationError, match="Managed field locked"):
+            await case_fields_service.reorder_fields(
+                ["managed_tail", "local_b", "local_a"]
+            )

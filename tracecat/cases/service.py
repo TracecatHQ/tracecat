@@ -2115,7 +2115,11 @@ class CaseFieldsService(CustomFieldsService):
             field_id: The field name/id
             field_def: The field definition dict {type, options (for SELECT/MULTI_SELECT only)} or None to remove
         """
-        stmt = sa.select(CaseFields).where(CaseFields.workspace_id == self.workspace_id)
+        stmt = (
+            sa.select(CaseFields)
+            .where(CaseFields.workspace_id == self.workspace_id)
+            .with_for_update()
+        )
         result = await self.session.execute(stmt)
         definition = result.scalar_one_or_none()
 
@@ -2147,8 +2151,18 @@ class CaseFieldsService(CustomFieldsService):
         await self._ensure_field_unmanaged(field_id)
         await self._ensure_schema_ready()
 
-        # Get current schema to preserve type info
-        current_schema = await self.get_field_schema()
+        # Lock the workspace schema row before reading so concurrent metadata
+        # updates (e.g. display_name edits vs reorder_fields) serialize cleanly.
+        locked_definition = (
+            await self.session.execute(
+                sa.select(CaseFields)
+                .where(CaseFields.workspace_id == self.workspace_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        current_schema = (
+            dict(locked_definition.schema or {}) if locked_definition else {}
+        )
         current_field_def = current_schema.get(field_id, {})
 
         # Update the physical column (name, default, etc.)
@@ -2445,14 +2459,34 @@ class CaseFieldsService(CustomFieldsService):
             *(fid for fid in current_custom_order if fid not in seen),
         ]
 
-        stmt = sa.select(CaseFields).where(CaseFields.workspace_id == self.workspace_id)
+        stmt = (
+            sa.select(CaseFields)
+            .where(CaseFields.workspace_id == self.workspace_id)
+            .with_for_update()
+        )
         definition = (await self.session.execute(stmt)).scalar_one_or_none()
         current_schema: dict[str, Any] = (
             dict(definition.schema or {}) if definition else {}
         )
 
+        # Leave any unchanged trailing suffix of unpositioned fields untouched
+        # so unpositioned managed fields that stay in place do not block swaps
+        # of earlier local fields.
+        trailing_unpositioned_start = len(final_order)
+        while trailing_unpositioned_start > 0:
+            idx = trailing_unpositioned_start - 1
+            fid = final_order[idx]
+            existing_def = current_schema.get(fid)
+            existing_pos = (
+                existing_def.get("position") if isinstance(existing_def, dict) else None
+            )
+            if existing_pos is None and current_custom_order[idx] == fid:
+                trailing_unpositioned_start = idx
+            else:
+                break
+
         # Verify managed locks before mutating any field.
-        for new_position, fid in enumerate(final_order):
+        for new_position, fid in enumerate(final_order[:trailing_unpositioned_start]):
             existing_def = current_schema.get(fid)
             existing_pos = (
                 existing_def.get("position") if isinstance(existing_def, dict) else None
@@ -2465,7 +2499,7 @@ class CaseFieldsService(CustomFieldsService):
             self.session.add(definition)
             await self.session.flush()
 
-        for new_position, fid in enumerate(final_order):
+        for new_position, fid in enumerate(final_order[:trailing_unpositioned_start]):
             existing_def = current_schema.get(fid)
             updated_def: dict[str, Any] = (
                 dict(existing_def) if isinstance(existing_def, dict) else {}
