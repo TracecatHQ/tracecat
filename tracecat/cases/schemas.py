@@ -358,6 +358,13 @@ class CaseFieldReadMinimal(Schema):
     options: list[str] | None = None
     kind: CaseFieldKind | None = Field(default=None)
     required_on_closure: bool = Field(default=False)
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Optional display order position (lower values appear first). "
+            "Fields without a position follow positioned fields in table order."
+        ),
+    )
 
     @classmethod
     def from_column(
@@ -378,6 +385,7 @@ class CaseFieldReadMinimal(Schema):
         kind: CaseFieldKind | None = None
         required_on_closure = False
         options: list[str] | None = None
+        position: int | None = None
         display_name = column["name"]
         if field_schema and (meta := field_schema.get(column["name"])):
             read_type = CaseFieldReadType(meta["type"])
@@ -387,6 +395,9 @@ class CaseFieldReadMinimal(Schema):
                 kind = CaseFieldKind(kind_str)
             if meta.get("required_on_closure"):
                 required_on_closure = True
+            raw_position = meta.get("position")
+            if isinstance(raw_position, int) and not isinstance(raw_position, bool):
+                position = raw_position
         else:
             read_type = _normalize_case_field_read_type(column["type"])
         return cls.model_validate(
@@ -402,6 +413,7 @@ class CaseFieldReadMinimal(Schema):
                 "options": options,
                 "kind": kind,
                 "required_on_closure": required_on_closure,
+                "position": position,
             }
         )
 
@@ -412,6 +424,13 @@ class CaseFieldCreate(CustomFieldCreate):
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     kind: CaseFieldKind | None = Field(default=None)
     required_on_closure: bool = Field(default=False)
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Optional display order position (lower values appear first). "
+            "Omit to append after positioned fields in table order."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_kind_type_pair(self) -> CaseFieldCreate:
@@ -431,6 +450,13 @@ class CaseFieldUpdate(CustomFieldUpdate):
 
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     required_on_closure: bool | None = Field(default=None)
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Optional display order position (lower values appear first). "
+            "Omit to keep current position; pass null to clear."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -439,6 +465,20 @@ class CaseFieldUpdate(CustomFieldUpdate):
         if isinstance(data, dict) and "kind" in data:
             raise ValueError("Case field kind can only be set when creating a field")
         return data
+
+
+class CaseFieldsOrderUpdate(Schema):
+    """Set the display order of custom case fields."""
+
+    field_ids: list[str] = Field(
+        ...,
+        min_length=1,
+        description=(
+            "Ordered list of custom field names. Listed fields are assigned "
+            "contiguous positions starting at 0; unlisted custom fields follow "
+            "in their existing order."
+        ),
+    )
 
 
 class CaseFieldRead(CaseFieldReadMinimal):

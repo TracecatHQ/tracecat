@@ -72,6 +72,12 @@ class CaseFieldAdapter(FlatManifestAdapter):
                 continue
             local_id = case_field_local_id(definition.id, ref)
             source_id = assigner.assign(local_id, ref)
+            raw_position = field_def.get("position")
+            position = (
+                raw_position
+                if isinstance(raw_position, int) and not isinstance(raw_position, bool)
+                else None
+            )
             specs[source_id] = CaseFieldResourceSpec(
                 id=source_id,
                 name=str(field_def.get("name") or ref),
@@ -79,6 +85,7 @@ class CaseFieldAdapter(FlatManifestAdapter):
                 field_type=field_def.get("type"),
                 kind=field_def.get("kind"),
                 options=field_def.get("options"),
+                position=position,
             )
             # Fields have no row of their own, so derive a stable local id from
             # the schema row id plus field ref.
@@ -135,6 +142,7 @@ class CaseFieldAdapter(FlatManifestAdapter):
                     type=field_type,
                     kind=_case_field_kind(field_kind),
                     options=field_options,
+                    position=spec.position,
                 )
                 # Force nullable so adding a column to populated cases never fails.
                 field_params.nullable = True
@@ -152,6 +160,8 @@ class CaseFieldAdapter(FlatManifestAdapter):
                     field_def["kind"] = field_params.kind.value
                 if required_on_closure:
                     field_def["required_on_closure"] = True
+                if field_params.position is not None:
+                    field_def["position"] = field_params.position
                 await field_service._update_field_schema(field_params.name, field_def)
             else:
                 # Existing field: use the service update path so physical table
@@ -164,6 +174,7 @@ class CaseFieldAdapter(FlatManifestAdapter):
                         type=field_type,
                         options=field_options,
                         required_on_closure=required_on_closure,
+                        position=spec.position,
                     ),
                     commit=False,
                 )
