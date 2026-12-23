@@ -1290,8 +1290,7 @@ class IntegrationService(BaseWorkspaceService):
         except (httpx.HTTPError, ValueError, InsecureOAuthEndpointError) as exc:
             self.logger.warning(
                 "Failed to discover MCP token auth methods for existing client; falling back to default",
-                server_uri=server_uri,
-                error=str(exc),
+                error_type=type(exc).__name__,
             )
             return []
         return discovered.token_methods
@@ -2150,7 +2149,10 @@ class IntegrationService(BaseWorkspaceService):
                 oauth_resource=oauth_resource,
                 allowed_endpoint_hosts=allowed_endpoint_hosts,
             )
-            if discovered_token_methods:
+            if (
+                discovered_token_methods
+                and "client_secret_basic" not in discovered_token_methods
+            ):
                 endpoints = replace(endpoints, token_methods=discovered_token_methods)
         token_auth_method = self._mcp_token_auth_method(
             methods=endpoints.token_methods,
@@ -3605,7 +3607,10 @@ class IntegrationService(BaseWorkspaceService):
                 oauth_resource=oauth_resource,
                 allowed_endpoint_hosts=allowed_endpoint_hosts,
             )
-            if discovered_token_methods:
+            if (
+                discovered_token_methods
+                and "client_secret_basic" not in discovered_token_methods
+            ):
                 endpoints = replace(endpoints, token_methods=discovered_token_methods)
         # Reconnect reuses the registered client, so stored scopes go out
         # verbatim; legacy NULL rows still expand with offline_access.

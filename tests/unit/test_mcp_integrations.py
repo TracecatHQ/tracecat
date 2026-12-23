@@ -6851,6 +6851,70 @@ class TestMCPProviderOAuth:
         assert init_calls[-1]["token_endpoint_auth_method"] == "client_secret_post"
         assert refreshed.token_endpoint_auth_method == "client_secret_post"
 
+    async def test_reconnect_null_token_auth_method_preserves_basic_when_supported(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Legacy NULL rows keep client_secret_basic if the AS supports it."""
+        await _seed_service_user(session, integration_service)
+        monkeypatch.setattr(
+            integration_service,
+            "_validate_mcp_oauth_endpoint_reachable",
+            AsyncMock(return_value=None),
+        )
+        provider_key = ProviderKey(
+            id="custom_mcp_legacy_basic",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        oauth_integration = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="legacy-basic-client",
+            client_secret=SecretStr("legacy-basic-secret"),
+            authorization_endpoint="https://mcp.example.test/oauth/authorize",
+            token_endpoint="https://mcp.example.test/oauth/token",
+        )
+        mcp_integration = MCPIntegration(
+            workspace_id=integration_service.workspace_id,
+            name="Legacy Basic MCP",
+            slug="legacy-basic-mcp",
+            server_type="http",
+            server_uri="https://mcp.example.test/mcp",
+            auth_type=MCPAuthType.OAUTH2,
+            oauth_integration_id=oauth_integration.id,
+        )
+        session.add(mcp_integration)
+        await session.commit()
+
+        docs = {
+            "https://mcp.example.test/.well-known/oauth-protected-resource/mcp": None,
+            "https://mcp.example.test/.well-known/oauth-protected-resource": None,
+            "https://mcp.example.test/.well-known/oauth-authorization-server": {
+                "issuer": "https://mcp.example.test",
+                "authorization_endpoint": "https://mcp.example.test/oauth/authorize",
+                "token_endpoint": "https://mcp.example.test/oauth/token",
+                "token_endpoint_auth_methods_supported": [
+                    "client_secret_basic",
+                    "client_secret_post",
+                ],
+            },
+        }
+
+        async def fake_fetch(url: str) -> OAuthServerMetadata | None:
+            return OAuthServerMetadata.from_json(docs[url])
+
+        monkeypatch.setattr(integration_service, "_fetch_oauth_json", fake_fetch)
+        init_calls: list[dict[str, object]] = []
+        _patch_mcp_oauth_client(monkeypatch, init_calls=init_calls)
+
+        result = await integration_service._start_existing_custom_mcp_oauth(
+            mcp_integration=mcp_integration
+        )
+        assert result is not None
+        assert result.oauth_connect is not None
+        assert init_calls[-1]["token_endpoint_auth_method"] == "client_secret_basic"
+
     @pytest.mark.parametrize(
         ("row_uri", "user_uri", "expect_pinned"),
         [
