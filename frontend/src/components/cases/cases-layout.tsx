@@ -2,7 +2,7 @@
 
 import { TimerOffIcon } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   CaseBatchResponse,
   CaseDropdownDefinitionRead,
@@ -557,6 +557,38 @@ export function CasesLayout({
     setSidePanelCaseId(null)
   }, [])
 
+  const lastSidePanelStatusRef = useRef<StatusGroup | null>(null)
+  const activeSidePanelCase = useMemo(
+    () =>
+      sidePanelCaseId
+        ? displayOrderedCases.find(
+            (caseItem) => caseItem.id === sidePanelCaseId
+          )
+        : undefined,
+    [displayOrderedCases, sidePanelCaseId]
+  )
+  if (activeSidePanelCase) {
+    lastSidePanelStatusRef.current = activeSidePanelCase.status
+  } else if (!sidePanelCaseId) {
+    lastSidePanelStatusRef.current = null
+  }
+  const sidePanelGroupQuery =
+    statusGroupQueries && lastSidePanelStatusRef.current
+      ? statusGroupQueries[lastSidePanelStatusRef.current]
+      : undefined
+  const sidePanelCases = sidePanelGroupQuery
+    ? sidePanelGroupQuery.cases
+    : displayOrderedCases
+  const sidePanelHasNextPage = sidePanelGroupQuery
+    ? sidePanelGroupQuery.hasNextPage
+    : hasNextPage
+  const sidePanelIsFetchingNextPage = sidePanelGroupQuery
+    ? sidePanelGroupQuery.isFetchingNextPage
+    : isFetchingNextPage
+  const sidePanelOnLoadMore = sidePanelGroupQuery
+    ? sidePanelGroupQuery.fetchNextPage
+    : onLoadMore
+
   const isPerGroupEmpty =
     statusGroupQueries !== undefined &&
     cases.length === 0 &&
@@ -707,13 +739,13 @@ export function CasesLayout({
       {workspaceId && !isLoading && !error && (
         <CaseSidePanel
           caseId={sidePanelCaseId}
-          cases={displayOrderedCases}
+          cases={sidePanelCases}
           workspaceId={workspaceId}
           onCaseChange={setSidePanelCaseId}
           onClose={handleCloseSidePanel}
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          onLoadMore={onLoadMore}
+          hasNextPage={sidePanelHasNextPage}
+          isFetchingNextPage={sidePanelIsFetchingNextPage}
+          onLoadMore={sidePanelOnLoadMore}
         />
       )}
     </DeleteCaseAlertDialog>

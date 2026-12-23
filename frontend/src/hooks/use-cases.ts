@@ -1263,6 +1263,20 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     includeDurations,
   ])
 
+  const isStatusGroupEmptyByAggregate = useCallback(
+    (status: CaseStatus): boolean => {
+      if (matchesNone) {
+        return true
+      }
+      if (apiQueryParams.status && !apiQueryParams.status.includes(status)) {
+        return true
+      }
+      const knownCount = visibleAggregateData?.status_groups?.[status]
+      return typeof knownCount === "number" && knownCount === 0
+    },
+    [matchesNone, apiQueryParams.status, visibleAggregateData?.status_groups]
+  )
+
   const isStatusGroupQueryEnabled = useCallback(
     (status: CaseStatus): boolean => {
       if (
@@ -1270,16 +1284,9 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         !workspaceId ||
         !hasHydratedFilters ||
         !usePerStatusQueries ||
-        matchesNone ||
-        !expandedStatusSet.has(status)
+        !expandedStatusSet.has(status) ||
+        isStatusGroupEmptyByAggregate(status)
       ) {
-        return false
-      }
-      if (apiQueryParams.status && !apiQueryParams.status.includes(status)) {
-        return false
-      }
-      const knownCount = visibleAggregateData?.status_groups?.[status]
-      if (typeof knownCount === "number" && knownCount === 0) {
         return false
       }
       return true
@@ -1289,10 +1296,8 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       workspaceId,
       hasHydratedFilters,
       usePerStatusQueries,
-      matchesNone,
       expandedStatusSet,
-      apiQueryParams.status,
-      visibleAggregateData?.status_groups,
+      isStatusGroupEmptyByAggregate,
     ]
   )
 
@@ -1359,66 +1364,41 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     if (!usePerStatusQueries) {
       return undefined
     }
+    const resolveGroupState = (
+      status: CaseStatus,
+      query: StatusGroupQueryState
+    ): StatusGroupQueryState => {
+      if (isStatusGroupEmptyByAggregate(status)) {
+        return {
+          cases: [],
+          isLoading: false,
+          error: null,
+          hasNextPage: false,
+          isFetchingNextPage: false,
+          fetchNextPage: query.fetchNextPage,
+        }
+      }
+      return {
+        cases: query.cases,
+        isLoading: query.isLoading,
+        error: query.error,
+        hasNextPage: query.hasNextPage,
+        isFetchingNextPage: query.isFetchingNextPage,
+        fetchNextPage: query.fetchNextPage,
+      }
+    }
     return {
-      new: {
-        cases: newGroupQuery.cases,
-        isLoading: newGroupQuery.isLoading,
-        error: newGroupQuery.error,
-        hasNextPage: newGroupQuery.hasNextPage,
-        isFetchingNextPage: newGroupQuery.isFetchingNextPage,
-        fetchNextPage: newGroupQuery.fetchNextPage,
-      },
-      in_progress: {
-        cases: inProgressGroupQuery.cases,
-        isLoading: inProgressGroupQuery.isLoading,
-        error: inProgressGroupQuery.error,
-        hasNextPage: inProgressGroupQuery.hasNextPage,
-        isFetchingNextPage: inProgressGroupQuery.isFetchingNextPage,
-        fetchNextPage: inProgressGroupQuery.fetchNextPage,
-      },
-      on_hold: {
-        cases: onHoldGroupQuery.cases,
-        isLoading: onHoldGroupQuery.isLoading,
-        error: onHoldGroupQuery.error,
-        hasNextPage: onHoldGroupQuery.hasNextPage,
-        isFetchingNextPage: onHoldGroupQuery.isFetchingNextPage,
-        fetchNextPage: onHoldGroupQuery.fetchNextPage,
-      },
-      resolved: {
-        cases: resolvedGroupQuery.cases,
-        isLoading: resolvedGroupQuery.isLoading,
-        error: resolvedGroupQuery.error,
-        hasNextPage: resolvedGroupQuery.hasNextPage,
-        isFetchingNextPage: resolvedGroupQuery.isFetchingNextPage,
-        fetchNextPage: resolvedGroupQuery.fetchNextPage,
-      },
-      closed: {
-        cases: closedGroupQuery.cases,
-        isLoading: closedGroupQuery.isLoading,
-        error: closedGroupQuery.error,
-        hasNextPage: closedGroupQuery.hasNextPage,
-        isFetchingNextPage: closedGroupQuery.isFetchingNextPage,
-        fetchNextPage: closedGroupQuery.fetchNextPage,
-      },
-      other: {
-        cases: otherGroupQuery.cases,
-        isLoading: otherGroupQuery.isLoading,
-        error: otherGroupQuery.error,
-        hasNextPage: otherGroupQuery.hasNextPage,
-        isFetchingNextPage: otherGroupQuery.isFetchingNextPage,
-        fetchNextPage: otherGroupQuery.fetchNextPage,
-      },
-      unknown: {
-        cases: unknownGroupQuery.cases,
-        isLoading: unknownGroupQuery.isLoading,
-        error: unknownGroupQuery.error,
-        hasNextPage: unknownGroupQuery.hasNextPage,
-        isFetchingNextPage: unknownGroupQuery.isFetchingNextPage,
-        fetchNextPage: unknownGroupQuery.fetchNextPage,
-      },
+      new: resolveGroupState("new", newGroupQuery),
+      in_progress: resolveGroupState("in_progress", inProgressGroupQuery),
+      on_hold: resolveGroupState("on_hold", onHoldGroupQuery),
+      resolved: resolveGroupState("resolved", resolvedGroupQuery),
+      closed: resolveGroupState("closed", closedGroupQuery),
+      other: resolveGroupState("other", otherGroupQuery),
+      unknown: resolveGroupState("unknown", unknownGroupQuery),
     }
   }, [
     usePerStatusQueries,
+    isStatusGroupEmptyByAggregate,
     newGroupQuery.cases,
     newGroupQuery.isLoading,
     newGroupQuery.error,

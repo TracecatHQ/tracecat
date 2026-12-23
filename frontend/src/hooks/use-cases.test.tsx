@@ -1135,4 +1135,43 @@ describe("per-status accordion queries (groupByStatus)", () => {
     const lastRequest = searchCases.mock.calls.at(-1)?.[0]?.requestBody
     expect(lastRequest?.status).toBeUndefined()
   })
+
+  it("clears stale cached rows when an emptied status group drops to zero", async () => {
+    const onHoldCase: CaseReadMinimal = {
+      ...CASE,
+      id: "00000000-0000-4000-8000-000000000301",
+      short_id: "CASE-0301",
+      status: "on_hold",
+    }
+    let onHoldCount = 1
+    searchAggregates.mockImplementation(() =>
+      resolved<CasesSearchCaseAggregatesResponse>({
+        total: onHoldCount,
+        status_groups: { on_hold: onHoldCount },
+      })
+    )
+    searchCases.mockImplementation(() =>
+      resolved<CasesSearchCasesResponse>({
+        items: [onHoldCase],
+        has_more: false,
+      })
+    )
+
+    const { result, setExpanded } = setupGrouped(["on_hold"])
+    await advance()
+    expect(result.current.statusGroupQueries?.on_hold.cases).toEqual([
+      onHoldCase,
+    ])
+
+    // Collapse, move the last case out (aggregate drops to 0), refetch, and reopen.
+    act(() => setExpanded([]))
+    onHoldCount = 0
+    act(() => result.current.refetch())
+    await advance()
+    act(() => setExpanded(["on_hold"]))
+    await advance()
+
+    expect(result.current.statusGroupQueries?.on_hold.cases).toEqual([])
+    expect(result.current.cases).toEqual([])
+  })
 })
