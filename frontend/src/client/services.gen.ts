@@ -523,6 +523,12 @@ import type {
   CasesCompareCaseVersionData,
   CasesCompareCaseVersionResponse,
   CasesCreateCaseData,
+  CasesCreateCaseExportJobData,
+  CasesCreateCaseExportJobResponse,
+  CasesCreateCaseImportJobData,
+  CasesCreateCaseImportJobResponse,
+  CasesCreateCaseImportUploadData,
+  CasesCreateCaseImportUploadResponse,
   CasesCreateCaseResponse,
   CasesCreateCommentData,
   CasesCreateCommentResponse,
@@ -539,6 +545,12 @@ import type {
   CasesDeleteTaskData,
   CasesDeleteTaskResponse,
   CasesGetCaseData,
+  CasesGetCaseExportDownloadData,
+  CasesGetCaseExportDownloadResponse,
+  CasesGetCaseExportJobData,
+  CasesGetCaseExportJobResponse,
+  CasesGetCaseImportJobData,
+  CasesGetCaseImportJobResponse,
   CasesGetCaseResponse,
   CasesGetCaseStateData,
   CasesGetCaseStateResponse,
@@ -548,8 +560,12 @@ import type {
   CasesLinkCaseRowResponse,
   CasesListCaseDropdownValuesData,
   CasesListCaseDropdownValuesResponse,
+  CasesListCaseExportJobsData,
+  CasesListCaseExportJobsResponse,
   CasesListCaseFilterFieldsData,
   CasesListCaseFilterFieldsResponse,
+  CasesListCaseImportJobsData,
+  CasesListCaseImportJobsResponse,
   CasesListCaseLinkedTablesData,
   CasesListCaseLinkedTablesResponse,
   CasesListCaseRowsData,
@@ -586,6 +602,8 @@ import type {
   CasesSearchCasesResponse,
   CasesSetCaseDropdownValueData,
   CasesSetCaseDropdownValueResponse,
+  CasesUndoCaseImportJobData,
+  CasesUndoCaseImportJobResponse,
   CasesUnlinkCaseRowData,
   CasesUnlinkCaseRowResponse,
   CasesUpdateCaseData,
@@ -594,6 +612,8 @@ import type {
   CasesUpdateCommentResponse,
   CasesUpdateFieldData,
   CasesUpdateFieldResponse,
+  CasesUpdateFieldsOrderData,
+  CasesUpdateFieldsOrderResponse,
   CasesUpdateTaskData,
   CasesUpdateTaskResponse,
   CaseTagsCreateCaseTagData,
@@ -9032,6 +9052,269 @@ export const caseViewsUnpinCaseView = (
 }
 
 /**
+ * Create Case Export Job
+ * Start exporting cases to a bundle in the background.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseExportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesCreateCaseExportJob = (
+  data: CasesCreateCaseExportJobData
+): CancelablePromise<CasesCreateCaseExportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/export-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * List Case Export Jobs
+ * List the workspace's case export jobs, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_CaseExportJobRead_ Successful Response
+ * @throws ApiError
+ */
+export const casesListCaseExportJobs = (
+  data: CasesListCaseExportJobsData
+): CancelablePromise<CasesListCaseExportJobsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/export-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      400: "Bad Request",
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Export Job
+ * Poll one case export job.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseExportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseExportJob = (
+  data: CasesGetCaseExportJobData
+): CancelablePromise<CasesGetCaseExportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/export-jobs/{job_id}",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Export Download
+ * Get a short-lived link to a finished bundle. Each call is audit-logged.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseExportDownload Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseExportDownload = (
+  data: CasesGetCaseExportDownloadData
+): CancelablePromise<CasesGetCaseExportDownloadResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/export-jobs/{job_id}/download",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Import Upload
+ * Get a short-lived link to upload a bundle straight to object storage.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseImportUploadRead Successful Response
+ * @throws ApiError
+ */
+export const casesCreateCaseImportUpload = (
+  data: CasesCreateCaseImportUploadData
+): CancelablePromise<CasesCreateCaseImportUploadResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/import-uploads",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Import Job
+ * Start a dry run or an import of an uploaded bundle in the background.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseImportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesCreateCaseImportJob = (
+  data: CasesCreateCaseImportJobData
+): CancelablePromise<CasesCreateCaseImportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/import-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * List Case Import Jobs
+ * List the workspace's case import jobs, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_CaseImportJobRead_ Successful Response
+ * @throws ApiError
+ */
+export const casesListCaseImportJobs = (
+  data: CasesListCaseImportJobsData
+): CancelablePromise<CasesListCaseImportJobsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/import-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      400: "Bad Request",
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Import Job
+ * Poll one case import job, including its migration log once finished.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseImportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseImportJob = (
+  data: CasesGetCaseImportJobData
+): CancelablePromise<CasesGetCaseImportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/import-jobs/{job_id}",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Undo Case Import Job
+ * Delete every case an import created, in the background.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseImportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesUndoCaseImportJob = (
+  data: CasesUndoCaseImportJobData
+): CancelablePromise<CasesUndoCaseImportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/cases/import-jobs/{job_id}/cases",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
  * List Cases
  * List cases with default filtering and sorting options.
  * @param data The data for the request.
@@ -10214,6 +10497,32 @@ export const casesCreateField = (
   return __request(OpenAPI, {
     method: "POST",
     url: "/workspaces/{workspace_id}/case-fields",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Fields Order
+ * Set the display order of custom case fields.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseFieldReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const casesUpdateFieldsOrder = (
+  data: CasesUpdateFieldsOrderData
+): CancelablePromise<CasesUpdateFieldsOrderResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/case-fields/order",
     path: {
       workspace_id: data.workspaceId,
     },

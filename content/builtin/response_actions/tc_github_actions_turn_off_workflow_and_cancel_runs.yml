@@ -1,0 +1,20 @@
+version: 1
+type: response_action
+ref: tc_github_actions_turn_off_workflow_and_cancel_runs
+workflow_alias: tc_github_actions_turn_off_workflow_and_cancel_runs
+icon: logo:tools.github
+classification:
+  defend:
+  - D3-PT
+check:
+  action: tools.github.list_repository_workflows
+  args:
+    owner: ${{ TRIGGER.github_org }}
+    repo: ${{ TRIGGER.github_repo }}
+revert:
+  workflow_alias: tc_github_actions_turn_off_workflow_and_cancel_runs_undo
+  args:
+    github_org: ${{ TRIGGER.github_org }}
+    github_repo: ${{ TRIGGER.github_repo }}
+    actions_workflow_id: ${{ TRIGGER.actions_workflow_id }}
+    undo_state: ${{ RUN.result.undo_state }}

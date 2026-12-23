@@ -2165,7 +2165,6 @@ function getPageConfig(
   if (pagePath.startsWith("/response-actions")) {
     return {
       title: "Response actions",
-      parent: { label: "Cases", href: `${basePath}/cases` },
       actions: <ResponseActionsHeaderActions />,
     }
   }

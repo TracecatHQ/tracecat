@@ -268,6 +268,91 @@ async def test_run_workflow_preserves_scheduler_cancellation() -> None:
 
 
 @pytest.mark.anyio
+async def test_run_workflow_sets_env_urls_without_trailing_slash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__PUBLIC_APP_URL",
+        "https://app.example.com/",
+    )
+    workflow = _build_workflow()
+    wf_short = workflow.run_context.wf_id.short()
+    workflow.wf_exec_id = f"{wf_short}/exec_4itKqkgCZrLhgYiq5L211X"
+    workflow.run_context.wf_exec_id = workflow.wf_exec_id
+    task = ActionStatement(ref="noop", action="core.noop")
+    dsl = DSLInput(
+        title="Env URLs",
+        description="expose normalized public Tracecat URLs in ENV",
+        entrypoint=DSLEntrypoint(ref=task.ref),
+        actions=[task],
+    )
+    captured_env: dict[str, Any] = {}
+
+    def _capture_scheduler(**kwargs: Any) -> SimpleNamespace:
+        captured_env.update(kwargs["context"]["ENV"])
+        return SimpleNamespace(start=AsyncMock(return_value=None))
+
+    with (
+        _prepared_run_workflow(workflow, dsl) as run_args,
+        patch("tracecat.dsl.workflow.DSLScheduler", side_effect=_capture_scheduler),
+    ):
+        await workflow._run_workflow(run_args)
+
+    expected_ws_url = f"https://app.example.com/workspaces/{workflow.workspace_id}"
+    expected_wf_url = f"{expected_ws_url}/workflows/{wf_short}"
+    assert captured_env["app_url"] == "https://app.example.com"
+    assert captured_env["workspace_url"] == expected_ws_url
+    assert captured_env["workflow"]["url"] == expected_wf_url
+    assert (
+        captured_env["workflow"]["execution_url"]
+        == f"{expected_wf_url}/executions/exec_4itKqkgCZrLhgYiq5L211X"
+    )
+
+
+@pytest.mark.anyio
+async def test_run_workflow_sets_execution_url_for_scheduled_exec_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__PUBLIC_APP_URL",
+        "https://app.example.com",
+    )
+    workflow = _build_workflow()
+    wf_short = workflow.run_context.wf_id.short()
+    schedule_suffix = "sch-0123456789abcdef0123456789abcdef-2026-12-19T00:00:00Z"
+    workflow.wf_exec_id = f"{wf_short}/{schedule_suffix}"
+    workflow.run_context.wf_exec_id = workflow.wf_exec_id
+    task = ActionStatement(ref="noop", action="core.noop")
+    dsl = DSLInput(
+        title="Env URLs scheduled exec id",
+        description="execution_url preserves scheduled execution IDs",
+        entrypoint=DSLEntrypoint(ref=task.ref),
+        actions=[task],
+    )
+    captured_env: dict[str, Any] = {}
+
+    def _capture_scheduler(**kwargs: Any) -> SimpleNamespace:
+        captured_env.update(kwargs["context"]["ENV"])
+        return SimpleNamespace(start=AsyncMock(return_value=None))
+
+    with (
+        _prepared_run_workflow(workflow, dsl) as run_args,
+        patch("tracecat.dsl.workflow.DSLScheduler", side_effect=_capture_scheduler),
+    ):
+        await workflow._run_workflow(run_args)
+
+    expected_wf_url = (
+        f"https://app.example.com/workspaces/{workflow.workspace_id}"
+        f"/workflows/{wf_short}"
+    )
+    assert captured_env["app_url"] == "https://app.example.com"
+    assert (
+        captured_env["workflow"]["execution_url"]
+        == f"{expected_wf_url}/executions/{schedule_suffix}"
+    )
+
+
+@pytest.mark.anyio
 async def test_run_workflow_classifies_stored_dependency_cycle_as_user_error() -> None:
     workflow = _build_workflow()
     dsl = DSLInput(

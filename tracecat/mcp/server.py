@@ -2690,8 +2690,9 @@ Expressions are wrapped in `${{ }}`.
   `list_secrets_metadata`.
 - `VARS.<variable_name>.<key>`: workspace variable.
 - `ENV.<field>`: run metadata: `ENV.workflow.execution_id`,
-  `ENV.workflow.trigger_type`, `ENV.workflow.start_time`, `ENV.environment`,
-  `ENV.workspace_id`.
+  `ENV.workflow.trigger_type`, `ENV.workflow.start_time`, `ENV.workflow.url`,
+  `ENV.workflow.execution_url`, `ENV.environment`, `ENV.workspace_id`,
+  `ENV.app_url`, `ENV.workspace_url`.
 - `var.<name>`: current `for_each` item, bound by
   `${{ for var.<name> in <list> }}`. There is no `LOCAL` context.
 
@@ -3570,6 +3571,8 @@ def _build_case_field_update_params(
     type: SqlType | None = None,
     options: list[str] | None = None,
     options_provided: bool = False,
+    position: int | None = None,
+    position_provided: bool = False,
 ) -> CaseFieldUpdate:
     """Build a partial case-field update payload from provided arguments only."""
     update_kwargs: dict[str, Any] = {}
@@ -3581,6 +3584,8 @@ def _build_case_field_update_params(
         update_kwargs["type"] = type
     if options_provided:
         update_kwargs["options"] = options
+    if position_provided:
+        update_kwargs["position"] = position
     return CaseFieldUpdate(**update_kwargs)
 
 
@@ -11207,6 +11212,7 @@ class _CaseFieldDefinition(_CaseConfigModel):
     options: list[str] | None = Field(default=None, exclude_if=_is_null)
     kind: str | None = Field(default=None, exclude_if=_is_null)
     required_on_closure: bool = Field(default=False)
+    position: int | None = Field(default=None, exclude_if=_is_null)
 
 
 def _case_config_payload[T: BaseModel](model: type[T], source: BaseModel) -> T:
@@ -12468,12 +12474,19 @@ async def create_case_field(
         list[str] | None,
         Field(description=_CASE_FIELD_OPTIONS_DESCRIPTION + " Required for them."),
     ] = None,
+    position: Annotated[
+        int | None,
+        Field(
+            description="Optional display order position (lower values appear first)."
+        ),
+    ] = None,
 ) -> MCPMessageResponse:
     """Create a custom case field for every case in the workspace. Requires
     `case:create`."""
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:create")
         parsed_type = _parse_sql_type_arg(type)
         parsed_kind = CaseFieldKind(kind) if kind is not None else None
         async with CaseFieldsService.with_session(role=role) as svc:
@@ -12484,6 +12497,7 @@ async def create_case_field(
                     type=parsed_type,
                     kind=parsed_kind,
                     options=options,
+                    position=position,
                 )
             )
             return MCPMessageResponse(message=f"Case field {name} created successfully")
@@ -12512,9 +12526,21 @@ async def update_case_field(
             + " Replaces the current list; `[]` clears it."
         ),
     ] = None,
+    position: Annotated[
+        int | None,
+        Field(
+            description="Optional display order position (lower values appear first)."
+        ),
+    ] = None,
+    clear_position: Annotated[
+        bool,
+        Field(
+            description="Set to `true` to clear `position` back to default table order."
+        ),
+    ] = False,
 ) -> MCPMessageResponse:
-    """Rename a custom case field or change its display name, type or
-    options; omitted fields keep their value.
+    """Rename a custom case field or change its display name, type, options
+    or position; omitted fields keep their value.
 
     Changing `type` converts the column for every case. `kind` cannot
     be changed. Requires `case:update`.
@@ -12522,7 +12548,11 @@ async def update_case_field(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
+        if clear_position and position is not None:
+            raise ToolError("Cannot pass both `position` and `clear_position=true`")
         options_provided = options is not None
+        position_provided = clear_position or position is not None
         parsed_type = _parse_sql_type_arg(type) if type is not None else None
         async with CaseFieldsService.with_session(role=role) as svc:
             await svc.update_field(
@@ -12533,6 +12563,8 @@ async def update_case_field(
                     type=parsed_type,
                     options=options,
                     options_provided=options_provided,
+                    position=None if clear_position else position,
+                    position_provided=position_provided,
                 ),
             )
             return MCPMessageResponse(
@@ -12542,6 +12574,42 @@ async def update_case_field(
         raise
     except Exception as e:
         raise _case_config_tool_error(e, "update case field") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def reorder_case_fields(
+    workspace_id: uuid.UUID,
+    field_ids: Annotated[
+        list[str],
+        Field(
+            min_length=1,
+            description=(
+                "Ordered list of custom field `name`s from `list_case_fields`. "
+                "Listed fields receive contiguous positions starting at 0; "
+                "unlisted custom fields follow in their existing order."
+            ),
+        ),
+    ],
+) -> list[_CaseFieldDefinition]:
+    """Set the display order of custom case fields in a workspace.
+
+    Requires `case:update`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
+        async with CaseFieldsService.with_session(role=role) as svc:
+            ordered = await svc.reorder_fields(field_ids)
+            return [
+                _case_config_payload(_CaseFieldDefinition, field)
+                for field in ordered
+                if not field.reserved
+            ]
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_config_tool_error(e, "reorder case fields") from e
 
 
 # ---------------------------------------------------------------------------

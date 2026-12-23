@@ -22,6 +22,10 @@ import {
   useState,
 } from "react"
 import type { TableRead, TableRowRead } from "@/client"
+import {
+  ListLimitSelect,
+  ListPagination,
+} from "@/components/dashboard/list-controls"
 import { ListSelectionCheckbox } from "@/components/page-toolbar"
 import { handleGridKeyDown } from "@/components/tables/ag-grid-clipboard"
 import {
@@ -30,7 +34,6 @@ import {
 } from "@/components/tables/ag-grid-column-defs"
 import { AgGridColumnHeader } from "@/components/tables/ag-grid-column-header"
 import { AgGridContextMenu } from "@/components/tables/ag-grid-context-menu"
-import { AgGridPagination } from "@/components/tables/ag-grid-pagination"
 import { GRID_ROW_ACTIONS_COLUMN } from "@/components/tables/ag-grid-row-actions"
 import { tracecatTheme } from "@/components/tables/ag-grid-theme"
 import {
@@ -117,10 +120,7 @@ export function AgGridTable({
     goToFirstPage,
     hasNextPage,
     hasPreviousPage,
-    currentPage,
     totalEstimate,
-    startItem,
-    endItem,
     sortingState,
     setSorting,
   } = useTablesPagination({
@@ -334,21 +334,22 @@ export function AgGridTable({
         onColumnChange={(column) => setSearch({ ...search, column })}
         rowCount={totalRows}
         pagination={
-          <AgGridPagination
-            currentPage={currentPage}
-            hasNextPage={hasNextPage}
-            hasPreviousPage={hasPreviousPage}
-            pageSize={pageSize}
-            totalEstimate={totalRows}
-            startItem={startItem}
-            endItem={endItem}
-            onNextPage={goToNextPage}
-            onPreviousPage={goToPreviousPage}
-            onFirstPage={goToFirstPage}
-            onPageSizeChange={handlePageSizeChange}
-            // The placeholder rows' cursors belong to the previous request.
-            isLoading={isLoading || isPlaceholderData}
-          />
+          <>
+            <ListPagination
+              hasNextPage={hasNextPage}
+              hasPreviousPage={hasPreviousPage}
+              onNextPage={goToNextPage}
+              onPreviousPage={goToPreviousPage}
+              // The placeholder rows' cursors belong to the previous request.
+              isLoading={isLoading || isPlaceholderData}
+            />
+            <ListLimitSelect
+              value={pageSize}
+              onChange={handlePageSizeChange}
+              options={[10, 20, 50, 100]}
+              disabled={isLoading || isPlaceholderData}
+            />
+          </>
         }
       />
       <div className="min-h-0 flex-1">{gridContent}</div>

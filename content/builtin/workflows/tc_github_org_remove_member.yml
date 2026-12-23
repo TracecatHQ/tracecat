@@ -1,0 +1,193 @@
+type: workflow
+version: 1
+alias: tc_github_org_remove_member
+definition:
+  title: Remove member from GitHub org
+  description: 'Remove one user (github_login) from the GitHub organization (github_org). This also cancels a pending invitation.
+    The user loses access to every private repo of the org at once. Revert runs Undo: Remove member from GitHub org. If the
+    run fails after the change, the case offers no Revert: run Undo: Remove member from GitHub org by hand, with the result
+    of the step save_role_and_teams_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      github_org:
+        type: str
+        description: The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The GitHub user login, for example octocat.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_login
+    - case_id
+    - task_id
+  actions:
+  - ref: fail_if_user_is_still_a_member
+    description: Fails the run when the user is still a member or still invited.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_org_membership_again.result.status_code == 404 }}
+    depends_on:
+    - read_org_membership_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_org_membership
+    description: Reads the org membership of the user. 404 means not a member and not invited.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/memberships/${{ TRIGGER.github_login }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_org_membership_again
+    description: Waits 2 s, then reads the org membership again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 404
+      method: GET
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/memberships/${{ TRIGGER.github_login }}
+    depends_on:
+    - remove_member_from_org
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_teams_of_member
+    description: Lists the teams of the org that the user is in (up to 100), with one GraphQL query.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: POST
+      payload:
+        query: 'query($org: String!, $login: String!) { organization(login: $org) { teams(first: 100, userLogins: [$login])
+          { nodes { slug } } } }'
+        variables:
+          login: ${{ TRIGGER.github_login }}
+          org: ${{ TRIGGER.github_org }}
+      url: https://api.github.com/graphql
+    depends_on:
+    - read_org_membership
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_member_from_org
+    description: Removes the user from the org, or cancels the invitation. Runs once when the user is a member or invited,
+      else not at all.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: DELETE
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/memberships/${{ var.login }}
+    depends_on:
+    - save_role_and_teams_for_undo
+    for_each: ${{ for var.login in ([TRIGGER.github_login] if ACTIONS.read_org_membership.result.status_code == 200 else FN.range(0,
+      0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_role_and_teams_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Runs once when the user is a member
+      or invited, else not at all, so a second run never writes the case. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('github_ir_org_remove_member:' + TRIGGER.github_org + '/' + TRIGGER.github_login)], [FN.zip_map(['before',
+        'time'], [FN.zip_map(['role', 'state', 'teams'], [ACTIONS.read_org_membership.result.data.role, ACTIONS.read_org_membership.result.data.state,
+        (ACTIONS.read_teams_of_member.result.data.data.organization.teams.nodes[*].slug || FN.range(0, 0))]), FN.to_isoformat(FN.utcnow())])])
+        }}
+    depends_on:
+    - stop_if_team_list_could_not_be_read
+    for_each: ${{ for var.login in ([TRIGGER.github_login] if ACTIONS.read_org_membership.result.status_code == 200 else FN.range(0,
+      0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_team_list_could_not_be_read
+    description: Fails the run before any write when the GraphQL team read returned errors or no team list. GitHub answers
+      200 also when a GraphQL query fails.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_teams_of_member.result.data.errors == None && ACTIONS.read_teams_of_member.result.data.data.organization.teams
+        != None }}
+    depends_on:
+    - read_teams_of_member
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    org: ${{ TRIGGER.github_org }}
+    login: ${{ TRIGGER.github_login }}
+    was_member: ${{ ACTIONS.read_org_membership.result.status_code == 200 }}
+    role_before: ${{ ACTIONS.read_org_membership.result.data.role }}
+    teams_before: ${{ (ACTIONS.read_teams_of_member.result.data.data.organization.teams.nodes[*].slug || FN.range(0, 0)) }}
+    undo_state: ${{ ACTIONS.save_role_and_teams_for_undo.result[0] if FN.length(ACTIONS.save_role_and_teams_for_undo.result)
+      > 0 else None }}

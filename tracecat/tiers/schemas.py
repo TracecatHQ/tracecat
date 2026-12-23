@@ -187,6 +187,12 @@ class EffectiveEntitlements(Schema):
         description="Whether users may save custom views of workflow runs and"
         " agent sessions",
     )
+    case_import_export: bool = Field(
+        default=False,
+        title="Case import and export",
+        description="Whether workspace admins may export cases to a bundle and"
+        " import a bundle into a workspace",
+    )
 
 
 class TierRead(Schema):

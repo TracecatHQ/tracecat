@@ -1,0 +1,226 @@
+type: workflow
+version: 1
+alias: tc_github_actions_turn_off_workflow_and_cancel_runs
+definition:
+  title: Stop GitHub Actions workflow
+  description: 'Turn off one GitHub Actions workflow (actions_workflow_id) in one repository (github_org/github_repo), then
+    cancel each of its runs that is not complete. A turned-off workflow starts no new run. Revert runs Undo: Stop GitHub Actions
+    workflow, which turns the workflow back on. Cancelled runs stay cancelled. If the run fails after the change, the case
+    offers no Revert: run Undo: Stop GitHub Actions workflow by hand, with the result of the step save_workflow_state_for_undo
+    from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      github_org:
+        type: str
+        description: The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_repo:
+        type: str
+        description: The repository name without the organization, for example my-repo.
+        enum: null
+        optional: null
+      actions_workflow_id:
+        type: str
+        description: 'The Actions workflow: its numeric ID or its file name, for example release.yml. The undo needs the same
+          value.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_repo
+    - actions_workflow_id
+    - case_id
+    - task_id
+  actions:
+  - ref: cancel_active_runs
+    description: Cancels each run that was not complete. GitHub returns 409 when a run completed after the list; the step
+      ignores that 409.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      ignore_status_codes:
+      - 409
+      method: POST
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/runs/${{ var.run_id }}/cancel
+    depends_on:
+    - turn_workflow_off
+    for_each: ${{ for var.run_id in (ACTIONS.read_active_runs.result.data.workflow_runs[?(@.status != 'completed')].id ||
+      FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_workflow_is_on_or_a_run_is_still_active
+    description: Fails the run when the workflow is still on, or when a run is still not complete.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_workflow_state_again.result.data.state != 'active' && FN.length((ACTIONS.read_active_runs_again.result.data.workflow_runs[?(@.status
+        != 'completed')].id || FN.range(0, 0))) == 0 }}
+    depends_on:
+    - read_active_runs_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_active_runs
+    description: Lists the 100 newest runs of the workflow.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        per_page: 100
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/workflows/${{ TRIGGER.actions_workflow_id
+        }}/runs
+    depends_on:
+    - read_workflow_state
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_active_runs_again
+    description: Waits 20 s for the cancels to finish, then lists the 100 newest runs again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        per_page: 100
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/workflows/${{ TRIGGER.actions_workflow_id
+        }}/runs
+    depends_on:
+    - read_workflow_state_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 20.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_workflow_state
+    description: Reads the workflow. GitHub fails the call when the workflow does not exist.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/workflows/${{ TRIGGER.actions_workflow_id
+        }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_workflow_state_again
+    description: Reads the workflow again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/workflows/${{ TRIGGER.actions_workflow_id
+        }}
+    depends_on:
+    - cancel_active_runs
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_workflow_state_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Runs once when the workflow is on,
+      else not at all, so a second run never writes the case. Keeps the other entries.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('github_ir_actions_workflow_disable_and_cancel_runs:' + TRIGGER.github_org + '/' + TRIGGER.github_repo
+        + ':' + TRIGGER.actions_workflow_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['state'], [var.state]), FN.to_isoformat(FN.utcnow())])])
+        }}
+    depends_on:
+    - read_active_runs
+    for_each: ${{ for var.state in ([ACTIONS.read_workflow_state.result.data.state] if ACTIONS.read_workflow_state.result.data.state
+      == 'active' else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: turn_workflow_off
+    description: Turns the workflow off. Runs once when the workflow is on, else not at all.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: PUT
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}/actions/workflows/${{ var.workflow
+        }}/disable
+    depends_on:
+    - save_workflow_state_for_undo
+    for_each: ${{ for var.workflow in ([TRIGGER.actions_workflow_id] if ACTIONS.read_workflow_state.result.data.state == 'active'
+      else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    repo: ${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}
+    workflow: ${{ ACTIONS.read_workflow_state.result.data.path }}
+    state_after: ${{ ACTIONS.read_workflow_state_again.result.data.state }}
+    state_before: ${{ ACTIONS.read_workflow_state.result.data.state }}
+    cancelled_run_ids: ${{ (ACTIONS.read_active_runs.result.data.workflow_runs[?(@.status != 'completed')].id || FN.range(0,
+      0)) }}
+    undo_state: ${{ ACTIONS.save_workflow_state_for_undo.result[0] if FN.length(ACTIONS.save_workflow_state_for_undo.result)
+      > 0 else None }}

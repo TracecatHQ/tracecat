@@ -1,0 +1,286 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_snapshot_volumes_for_evidence
+definition:
+  title: Snapshot EC2 volumes
+  description: 'Evidence action. Snapshot every EBS volume of an EC2 instance that has no evidence snapshot for the case yet,
+    tag the snapshots with the case, and optionally lock them in governance mode. No undo: the snapshots stay.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. The run tags each snapshot with it.
+        enum: null
+        optional: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account of the resource. The run stops when the resource is in a different account. Example: 123456789012.'
+        enum: null
+        optional: null
+      lock_days:
+        type: int | None
+        description: 'Optional. Lock each new snapshot in governance mode for this many days (1 to 36500). Default is no lock.
+          Example: 30.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - lock_days
+    - case_id
+    - task_id
+  actions:
+  - ref: read_instance_volumes
+    description: 'Reads the instance: owner account and EBS volumes.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_instance_is_in_another_account_or_lock_days_is_wrong_fix_the_inputs
+    description: Fails before any change when the instance owner is not the case account aws_account_id, or lock_days is not
+      1 to 36500.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_instance_volumes.result.Reservations[0].OwnerId == TRIGGER.aws_account_id }}
+      - ${{ ((TRIGGER.lock_days >= 1) && (TRIGGER.lock_days <= 36500)) if TRIGGER.lock_days != None else True }}
+    depends_on:
+    - read_instance_volumes
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_existing_evidence_snapshots
+    description: Reads the evidence snapshots that already exist for this case and instance.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_snapshots
+      params:
+        Filters:
+        - Name: tag:aws-ir-case
+          Values:
+          - ${{ TRIGGER.case_id }}
+        - Name: tag:aws-ir-instance
+          Values:
+          - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        OwnerIds:
+        - self
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_if_instance_is_in_another_account_or_lock_days_is_wrong_fix_the_inputs
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_volumes_without_evidence_snapshot
+    description: Lists the EBS volumes that have no evidence snapshot for this case yet, so a second run makes no new snapshot.
+    action: core.transform.filter
+    args:
+      items: ${{ ACTIONS.read_instance_volumes.result.Reservations[0].Instances[0].BlockDeviceMappings }}
+      python_lambda: 'lambda d: ''Ebs'' in d and d[''Ebs''][''VolumeId''] not in ''''''${{ FN.serialize_json(ACTIONS.read_existing_evidence_snapshots.result.Snapshots[*].VolumeId)
+        }}'''''''
+    depends_on:
+    - read_existing_evidence_snapshots
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_volume_without_snapshot
+    description: One stream for each volume without an evidence snapshot.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.list_volumes_without_evidence_snapshot.result }}
+    depends_on:
+    - list_volumes_without_evidence_snapshot
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: snapshot_the_volume
+    description: Creates a snapshot of the volume, tagged with the case, the instance and the action.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: create_snapshot
+      params:
+        Description: aws_ir_ec2_snapshot_volumes_for_evidence evidence for case ${{ TRIGGER.case_id }}
+        TagSpecifications:
+        - ResourceType: snapshot
+          Tags:
+          - Key: aws-ir-case
+            Value: ${{ TRIGGER.case_id }}
+          - Key: aws-ir-instance
+            Value: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+          - Key: aws-ir-action
+            Value: aws_ir_ec2_snapshot_volumes_for_evidence
+        VolumeId: ${{ ACTIONS.for_each_volume_without_snapshot.result.Ebs.VolumeId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - for_each_volume_without_snapshot
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: gather_new_snapshots
+    description: Closes the streams. Fails the run when a snapshot failed.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ ACTIONS.snapshot_the_volume.result }}
+    depends_on:
+    - snapshot_the_volume
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_snapshot_to_lock
+    description: One stream for each new snapshot when lock_days is set. No stream otherwise.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.gather_new_snapshots.result if TRIGGER.lock_days else FN.range(0, 0) }}
+    depends_on:
+    - gather_new_snapshots
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: lock_the_snapshot
+    description: Locks the snapshot in governance mode for lock_days days.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: lock_snapshot
+      params:
+        LockDuration: ${{ TRIGGER.lock_days }}
+        LockMode: governance
+        SnapshotId: ${{ ACTIONS.for_each_snapshot_to_lock.result.SnapshotId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - for_each_snapshot_to_lock
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: gather_locked_snapshots
+    description: Closes the streams. Fails the run when a lock failed.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ ACTIONS.lock_the_snapshot.result }}
+    depends_on:
+    - lock_the_snapshot
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_evidence_snapshots_again
+    description: Reads the evidence snapshots for this case and instance again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_snapshots
+      params:
+        Filters:
+        - Name: tag:aws-ir-case
+          Values:
+          - ${{ TRIGGER.case_id }}
+        - Name: tag:aws-ir-instance
+          Values:
+          - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        OwnerIds:
+        - self
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - gather_locked_snapshots
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_a_volume_has_no_snapshot
+    description: Fails when there are fewer evidence snapshots than EBS volumes.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_evidence_snapshots_again.result.Snapshots) >= FN.length(ACTIONS.list_volumes_without_evidence_snapshot.result)
+        + FN.length(ACTIONS.read_existing_evidence_snapshots.result.Snapshots) }}
+    depends_on:
+    - read_evidence_snapshots_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_evidence_snapshots_again.result.Snapshots }}
+    before: ${{ ACTIONS.read_existing_evidence_snapshots.result.Snapshots }}

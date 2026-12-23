@@ -313,4 +313,68 @@ describe("CasePanelView tabs", () => {
     expect(screen.queryByTestId("sidebar-tasks-group")).toBeNull()
     expect(screen.getByTestId("sidebar-fields-group")).toBeInTheDocument()
   })
+
+  it("shows Properties as a separate 0 tab in embedded mode and hides details on other tabs", () => {
+    mockEntitlements([])
+    render(
+      <TooltipProvider>
+        <CasePanelView caseId="case-1" embedded />
+      </TooltipProvider>
+    )
+
+    const tabs = screen.getAllByRole("tab")
+    expect(tabs[0]).toHaveAccessibleName("Properties")
+    expect(tabs[1]).toHaveAccessibleName("Description")
+
+    expect(screen.getByTestId("panel-content")).toHaveTextContent("description")
+    expect(screen.queryByText("Timestamps")).toBeNull()
+    expect(screen.queryByTestId("sidebar-fields-group")).toBeNull()
+
+    fireEvent.click(screen.getByRole("tab", { name: "Properties" }))
+    expect(screen.queryByTestId("panel-content")).toBeNull()
+    expect(screen.getByText("Timestamps")).toBeInTheDocument()
+    expect(screen.getByTestId("sidebar-fields-group")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("tab", { name: "Comments" }))
+    expect(screen.getByTestId("panel-content")).toHaveTextContent("comments")
+    expect(screen.queryByText("Timestamps")).toBeNull()
+  })
+
+  it("handles 0-9 shortcuts in embedded mode only when enableShortcuts is set", () => {
+    mockEntitlements([])
+    const { rerender } = render(
+      <TooltipProvider>
+        <div role="dialog">
+          <CasePanelView caseId="case-1" embedded />
+        </div>
+      </TooltipProvider>
+    )
+
+    fireEvent.keyDown(document.body, { key: "0" })
+    expect(screen.getByTestId("panel-content")).toHaveTextContent("description")
+
+    rerender(
+      <TooltipProvider>
+        <div role="dialog">
+          <CasePanelView caseId="case-1" embedded enableShortcuts />
+        </div>
+      </TooltipProvider>
+    )
+
+    const tab = screen.getByRole("tab", { name: "Description" })
+    fireEvent.keyDown(tab, { key: "0" })
+    expect(screen.getByText("Timestamps")).toBeInTheDocument()
+
+    fireEvent.keyDown(tab, { key: "2" })
+    expect(screen.getByTestId("panel-content")).toHaveTextContent("comments")
+  })
+
+  it("does not show a Properties tab or bind 0 on the full case route", () => {
+    mockEntitlements([])
+    renderView()
+
+    expect(screen.queryByRole("tab", { name: "Properties" })).toBeNull()
+    fireEvent.keyDown(document.body, { key: "0" })
+    expect(mockReplace).not.toHaveBeenCalled()
+  })
 })

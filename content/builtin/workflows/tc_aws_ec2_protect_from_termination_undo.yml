@@ -1,0 +1,244 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_protect_from_termination_undo
+definition:
+  title: 'Undo: Protect EC2 from termination'
+  description: Undo for Protect EC2 from termination. Puts back termination protection, shutdown behaviour, EBS DeleteOnTermination
+    and the Status tag saved in undo_state, and checks them. Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_current_settings_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_nothing_saved_run_protect_first
+    description: Fails when undo_state has no entry for this instance. Run tc_aws_ec2_protect_from_termination first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_termination_protection_back
+    description: Writes the saved termination protection value. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_attribute
+      params:
+        DisableApiTermination:
+          Value: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+            TRIGGER.aws_resource_arn))), 'before'), 'disable_api_termination') }}
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_if_nothing_saved_run_protect_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_shutdown_behaviour_back
+    description: Writes the saved shutdown behaviour. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_attribute
+      params:
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        InstanceInitiatedShutdownBehavior:
+          Value: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+            TRIGGER.aws_resource_arn))), 'before'), 'instance_initiated_shutdown_behavior') }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - put_termination_protection_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_volume_settings_back
+    description: Writes the saved DeleteOnTermination value of each EBS volume. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_instance_attribute
+      params:
+        BlockDeviceMappings: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:'
+          + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))), 'before'), 'block_device_mappings') }}
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - put_shutdown_behaviour_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: put_status_tag_back
+    description: 'One write. The method is picked by an expression: create_tags writes the saved Status tag back; when no
+      Status tag was saved, delete_tags removes Status only when its value is Quarantine. Safe to run twice.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ 'create_tags' if FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:'
+        + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))), 'before'), 'status_tag') else 'delete_tags'
+        }}
+      params:
+        Resources:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        Tags:
+        - Key: Status
+          Value: ${{ FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+            TRIGGER.aws_resource_arn))), 'before'), 'status_tag') || 'Quarantine' }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - put_volume_settings_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_again
+    description: 'Reads the instance again: the Status tag and the EBS DeleteOnTermination values.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - put_status_tag_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_termination_protection_again
+    description: Reads termination protection again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instance_attribute
+      params:
+        Attribute: disableApiTermination
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - read_instance_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_shutdown_behaviour_again
+    description: Reads the shutdown behaviour again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instance_attribute
+      params:
+        Attribute: instanceInitiatedShutdownBehavior
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - read_termination_protection_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_settings_do_not_match_saved_values
+    description: Fails when termination protection, shutdown behaviour, EBS DeleteOnTermination or the Status tag differ from
+      the saved values. When no Status tag was saved, the tag must not be Quarantine.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_termination_protection_again.result.DisableApiTermination.Value == FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state,
+        ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))),
+        'before'), 'disable_api_termination') }}
+      - ${{ ACTIONS.read_shutdown_behaviour_again.result.InstanceInitiatedShutdownBehavior.Value == FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state,
+        ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))),
+        'before'), 'instance_initiated_shutdown_behavior') }}
+      - ${{ FN.serialize_json(ACTIONS.read_instance_again.result.Reservations[0].Instances[0].BlockDeviceMappings[*].Ebs.DeleteOnTermination)
+        == FN.serialize_json(FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))), 'before'), 'delete_on_termination')) }}
+      - '${{ (FN.regex_extract(''"Key": ?"Status", ?"Value": ?"([^"]*)"'', FN.serialize_json(ACTIONS.read_instance_again.result.Reservations[0].Instances[0]))
+        == FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''aws_ir_ec2_protect_from_termination:'' + FN.regex_extract(''instance/(i-[0-9a-f]+)'',
+        TRIGGER.aws_resource_arn))), ''before''), ''status_tag'')) if FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''aws_ir_ec2_protect_from_termination:''
+        + FN.regex_extract(''instance/(i-[0-9a-f]+)'', TRIGGER.aws_resource_arn))), ''before''), ''status_tag'') else (FN.regex_extract(''"Key":
+        ?"Status", ?"Value": ?"([^"]*)"'', FN.serialize_json(ACTIONS.read_instance_again.result.Reservations[0].Instances[0]))
+        != ''Quarantine'') }}'
+    depends_on:
+    - read_shutdown_behaviour_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    saved: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_protect_from_termination:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+      TRIGGER.aws_resource_arn))), 'before') }}
+    after_termination_protection: ${{ ACTIONS.read_termination_protection_again.result.DisableApiTermination.Value }}

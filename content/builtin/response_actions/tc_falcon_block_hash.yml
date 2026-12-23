@@ -5,6 +5,10 @@ workflow_alias: tc_crowdstrike_block_hash
 classification:
   defend:
   - D3-EDL
+check:
+  action: tools.crowdstrike.list_iocs
+  args:
+    filter: type:'sha256'+value:'${{ FN.lowercase(TRIGGER.file_sha256) }}'
 revert:
   workflow_alias: tc_crowdstrike_remove_hash_block
   args:

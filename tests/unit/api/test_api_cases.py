@@ -19,6 +19,7 @@ from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.enums import (
     CaseEventType,
     CaseFieldKind,
+    CaseFieldReadType,
     CasePriority,
     CaseSeverity,
     CaseStatus,
@@ -29,6 +30,7 @@ from tracecat.cases.hierarchy import CaseHierarchyService
 from tracecat.cases.schemas import (
     CaseBatchItemResult,
     CaseBatchResponse,
+    CaseFieldReadMinimal,
     CaseReadMinimal,
     CaseSearchAggregateRead,
     CaseStatusGroupCounts,
@@ -276,29 +278,37 @@ async def test_list_case_fields_preserves_reserved_uuid_type(
     client: TestClient,
     test_admin_role: Role,
 ) -> None:
-    with patch.object(cases_router, "CaseFieldsService") as mock_service_cls:
-        mock_service = AsyncMock()
-        mock_service.list_fields.return_value = [
-            {
-                "name": "case_id",
-                "type": "UUID",
-                "nullable": False,
-                "default": None,
-                "comment": "Case UUID",
-            },
-            {
-                "name": "details",
-                "type": "TEXT",
-                "nullable": True,
-                "default": None,
-                "comment": "Case details",
-            },
-        ]
-        mock_service.get_field_schema.return_value = {
-            "details": {"type": "TEXT", "kind": "LONG_TEXT"}
-        }
-        mock_service_cls.return_value = mock_service
-
+    with (
+        patch.object(
+            cases_router.CaseFieldsService,
+            "list_fields",
+            new=AsyncMock(
+                return_value=[
+                    {
+                        "name": "case_id",
+                        "type": "UUID",
+                        "nullable": False,
+                        "default": None,
+                        "comment": "Case UUID",
+                    },
+                    {
+                        "name": "details",
+                        "type": "TEXT",
+                        "nullable": True,
+                        "default": None,
+                        "comment": "Case details",
+                    },
+                ]
+            ),
+        ),
+        patch.object(
+            cases_router.CaseFieldsService,
+            "get_field_schema",
+            new=AsyncMock(
+                return_value={"details": {"type": "TEXT", "kind": "LONG_TEXT"}}
+            ),
+        ),
+    ):
         response = client.get(
             "/case-fields",
             params={"workspace_id": str(test_admin_role.workspace_id)},
@@ -312,6 +322,55 @@ async def test_list_case_fields_preserves_reserved_uuid_type(
     assert data[1]["id"] == "details"
     assert data[1]["type"] == "TEXT"
     assert data[1]["kind"] == "LONG_TEXT"
+    assert data[1]["position"] is None
+
+
+@pytest.mark.anyio
+async def test_reorder_case_fields_endpoint(
+    client: TestClient,
+    test_admin_role: Role,
+) -> None:
+    with patch.object(cases_router, "CaseFieldsService") as mock_service_cls:
+        mock_service = AsyncMock()
+        mock_service.reorder_fields.return_value = [
+            CaseFieldReadMinimal(
+                id="beta",
+                name="beta",
+                display_name="Beta",
+                type=CaseFieldReadType.TEXT,
+                description="",
+                nullable=True,
+                default=None,
+                reserved=False,
+                position=0,
+            ),
+            CaseFieldReadMinimal(
+                id="alpha",
+                name="alpha",
+                display_name="Alpha",
+                type=CaseFieldReadType.TEXT,
+                description="",
+                nullable=True,
+                default=None,
+                reserved=False,
+                position=1,
+            ),
+        ]
+        mock_service_cls.return_value = mock_service
+
+        response = client.put(
+            "/case-fields/order",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={"field_ids": ["beta", "alpha"]},
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert [(item["id"], item["position"]) for item in data] == [
+        ("beta", 0),
+        ("alpha", 1),
+    ]
+    mock_service.reorder_fields.assert_awaited_once_with(["beta", "alpha"])
 
 
 @pytest.mark.anyio

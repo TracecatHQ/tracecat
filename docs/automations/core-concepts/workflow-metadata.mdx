@@ -1,11 +1,11 @@
 ---
 title: "Workflow metadata"
-description: "Read workflow run metadata in Tracecat expressions with the ENV context: execution IDs, timestamps, trigger type, the active Workflow environment, and the workspace ID."
+description: "Read workflow run metadata in Tracecat expressions with the ENV context: execution IDs, timestamps, trigger type, the active Workflow environment, workspace ID, and Tracecat URLs."
 ---
 
 ## Overview
 
-The `ENV` context exposes metadata about the current workflow run: execution IDs, run timestamps, the trigger type, the active Workflow environment, and the workspace ID.
+The `ENV` context exposes metadata about the current workflow run: execution IDs, run timestamps, the trigger type, the active Workflow environment, the workspace ID, and Tracecat URLs.
 
 ## Using workflow metadata in expressions
 
@@ -41,13 +41,17 @@ Use workflow metadata to:
 
 `ENV.environment` resolves to the [Workflow environment](/automations/workflows#environments) the run executes in, the same environment that scopes [secrets](/automations/core-concepts/secrets) and [variables](/automations/core-concepts/variables).
 
-## Workspace ID
+## Tracecat URLs and workspace ID
 
-`ENV.workspace_id` resolves to the ID of the workspace the run executes in. Use it to build links back into Tracecat, such as a case URL in a Slack message:
+`ENV.app_url` resolves to the public base URL of the Tracecat web app without a trailing slash, and `ENV.workspace_url` resolves to `{app_url}/workspaces/{workspace_id}`. `ENV.workflow.url` and `ENV.workflow.execution_url` link directly to the current workflow and run.
+
+Use them to build links back into Tracecat for external systems such as Slack or Jira:
 
 ```yaml
-text: "https://app.example.com/workspaces/${{ ENV.workspace_id }}/cases/${{ TRIGGER.case_id }}"
+text: "Case: ${{ ENV.workspace_url }}/cases/${{ TRIGGER.case_id }}\nRun: ${{ ENV.workflow.execution_url }}"
 ```
+
+`ENV.workspace_id` is also available when you only need the raw workspace UUID.
 
 ## Related pages
 

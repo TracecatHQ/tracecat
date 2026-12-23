@@ -1322,6 +1322,10 @@ class CaseFieldResourceSpec(BaseModel):
         default=None,
         description="Legacy per-definition closure requirement.",
     )
+    position: int | None = Field(
+        default=None,
+        description="Optional display order position (lower values appear first).",
+    )
 
 
 class VariableResourceSpec(BaseModel):

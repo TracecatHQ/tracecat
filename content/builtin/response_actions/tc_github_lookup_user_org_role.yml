@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_github_lookup_user_org_role
+workflow_alias: tc_github_lookup_user_org_role
+icon: logo:tools.github

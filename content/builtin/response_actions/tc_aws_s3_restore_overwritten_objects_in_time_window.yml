@@ -1,0 +1,19 @@
+version: 1
+type: response_action
+ref: tc_aws_s3_restore_overwritten_objects_in_time_window
+workflow_alias: tc_aws_s3_restore_overwritten_objects_in_time_window
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-RF
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: s3
+    method_name: list_object_versions
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+      ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      Prefix: ${{ TRIGGER.prefix }}
+      MaxKeys: 1000

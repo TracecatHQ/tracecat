@@ -1,0 +1,19 @@
+version: 1
+type: response_action
+ref: tc_github_org_remove_member
+workflow_alias: tc_github_org_remove_member
+icon: logo:tools.github
+classification:
+  defend:
+  - D3-UAP
+check:
+  workflow_alias: tc_github_lookup_user_org_role
+  args:
+    github_org: ${{ TRIGGER.github_org }}
+    github_login: ${{ TRIGGER.github_login }}
+revert:
+  workflow_alias: tc_github_org_remove_member_undo
+  args:
+    github_org: ${{ TRIGGER.github_org }}
+    github_login: ${{ TRIGGER.github_login }}
+    undo_state: ${{ RUN.result.undo_state }}

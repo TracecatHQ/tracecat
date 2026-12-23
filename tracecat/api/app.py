@@ -32,6 +32,7 @@ from tracecat_ee.agent.approvals.router import router as approvals_router
 from tracecat_ee.agent.session_views.router import (
     router as agent_session_views_router,
 )
+from tracecat_ee.cases.transfer.router import router as case_transfer_router
 from tracecat_ee.cases.views.router import router as case_views_router
 from tracecat_ee.scim.protocol import (
     is_scim_path,
@@ -1249,6 +1250,9 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, triggers_router)
     _include_workspace_scoped_router(app, trigger_runs_router)
     app.include_router(forms_intake_router)
+    # Before cases_router: `/cases/{case_id}` would otherwise match its
+    # `/cases/export-jobs` and `/cases/import-jobs` list routes.
+    _include_workspace_scoped_router(app, case_transfer_router)
     _include_workspace_scoped_router(app, cases_router)
     _include_workspace_scoped_router(app, case_versions_router)
     _include_workspace_scoped_router(app, case_rows_router)

@@ -1,0 +1,124 @@
+type: workflow
+version: 1
+alias: tc_github_repo_make_private_undo
+definition:
+  title: 'Undo: Make GitHub repo private'
+  description: Undo for Make GitHub repo private. Sets the repository back to the visibility saved in the undo_state input
+    (public or internal). Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      github_org:
+        type: str
+        description: The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_repo:
+        type: str
+        description: The repository name without the organization, for example my-repo.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_visibility_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_repo
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: fail_if_visibility_is_not_the_saved_one
+    description: Fails the run when the visibility is not the saved value.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_repo_visibility.result.data.visibility == FN.lookup(FN.lookup(FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0,
+        0), FN.range(0, 0))), ('github_ir_repo_make_private:' + TRIGGER.github_org + '/' + TRIGGER.github_repo)), 'before'),
+        'visibility') }}
+    depends_on:
+    - read_repo_visibility
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_repo_visibility
+    description: Waits 2 s, then reads the repository. The output is masked.
+    action: tools.github.get_repository
+    args:
+      owner: ${{ TRIGGER.github_org }}
+      repo: ${{ TRIGGER.github_repo }}
+    depends_on:
+    - set_repo_visibility_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: set_repo_visibility_back
+    description: Sets the visibility to the saved value. The output is masked.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: PATCH
+      payload:
+        visibility: ${{ FN.lookup(FN.lookup(FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))),
+          ('github_ir_repo_make_private:' + TRIGGER.github_org + '/' + TRIGGER.github_repo)), 'before'), 'visibility') }}
+      url: https://api.github.com/repos/${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}
+    depends_on:
+    - stop_if_nothing_saved_run_github_ir_repo_make_private_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_nothing_saved_run_github_ir_repo_make_private_first
+    description: Fails when undo_state holds no saved entry for this repository. The action saves an entry only when it makes
+      a change.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('github_ir_repo_make_private:'
+        + TRIGGER.github_org + '/' + TRIGGER.github_repo)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    repo: ${{ TRIGGER.github_org }}/${{ TRIGGER.github_repo }}
+    visibility: ${{ ACTIONS.read_repo_visibility.result.data.visibility }}

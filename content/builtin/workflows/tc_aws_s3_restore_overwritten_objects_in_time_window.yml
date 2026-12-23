@@ -1,0 +1,254 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_restore_overwritten_objects_in_time_window
+definition:
+  title: Restore overwritten S3 objects
+  description: 'Recovery action. For each object under bucket/prefix whose latest version was written between start and end
+    and that has a version from before start, copy the newest version from before start back on top (server-side copy_object
+    with VersionId). Keys with no version before start (new files) are not touched. Older versions stay. Stops with no write
+    when nothing was overwritten, when an object is over 5 GB (needs multipart copy), or when the prefix holds more than 1000
+    versions (TEMPORARY: one page only). The run result lists each restored key. No undo, no saved state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The S3 bucket ARN, for example arn:aws:s3:::my-bucket.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the target. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account ID that owns the bucket. Sent as ExpectedBucketOwner. Example: 123456789012.'
+        enum: null
+        optional: null
+      prefix:
+        type: str
+        description: 'The object key prefix to search. Example: reports/2026/.'
+        enum: null
+        optional: null
+      start:
+        type: str
+        description: ISO 8601 UTC time, for example 2026-12-04T10:00:00Z. Start of the window, inclusive.
+        enum: null
+        optional: null
+      end:
+        type: str
+        description: ISO 8601 UTC time, for example 2026-12-04T11:00:00Z. End of the window, inclusive, to the second.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - prefix
+    - start
+    - end
+    - case_id
+    - task_id
+  actions:
+  - ref: list_object_versions_under_prefix
+    description: TEMPORARY one page. MaxKeys 1000 counts versions and delete markers together.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_object_versions
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        MaxKeys: 1000
+        Prefix: ${{ TRIGGER.prefix }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: find_overwritten_objects_in_window
+    description: One row for each key whose latest version is a real version written in [start, end] and that has a version
+      from before start. The source is the newest version from before start. NeedsMultipart is true over 5 GB. Times are compared
+      in UTC.
+    action: core.duckdb.execute_sql
+    args:
+      sql: "WITH v AS (\n  SELECT j->>'$.Key' AS k, j->>'$.VersionId' AS vid, j->>'$.ETag' AS etag,\n         CAST(j->>'$.Size'\
+        \ AS BIGINT) AS size, CAST(j->>'$.IsLatest' AS BOOLEAN) AS latest,\n         CAST(j->>'$.LastModified' AS TIMESTAMPTZ)\
+        \ AS lm\n  FROM (SELECT unnest(CAST('${{ FN.replace(FN.serialize_json(ACTIONS.list_object_versions_under_prefix.result.Versions\
+        \ if FN.lookup(ACTIONS.list_object_versions_under_prefix.result, 'Versions') else FN.range(0, 0)), \"'\", \"''\")\
+        \ }}' AS JSON[])) AS j)\n),\nsrc AS (\n  SELECT k, vid, etag, size, lm, row_number() OVER (PARTITION BY k ORDER BY\
+        \ lm DESC, vid) AS rn\n  FROM v WHERE lm < TIMESTAMPTZ '${{ FN.format_datetime(TRIGGER.start, \"%Y-%m-%d %H:%M:%S\"\
+        ) }}+00'\n)\nSELECT c.k AS \"Key\", c.vid AS \"OverwrittenVersionId\", CAST(c.lm AS VARCHAR) AS \"OverwrittenAt\"\
+        ,\n       s.vid AS \"SourceVersionId\", s.etag AS \"SourceETag\", s.size AS \"SourceSize\", CAST(s.lm AS VARCHAR)\
+        \ AS \"SourceAt\",\n       s.size > 5368709120 AS \"NeedsMultipart\"\nFROM v c JOIN src s ON s.k = c.k AND s.rn =\
+        \ 1\nWHERE c.latest AND c.lm >= TIMESTAMPTZ '${{ FN.format_datetime(TRIGGER.start, \"%Y-%m-%d %H:%M:%S\") }}+00' AND\
+        \ c.lm <= TIMESTAMPTZ '${{ FN.format_datetime(TRIGGER.end, \"%Y-%m-%d %H:%M:%S\") }}+00'\nORDER BY c.k"
+    depends_on:
+    - list_object_versions_under_prefix
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_nothing_overwritten_or_over_5gb_or_over_1000_narrow_the_prefix
+    description: Fails with no write when no key was overwritten in the window, when an object needs multipart copy (over
+      5 GB), or when the prefix holds more than one page. A second run stops here.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.length(ACTIONS.find_overwritten_objects_in_window.result) if ACTIONS.find_overwritten_objects_in_window.result
+        else 0) > 0 }}
+      - ${{ (FN.sum(ACTIONS.find_overwritten_objects_in_window.result[*].NeedsMultipart) if ACTIONS.find_overwritten_objects_in_window.result
+        else 0) == 0 }}
+      - ${{ not ACTIONS.list_object_versions_under_prefix.result.IsTruncated }}
+    depends_on:
+    - find_overwritten_objects_in_window
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: split_overwritten_objects
+    description: One stream for each overwritten key. The canvas stays one line.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.find_overwritten_objects_in_window.result }}
+    depends_on:
+    - stop_if_nothing_overwritten_or_over_5gb_or_over_1000_narrow_the_prefix
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: copy_earlier_version_on_top
+    description: Server-side copy of the source version on top of the key. A new latest version; the overwritten version stays.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: copy_object
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        CopySource:
+          Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+          Key: ${{ ACTIONS.split_overwritten_objects.result.Key }}
+          VersionId: ${{ ACTIONS.split_overwritten_objects.result.SourceVersionId }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        ExpectedSourceBucketOwner: ${{ TRIGGER.aws_account_id }}
+        Key: ${{ ACTIONS.split_overwritten_objects.result.Key }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - split_overwritten_objects
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_copied_objects
+    description: 'One item for each copied key, with the VersionId that copy_object returned. raise: a failed stream fails
+      the run.'
+    action: core.transform.gather
+    args:
+      error_strategy: raise
+      items: ${{ FN.zip_map(['Key', 'SourceVersionId', 'SourceETag', 'NewVersionId'], [ACTIONS.split_overwritten_objects.result.Key,
+        ACTIONS.split_overwritten_objects.result.SourceVersionId, ACTIONS.split_overwritten_objects.result.SourceETag, ACTIONS.copy_earlier_version_on_top.result.VersionId])
+        }}
+    depends_on:
+    - copy_earlier_version_on_top
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_object_versions_again
+    description: Reads the version list again. The response role has s3:ListBucketVersions but not s3:GetObject, so a head_object
+      of the latest version is denied.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_object_versions
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        MaxKeys: 1000
+        Prefix: ${{ TRIGGER.prefix }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - collect_copied_objects
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: compare_copies_with_latest_versions
+    description: One row for each copied key. ok is true when the latest version of the key is the VersionId that copy_object
+      returned and its ETag equals the source ETag.
+    action: core.duckdb.execute_sql
+    args:
+      sql: "WITH g AS (\n  SELECT j->>'$.Key' AS k, j->>'$.NewVersionId' AS nv, j->>'$.SourceETag' AS se\n  FROM (SELECT unnest(CAST('${{\
+        \ FN.replace(FN.serialize_json(ACTIONS.collect_copied_objects.result), \"'\", \"''\") }}' AS JSON[])) AS j)\n),\n\
+        l AS (\n  SELECT j->>'$.Key' AS k, j->>'$.VersionId' AS vid, j->>'$.ETag' AS etag\n  FROM (SELECT unnest(CAST('${{\
+        \ FN.replace(FN.serialize_json(ACTIONS.list_object_versions_again.result.Versions), \"'\", \"''\") }}' AS JSON[]))\
+        \ AS j)\n  WHERE CAST(j->>'$.IsLatest' AS BOOLEAN)\n)\nSELECT g.k AS \"Key\", g.nv AS \"NewVersionId\", l.vid AS \"\
+        LatestVersionId\", COALESCE(l.vid = g.nv AND l.etag = g.se, false) AS \"ok\"\nFROM g LEFT JOIN l ON l.k = g.k\nORDER\
+        \ BY g.k"
+    depends_on:
+    - list_object_versions_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_a_copy_is_not_the_latest_version
+    description: Fails the run when a key's latest version is not the copy of the source.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(False, ACTIONS.compare_copies_with_latest_versions.result[*].ok) }}
+    depends_on:
+    - compare_copies_with_latest_versions
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.compare_copies_with_latest_versions.result }}
+    before: ${{ ACTIONS.find_overwritten_objects_in_window.result }}

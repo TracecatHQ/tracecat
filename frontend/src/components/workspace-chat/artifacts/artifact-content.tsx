@@ -6,7 +6,7 @@ import Link from "next/link"
 import { useEffect, useMemo } from "react"
 import { AgentPresetArtifactView } from "@/components/agents/agent-presets-builder"
 import { CasePanelView } from "@/components/cases/case-panel-view"
-import { parseCasePanelKey } from "@/components/cases/case-panels"
+import { parseCaseEmbeddedPanelKey } from "@/components/cases/case-panels"
 import { AlertNotification } from "@/components/notifications"
 import { TablePanelProvider } from "@/components/tables/table-panel-context"
 import { TableSelectionProvider } from "@/components/tables/table-selection-context"
@@ -123,8 +123,9 @@ function normalizeArtifactTab(
 
   switch (artifact.type) {
     case "case":
-      // Shares the switcher's registry so new panel keys pass through.
-      return parseCasePanelKey(tab)
+      // Shares the switcher's registry so new panel keys (including embedded
+      // Properties) pass through.
+      return parseCaseEmbeddedPanelKey(tab)
     case "agent":
       return AGENT_ARTIFACT_TABS.has(tab) ? tab : null
     default:

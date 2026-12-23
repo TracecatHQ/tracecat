@@ -18,6 +18,7 @@ import {
   CaseViewMenu,
   useCaseViewEditor,
 } from "@/components/cases/case-view-switcher"
+import { useExpandedCaseStatusGroups } from "@/components/cases/cases-accordion"
 import type { CasesViewBar } from "@/components/cases/cases-header"
 import { CasesLayout } from "@/components/cases/cases-layout"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -272,10 +273,15 @@ function CasesPageBody({
       )
   }, [caseAddonsEnabled, caseDurationDefinitions, visibleColumnIds])
 
+  const [expandedStatusGroups, setExpandedStatusGroups] =
+    useExpandedCaseStatusGroups(workspaceId)
+
   const casesResult = useCases({
     fieldIds: selectedFieldIds,
     durationDefinitionIds,
     view: activeView.mapped ?? undefined,
+    groupByStatus: viewLayout.effectiveLayout === "minimal",
+    expandedStatusGroups,
   })
   const viewControls = useCaseViewControls({
     workspaceId,
@@ -328,6 +334,7 @@ function CasesPageBody({
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
+    statusGroupQueries,
   } = casesResult
 
   const viewBar: CasesViewBar = {
@@ -420,6 +427,9 @@ function CasesPageBody({
         hasNextPage={hasNextPage}
         isFetchingNextPage={isFetchingNextPage}
         onLoadMore={fetchNextPage}
+        statusGroupQueries={statusGroupQueries}
+        expandedStatusGroups={expandedStatusGroups}
+        onExpandedStatusGroupsChange={setExpandedStatusGroups}
         viewBar={viewsEnabled ? viewBar : undefined}
       />
     </div>

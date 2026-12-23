@@ -1,0 +1,24 @@
+version: 1
+type: response_action
+ref: tc_aws_s3_allow_only_listed_principals
+workflow_alias: tc_aws_s3_allow_only_listed_principals
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-RFAM
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: s3
+    method_name: get_bucket_policy
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+      ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+revert:
+  workflow_alias: tc_aws_s3_bucket_block_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_account_id: ${{ TRIGGER.aws_account_id }}
+    contained_by: aws_ir_s3_allow_only_listed_principals

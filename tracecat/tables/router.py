@@ -117,7 +117,15 @@ async def list_tables(
     service = TablesService(session, role=role)
     tables = await service.list_tables()
     return [
-        TableReadMinimal.model_validate(table, from_attributes=True) for table in tables
+        TableReadMinimal(
+            id=table.id,
+            name=table.name,
+            folder_id=table.folder_id,
+            column_count=len(table.columns),
+            created_at=table.created_at,
+            updated_at=table.updated_at,
+        )
+        for table in tables
     ]
 
 

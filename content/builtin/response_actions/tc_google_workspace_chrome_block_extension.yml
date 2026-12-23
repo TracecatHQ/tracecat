@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_chrome_block_extension
+workflow_alias: tc_google_workspace_chrome_block_extension
+icon: logo:tools.google_directory
+classification:
+  defend:
+  - D3-EDL
+revert:
+  workflow_alias: tc_google_workspace_chrome_block_extension_undo
+  args:
+    user_email: ${{ TRIGGER.user_email }}
+    undo_state: ${{ RUN.result.undo_state }}
+    extension_id: ${{ TRIGGER.extension_id }}

@@ -1,0 +1,123 @@
+type: workflow
+version: 1
+alias: tc_okta_user_deactivate
+definition:
+  title: Deactivate Okta user
+  description: 'Deactivate one Okta user, for example after a confirmed compromise or for urgent offboarding. A deactivated
+    user cannot sign in. Okta ends the sessions and removes the password and the MFA factors. Revert runs Undo: Deactivate
+    Okta user. If the run fails after the change, the case offers no Revert: run Undo: Deactivate Okta user by hand, with
+    the result of the step save_user_status_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      okta_user_id:
+        type: str
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_user_id
+    - case_id
+    - task_id
+  actions:
+  - ref: read_user_status
+    description: Reads the user. Okta fails the call when the user does not exist.
+    action: tools.okta.get_user
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_user_status_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ (FN.zip_map(FN.range(0, 0), FN.range(0, 0)) if (ACTIONS.read_user_status.result.status == 'DEPROVISIONED')
+        else FN.zip_map([('okta_ir_user_deactivate:' + TRIGGER.okta_user_id)], [FN.zip_map(['before', 'time'], [FN.zip_map(['status'],
+        [ACTIONS.read_user_status.result.status]), FN.to_isoformat(FN.utcnow())])])) }}
+    depends_on:
+    - read_user_status
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: deactivate_the_user
+    description: Deactivates the user with no email to the user. Runs once when the user is not deactivated, else not at all,
+      so a second run makes no Okta call.
+    action: tools.okta_sdk.deactivate_user
+    args:
+      send_email: false
+      user_id: ${{ var.user_id }}
+    depends_on:
+    - save_user_status_for_undo
+    for_each: ${{ for var.user_id in ([TRIGGER.okta_user_id] if ACTIONS.read_user_status.result.status != 'DEPROVISIONED'
+      else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_user_status_again
+    description: Waits 2 s, then reads the user again.
+    action: tools.okta.get_user
+    args:
+      base_url: ${{ SECRETS.okta.OKTA_BASE_URL }}
+      user_id: ${{ TRIGGER.okta_user_id }}
+    depends_on:
+    - deactivate_the_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_not_deactivated
+    description: Fails the run when the second read does not show the status DEPROVISIONED.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_user_status_again.result.status == 'DEPROVISIONED' }}
+    depends_on:
+    - read_user_status_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    after: ${{ ACTIONS.read_user_status_again.result.status }}
+    before: ${{ ACTIONS.read_user_status.result.status }}
+    undo_state: ${{ ACTIONS.save_user_status_for_undo.result }}

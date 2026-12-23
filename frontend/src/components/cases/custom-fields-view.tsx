@@ -1,7 +1,12 @@
 "use client"
 
 import { DatabaseIcon } from "lucide-react"
-import { casesDeleteField } from "@/client"
+import { useEffect, useState } from "react"
+import {
+  type CaseFieldReadMinimal,
+  casesDeleteField,
+  casesUpdateFieldsOrder,
+} from "@/client"
 import { CaseSettingsEmptyState } from "@/components/cases/case-settings-page"
 import { CustomFieldsTable } from "@/components/cases/custom-fields-table"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -23,6 +28,65 @@ export function CustomFieldsView() {
 
   const { caseFields, caseFieldsIsLoading, caseFieldsError } =
     useCaseFields(workspaceId)
+  const [optimisticFields, setOptimisticFields] = useState<
+    CaseFieldReadMinimal[] | null
+  >(null)
+
+  useEffect(() => {
+    setOptimisticFields(null)
+  }, [caseFields])
+
+  const {
+    mutateAsync: reorderCaseFields,
+    isPending: reorderCaseFieldsIsPending,
+  } = useMutation({
+    mutationFn: async (fieldIds: string[]) => {
+      return await casesUpdateFieldsOrder({
+        workspaceId,
+        requestBody: { field_ids: fieldIds },
+      })
+    },
+    onSuccess: async () => {
+      await invalidateCaseFieldQueries(queryClient, workspaceId)
+    },
+    onError: (error) => {
+      setOptimisticFields(null)
+      console.error("Failed to reorder case fields", error)
+      toast({
+        title: "Error reordering fields",
+        description:
+          getApiErrorDetail(error) ??
+          "Failed to update field order. Please try again.",
+        variant: "destructive",
+      })
+    },
+  })
+
+  const handleReorderFields = async (orderedIds: string[]) => {
+    if (!caseFields) {
+      return
+    }
+    const reserved = caseFields.filter((f) => f.reserved)
+    const customById = new Map(
+      caseFields.filter((f) => !f.reserved).map((f) => [f.id, f])
+    )
+    const reorderedCustom: CaseFieldReadMinimal[] = []
+    const seen = new Set<string>()
+    for (const id of orderedIds) {
+      const found = customById.get(id)
+      if (found && !seen.has(id)) {
+        seen.add(id)
+        reorderedCustom.push({ ...found, position: reorderedCustom.length })
+      }
+    }
+    for (const field of caseFields) {
+      if (!field.reserved && !seen.has(field.id)) {
+        reorderedCustom.push({ ...field, position: reorderedCustom.length })
+      }
+    }
+    setOptimisticFields([...reserved, ...reorderedCustom])
+    await reorderCaseFields(orderedIds)
+  }
 
   const { mutateAsync: deleteCaseField, isPending: deleteCaseFieldIsPending } =
     useMutation({
@@ -107,9 +171,11 @@ export function CustomFieldsView() {
   return (
     <TablePage>
       <CustomFieldsTable
-        fields={caseFields}
+        fields={optimisticFields ?? caseFields}
         onDeleteField={handleDeleteField}
+        onReorderFields={handleReorderFields}
         isDeleting={deleteCaseFieldIsPending}
+        isReordering={reorderCaseFieldsIsPending}
       />
     </TablePage>
   )

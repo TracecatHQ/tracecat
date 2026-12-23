@@ -1,0 +1,166 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_user_remove_admin_role_undo
+definition:
+  title: 'Undo: Remove Google admin role'
+  description: Undo for Remove Google admin role. Reads the saved role assignments from the undo_state input and creates each
+    one again with the same role, scope and organisational unit. Creates nothing when the user already has the role, so a
+    second run makes no write.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      user_email:
+        type: str
+        description: The primary email address of the Google Workspace user, for example user@example.com.
+        enum: null
+        optional: null
+      role_id:
+        type: str
+        description: 'The same role ID as in the remove run. Example: 9170516996784129.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_role_assignments_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - user_email
+    - role_id
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_nothing_saved_run_the_remove_action_first
+    description: Fails when undo_state holds no saved entry for this user and role. Run the remove action first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.lookup((FN.lookup(TRIGGER.undo_state, ('gws_ir_user_remove_admin_role:' + TRIGGER.user_email + ':' + TRIGGER.role_id))
+        if TRIGGER.undo_state else None), 'before') if (FN.lookup(TRIGGER.undo_state, ('gws_ir_user_remove_admin_role:' +
+        TRIGGER.user_email + ':' + TRIGGER.role_id)) if TRIGGER.undo_state else None) else None) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_role_assignments
+    description: Lists every direct role assignment of the user. Google rejects roleId together with userKey (403).
+    action: tools.google_directory.list_role_assignments
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on:
+    - stop_if_nothing_saved_run_the_remove_action_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_saved_role_assignment
+    description: One stream for each saved assignment. No stream when the user already has the role or the saved list is empty.
+    action: core.transform.scatter
+    args:
+      collection: ${{ FN.range(0, 0) if FN.is_in(TRIGGER.role_id, ACTIONS.read_role_assignments.result.items[*].roleId) else
+        FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_user_remove_admin_role:' + TRIGGER.user_email + ':' + TRIGGER.role_id)),
+        'before') }}
+    depends_on:
+    - read_role_assignments
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: give_role_back
+    description: Creates the saved assignment again with the same role, assignee, scope and organisational unit. Google gives
+      it a new assignment ID.
+    action: tools.google_directory.insert_role_assignment
+    args:
+      assigned_to: ${{ ACTIONS.for_each_saved_role_assignment.result.assignedTo }}
+      org_unit_id: ${{ FN.lookup(ACTIONS.for_each_saved_role_assignment.result, 'orgUnitId') }}
+      role_id: ${{ ACTIONS.for_each_saved_role_assignment.result.roleId }}
+      scope_type: ${{ ACTIONS.for_each_saved_role_assignment.result.scopeType }}
+    depends_on:
+    - for_each_saved_role_assignment
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_restored_role_assignments
+    description: Closes the streams. Fails the run when a create failed. One item for each new assignment ID.
+    action: core.transform.gather
+    args:
+      error_strategy: raise
+      items: ${{ ACTIONS.give_role_back.result.roleAssignmentId }}
+    depends_on:
+    - give_role_back
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_role_assignments_again
+    description: Waits 5 s, then lists every direct role assignment of the user again.
+    action: tools.google_directory.list_role_assignments
+    args:
+      user_key: ${{ TRIGGER.user_email }}
+    depends_on:
+    - collect_restored_role_assignments
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_role_is_not_back
+    description: Fails when assignments were saved but the second list does not show the role.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(TRIGGER.role_id, ACTIONS.read_role_assignments_again.result.items[*].roleId) if FN.length(FN.lookup(FN.lookup(TRIGGER.undo_state,
+        ('gws_ir_user_remove_admin_role:' + TRIGGER.user_email + ':' + TRIGGER.role_id)), 'before')) > 0 else True }}
+    depends_on:
+    - read_role_assignments_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.user_email }}
+    role_id: ${{ TRIGGER.role_id }}
+    restored: ${{ ACTIONS.collect_restored_role_assignments.result }}
+    had_role_before: ${{ FN.is_in(TRIGGER.role_id, ACTIONS.read_role_assignments.result.items[*].roleId) }}

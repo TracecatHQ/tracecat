@@ -1,0 +1,87 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_lookup_ioc_hosts_that_saw_it
+definition:
+  title: Find Falcon hosts that saw IOC
+  description: 'Find the Falcon hosts that observed one indicator (ioc_type and ioc_value): a SHA-256 or MD5 hash, a domain,
+    or an IP address. Returns the host IDs (AIDs) and the count. A count of 0 means that no host observed it. Read only: it
+    changes nothing.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      ioc_type:
+        type: str
+        description: 'The indicator type: sha256, md5, domain, ipv4 or ipv6. Example: sha256.'
+        enum:
+        - sha256
+        - md5
+        - domain
+        - ipv4
+        - ipv6
+        optional: null
+      ioc_value:
+        type: str
+        description: The indicator, for example example.com or 203.0.113.7.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - ioc_type
+    - ioc_value
+    - case_id
+    - task_id
+  actions:
+  - ref: look_up_hosts_for_ioc
+    description: Gets the IDs of the Falcon hosts that observed the indicator. Falcon answers HTTP 404 when no host observed
+      it.
+    action: tools.crowdstrike.list_hosts_for_ioc
+    args:
+      limit: 100
+      type: ${{ TRIGGER.ioc_type }}
+      value: ${{ TRIGGER.ioc_value }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when Falcon returns an error other than HTTP 404 (no host observed it).
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_hosts_for_ioc.result.status_code == 200 || ACTIONS.look_up_hosts_for_ioc.result.status_code ==
+        404 }}
+      - ${{ ACTIONS.look_up_hosts_for_ioc.result.body.resources != None }}
+    depends_on:
+    - look_up_hosts_for_ioc
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    host_ids: ${{ ACTIONS.look_up_hosts_for_ioc.result.body.resources }}
+    ioc_type: ${{ TRIGGER.ioc_type }}
+    ioc_value: ${{ TRIGGER.ioc_value }}
+    host_count: ${{ FN.length(ACTIONS.look_up_hosts_for_ioc.result.body.resources) }}

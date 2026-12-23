@@ -6,6 +6,12 @@ description: 'Locks one Fleet host through MDM, then reads it again to confirm. 
   Revert fetches the 6-digit unlock PIN and returns it in the run result; someone must type it on the Mac. Anyone who can
   read this run can see the PIN. No direct D3FEND mapping.'
 workflow_alias: tc_fleetdm_lock_host
+check:
+  action: tools.fleetdm.get_host
+  args:
+    base_url: ${{ VARS.fleetdm.base_url }}
+    host_id: ${{ TRIGGER.fleet_host_id }}
+    exclude_software: true
 revert:
   workflow_alias: tc_fleetdm_unlock_host
   args:
