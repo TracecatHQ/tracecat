@@ -6,3 +6,7 @@ icon: logo:tools.github
 classification:
   defend:
   - D3-OE
+check:
+  action: tools.github.list_org_self_hosted_runners
+  args:
+    org: ${{ TRIGGER.github_org }}

@@ -6,3 +6,11 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-RO
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: kms
+    method_name: describe_key
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      KeyId: ${{ TRIGGER.aws_resource_arn }}

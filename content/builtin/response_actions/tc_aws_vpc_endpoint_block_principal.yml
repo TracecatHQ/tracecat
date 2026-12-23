@@ -6,6 +6,15 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-NAM
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: ec2
+    method_name: describe_vpc_endpoints
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      VpcEndpointIds:
+      - ${{ FN.regex_extract('vpc-endpoint/(vpce-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
 revert:
   workflow_alias: tc_aws_vpc_endpoint_block_principal_undo
   args:

@@ -6,3 +6,11 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-CR
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: iam
+    method_name: list_access_keys
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}

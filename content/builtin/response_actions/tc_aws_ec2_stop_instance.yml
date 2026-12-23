@@ -6,6 +6,15 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-HS
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: ec2
+    method_name: describe_instances
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      InstanceIds:
+      - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
 revert:
   workflow_alias: tc_aws_ec2_stop_instance_undo
   args:

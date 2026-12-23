@@ -180,9 +180,17 @@ def test_revert_refuses_a_run_that_returned_no_saved_state() -> None:
         )
 
 
+_CHECK_READ_VERBS = ("get", "list", "describe", "read", "resolve", "search")
+
+
 def test_response_action_checks_are_read_only_lookups_fed_from_trigger() -> None:
-    """Each check runs a lookup in the manifest, with each required input of the
-    lookup read from TRIGGER, so it works before a run and after one."""
+    """Each check runs a read-only lookup: a lookup workflow in the manifest, or one
+    registry action that reads. Its inputs come from TRIGGER (or RUN.result with a
+    TRIGGER fallback), so it works before a run and after one, and it needs no
+    connection that the action itself does not need."""
+    import re
+
+    from tracecat.content_pack.dependencies import derive_action_connections
     from tracecat.response_actions.calls import build_call_inputs
     from tracecat.response_actions.enums import ResponseActionCallKind
 
@@ -194,14 +202,48 @@ def test_response_action_checks_are_read_only_lookups_fed_from_trigger() -> None
         if spec.check is None:
             continue
         checked += 1
+        assert spec.workflow_alias is not None, spec.ref
+        requires = set(workflows[spec.workflow_alias].requires)
+        action = load_workflow_spec(workflows[spec.workflow_alias])
+        action_expects = action.definition.entrypoint.expects or {}
+        args = spec.check.args or {}
+        if spec.check.action is not None:
+            name = spec.check.action
+            errors: list[str] = []
+            connections = derive_action_connections(name, manifest, errors=errors)
+            assert not errors, f"{spec.ref}: {errors}"
+            assert connections <= requires, (
+                f"{spec.ref}: check {name!r} needs a connection the action does not"
+            )
+            if not connections:
+                namespace = name.rsplit(".", 1)[0] + "."
+                assert any(
+                    step.action.startswith(namespace)
+                    for step in action.definition.actions
+                ), f"{spec.ref}: check {name!r} uses a vendor the action does not"
+            method = str(args.get("method_name") or args.get("paginator_name") or "")
+            verbs = re.findall(r"'([a-z][a-z0-9]*(?:_[a-z0-9]+)+)'", method) or [method]
+            for verb in [name.rsplit(".", 1)[1]] if not method else verbs:
+                assert verb.startswith(_CHECK_READ_VERBS) or verb.startswith(
+                    "admin_get"
+                ), f"{spec.ref}: check {name!r} {verb!r} is not a read"
+            text = yaml.safe_dump(args)
+            assert "SECRETS." not in text and "ACTIONS." not in text, spec.ref
+            for field in re.findall(r"TRIGGER\.([a-z0-9_]+)", text):
+                assert field in action_expects or field == "case_id", (
+                    f"{spec.ref}: check reads unknown input {field!r}"
+                )
+            for match in re.finditer(r"RUN\.result\.([a-z0-9_]+)(.{0,4}\|\|)?", text):
+                assert match.group(2), (
+                    f"{spec.ref}: RUN.result needs a TRIGGER fallback"
+                )
+            continue
         alias = spec.check.workflow_alias
         assert alias in workflows, f"{spec.ref}: check {alias!r} not in manifest"
-        assert spec.workflow_alias is not None, spec.ref
         assert "_lookup_" in alias, f"{spec.ref}: check {alias!r} is not a lookup"
-        assert set(workflows[alias].requires) <= set(
-            workflows[spec.workflow_alias].requires
-        ), f"{spec.ref}: check needs a connection that the action does not"
-        args = spec.check.args or {}
+        assert set(workflows[alias].requires) <= requires, (
+            f"{spec.ref}: check needs a connection that the action does not"
+        )
         for value in args.values():
             assert isinstance(value, str) and value.startswith("${{ TRIGGER."), (
                 f"{spec.ref}: check arg {value!r} does not read TRIGGER"
@@ -210,8 +252,6 @@ def test_response_action_checks_are_read_only_lookups_fed_from_trigger() -> None
         for name, field in (expects or {}).items():
             if field.default is UNSET and not field.optional:
                 assert name in args, f"{spec.ref}: check misses input {name!r}"
-        action = load_workflow_spec(workflows[spec.workflow_alias])
-        action_expects = action.definition.entrypoint.expects or {}
         inputs = {
             name.removeprefix("${{ TRIGGER.").removesuffix(" }}"): "x"
             for name in args.values()

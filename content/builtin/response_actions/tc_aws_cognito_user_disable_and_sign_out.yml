@@ -7,6 +7,15 @@ classification:
   defend:
   - D3-AL
   - D3-ST
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: cognito-idp
+    method_name: admin_get_user
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      UserPoolId: ${{ FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) }}
+      Username: ${{ TRIGGER.username }}
 revert:
   workflow_alias: tc_aws_cognito_user_disable_and_sign_out_undo
   args:

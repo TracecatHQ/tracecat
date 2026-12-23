@@ -6,6 +6,14 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-ACH
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: cognito-idp
+    method_name: describe_user_pool
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      UserPoolId: ${{ FN.regex_extract(':userpool/([^/]+)$', TRIGGER.aws_resource_arn) }}
 revert:
   workflow_alias: tc_aws_cognito_user_pool_remove_lambda_triggers_undo
   args:

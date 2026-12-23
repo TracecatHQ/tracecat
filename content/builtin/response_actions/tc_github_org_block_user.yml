@@ -6,6 +6,10 @@ icon: logo:tools.github
 classification:
   defend:
   - D3-AL
+check:
+  action: tools.github.list_blocked_users
+  args:
+    org: ${{ TRIGGER.github_org }}
 revert:
   workflow_alias: tc_github_org_block_user_undo
   args:

@@ -6,3 +6,9 @@ icon: logo:tools.github
 classification:
   defend:
   - D3-CR
+check:
+  action: tools.github.list_fine_grained_pats
+  args:
+    org: ${{ TRIGGER.github_org }}
+    owner:
+    - ${{ TRIGGER.github_login }}

@@ -6,6 +6,15 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-DNSDL
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: route53resolver
+    method_name: list_firewall_rules
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
+      MaxResults: 100
 revert:
   workflow_alias: tc_aws_dns_firewall_block_domain_undo
   args:

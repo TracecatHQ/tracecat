@@ -6,6 +6,14 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-UAP
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: iam
+    method_name: list_user_policies
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
 revert:
   workflow_alias: tc_aws_iam_user_block_all_actions_undo
   args:

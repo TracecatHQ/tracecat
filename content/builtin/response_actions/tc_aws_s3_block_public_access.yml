@@ -6,6 +6,15 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-RFAM
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: s3
+    method_name: get_public_access_block
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+      ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
 revert:
   workflow_alias: tc_aws_s3_block_public_access_undo
   args:

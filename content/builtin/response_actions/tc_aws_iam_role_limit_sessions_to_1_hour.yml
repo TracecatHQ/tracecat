@@ -6,6 +6,14 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-ACH
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: iam
+    method_name: get_role
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
 revert:
   workflow_alias: tc_aws_iam_role_limit_sessions_to_1_hour_undo
   args:

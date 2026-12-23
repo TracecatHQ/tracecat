@@ -5,6 +5,11 @@ workflow_alias: tc_gcp_cloud_armor_add_rate_limit_rule
 classification:
   defend:
   - D3-ITF
+check:
+  action: tools.google_cloud_armor.get_security_policy
+  args:
+    project: ${{ TRIGGER.gcp_project }}
+    securityPolicy: ${{ TRIGGER.security_policy }}
 revert:
   workflow_alias: tc_gcp_cloud_armor_remove_rule
   args:

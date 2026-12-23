@@ -6,3 +6,9 @@ icon: logo:tools.okta
 classification:
   defend:
   - D3-CR
+check:
+  action: tools.okta_sdk.call_method
+  args:
+    method_name: get_api_token
+    params:
+      api_token_id: ${{ TRIGGER.okta_api_token_id }}

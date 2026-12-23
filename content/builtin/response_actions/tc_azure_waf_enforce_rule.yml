@@ -5,6 +5,13 @@ workflow_alias: tc_azure_waf_enforce_rule
 classification:
   defend:
   - D3-ITF
+check:
+  action: tools.azure_waf.get_front_door_waf_policy
+  args:
+    subscriptionId: ${{ TRIGGER.azure_subscription_id }}
+    resourceGroupName: ${{ TRIGGER.azure_resource_group }}
+    policyName: ${{ TRIGGER.waf_policy_name }}
+    api_version: '2026-04-01'
 revert:
   workflow_alias: tc_azure_waf_return_rule_to_log
   args:

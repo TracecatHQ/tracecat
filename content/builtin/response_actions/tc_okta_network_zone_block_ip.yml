@@ -6,6 +6,12 @@ icon: logo:tools.okta
 classification:
   defend:
   - D3-ITF
+check:
+  action: tools.okta_sdk.call_method
+  args:
+    method_name: get_network_zone
+    params:
+      zone_id: ${{ TRIGGER.okta_zone_id }}
 revert:
   workflow_alias: tc_okta_network_zone_block_ip_undo
   args:

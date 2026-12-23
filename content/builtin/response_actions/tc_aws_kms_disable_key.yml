@@ -6,6 +6,14 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-CR
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: kms
+    method_name: describe_key
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      KeyId: ${{ TRIGGER.aws_resource_arn }}
 revert:
   workflow_alias: tc_aws_kms_disable_key_undo
   args:

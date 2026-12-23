@@ -3,3 +3,19 @@ type: response_action
 ref: tc_aws_ec2_snapshot_volumes_for_evidence
 workflow_alias: tc_aws_ec2_snapshot_volumes_for_evidence
 icon: logo:tools.aws_boto3
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: ec2
+    method_name: describe_snapshots
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      Filters:
+      - Name: tag:aws-ir-case
+        Values:
+        - ${{ TRIGGER.case_id }}
+      - Name: tag:aws-ir-instance
+        Values:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      OwnerIds:
+      - self

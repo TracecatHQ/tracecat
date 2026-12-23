@@ -6,3 +6,12 @@ icon: logo:tools.aws_boto3
 classification:
   defend:
   - D3-OE
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: bedrock-agentcore-control
+    method_name: list_gateway_targets
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      gatewayIdentifier: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:gateway/([^/]+)', TRIGGER.aws_resource_arn) }}
+      maxResults: 1000

@@ -6,3 +6,8 @@ icon: logo:tools.github
 classification:
   defend:
   - D3-CR
+check:
+  action: tools.github.list_deploy_keys
+  args:
+    owner: ${{ TRIGGER.github_org }}
+    repo: ${{ TRIGGER.github_repo }}
