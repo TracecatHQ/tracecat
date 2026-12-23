@@ -26,10 +26,12 @@ from tracecat.config import (
     TRACECAT__SANDBOX_PYPI_INDEX_URL,
 )
 from tracecat.logger import logger
+from tracecat.sandbox.dependencies import compile_dependencies
 from tracecat.sandbox.exceptions import (
     PackageInstallError,
     SandboxExecutionError,
     SandboxTimeoutError,
+    SandboxValidationError,
 )
 from tracecat.sandbox.result_envelope import decode_result_envelope
 from tracecat.sandbox.types import SandboxResult
@@ -404,7 +406,8 @@ class UnsafePidExecutor:
         dependencies: list[str],
         workspace_id: str | None = None,
     ) -> str:
-        normalized = sorted(dep.lower().strip() for dep in dependencies)
+        compiled = compile_dependencies(dependencies)
+        normalized = sorted(entry.cache_key_entry() for entry in compiled.entries)
         if workspace_id:
             hash_input = f"{workspace_id}\n" + "\n".join(normalized)
         else:
@@ -500,44 +503,57 @@ class UnsafePidExecutor:
         dependencies: list[str],
         timeout_seconds: int = 300,
     ) -> None:
-        pip_cmd = [
-            "uv",
-            "pip",
-            "install",
-            "--python",
-            str(venv_path / "bin" / "python"),
-        ]
+        compiled = compile_dependencies(dependencies)
+        if not compiled.entries:
+            return
 
-        if TRACECAT__SANDBOX_PYPI_INDEX_URL:
-            pip_cmd.extend(["--index-url", TRACECAT__SANDBOX_PYPI_INDEX_URL])
-        for extra_url in TRACECAT__SANDBOX_PYPI_EXTRA_INDEX_URLS:
-            pip_cmd.extend(["--extra-index-url", extra_url])
-        pip_cmd.extend(dependencies)
+        with tempfile.TemporaryDirectory(prefix="unsafe-pid-reqs-") as reqs_dir:
+            reqs_path = Path(reqs_dir) / "requirements.txt"
+            reqs_path.write_text(compiled.render_requirements_txt(), encoding="utf-8")
+            reqs_path.chmod(0o600)
 
-        process = await asyncio.create_subprocess_exec(
-            *pip_cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env={
-                "PATH": os.environ.get("PATH", ""),
-                "HOME": os.environ.get("HOME", "/tmp"),
-                "UV_CACHE_DIR": str(self.uv_cache),
-            },
-            start_new_session=True,
-        )
+            pip_cmd = [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                str(venv_path / "bin" / "python"),
+            ]
 
-        try:
-            _, stderr = await communicate_process_group(
-                process,
-                timeout=timeout_seconds,
+            if TRACECAT__SANDBOX_PYPI_INDEX_URL:
+                pip_cmd.extend(["--index-url", TRACECAT__SANDBOX_PYPI_INDEX_URL])
+            for extra_url in TRACECAT__SANDBOX_PYPI_EXTRA_INDEX_URLS:
+                pip_cmd.extend(["--extra-index-url", extra_url])
+            if compiled.require_hashes:
+                pip_cmd.append("--require-hashes")
+            pip_cmd.extend(["-r", str(reqs_path)])
+
+            process = await asyncio.create_subprocess_exec(
+                *pip_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "HOME": os.environ.get("HOME", "/tmp"),
+                    "UV_CACHE_DIR": str(self.uv_cache),
+                },
+                start_new_session=True,
             )
-        except TimeoutError as e:
-            raise PackageInstallError(
-                f"Package installation timed out after {timeout_seconds}s"
-            ) from e
 
-        if process.returncode != 0:
-            raise PackageInstallError(f"Failed to install packages: {stderr.decode()}")
+            try:
+                _, stderr = await communicate_process_group(
+                    process,
+                    timeout=timeout_seconds,
+                )
+            except TimeoutError as e:
+                raise PackageInstallError(
+                    f"Package installation timed out after {timeout_seconds}s"
+                ) from e
+
+            if process.returncode != 0:
+                raise PackageInstallError(
+                    f"Failed to install packages: {stderr.decode()}"
+                )
 
     async def execute(
         self,
@@ -673,7 +689,7 @@ class UnsafePidExecutor:
                 execution_time_ms=execution_time_ms,
             )
 
-        except (SandboxTimeoutError, PackageInstallError):
+        except (SandboxTimeoutError, SandboxValidationError, PackageInstallError):
             raise
         except Exception as e:
             logger.error(
