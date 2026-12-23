@@ -2,7 +2,7 @@
 
 import { TimerOffIcon } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   CaseBatchResponse,
   CaseDropdownDefinitionRead,
@@ -29,6 +29,7 @@ import {
 import {
   CasesAccordion,
   orderCasesForDisplay,
+  type StatusGroup,
 } from "@/components/cases/cases-accordion"
 import { CasesHeader, type CasesViewBar } from "@/components/cases/cases-header"
 import { CasesTable } from "@/components/cases/cases-table"
@@ -47,6 +48,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useToast } from "@/components/ui/use-toast"
+import type { StatusGroupQueryState } from "@/hooks/use-cases"
 import type {
   CaseDateFilterValue,
   CaseTimeOfDayFilter,
@@ -117,6 +119,11 @@ interface CasesLayoutProps {
   hasNextPage: boolean
   isFetchingNextPage: boolean
   onLoadMore: () => void
+  /** Per-status-group paginated query state for accordion mode. */
+  statusGroupQueries?: Partial<Record<StatusGroup, StatusGroupQueryState>>
+  /** Controlled expanded status groups for accordion mode. */
+  expandedStatusGroups?: StatusGroup[]
+  onExpandedStatusGroupsChange?: (groups: StatusGroup[]) => void
   /** Saved-view controls for the header. */
   viewBar?: CasesViewBar
 }
@@ -172,6 +179,9 @@ export function CasesLayout({
   hasNextPage,
   isFetchingNextPage,
   onLoadMore,
+  statusGroupQueries,
+  expandedStatusGroups,
+  onExpandedStatusGroupsChange,
   viewBar,
 }: CasesLayoutProps) {
   const workspaceId = useWorkspaceId()
@@ -547,6 +557,46 @@ export function CasesLayout({
     setSidePanelCaseId(null)
   }, [])
 
+  const lastSidePanelStatusRef = useRef<StatusGroup | null>(null)
+  const activeSidePanelCase = useMemo(
+    () =>
+      sidePanelCaseId
+        ? displayOrderedCases.find(
+            (caseItem) => caseItem.id === sidePanelCaseId
+          )
+        : undefined,
+    [displayOrderedCases, sidePanelCaseId]
+  )
+  if (activeSidePanelCase) {
+    lastSidePanelStatusRef.current = activeSidePanelCase.status
+  } else if (!sidePanelCaseId) {
+    lastSidePanelStatusRef.current = null
+  }
+  const sidePanelGroupQuery =
+    statusGroupQueries && lastSidePanelStatusRef.current
+      ? statusGroupQueries[lastSidePanelStatusRef.current]
+      : undefined
+  const sidePanelCases = sidePanelGroupQuery
+    ? sidePanelGroupQuery.cases
+    : displayOrderedCases
+  const sidePanelHasNextPage = sidePanelGroupQuery
+    ? sidePanelGroupQuery.hasNextPage
+    : hasNextPage
+  const sidePanelIsFetchingNextPage = sidePanelGroupQuery
+    ? sidePanelGroupQuery.isFetchingNextPage
+    : isFetchingNextPage
+  const sidePanelOnLoadMore = sidePanelGroupQuery
+    ? sidePanelGroupQuery.fetchNextPage
+    : onLoadMore
+
+  const isPerGroupEmpty =
+    statusGroupQueries !== undefined &&
+    cases.length === 0 &&
+    !isCountsLoading &&
+    totalFilteredCaseEstimate === 0
+  const isEmptyList =
+    statusGroupQueries !== undefined ? isPerGroupEmpty : cases.length === 0
+
   return (
     <DeleteCaseAlertDialog
       selectedCase={caseToDelete}
@@ -578,7 +628,7 @@ export function CasesLayout({
               Failed to load cases: {getApiErrorDetail(error) ?? error.message}
             </span>
           </div>
-        ) : cases.length === 0 ? (
+        ) : isEmptyList ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4">
             <p className="text-sm text-muted-foreground">
               {hasNextPage
@@ -679,6 +729,9 @@ export function CasesLayout({
               hasNextPage={hasNextPage}
               isFetchingNextPage={isFetchingNextPage}
               onLoadMore={onLoadMore}
+              expandedGroups={expandedStatusGroups}
+              onExpandedGroupsChange={onExpandedStatusGroupsChange}
+              statusGroupQueries={statusGroupQueries}
             />
           </div>
         )}
@@ -686,13 +739,13 @@ export function CasesLayout({
       {workspaceId && !isLoading && !error && (
         <CaseSidePanel
           caseId={sidePanelCaseId}
-          cases={displayOrderedCases}
+          cases={sidePanelCases}
           workspaceId={workspaceId}
           onCaseChange={setSidePanelCaseId}
           onClose={handleCloseSidePanel}
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          onLoadMore={onLoadMore}
+          hasNextPage={sidePanelHasNextPage}
+          isFetchingNextPage={sidePanelIsFetchingNextPage}
+          onLoadMore={sidePanelOnLoadMore}
         />
       )}
     </DeleteCaseAlertDialog>

@@ -62,6 +62,16 @@ const EMPTY_STAGE_COUNTS: CaseSearchAggregateRead["status_groups"] = {
   other: 0,
 }
 
+/** Per-status-group paginated query state for the accordion layout. */
+export interface StatusGroupQueryState {
+  cases: CaseReadMinimal[]
+  isLoading: boolean
+  error: Error | null
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  fetchNextPage: () => void
+}
+
 export interface UseCasesOptions {
   enabled?: boolean
   autoRefresh?: boolean
@@ -78,6 +88,14 @@ export interface UseCasesOptions {
    * view, so the user's own filters stay untouched.
    */
   view?: CaseViewFilters
+  /**
+   * When true, skip the unfiltered cross-status stream while browsing without
+   * a search query and load each expanded status group via its own
+   * status-scoped infinite query.
+   */
+  groupByStatus?: boolean
+  /** Status groups currently expanded in the accordion view. */
+  expandedStatusGroups?: ReadonlyArray<CaseStatus>
 }
 
 export interface UseCasesResult {
@@ -136,6 +154,11 @@ export interface UseCasesResult {
   hasNextPage: boolean
   isFetchingNextPage: boolean
   fetchNextPage: () => void
+  /**
+   * Present when `groupByStatus` is active without a search query; maps each
+   * status group to its own paginated query state.
+   */
+  statusGroupQueries?: Record<CaseStatus, StatusGroupQueryState>
 }
 
 interface PersistedCaseDateRange {
@@ -548,6 +571,102 @@ function serializeDateFilter(
   }
 }
 
+function flattenCasePages(
+  pages: ReadonlyArray<CasesQueryCasesResponse> | undefined
+): CaseReadMinimal[] {
+  if (!pages) {
+    return []
+  }
+  const deduped: CaseReadMinimal[] = []
+  const seenIds = new Set<string>()
+  for (const page of pages) {
+    for (const item of page.items) {
+      if (seenIds.has(item.id)) {
+        continue
+      }
+      seenIds.add(item.id)
+      deduped.push(item)
+    }
+  }
+  return deduped
+}
+
+interface StatusGroupQueryParams {
+  workspaceId: string | undefined
+  status: CaseStatus
+  rowsKey: string
+  baseRequestBody: Omit<CaseSearchRequest, "cursor" | "status">
+  enabled: boolean
+  refetchInterval: number | false
+}
+
+function useStatusGroupCasesQuery({
+  workspaceId,
+  status,
+  rowsKey,
+  baseRequestBody,
+  enabled,
+  refetchInterval,
+}: StatusGroupQueryParams): StatusGroupQueryState & {
+  refetch: () => Promise<unknown>
+} {
+  const {
+    data,
+    isLoading,
+    error,
+    refetch,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useInfiniteQuery<CasesQueryCasesResponse, TracecatApiError>({
+    queryKey: ["cases", workspaceId, "status-group", status, rowsKey],
+    queryFn: ({ pageParam, signal }) =>
+      withAbortSignal(
+        signal,
+        casesQueryCases({
+          workspaceId: workspaceId ?? "",
+          requestBody: {
+            ...baseRequestBody,
+            status: [status],
+            cursor: typeof pageParam === "string" ? pageParam : undefined,
+          } satisfies CaseSearchRequest,
+        })
+      ),
+    enabled: enabled && Boolean(workspaceId),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => {
+      if (!lastPage.has_more || !lastPage.next_cursor) {
+        return undefined
+      }
+      return lastPage.next_cursor
+    },
+    retry: retryHandler,
+    refetchInterval,
+    refetchOnWindowFocus: false,
+    staleTime: 60000,
+    meta: { suppressErrorToast: true },
+  })
+
+  const cases = useMemo(() => flattenCasePages(data?.pages), [data?.pages])
+
+  const handleFetchNextPage = useCallback(() => {
+    if (!hasNextPage || isFetchingNextPage) {
+      return
+    }
+    void fetchNextPage()
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage])
+
+  return {
+    cases,
+    isLoading: enabled && isLoading,
+    error: error ?? null,
+    hasNextPage: enabled && Boolean(hasNextPage),
+    isFetchingNextPage: enabled && isFetchingNextPage,
+    fetchNextPage: handleFetchNextPage,
+    refetch,
+  }
+}
+
 /** Workspace case search with server-owned exact-reference promotion. */
 export function useCases(options: UseCasesOptions = {}): UseCasesResult {
   const {
@@ -556,6 +675,8 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     fieldIds = [],
     durationDefinitionIds = [],
     view,
+    groupByStatus = false,
+    expandedStatusGroups = [],
   } = options
   const initialFilters = view?.filters
   // Fixed for the hook's lifetime: a view's hook never saves to this browser.
@@ -1031,6 +1152,9 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     return CASES_REFETCH_INTERVAL_MS
   }, [autoRefresh, appliedSearchQuery])
 
+  const usePerStatusQueries = groupByStatus && !appliedSearchQuery
+  const refetchInterval = computeRefetchInterval()
+
   const {
     data: rowsData,
     isLoading,
@@ -1065,6 +1189,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       enabled &&
       Boolean(workspaceId) &&
       hasHydratedFilters &&
+      !usePerStatusQueries &&
       (!matchesNone || Boolean(appliedSearchQuery)),
     initialPageParam: null,
     getNextPageParam: (lastPage) => {
@@ -1074,7 +1199,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       return lastPage.next_cursor
     },
     retry: retryHandler,
-    refetchInterval: computeRefetchInterval(),
+    refetchInterval,
     refetchOnWindowFocus: false,
     staleTime: 60000,
     // The layout and header render these failures inline.
@@ -1100,7 +1225,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     enabled:
       enabled && Boolean(workspaceId) && hasHydratedFilters && !matchesNone,
     retry: retryHandler,
-    refetchInterval: computeRefetchInterval(),
+    refetchInterval,
     refetchOnWindowFocus: false,
     staleTime: 60000,
     // The layout and header render these failures inline.
@@ -1111,23 +1236,237 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
   const visibleAggregateData =
     hasHydratedFilters && !isCountsError ? aggregateData : undefined
 
-  const flattenedCases = useMemo(() => {
-    const pages = visibleRowsData?.pages ?? []
-    const deduped: CaseReadMinimal[] = []
-    const seenIds = new Set<string>()
+  const expandedStatusSet = useMemo(
+    () => new Set(expandedStatusGroups),
+    [expandedStatusGroups]
+  )
+  const statusGroupBaseRequest = useMemo<
+    Omit<CaseSearchRequest, "cursor" | "status">
+  >(() => {
+    const { status: _ignoredStatus, ...rest } = apiQueryParams
+    return {
+      ...rest,
+      promote_exact_match: undefined,
+      match_none: undefined,
+      order_by: serverSortParams.orderBy,
+      sort: serverSortParams.sort,
+      limit: CASES_PAGE_SIZE,
+      field_ids: normalizedFieldIds.length > 0 ? normalizedFieldIds : undefined,
+      include_durations: includeDurations || undefined,
+      include_count: false,
+    }
+  }, [
+    apiQueryParams,
+    serverSortParams.orderBy,
+    serverSortParams.sort,
+    normalizedFieldIds,
+    includeDurations,
+  ])
 
-    for (const page of pages) {
-      for (const item of page.items) {
+  const isStatusGroupEmptyByAggregate = useCallback(
+    (status: CaseStatus): boolean => {
+      if (matchesNone) {
+        return true
+      }
+      if (apiQueryParams.status && !apiQueryParams.status.includes(status)) {
+        return true
+      }
+      const knownCount = visibleAggregateData?.status_groups?.[status]
+      return typeof knownCount === "number" && knownCount === 0
+    },
+    [matchesNone, apiQueryParams.status, visibleAggregateData?.status_groups]
+  )
+
+  const isStatusGroupQueryEnabled = useCallback(
+    (status: CaseStatus): boolean => {
+      if (
+        !enabled ||
+        !workspaceId ||
+        !hasHydratedFilters ||
+        !usePerStatusQueries ||
+        !expandedStatusSet.has(status) ||
+        isStatusGroupEmptyByAggregate(status)
+      ) {
+        return false
+      }
+      return true
+    },
+    [
+      enabled,
+      workspaceId,
+      hasHydratedFilters,
+      usePerStatusQueries,
+      expandedStatusSet,
+      isStatusGroupEmptyByAggregate,
+    ]
+  )
+
+  const newGroupQuery = useStatusGroupCasesQuery({
+    workspaceId,
+    status: "new",
+    rowsKey,
+    baseRequestBody: statusGroupBaseRequest,
+    enabled: isStatusGroupQueryEnabled("new"),
+    refetchInterval,
+  })
+  const inProgressGroupQuery = useStatusGroupCasesQuery({
+    workspaceId,
+    status: "in_progress",
+    rowsKey,
+    baseRequestBody: statusGroupBaseRequest,
+    enabled: isStatusGroupQueryEnabled("in_progress"),
+    refetchInterval,
+  })
+  const onHoldGroupQuery = useStatusGroupCasesQuery({
+    workspaceId,
+    status: "on_hold",
+    rowsKey,
+    baseRequestBody: statusGroupBaseRequest,
+    enabled: isStatusGroupQueryEnabled("on_hold"),
+    refetchInterval,
+  })
+  const resolvedGroupQuery = useStatusGroupCasesQuery({
+    workspaceId,
+    status: "resolved",
+    rowsKey,
+    baseRequestBody: statusGroupBaseRequest,
+    enabled: isStatusGroupQueryEnabled("resolved"),
+    refetchInterval,
+  })
+  const closedGroupQuery = useStatusGroupCasesQuery({
+    workspaceId,
+    status: "closed",
+    rowsKey,
+    baseRequestBody: statusGroupBaseRequest,
+    enabled: isStatusGroupQueryEnabled("closed"),
+    refetchInterval,
+  })
+  const otherGroupQuery = useStatusGroupCasesQuery({
+    workspaceId,
+    status: "other",
+    rowsKey,
+    baseRequestBody: statusGroupBaseRequest,
+    enabled: isStatusGroupQueryEnabled("other"),
+    refetchInterval,
+  })
+  const unknownGroupQuery = useStatusGroupCasesQuery({
+    workspaceId,
+    status: "unknown",
+    rowsKey,
+    baseRequestBody: statusGroupBaseRequest,
+    enabled: isStatusGroupQueryEnabled("unknown"),
+    refetchInterval,
+  })
+
+  const statusGroupQueries = useMemo<
+    Record<CaseStatus, StatusGroupQueryState> | undefined
+  >(() => {
+    if (!usePerStatusQueries) {
+      return undefined
+    }
+    const resolveGroupState = (
+      status: CaseStatus,
+      query: StatusGroupQueryState
+    ): StatusGroupQueryState => {
+      if (isStatusGroupEmptyByAggregate(status)) {
+        return {
+          cases: [],
+          isLoading: false,
+          error: null,
+          hasNextPage: false,
+          isFetchingNextPage: false,
+          fetchNextPage: query.fetchNextPage,
+        }
+      }
+      return {
+        cases: query.cases,
+        isLoading: query.isLoading,
+        error: query.error,
+        hasNextPage: query.hasNextPage,
+        isFetchingNextPage: query.isFetchingNextPage,
+        fetchNextPage: query.fetchNextPage,
+      }
+    }
+    return {
+      new: resolveGroupState("new", newGroupQuery),
+      in_progress: resolveGroupState("in_progress", inProgressGroupQuery),
+      on_hold: resolveGroupState("on_hold", onHoldGroupQuery),
+      resolved: resolveGroupState("resolved", resolvedGroupQuery),
+      closed: resolveGroupState("closed", closedGroupQuery),
+      other: resolveGroupState("other", otherGroupQuery),
+      unknown: resolveGroupState("unknown", unknownGroupQuery),
+    }
+  }, [
+    usePerStatusQueries,
+    isStatusGroupEmptyByAggregate,
+    newGroupQuery.cases,
+    newGroupQuery.isLoading,
+    newGroupQuery.error,
+    newGroupQuery.hasNextPage,
+    newGroupQuery.isFetchingNextPage,
+    newGroupQuery.fetchNextPage,
+    inProgressGroupQuery.cases,
+    inProgressGroupQuery.isLoading,
+    inProgressGroupQuery.error,
+    inProgressGroupQuery.hasNextPage,
+    inProgressGroupQuery.isFetchingNextPage,
+    inProgressGroupQuery.fetchNextPage,
+    onHoldGroupQuery.cases,
+    onHoldGroupQuery.isLoading,
+    onHoldGroupQuery.error,
+    onHoldGroupQuery.hasNextPage,
+    onHoldGroupQuery.isFetchingNextPage,
+    onHoldGroupQuery.fetchNextPage,
+    resolvedGroupQuery.cases,
+    resolvedGroupQuery.isLoading,
+    resolvedGroupQuery.error,
+    resolvedGroupQuery.hasNextPage,
+    resolvedGroupQuery.isFetchingNextPage,
+    resolvedGroupQuery.fetchNextPage,
+    closedGroupQuery.cases,
+    closedGroupQuery.isLoading,
+    closedGroupQuery.error,
+    closedGroupQuery.hasNextPage,
+    closedGroupQuery.isFetchingNextPage,
+    closedGroupQuery.fetchNextPage,
+    otherGroupQuery.cases,
+    otherGroupQuery.isLoading,
+    otherGroupQuery.error,
+    otherGroupQuery.hasNextPage,
+    otherGroupQuery.isFetchingNextPage,
+    otherGroupQuery.fetchNextPage,
+    unknownGroupQuery.cases,
+    unknownGroupQuery.isLoading,
+    unknownGroupQuery.error,
+    unknownGroupQuery.hasNextPage,
+    unknownGroupQuery.isFetchingNextPage,
+    unknownGroupQuery.fetchNextPage,
+  ])
+
+  const flattenedCases = useMemo(() => {
+    if (statusGroupQueries) {
+      const grouped = [
+        ...statusGroupQueries.new.cases,
+        ...statusGroupQueries.in_progress.cases,
+        ...statusGroupQueries.on_hold.cases,
+        ...statusGroupQueries.resolved.cases,
+        ...statusGroupQueries.closed.cases,
+        ...statusGroupQueries.other.cases,
+        ...statusGroupQueries.unknown.cases,
+      ]
+      const deduped: CaseReadMinimal[] = []
+      const seenIds = new Set<string>()
+      for (const item of grouped) {
         if (seenIds.has(item.id)) {
           continue
         }
         seenIds.add(item.id)
         deduped.push(item)
       }
+      return deduped
     }
-
-    return deduped
-  }, [visibleRowsData?.pages])
+    return flattenCasePages(visibleRowsData?.pages)
+  }, [statusGroupQueries, visibleRowsData?.pages])
 
   const cases = flattenedCases
 
@@ -1138,9 +1477,41 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     enabled && Boolean(workspaceId) && !hasHydratedFilters
 
   const refetch = useCallback(() => {
-    void refetchRows()
+    if (usePerStatusQueries) {
+      const groupRefetchers = [
+        { status: "new" as const, refetch: newGroupQuery.refetch },
+        {
+          status: "in_progress" as const,
+          refetch: inProgressGroupQuery.refetch,
+        },
+        { status: "on_hold" as const, refetch: onHoldGroupQuery.refetch },
+        { status: "resolved" as const, refetch: resolvedGroupQuery.refetch },
+        { status: "closed" as const, refetch: closedGroupQuery.refetch },
+        { status: "other" as const, refetch: otherGroupQuery.refetch },
+        { status: "unknown" as const, refetch: unknownGroupQuery.refetch },
+      ]
+      for (const entry of groupRefetchers) {
+        if (isStatusGroupQueryEnabled(entry.status)) {
+          void entry.refetch()
+        }
+      }
+    } else {
+      void refetchRows()
+    }
     void refetchCounts()
-  }, [refetchRows, refetchCounts])
+  }, [
+    usePerStatusQueries,
+    isStatusGroupQueryEnabled,
+    newGroupQuery.refetch,
+    inProgressGroupQuery.refetch,
+    onHoldGroupQuery.refetch,
+    resolvedGroupQuery.refetch,
+    closedGroupQuery.refetch,
+    otherGroupQuery.refetch,
+    unknownGroupQuery.refetch,
+    refetchRows,
+    refetchCounts,
+  ])
 
   const handleFetchNextPage = useCallback(() => {
     if (!hasNextPage || isFetchingNextPage) {
@@ -1149,10 +1520,17 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     void fetchNextPage()
   }, [fetchNextPage, hasNextPage, isFetchingNextPage])
 
+  let effectiveIsLoading = isLoading
+  if (isHydrationPending) {
+    effectiveIsLoading = true
+  } else if (usePerStatusQueries) {
+    effectiveIsLoading = !matchesNone && isCountsLoading && cases.length === 0
+  }
+
   return {
     cases,
-    isLoading: isHydrationPending ? true : isLoading,
-    error: error ?? null,
+    isLoading: effectiveIsLoading,
+    error: usePerStatusQueries ? null : (error ?? null),
     refetch,
     appliedSearchQuery,
     search,
@@ -1221,10 +1599,13 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       : hasHydratedFilters && isCountsFetching,
     isCountsError:
       enabled && hasHydratedFilters && !matchesNone && isCountsError,
-    hasNextPage: matchesNone ? false : Boolean(hasNextPage),
-    isFetchingNextPage: matchesNone
-      ? false
-      : hasHydratedFilters && isFetchingNextPage,
+    hasNextPage:
+      matchesNone || usePerStatusQueries ? false : Boolean(hasNextPage),
+    isFetchingNextPage:
+      matchesNone || usePerStatusQueries
+        ? false
+        : hasHydratedFilters && isFetchingNextPage,
     fetchNextPage: handleFetchNextPage,
+    statusGroupQueries,
   }
 }

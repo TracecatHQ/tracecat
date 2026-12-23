@@ -890,3 +890,288 @@ describe("case search modes", () => {
     expect(stored.searchMode).toBe("literal")
   })
 })
+
+describe("per-status accordion queries (groupByStatus)", () => {
+  function setupGrouped(
+    initialExpanded: Array<
+      | "new"
+      | "in_progress"
+      | "on_hold"
+      | "resolved"
+      | "closed"
+      | "other"
+      | "unknown"
+    > = [],
+    initialGroupByStatus = true
+  ) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    })
+    let expandedStatusGroups = initialExpanded
+    let groupByStatus = initialGroupByStatus
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <WorkspaceIdProvider workspaceId={WORKSPACE_ID}>
+          {children}
+        </WorkspaceIdProvider>
+      </QueryClientProvider>
+    )
+    const hook = renderHook(
+      () =>
+        useCases({
+          autoRefresh: false,
+          groupByStatus,
+          expandedStatusGroups,
+        }),
+      { wrapper }
+    )
+    return {
+      ...hook,
+      setExpanded(next: typeof initialExpanded) {
+        expandedStatusGroups = next
+        hook.rerender()
+      },
+      setGroupByStatus(next: boolean) {
+        groupByStatus = next
+        hook.rerender()
+      },
+    }
+  }
+
+  it("skips row queries when all status groups are collapsed", async () => {
+    searchAggregates.mockImplementation(() =>
+      resolved<CasesSearchCaseAggregatesResponse>({
+        total: 20000,
+        status_groups: { new: 12000, closed: 8000 },
+      })
+    )
+    const { result } = setupGrouped([])
+    await advance()
+
+    expect(searchAggregates).toHaveBeenCalledTimes(1)
+    expect(searchCases).not.toHaveBeenCalled()
+    expect(result.current.statusGroupQueries).toBeDefined()
+    expect(result.current.totalFilteredCaseEstimate).toBe(20000)
+  })
+
+  it("fetches only expanded status groups with status-scoped cursors", async () => {
+    const closedCase1: CaseReadMinimal = {
+      ...CASE,
+      id: "00000000-0000-4000-8000-000000000101",
+      short_id: "CASE-0101",
+      status: "closed",
+    }
+    const closedCase2: CaseReadMinimal = {
+      ...CASE,
+      id: "00000000-0000-4000-8000-000000000102",
+      short_id: "CASE-0102",
+      status: "closed",
+    }
+    const resolvedCase: CaseReadMinimal = {
+      ...CASE,
+      id: "00000000-0000-4000-8000-000000000201",
+      short_id: "CASE-0201",
+      status: "resolved",
+    }
+    searchAggregates.mockImplementation(() =>
+      resolved<CasesSearchCaseAggregatesResponse>({
+        total: 20000,
+        status_groups: { new: 10000, resolved: 5000, closed: 5000 },
+      })
+    )
+    searchCases.mockImplementation(({ requestBody }) => {
+      if (requestBody.status?.[0] === "closed") {
+        if (requestBody.cursor === "closed-p2") {
+          return resolved<CasesSearchCasesResponse>({
+            items: [closedCase2],
+            has_more: false,
+          })
+        }
+        return resolved<CasesSearchCasesResponse>({
+          items: [closedCase1],
+          has_more: true,
+          next_cursor: "closed-p2",
+        })
+      }
+      if (requestBody.status?.[0] === "resolved") {
+        return resolved<CasesSearchCasesResponse>({
+          items: [resolvedCase],
+          has_more: false,
+        })
+      }
+      return resolved<CasesSearchCasesResponse>({ items: [], has_more: false })
+    })
+
+    const { result, setExpanded } = setupGrouped(["closed"])
+    await advance()
+
+    expect(searchCases).toHaveBeenCalledTimes(1)
+    expect(searchCases).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestBody: expect.objectContaining({
+          status: ["closed"],
+          include_count: false,
+          order_by: "updated_at",
+          cursor: undefined,
+        }),
+      })
+    )
+    expect(result.current.statusGroupQueries?.closed.cases).toEqual([
+      closedCase1,
+    ])
+    expect(result.current.statusGroupQueries?.closed.hasNextPage).toBe(true)
+    expect(result.current.statusGroupQueries?.new.cases).toEqual([])
+
+    act(() => result.current.statusGroupQueries?.closed.fetchNextPage())
+    await advance()
+
+    expect(searchCases).toHaveBeenCalledTimes(2)
+    expect(searchCases).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        requestBody: expect.objectContaining({
+          status: ["closed"],
+          cursor: "closed-p2",
+        }),
+      })
+    )
+    expect(result.current.statusGroupQueries?.closed.cases).toEqual([
+      closedCase1,
+      closedCase2,
+    ])
+    expect(result.current.statusGroupQueries?.closed.hasNextPage).toBe(false)
+
+    act(() => setExpanded(["closed", "resolved"]))
+    await advance()
+
+    expect(searchCases).toHaveBeenCalledTimes(3)
+    expect(searchCases).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        requestBody: expect.objectContaining({
+          status: ["resolved"],
+        }),
+      })
+    )
+    expect(result.current.statusGroupQueries?.resolved.cases).toEqual([
+      resolvedCase,
+    ])
+  })
+
+  it("intersects expanded groups with status filters and skips zero-count groups", async () => {
+    searchAggregates.mockImplementation(() =>
+      resolved<CasesSearchCaseAggregatesResponse>({
+        total: 10,
+        status_groups: { new: 10, closed: 0 },
+      })
+    )
+    const { result, setExpanded } = setupGrouped(["new"])
+    await advance()
+
+    expect(searchCases).toHaveBeenCalledTimes(1)
+    expect(searchCases).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestBody: expect.objectContaining({ status: ["new"] }),
+      })
+    )
+
+    // Expanding a status whose aggregate count is already known to be 0 skips the request.
+    act(() => setExpanded(["new", "closed"]))
+    await advance()
+    expect(searchCases).toHaveBeenCalledTimes(1)
+
+    searchCases.mockClear()
+    act(() => {
+      result.current.setStatusMode("exclude")
+      result.current.setStatusFilter(["new"])
+    })
+    await advance()
+
+    // `new` is excluded by the filter; only allowed expanded group (`closed`) may be queried.
+    const queriedStatuses = searchCases.mock.calls.map(
+      ([params]) => params.requestBody.status?.[0]
+    )
+    expect(queriedStatuses).not.toContain("new")
+
+    searchCases.mockClear()
+    act(() => {
+      result.current.setStatusMode("include")
+      result.current.setStatusFilter(["resolved"])
+    })
+    await advance()
+
+    // Neither `new` nor `closed` matches statusFilter=["resolved"].
+    expect(searchCases).not.toHaveBeenCalled()
+  })
+
+  it("falls back to the shared stream during keyword search and in columns layout", async () => {
+    const { result, setGroupByStatus } = setupGrouped(["new"], true)
+    await advance()
+
+    expect(result.current.statusGroupQueries).toBeDefined()
+    searchCases.mockClear()
+
+    act(() => result.current.setSearchQuery("CASE-0042"))
+    await advance(301)
+
+    expect(result.current.statusGroupQueries).toBeUndefined()
+    expect(searchCases).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestBody: expect.objectContaining({
+          search_term: "CASE-0042",
+          promote_exact_match: true,
+        }),
+      })
+    )
+
+    act(() => result.current.setSearchQuery(""))
+    await advance()
+    expect(result.current.statusGroupQueries).toBeDefined()
+
+    searchCases.mockClear()
+    act(() => setGroupByStatus(false))
+    await advance()
+
+    expect(result.current.statusGroupQueries).toBeUndefined()
+    expect(searchCases).toHaveBeenCalledTimes(1)
+    const lastRequest = searchCases.mock.calls.at(-1)?.[0]?.requestBody
+    expect(lastRequest?.status).toBeUndefined()
+  })
+
+  it("clears stale cached rows when an emptied status group drops to zero", async () => {
+    const onHoldCase: CaseReadMinimal = {
+      ...CASE,
+      id: "00000000-0000-4000-8000-000000000301",
+      short_id: "CASE-0301",
+      status: "on_hold",
+    }
+    let onHoldCount = 1
+    searchAggregates.mockImplementation(() =>
+      resolved<CasesSearchCaseAggregatesResponse>({
+        total: onHoldCount,
+        status_groups: { on_hold: onHoldCount },
+      })
+    )
+    searchCases.mockImplementation(() =>
+      resolved<CasesSearchCasesResponse>({
+        items: [onHoldCase],
+        has_more: false,
+      })
+    )
+
+    const { result, setExpanded } = setupGrouped(["on_hold"])
+    await advance()
+    expect(result.current.statusGroupQueries?.on_hold.cases).toEqual([
+      onHoldCase,
+    ])
+
+    // Collapse, move the last case out (aggregate drops to 0), refetch, and reopen.
+    act(() => setExpanded([]))
+    onHoldCount = 0
+    act(() => result.current.refetch())
+    await advance()
+    act(() => setExpanded(["on_hold"]))
+    await advance()
+
+    expect(result.current.statusGroupQueries?.on_hold.cases).toEqual([])
+    expect(result.current.cases).toEqual([])
+  })
+})
