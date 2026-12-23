@@ -155,11 +155,14 @@ class WorkspaceService(BaseOrgService):
     async def list_workspaces(
         self, user_id: UserID, limit: int | None = None
     ) -> Sequence[Workspace]:
-        """List all workspaces that a user is a member of."""
+        """List all workspaces in the organization that a user is a member of."""
         statement = (
             select(Workspace)
             .where(
-                Workspace.id == Membership.workspace_id, Membership.user_id == user_id
+                Workspace.organization_id == self.organization_id,
+                Workspace.id == Membership.workspace_id,
+                Membership.organization_id == self.organization_id,
+                Membership.user_id == user_id,
             )
             .options(
                 load_only(*(getattr(Workspace, f) for f in self._load_only)),

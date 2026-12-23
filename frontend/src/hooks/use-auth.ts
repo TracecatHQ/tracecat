@@ -21,12 +21,27 @@ export const MCP_ACCESS_QUERY_KEY = ["workspace-mcp-access"] as const
 /** Root query key of the notification hooks, cleared when the account changes. */
 export const NOTIFICATIONS_QUERY_KEY = ["notifications"] as const
 
+/** Root query key of workspace listing hooks, cleared when the account changes. */
+export const WORKSPACES_QUERY_KEY = ["workspaces"] as const
+
+/** Root query key of `useOrganization`, cleared when the account changes. */
+export const CURRENT_ORGANIZATION_QUERY_KEY = ["current-organization"] as const
+
+/** Root query key of `useOrganizationMemberships`, cleared when the account changes. */
+export const ORGANIZATION_MEMBERSHIPS_QUERY_KEY = [
+  "organization-memberships",
+] as const
+
 /** Drop cached data that belongs to one account, so the next never sees it. */
 function removeAccountQueries(queryClient: QueryClient) {
-  // MCP access lists other users' tokens and IPs for admins, and the inbox
-  // holds the user's own messages.
+  // MCP access lists other users' tokens and IPs for admins, the inbox holds
+  // the user's own messages, and org/workspace lists are scoped to the
+  // signed-in account and active organization.
   queryClient.removeQueries({ queryKey: MCP_ACCESS_QUERY_KEY })
   queryClient.removeQueries({ queryKey: NOTIFICATIONS_QUERY_KEY })
+  queryClient.removeQueries({ queryKey: WORKSPACES_QUERY_KEY })
+  queryClient.removeQueries({ queryKey: CURRENT_ORGANIZATION_QUERY_KEY })
+  queryClient.removeQueries({ queryKey: ORGANIZATION_MEMBERSHIPS_QUERY_KEY })
 }
 
 /* ── AUTH ACTIONS HOOK ─────────────────────────────────────────────────── */
@@ -56,11 +71,14 @@ export function useAuthActions() {
   const logout = useCallback(
     async (redirectUrl?: string) => {
       const logoutResponse = await authAuthDatabaseLogout()
-      removeAccountQueries(queryClient)
       Cookies.remove("tracecat:active-org-id")
       // Clear the legacy literal name as well as js-cookie's encoded name.
       document.cookie =
         "tracecat:active-org-id=; Path=/; Max-Age=0; SameSite=Lax"
+      // Mark the user signed out before dropping cached queries so mounted
+      // auth-gated hooks do not immediately refetch while unauthenticated.
+      queryClient.setQueryData(["auth"], null)
+      removeAccountQueries(queryClient)
       await queryClient.invalidateQueries({
         queryKey: ["auth"],
       })

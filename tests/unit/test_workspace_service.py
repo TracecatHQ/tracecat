@@ -432,6 +432,90 @@ class TestWorkspaceService:
 
         assert workspaces == []
 
+    async def test_list_accessible_workspaces_scopes_member_workspaces_to_active_organization(
+        self,
+        session: AsyncSession,
+    ) -> None:
+        org_a = Organization(
+            id=uuid.uuid4(),
+            name="Org A",
+            slug=f"org-a-{uuid.uuid4().hex}",
+            is_active=True,
+        )
+        org_b = Organization(
+            id=uuid.uuid4(),
+            name="Org B",
+            slug=f"org-b-{uuid.uuid4().hex}",
+            is_active=True,
+        )
+        ws_a = Workspace(
+            id=uuid.uuid4(),
+            name="Org A Workspace",
+            organization_id=org_a.id,
+        )
+        ws_a_other = Workspace(
+            id=uuid.uuid4(),
+            name="Org A Unassigned Workspace",
+            organization_id=org_a.id,
+        )
+        ws_b = Workspace(
+            id=uuid.uuid4(),
+            name="Org B Workspace",
+            organization_id=org_b.id,
+        )
+        member = User(
+            id=uuid.uuid4(),
+            email=f"multi-org-member-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="hashed",
+            role=UserRole.BASIC,
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
+        )
+        session.add_all([org_a, org_b, ws_a, ws_a_other, ws_b, member])
+        await session.flush()
+
+        await grant_workspace_membership(
+            session,
+            user_id=member.id,
+            organization_id=org_a.id,
+            workspace_id=ws_a.id,
+        )
+        await grant_workspace_membership(
+            session,
+            user_id=member.id,
+            organization_id=org_b.id,
+            workspace_id=ws_b.id,
+        )
+        await session.commit()
+
+        service_org_a = WorkspaceService(
+            session=session,
+            role=Role(
+                type="user",
+                user_id=member.id,
+                organization_id=org_a.id,
+                service_id="tracecat-api",
+                scopes=frozenset({"org:read", "workspace:read"}),
+            ),
+        )
+        service_org_b = WorkspaceService(
+            session=session,
+            role=Role(
+                type="user",
+                user_id=member.id,
+                organization_id=org_b.id,
+                service_id="tracecat-api",
+                scopes=frozenset({"org:read", "workspace:read"}),
+            ),
+        )
+
+        workspaces_a = await service_org_a.list_accessible_workspaces()
+        workspaces_b = await service_org_b.list_accessible_workspaces()
+
+        assert [item.id for item in workspaces_a] == [ws_a.id]
+        assert [item.id for item in workspaces_b] == [ws_b.id]
+
     async def test_search_workspaces_returns_bound_workspace_for_service_account(
         self,
         session: AsyncSession,

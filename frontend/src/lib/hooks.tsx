@@ -376,6 +376,7 @@ import {
   workspacesUpdateWorkspace,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
+import { useAuth } from "@/hooks/use-auth"
 import { contentPackQueryKey } from "@/hooks/use-content-pack"
 import {
   markStdioMcpVerificationStarted,
@@ -1104,6 +1105,7 @@ export function useWorkflowManager(
 export function useWorkspaceManager() {
   const queryClient = useQueryClient()
   const router = useRouter()
+  const { user, userIsLoading } = useAuth()
 
   // List workspaces
   const {
@@ -1113,6 +1115,7 @@ export function useWorkspaceManager() {
   } = useQuery({
     queryKey: ["workspaces"],
     queryFn: async () => await workspacesListWorkspaces(),
+    enabled: Boolean(user),
     staleTime: 5 * 60 * 1000, // 5 minutes
     retry: retryHandler,
   })
@@ -1206,7 +1209,7 @@ export function useWorkspaceManager() {
   return {
     workspaces,
     workspacesError,
-    workspacesLoading,
+    workspacesLoading: userIsLoading || workspacesLoading,
     createWorkspace,
     deleteWorkspace,
     getLastWorkspaceId,
