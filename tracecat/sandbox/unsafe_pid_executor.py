@@ -407,7 +407,7 @@ class UnsafePidExecutor:
         workspace_id: str | None = None,
     ) -> str:
         compiled = compile_dependencies(dependencies)
-        normalized = sorted(entry.render_line().lower() for entry in compiled.entries)
+        normalized = sorted(entry.cache_key_entry() for entry in compiled.entries)
         if workspace_id:
             hash_input = f"{workspace_id}\n" + "\n".join(normalized)
         else:

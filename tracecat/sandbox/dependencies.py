@@ -28,6 +28,9 @@ _ALLOWED_HASH_HEX_LENGTHS: dict[str, int] = {
 _HASH_OPTION_SPLIT_RE = re.compile(r"\s+--hash(?:=|\s)")
 _COMMENT_RE = re.compile(r"(?:^|\s)#")
 _HEX_RE = re.compile(r"^[0-9a-f]+$")
+_ALLOWED_BARE_URL_SCHEMES: frozenset[str] = frozenset(
+    {"http", "https", "git+http", "git+https"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +39,7 @@ class ParsedDependency:
 
     requirement: str
     hashes: tuple[str, ...] = ()
+    cache_requirement: str | None = None
 
     def render_line(self) -> str:
         """Render as a single normalized requirements.txt line."""
@@ -43,6 +47,18 @@ class ParsedDependency:
             return self.requirement
         hash_flags = " ".join(f"--hash={digest}" for digest in self.hashes)
         return f"{self.requirement} {hash_flags}"
+
+    def cache_key_entry(self) -> str:
+        """Render a stable cache-key string preserving case-sensitive markers and URLs."""
+        req_key = (
+            self.cache_requirement
+            if self.cache_requirement is not None
+            else self.requirement
+        )
+        if not self.hashes:
+            return req_key
+        hash_flags = " ".join(f"--hash={digest}" for digest in self.hashes)
+        return f"{req_key} {hash_flags}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +129,49 @@ def _parse_hash_options(options_text: str) -> tuple[str, ...]:
     return tuple(sorted(set(hashes)))
 
 
+def _validate_dependency_url(url: str, raw_entry: str) -> str:
+    """Validate a dependency URL and return its normalized scheme."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise SandboxValidationError(
+            f"Invalid dependency URL in {raw_entry!r}: {exc}"
+        ) from exc
+
+    scheme = parsed.scheme.lower()
+    if scheme == "file" or scheme.endswith("+file"):
+        raise SandboxValidationError(
+            f"Local file URLs are not allowed in dependencies: {raw_entry!r}."
+        )
+    if not parsed.netloc:
+        raise SandboxValidationError(
+            f"Dependency URL must include a host: {raw_entry!r}."
+        )
+    return scheme
+
+
+def _parse_bare_url(req_part: str) -> bool:
+    """Validate a bare requirement URL (without `package @ `), returning True if valid."""
+    if any(ch.isspace() for ch in req_part) or "://" not in req_part:
+        return False
+    scheme = _validate_dependency_url(req_part, req_part)
+    if scheme not in _ALLOWED_BARE_URL_SCHEMES:
+        raise SandboxValidationError(
+            f"Unsupported dependency URL scheme {scheme!r} in {req_part!r}."
+        )
+    return True
+
+
+def _cache_key_requirement(req_part: str, parsed_req: Requirement) -> str:
+    """Normalize a PEP 508 requirement for cache keys without lowercasing markers or URLs."""
+    if parsed_req.marker is None and parsed_req.url is None:
+        return req_part.lower()
+    # Package names are case-insensitive (PEP 503), while URL paths and
+    # environment markers (e.g. `platform_system == 'Linux'`) are case-sensitive.
+    name_len = len(parsed_req.name)
+    return req_part[:name_len].lower() + req_part[name_len:]
+
+
 def parse_dependency(raw: object) -> ParsedDependency:
     """Validate a single dependency entry against PEP 508 + `--hash` rules.
 
@@ -160,18 +219,24 @@ def parse_dependency(raw: object) -> ParsedDependency:
     try:
         parsed_req = Requirement(req_part)
     except InvalidRequirement as exc:
+        if _parse_bare_url(req_part):
+            return ParsedDependency(
+                requirement=req_part,
+                hashes=hashes,
+                cache_requirement=req_part,
+            )
         raise SandboxValidationError(
             f"Invalid Python dependency specification {req_part!r}: {exc}"
         ) from exc
 
     if parsed_req.url:
-        scheme = urlsplit(parsed_req.url).scheme.lower()
-        if scheme == "file" or scheme.endswith("+file"):
-            raise SandboxValidationError(
-                f"Local file URLs are not allowed in dependencies: {req_part!r}."
-            )
+        _validate_dependency_url(parsed_req.url, req_part)
 
-    return ParsedDependency(requirement=req_part, hashes=hashes)
+    return ParsedDependency(
+        requirement=req_part,
+        hashes=hashes,
+        cache_requirement=_cache_key_requirement(req_part, parsed_req),
+    )
 
 
 def compile_dependencies(dependencies: Sequence[object]) -> CompiledDependencies:

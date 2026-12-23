@@ -42,6 +42,22 @@ class TestParseDependency:
                 f"example-pkg @ https://files.pythonhosted.org/packages/ab/cd/example_pkg-1.0.0-py3-none-any.whl#sha256={_SHA256_A}",
             ),
             (
+                "https://files.pythonhosted.org/packages/ab/cd/example_pkg-1.0.0-py3-none-any.whl",
+                "https://files.pythonhosted.org/packages/ab/cd/example_pkg-1.0.0-py3-none-any.whl",
+            ),
+            (
+                f"https://files.pythonhosted.org/packages/ab/cd/example_pkg-1.0.0-py3-none-any.whl#sha256={_SHA256_A}",
+                f"https://files.pythonhosted.org/packages/ab/cd/example_pkg-1.0.0-py3-none-any.whl#sha256={_SHA256_A}",
+            ),
+            (
+                f"https://files.pythonhosted.org/packages/ab/cd/example_pkg-1.0.0-py3-none-any.whl --hash=sha256:{_SHA256_A}",
+                f"https://files.pythonhosted.org/packages/ab/cd/example_pkg-1.0.0-py3-none-any.whl --hash=sha256:{_SHA256_A}",
+            ),
+            (
+                "git+https://github.com/example/repo.git@v1.0.0",
+                "git+https://github.com/example/repo.git@v1.0.0",
+            ),
+            (
                 f"example-pkg==1.0.0 --hash=sha256:{_SHA256_A}",
                 f"example-pkg==1.0.0 --hash=sha256:{_SHA256_A}",
             ),
@@ -88,6 +104,12 @@ class TestParseDependency:
             "-e /work/source",
             "-f /tmp/wheels",
             "--trusted-host attacker.example",
+            "file:///tmp/evil-1.0.0-py3-none-any.whl",
+            "git+file:///tmp/evil-repo",
+            "ftp://example.com/pkg-1.0.0-py3-none-any.whl",
+            "https://[invalid",
+            "example-pkg @ https://[invalid",
+            "https://",
             "--no-verify-hashes",
             f"example-pkg==1.0.0 --index-url=https://attacker.example/simple --hash=sha256:{_SHA256_A}",
             f"example-pkg==1.0.0 --hash=sha256:{_SHA256_A} --no-verify-hashes",
@@ -185,6 +207,35 @@ class TestCacheKeys:
             "ws-1",
         )
         assert key_a == key_b
+
+    def test_cache_key_preserves_marker_and_url_case(self, tmp_path: Path) -> None:
+        service = SandboxService(cache_dir=str(tmp_path))
+        direct = UnsafePidExecutor(cache_dir=str(tmp_path / "direct"))
+
+        upper_marker = [
+            f"example-pkg==1.0.0; platform_system == 'Linux' --hash=sha256:{_SHA256_A}"
+        ]
+        lower_marker = [
+            f"example-pkg==1.0.0; platform_system == 'linux' --hash=sha256:{_SHA256_A}"
+        ]
+        assert service._compute_cache_key(
+            upper_marker, "ws-1"
+        ) != service._compute_cache_key(lower_marker, "ws-1")
+        assert direct._compute_cache_key(
+            upper_marker, "ws-1"
+        ) != direct._compute_cache_key(lower_marker, "ws-1")
+
+        # Package names remain case-insensitive for cache keys.
+        assert service._compute_cache_key(
+            ["Example-Pkg==1.0.0"], "ws-1"
+        ) == service._compute_cache_key(["example-pkg==1.0.0"], "ws-1")
+
+        # URL path case is preserved.
+        assert service._compute_cache_key(
+            ["https://example.com/Pkg/example_pkg-1.0.0-py3-none-any.whl"], "ws-1"
+        ) != service._compute_cache_key(
+            ["https://example.com/pkg/example_pkg-1.0.0-py3-none-any.whl"], "ws-1"
+        )
 
 
 class TestBackendWiring:

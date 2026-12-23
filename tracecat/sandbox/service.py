@@ -227,7 +227,7 @@ class SandboxService:
             16-character hexadecimal cache key.
         """
         compiled = compile_dependencies(dependencies)
-        normalized = sorted(entry.render_line().lower() for entry in compiled.entries)
+        normalized = sorted(entry.cache_key_entry() for entry in compiled.entries)
         # Include workspace ID in hash for multi-tenant isolation
         # This prevents cross-workspace package cache poisoning
         if workspace_id:
