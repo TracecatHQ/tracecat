@@ -44,14 +44,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -205,152 +206,153 @@ function AttachmentRow({
   }
 
   return (
-    <ContextMenu onOpenChange={setContextMenuOpen}>
-      <ContextMenuTrigger asChild>
-        {/* `group/task`, not a new group name: the hover-reveal classes are
+    <RowMenuTarget onOpenChange={setContextMenuOpen}>
+      {/* `group/task`, not a new group name: the hover-reveal classes are
             reused verbatim from the task rows and are scoped to it. */}
-        <div
-          className={cn(
-            CASE_TASK_ROW_CLASS,
-            "group/task",
-            contextMenuOpen ? "bg-muted/50" : "hover:bg-muted/50"
-          )}
-        >
-          <div className="flex h-11 items-center gap-2">
-            <span className="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
-              {getFileIcon(attachment.content_type)}
+      <div
+        className={cn(
+          CASE_TASK_ROW_CLASS,
+          "group/task",
+          contextMenuOpen ? "bg-muted/50" : "hover:bg-muted/50"
+        )}
+      >
+        <div className="flex h-11 items-center gap-2">
+          <span className="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
+            {getFileIcon(attachment.content_type)}
+          </span>
+          <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span className="min-w-0 truncate text-sm font-medium leading-6 text-foreground">
+              {attachment.file_name}
             </span>
-            <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-              <span className="min-w-0 truncate text-sm font-medium leading-6 text-foreground">
-                {attachment.file_name}
-              </span>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {formatFileSize(attachment.size)}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 pl-2">
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {formatFileSize(attachment.size)}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 pl-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Copy SHA-256"
+                  onClick={copySha}
+                  className={cn(
+                    TASK_HOVER_REVEAL_CLASS,
+                    "flex h-6 shrink-0 items-center rounded px-1.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  )}
+                >
+                  {truncateHash(attachment.sha256)}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="font-mono text-xs">
+                {shaCopied ? "Copied" : attachment.sha256}
+              </TooltipContent>
+            </Tooltip>
+            {isImage && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-label="Copy SHA-256"
-                    onClick={copySha}
-                    className={cn(
-                      TASK_HOVER_REVEAL_CLASS,
-                      "flex h-6 shrink-0 items-center rounded px-1.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                    )}
-                  >
-                    {truncateHash(attachment.sha256)}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="font-mono text-xs">
-                  {shaCopied ? "Copied" : attachment.sha256}
-                </TooltipContent>
-              </Tooltip>
-              {isImage && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`Preview ${attachment.file_name}`}
-                      onClick={() => onPreview(attachment)}
-                      className={cn(
-                        TASK_ICON_TRIGGER_CLASS,
-                        TASK_HOVER_REVEAL_CLASS,
-                        "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <Eye className="size-4" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="text-xs">
-                    Preview
-                  </TooltipContent>
-                </Tooltip>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={`Download ${attachment.file_name}`}
-                    onClick={() => onDownload(attachment)}
+                    aria-label={`Preview ${attachment.file_name}`}
+                    onClick={() => onPreview(attachment)}
                     className={cn(
                       TASK_ICON_TRIGGER_CLASS,
                       TASK_HOVER_REVEAL_CLASS,
                       "text-muted-foreground hover:text-foreground"
                     )}
                   >
-                    <Download className="size-4" />
+                    <Eye className="size-4" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="text-xs">
-                  Download
+                  Preview
                 </TooltipContent>
               </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={`Delete ${attachment.file_name}`}
-                    onClick={() => onDelete(attachment)}
-                    className={cn(
-                      TASK_ICON_TRIGGER_CLASS,
-                      TASK_HOVER_REVEAL_CLASS,
-                      "text-red-600 dark:text-red-400"
-                    )}
-                  >
-                    <Trash2 className="size-4" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="text-xs">
-                  Delete
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="shrink-0 cursor-default text-xs text-muted-foreground">
-                    {shortTimeAgo(createdAtDate)}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="text-xs">
-                  {createdAtDate.toLocaleString()}
-                </TooltipContent>
-              </Tooltip>
-            </div>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Download ${attachment.file_name}`}
+                  onClick={() => onDownload(attachment)}
+                  className={cn(
+                    TASK_ICON_TRIGGER_CLASS,
+                    TASK_HOVER_REVEAL_CLASS,
+                    "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Download className="size-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="text-xs">
+                Download
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Delete ${attachment.file_name}`}
+                  onClick={() => onDelete(attachment)}
+                  className={cn(
+                    TASK_ICON_TRIGGER_CLASS,
+                    TASK_HOVER_REVEAL_CLASS,
+                    "text-red-600 dark:text-red-400"
+                  )}
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="text-xs">
+                Delete
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="shrink-0 cursor-default text-xs text-muted-foreground">
+                  {shortTimeAgo(createdAtDate)}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="text-xs">
+                {createdAtDate.toLocaleString()}
+              </TooltipContent>
+            </Tooltip>
           </div>
+          <RowMenu onOpenChange={setContextMenuOpen}>
+            <RowMenuButton className="shrink-0 opacity-0 group-hover/task:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+            <RowMenuContent className="w-48">
+              {isImage && (
+                <RowMenuItem
+                  className="text-xs"
+                  onClick={() => onPreview(attachment)}
+                >
+                  <Eye className="mr-2 size-3.5" />
+                  Preview
+                </RowMenuItem>
+              )}
+              <RowMenuItem
+                className="text-xs"
+                onClick={() => onDownload(attachment)}
+              >
+                <Download className="mr-2 size-3.5" />
+                Download
+              </RowMenuItem>
+              <RowMenuItem className="text-xs" onClick={copySha}>
+                <Copy className="mr-2 size-3.5" />
+                Copy SHA-256
+              </RowMenuItem>
+              <RowMenuSeparator />
+              <RowMenuItem
+                className="text-xs text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+                onClick={() => onDelete(attachment)}
+              >
+                <Trash2 className="mr-2 size-3.5" />
+                Delete
+              </RowMenuItem>
+            </RowMenuContent>
+          </RowMenu>
         </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-48">
-        {isImage && (
-          <ContextMenuItem
-            className="text-xs"
-            onClick={() => onPreview(attachment)}
-          >
-            <Eye className="mr-2 size-3.5" />
-            Preview
-          </ContextMenuItem>
-        )}
-        <ContextMenuItem
-          className="text-xs"
-          onClick={() => onDownload(attachment)}
-        >
-          <Download className="mr-2 size-3.5" />
-          Download
-        </ContextMenuItem>
-        <ContextMenuItem className="text-xs" onClick={copySha}>
-          <Copy className="mr-2 size-3.5" />
-          Copy SHA-256
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          className="text-xs text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-          onClick={() => onDelete(attachment)}
-        >
-          <Trash2 className="mr-2 size-3.5" />
-          Delete
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 

@@ -624,8 +624,8 @@ export function CaseFeed({
               </EmptyTitle>
               <EmptyDescription>
                 {overridesOnly
-                  ? "No one has overridden an agent's or a workflow's change on this case."
-                  : "Events will appear here when changes are made to the case."}
+                  ? "No agent or workflow change has been overridden."
+                  : "Changes to this case appear here."}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>

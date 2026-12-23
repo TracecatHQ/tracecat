@@ -81,7 +81,7 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
     autoHeight?: boolean
     sizeColumnsToContent?: boolean
     isPlaceholderData?: boolean
-    pinnedColumnDefs?: readonly { colId?: string }[]
+    pinnedColumnDefs?: readonly { colId?: string; pinned?: string | boolean }[]
     onRowClicked?: (row: { id: string }) => void
   }) => {
     mockRowsByTable.set(tableId, [
@@ -99,6 +99,11 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
         data-placeholder={String(Boolean(isPlaceholderData))}
         data-columns={columns.map((column) => column.name).join(",")}
         data-pinned-columns={(pinnedColumnDefs ?? [])
+          .filter((def) => def.pinned !== "right")
+          .map((def) => def.colId)
+          .join(",")}
+        data-right-pinned-columns={(pinnedColumnDefs ?? [])
+          .filter((def) => def.pinned === "right")
           .map((def) => def.colId)
           .join(",")}
       >
@@ -611,13 +616,14 @@ describe("CaseLinkedRowsSection", () => {
     renderSection()
 
     expect(
-      screen.queryByRole("button", { name: "Unlink" })
+      screen.queryByRole("button", { name: "Actions" })
     ).not.toBeInTheDocument()
 
     await user.click(screen.getByTestId("row-r1"))
     expect(screen.getByText("1 selected")).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "Unlink" }))
+    await user.click(screen.getByRole("button", { name: "Actions" }))
+    await user.click(screen.getByRole("option", { name: "Unlink" }))
 
     await waitFor(() => {
       expect(mockUnlinkCaseRows).toHaveBeenCalledWith({
@@ -627,7 +633,7 @@ describe("CaseLinkedRowsSection", () => {
     })
     await waitFor(() => {
       expect(
-        screen.queryByRole("button", { name: "Unlink" })
+        screen.queryByRole("button", { name: "Actions" })
       ).not.toBeInTheDocument()
     })
     expect(screen.getByTestId("row-r1")).not.toBeChecked()
@@ -648,7 +654,8 @@ describe("CaseLinkedRowsSection", () => {
     renderSection()
 
     await user.click(screen.getByTestId("row-r1"))
-    await user.click(screen.getByRole("button", { name: "Unlink" }))
+    await user.click(screen.getByRole("button", { name: "Actions" }))
+    await user.click(screen.getByRole("option", { name: "Unlink" }))
 
     await waitFor(() => {
       expect(mockToast).toHaveBeenCalledWith({
@@ -676,7 +683,8 @@ describe("CaseLinkedRowsSection", () => {
 
     await user.click(screen.getByTestId("row-r1"))
     await user.click(screen.getByTestId("row-r2"))
-    await user.click(screen.getByRole("button", { name: "Unlink" }))
+    await user.click(screen.getByRole("button", { name: "Actions" }))
+    await user.click(screen.getByRole("option", { name: "Unlink" }))
 
     await waitFor(() => {
       expect(mockToast).toHaveBeenCalledWith({
@@ -821,6 +829,7 @@ describe("CaseLinkedRowsSection", () => {
 
     for (const grid of screen.getAllByTestId("rows-grid")) {
       expect(grid).toHaveAttribute("data-pinned-columns", "__tc_related_cases")
+      expect(grid).toHaveAttribute("data-right-pinned-columns", "actions")
     }
   })
 
@@ -963,7 +972,8 @@ describe("CaseLinkedRowsSection", () => {
       expect(screen.queryByText("1 selected")).not.toBeInTheDocument()
 
       await user.click(within(dialog).getByTestId("row-r2"))
-      await user.click(within(dialog).getByRole("button", { name: "Unlink" }))
+      await user.click(within(dialog).getByRole("button", { name: "Actions" }))
+      await user.click(screen.getByRole("option", { name: "Unlink" }))
 
       await waitFor(() => {
         expect(mockUnlinkCaseRows).toHaveBeenCalledWith({
@@ -1124,7 +1134,7 @@ describe("CaseLinkedRowsSection", () => {
         screen.queryByRole("button", { name: "Insert row" })
       ).not.toBeInTheDocument()
       expect(
-        screen.queryByRole("button", { name: "Unlink" })
+        screen.queryByRole("button", { name: "Actions" })
       ).not.toBeInTheDocument()
     })
 
@@ -1156,7 +1166,8 @@ describe("CaseLinkedRowsSection", () => {
 
       await user.click(screen.getByTestId("row-r1"))
       expect(screen.getByText("1 selected")).toBeInTheDocument()
-      expect(screen.getByRole("button", { name: "Unlink" })).toBeInTheDocument()
+      await user.click(screen.getByRole("button", { name: "Actions" }))
+      expect(screen.getByRole("option", { name: "Unlink" })).toBeInTheDocument()
 
       expect(
         screen.queryByRole("button", { name: "Link table" })

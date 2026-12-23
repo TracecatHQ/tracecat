@@ -2,7 +2,7 @@
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import Cookies from "js-cookie"
-import Link from "next/link"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { tracecat_ee__admin__organizations__schemas__OrgRead as OrgRead } from "@/client"
 import { AdminOrgDeleteDialog } from "@/components/admin/admin-org-delete-dialog"
@@ -16,14 +16,15 @@ import {
   DataTableColumnHeader,
   type DataTableToolbarProps,
 } from "@/components/data-table"
+import { matchesTableMultiFilter } from "@/components/filters/multi-filter"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   useAdminOrganizations,
   useAdminOrgTiers,
@@ -32,7 +33,16 @@ import {
 import { useAppInfo } from "@/lib/hooks"
 import { resolveOrgTierAssignments } from "@/lib/tier-limits"
 
-export function AdminOrganizationsTable() {
+/** Props for {@link AdminOrganizationsTable}. */
+export interface AdminOrganizationsTableProps {
+  /** Create actions shown at the right end of the toolbar. */
+  actions?: ReactNode
+}
+
+/** Platform organizations as a full-width table. */
+export function AdminOrganizationsTable({
+  actions,
+}: AdminOrganizationsTableProps) {
   const [editOrgId, setEditOrgId] = useState<string | null>(null)
   const [tierOrgId, setTierOrgId] = useState<string | null>(null)
   const [domainsOrgId, setDomainsOrgId] = useState<string | null>(null)
@@ -78,24 +88,18 @@ export function AdminOrganizationsTable() {
     )
   }, [tierDataReady, organizations, orgTiers, tiers])
 
-  const toolbarProps = useMemo<DataTableToolbarProps<OrgRead>>(() => {
-    const tierOptions = tierDataReady
-      ? (tiers ?? []).map((tier) => ({
-          label: tier.display_name,
-          value: tier.id,
-        }))
-      : []
-    return {
+  const toolbarProps = useMemo<DataTableToolbarProps<OrgRead>>(
+    () => ({
       filterProps: {
-        placeholder: "Filter organizations...",
+        placeholder: "Search organizations...",
         column: "name",
       },
-      fields:
-        tierOptions.length > 0
-          ? [{ column: "tier", title: "Tier", options: tierOptions }]
-          : undefined,
-    }
-  }, [tierDataReady, tiers])
+      actions,
+      paginate: false,
+      itemLabel: "organization",
+    }),
+    [actions]
+  )
 
   return (
     <>
@@ -147,12 +151,8 @@ export function AdminOrganizationsTable() {
               tierDataReady
                 ? (summaryByOrgId.get(row.id)?.effectiveTierId ?? "")
                 : "",
-            filterFn: (row, id, filterValues: string[]) => {
-              if (!filterValues || filterValues.length === 0) {
-                return true
-              }
-              return filterValues.includes(row.getValue<string>(id))
-            },
+            filterFn: (row, id, filterValue) =>
+              matchesTableMultiFilter(row.getValue(id), filterValue),
             header: ({ column }) => (
               <DataTableColumnHeader
                 className="text-xs"
@@ -184,12 +184,13 @@ export function AdminOrganizationsTable() {
               if (tier) {
                 return (
                   <div className="flex items-center gap-1.5 text-xs">
-                    <Link
-                      href={`/admin/tiers?tier=${encodeURIComponent(tier.id)}`}
-                      className="font-medium hover:underline"
+                    <button
+                      type="button"
+                      className="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => setTierOrgId(row.original.id)}
                     >
                       {tier.display_name}
-                    </Link>
+                    </button>
                     {overrideCount > 0 ? (
                       <span className="text-muted-foreground">
                         · {overrideCount}{" "}
@@ -253,15 +254,15 @@ export function AdminOrganizationsTable() {
             enableHiding: false,
             cell: ({ row }) => {
               return (
-                <DropdownMenu>
+                <RowMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" className="size-8 p-0">
                       <span className="sr-only">Open menu</span>
                       <DotsHorizontalIcon className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
+                  <RowMenuContent align="end">
+                    <RowMenuItem
                       onSelect={() => {
                         Cookies.set("tracecat:active-org-id", row.original.id, {
                           sameSite: "lax",
@@ -273,53 +274,49 @@ export function AdminOrganizationsTable() {
                       }}
                     >
                       Enter organization
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuSeparator />
+                    <RowMenuItem
                       onClick={() =>
                         navigator.clipboard.writeText(row.original.id)
                       }
                     >
                       Copy ID
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => setEditOrgId(row.original.id)}
-                    >
+                    </RowMenuItem>
+                    <RowMenuItem onSelect={() => setEditOrgId(row.original.id)}>
                       Edit organization
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => setTierOrgId(row.original.id)}
-                    >
+                    </RowMenuItem>
+                    <RowMenuItem onSelect={() => setTierOrgId(row.original.id)}>
                       Manage tier
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       onSelect={() => setDomainsOrgId(row.original.id)}
                     >
                       Manage domains
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       onSelect={() => setInvitationsOrgId(row.original.id)}
                     >
                       Manage invitations
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
+                    </RowMenuItem>
+                    <RowMenuItem
                       onSelect={() => setRegistryOrgId(row.original.id)}
                     >
                       Manage registry
-                    </DropdownMenuItem>
+                    </RowMenuItem>
                     {multiTenantEnabled && (
                       <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
+                        <RowMenuSeparator />
+                        <RowMenuItem
                           className="text-rose-500 focus:text-rose-600"
                           onSelect={() => setDeleteOrg(row.original)}
                         >
                           Delete organization
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                       </>
                     )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  </RowMenuContent>
+                </RowMenu>
               )
             },
           },

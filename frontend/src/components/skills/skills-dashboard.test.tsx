@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import type { ContentPackRead } from "@/client"
 import { SkillsDashboard } from "@/components/skills/skills-dashboard"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
@@ -230,6 +230,7 @@ describe("SkillsDashboard entitlement split", () => {
           updated_at: "2026-01-01T00:00:00Z",
           type: "folder",
           num_items: 1,
+          num_skills: 1,
         },
         {
           type: "skill",
@@ -255,6 +256,68 @@ describe("SkillsDashboard entitlement split", () => {
     expect(screen.getByText("important")).toBeInTheDocument()
   })
 
+  it.each([false, true])(
+    "keeps selection, links and trailing menus with readiness enabled: %s",
+    (readinessEnabled) => {
+      mockAppInfo.current = { ee_multi_tenant: !readinessEnabled }
+      mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
+      mockSearchParams.current = new URLSearchParams("view=folders")
+      mockUseSkillDirectoryItems.mockReturnValue({
+        directoryItems: [
+          {
+            ...SKILL,
+            id: "folder-1",
+            name: "Shared",
+            type: "folder",
+            path: "/shared/",
+            num_items: 1,
+            num_skills: 1,
+          },
+          { ...SKILL, type: "skill" },
+        ],
+        directoryItemsIsLoading: false,
+        directoryItemsError: null,
+      })
+
+      renderDashboard()
+
+      const rows = within(
+        screen.getByRole("list", { name: "Skills" })
+      ).getAllByRole("listitem")
+      expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
+      const selectAll = screen.getByRole("checkbox", {
+        name: "Select all visible skills",
+      })
+      expect(screen.getByRole("combobox", { name: "View" })).toHaveClass(
+        "group-data-[has-selection=true]/filter:pl-0"
+      )
+      expect(selectAll.closest("fieldset")).toBeNull()
+      expect(selectAll.parentElement?.nextElementSibling).toHaveAttribute(
+        "data-has-selection",
+        "true"
+      )
+      fireEvent.click(selectAll)
+      expect(within(rows[1]).getByRole("checkbox")).toBeChecked()
+      expect(within(rows[0]).queryByRole("checkbox")).not.toBeInTheDocument()
+      expect(rows).toHaveLength(2)
+      expect(rows[1]).toHaveClass("pr-4")
+      expect(
+        within(rows[0]).getByRole("link", { name: /Shared/ })
+      ).toHaveAttribute(
+        "href",
+        "/workspaces/workspace-1/skills?view=folders&path=%2Fshared"
+      )
+      expect(
+        within(rows[1]).getByRole("link", { name: /Example skill/ })
+      ).toHaveAttribute("href", "/workspaces/workspace-1/skills/skill-1")
+      for (const row of rows) {
+        expect(row.lastElementChild).toBe(
+          within(row).getByRole("button", { name: "Open menu" })
+        )
+      }
+    }
+  )
+
   it("narrows the list to skills attached to the selected agents", () => {
     mockUseSkills.mockReturnValue({
       skills: [SKILL, { ...SKILL, id: "skill-2", name: "Unattached skill" }],
@@ -275,7 +338,7 @@ describe("SkillsDashboard entitlement split", () => {
     renderDashboard()
 
     expect(screen.queryByText("Example skill")).not.toBeInTheDocument()
-    expect(screen.getByText("No skills match your filters")).toBeInTheDocument()
+    expect(screen.getByText("No skills found")).toBeInTheDocument()
   })
 
   it("searches the flat catalog in folder view so nested skills match", () => {
@@ -310,7 +373,7 @@ describe("SkillsDashboard entitlement split", () => {
     )
   })
 
-  it("renders the skills table headers, including Tags for organizations", () => {
+  it("renders skill metadata without a column header band", () => {
     mockAppInfo.current = { ee_multi_tenant: false }
     mockContentPack.current = BUILTIN_SKILL_PACK
     mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
@@ -318,19 +381,16 @@ describe("SkillsDashboard entitlement split", () => {
 
     renderDashboard()
 
-    expect(screen.getByRole("table", { name: "Skills" })).toBeInTheDocument()
-    for (const header of [
-      "Name",
-      "Status",
-      "Tags",
-      "Created",
-      "Updated",
-      "Readiness",
-    ]) {
-      expect(
-        screen.getByRole("columnheader", { name: header })
-      ).toBeInTheDocument()
-    }
+    const list = screen.getByRole("list", { name: "Skills" })
+    const row = within(list).getByRole("listitem")
+    expect(
+      within(row).getByRole("link", { name: /Example skill/ })
+    ).toHaveTextContent("Published")
+    expect(within(row).getByText("important")).toBeInTheDocument()
+    expect(
+      within(row).getByRole("img", { name: "Inactive" })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
   })
 
   it("keeps the missing connection reason in status accessibility text without connect scopes", () => {

@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.preset.schemas import AgentPresetToolPolicyPreview
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.tool_policy import resolve_tool_policy
@@ -260,7 +261,7 @@ async def test_runtime_loads_direct_mcp_metadata_once(
         mcp_integrations=[str(integration_id)],
         agents={},
         retries=3,
-        enable_thinking=False,
+        reasoning_effort=ReasoningLevel.OFF,
         enable_internet_access=False,
     )
     session = AsyncMock(spec=AsyncSession)

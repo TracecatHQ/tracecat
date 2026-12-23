@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 import uuid
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
@@ -19,6 +20,7 @@ from litellm.exceptions import (
     APIConnectionError,
     AuthenticationError,
     BadGatewayError,
+    ContextWindowExceededError,
     InternalServerError,
     MidStreamFallbackError,
     PermissionDeniedError,
@@ -39,7 +41,22 @@ if TYPE_CHECKING:
     from types_boto3_sts.client import STSClient
 
 from tracecat import config as app_config
+from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
+from tracecat.agent.catalog.model_lookup import load_selected_model_facts
+from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
+from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
 from tracecat.agent.diagnostics import parse_bounded_error_body
+from tracecat.agent.exceptions import (
+    FederatedCredentialRouteError,
+    ProviderFederationSettingsError,
+    ProviderTokenExchangeError,
+)
+from tracecat.agent.federation.client import fetch_federated_credentials
+from tracecat.agent.federation.credentials import (
+    ensure_federated_base_url,
+    parse_federation_settings,
+    stored_auth_method,
+)
 from tracecat.agent.gateway_credentials import (
     get_catalog_credentials,
     get_workspace_runtime_provider_credentials,
@@ -60,8 +77,12 @@ from tracecat.agent.gateway_providers import (
     resolve_gateway_provider_config,
     strip_openai_version_suffix,
 )
+from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.litellm_compat import apply_patch
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import (
+    get_litellm_route_model,
+    strip_provider_model_prefix,
+)
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
@@ -69,9 +90,13 @@ from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.concurrency import KeyedSingleFlight
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
-from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
+from tracecat.exceptions import (
+    AgentModelNotEnabledError,
+    TracecatValidationError,
+)
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.outbound import OutboundRequestDenied
@@ -159,12 +184,21 @@ def _strip_non_anthropic_beta_request_metadata(request: Request) -> None:
         request.__dict__.pop("_url", None)
 
 
-def _strip_non_anthropic_beta_payload_fields(data: dict) -> None:
-    """Remove Anthropic/Claude SDK-only request fields for non-Anthropic providers."""
+def _strip_non_anthropic_beta_payload_fields(
+    data: dict, call_type: CallTypesLiteral
+) -> None:
+    """Remove Anthropic/Claude SDK-only request fields for non-Anthropic providers.
+
+    A Messages request keeps ``output_config.effort``, which LiteLLM sends to
+    Claude on other clouds.
+    """
     data.pop("anthropic_beta", None)
     data.pop("context_management", None)
-    data.pop("output_config", None)
     data.pop("output_format", None)
+    if call_type == "anthropic_messages":
+        keep_only_output_config_effort(data)
+    else:
+        data.pop("output_config", None)
 
 
 async def _request_model(request: Request) -> str | None:
@@ -183,6 +217,79 @@ _credential_cache: Any = Cache(
     Cache.MEMORY,
     ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
 )
+_FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS = 10
+_inflight_credential_fetches: KeyedSingleFlight[str, dict[str, str] | None] = (
+    KeyedSingleFlight()
+)
+
+
+def _credential_cache_ttl(
+    expires_in: int | None, elapsed_seconds: float
+) -> float | None:
+    """Bound cache TTL by the provider token's remaining lifetime minus a margin."""
+    configured_ttl = app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
+    if expires_in is None:
+        return configured_ttl
+    remaining = math.floor(
+        expires_in - elapsed_seconds - _FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS
+    )
+    if remaining <= 0:
+        return None
+    return min(configured_ttl, float(remaining))
+
+
+async def _resolve_federated_overlay(
+    *,
+    role: Role,
+    provider: str,
+    catalog_id: uuid.UUID | None,
+    creds: dict[str, str],
+) -> tuple[dict[str, str], float | None]:
+    """Exchange federated credentials via the API and return merged creds plus TTL."""
+    default_ttl: float = app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
+    if catalog_id is None or parse_federation_settings(provider, creds) is None:
+        return creds, default_ttl
+    # Delegate assertion minting and token exchange to the API's internal route.
+    exchange_started = time.monotonic()
+    exchanged = await fetch_federated_credentials(
+        role=role, provider=provider, catalog_id=catalog_id
+    )
+    cache_ttl = _credential_cache_ttl(
+        exchanged.expires_in, time.monotonic() - exchange_started
+    )
+    return creds | exchanged.credentials, cache_ttl
+
+
+_model_facts_cache: Any = Cache(
+    Cache.MEMORY,
+    ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
+)
+
+
+async def _get_gateway_model_facts(
+    *,
+    organization_id: OrganizationID,
+    catalog_id: uuid.UUID | None,
+    provider: str,
+    model: str,
+) -> CatalogModelFacts:
+    """Resolve one model's facts via the same loader run start uses, TTL-cached."""
+    catalog_model_name = strip_provider_model_prefix(model, provider)
+    cache_key = (
+        f"{organization_id}:{catalog_id}"
+        if catalog_id is not None
+        else f"{organization_id}:{provider}:{catalog_model_name}"
+    )
+    cached = await _model_facts_cache.get(key=cache_key)
+    if isinstance(cached, CatalogModelFacts):
+        return cached
+    [facts] = await load_selected_model_facts(
+        organization_id=organization_id,
+        selections=[ModelSelection(catalog_id, provider, catalog_model_name)],
+    )
+    await _model_facts_cache.set(cache_key, facts)
+    return facts
+
 
 _AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY = "TRACECAT_AWS_EXTERNAL_ID"
 _DEFAULT_AWS_ROLE_SESSION_NAME = "tracecat-session"
@@ -352,6 +459,92 @@ async def _resolve_bedrock_runtime_credentials(
     )
 
 
+async def _load_and_cache_provider_credentials(
+    *,
+    cache_key: str,
+    workspace_id: WorkspaceID,
+    organization_id: OrganizationID,
+    provider: str,
+    catalog_id: uuid.UUID | None,
+) -> dict[str, str] | None:
+    role = Role(
+        type="service",
+        user_id=None,
+        service_id="tracecat-llm-gateway",
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
+    )
+    cache_ttl: float | None = (
+        app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
+    )
+    # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
+    # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
+    try:
+        role_token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                if catalog_id is not None:
+                    creds = await get_catalog_credentials(
+                        session,
+                        role=role,
+                        catalog_id=catalog_id,
+                    )
+                else:
+                    creds = await get_workspace_runtime_provider_credentials(
+                        session,
+                        role=role,
+                        provider=provider,
+                    )
+        finally:
+            ctx_role.reset(role_token)
+        if creds is not None:
+            creds, cache_ttl = await _resolve_federated_overlay(
+                role=role,
+                provider=provider,
+                catalog_id=catalog_id,
+                creds=creds,
+            )
+    except AgentModelNotEnabledError as exc:
+        raise ProxyException(
+            message="The selected model is not enabled for this workspace.",
+            type="tracecat_llm_model_not_enabled",
+            param=None,
+            code=403,
+        ) from exc
+    except FederatedCredentialRouteError as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="tracecat_llm_deployment_unavailable",
+            param=None,
+            code=503,
+        ) from exc
+    except ProviderTokenExchangeError as exc:
+        code, error_type = (
+            (503, "tracecat_llm_provider_unavailable")
+            if exc.retryable
+            else (401, "tracecat_llm_provider_auth_failed")
+        )
+        raise ProxyException(
+            message=str(exc), type=error_type, param=None, code=code
+        ) from exc
+    except (TracecatValidationError, ValueError) as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="config_error",
+            param=None,
+            code=400,
+        ) from exc
+
+    if creds is not None and provider == "bedrock":
+        creds = await _resolve_bedrock_runtime_credentials(creds)
+
+    if creds is not None and cache_ttl is not None and cache_ttl > 0:
+        await _credential_cache.set(key=cache_key, value=creds, ttl=cache_ttl)
+
+    return creds
+
+
 async def get_provider_credentials(
     workspace_id: WorkspaceID,
     organization_id: OrganizationID,
@@ -359,7 +552,7 @@ async def get_provider_credentials(
     catalog_id: uuid.UUID | None = None,
     use_workspace_credentials: bool = False,
 ) -> dict[str, str] | None:
-    """Fetch provider credentials, with a process-local TTL cache.
+    """Fetch provider credentials, with a process-local TTL cache and single-flight coalescing.
 
     When ``catalog_id`` is set (v2 path), credentials are loaded from
     ``tracecat.agent.gateway_credentials.get_catalog_credentials``. When it's
@@ -378,56 +571,16 @@ async def get_provider_credentials(
     if cached is not None:
         return cached
 
-    role = Role(
-        type="service",
-        user_id=None,
-        service_id="tracecat-llm-gateway",
-        workspace_id=workspace_id,
-        organization_id=organization_id,
-        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
+    return await _inflight_credential_fetches.run(
+        cache_key,
+        lambda: _load_and_cache_provider_credentials(
+            cache_key=cache_key,
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider=provider,
+            catalog_id=catalog_id,
+        ),
     )
-    # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
-    # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
-    role_token = ctx_role.set(role)
-    try:
-        async with get_async_session_context_manager() as session:
-            try:
-                if catalog_id is not None:
-                    creds = await get_catalog_credentials(
-                        session,
-                        role=role,
-                        catalog_id=catalog_id,
-                    )
-                else:
-                    creds = await get_workspace_runtime_provider_credentials(
-                        session,
-                        role=role,
-                        provider=provider,
-                    )
-            except AgentModelNotEnabledError as exc:
-                raise ProxyException(
-                    message="The selected model is not enabled for this workspace.",
-                    type="tracecat_llm_model_not_enabled",
-                    param=None,
-                    code=403,
-                ) from exc
-            except (TracecatValidationError, ValueError) as exc:
-                raise ProxyException(
-                    message=str(exc),
-                    type="config_error",
-                    param=None,
-                    code=400,
-                ) from exc
-    finally:
-        ctx_role.reset(role_token)
-
-    if creds is not None and provider == "bedrock":
-        creds = await _resolve_bedrock_runtime_credentials(creds)
-
-    if creds is not None:
-        await _credential_cache.set(key=cache_key, value=creds)
-
-    return creds
 
 
 async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKeyAuth:
@@ -520,6 +673,12 @@ class _GatewayUnavailableHTTPException(HTTPException):
     """Distinguish router availability failures from upstream throttling."""
 
     type = "tracecat_llm_deployment_unavailable"
+
+
+class _ContextWindowExceededHTTPException(HTTPException):
+    """Type a prompt the provider rejected as larger than the model's context window."""
+
+    type = "tracecat_llm_context_window_exceeded"
 
 
 class _ProviderUnavailableHTTPException(HTTPException):
@@ -723,6 +882,12 @@ class TracecatCallbackHandler(CustomLogger):
                 ),
                 detail="The LLM provider is temporarily unavailable; retry later",
             )
+        elif isinstance(original_exception, ContextWindowExceededError):
+            replacement = _ContextWindowExceededHTTPException(
+                status_code=400,
+                # Runtimes detect overflow by these phrases; keep both.
+                detail="Prompt is too long: the request exceeds the model's context window",
+            )
         else:
             return None
 
@@ -747,7 +912,8 @@ class TracecatCallbackHandler(CustomLogger):
         data: dict,
         call_type: CallTypesLiteral,
     ):
-        del cache, call_type
+        del cache
+        # LiteLLM types UserAPIKeyAuth.metadata as dict[str, Any]; gateway auth populates LLMTokenAuthMetadata.
         metadata = cast(LLMTokenAuthMetadata, user_api_key_dict.metadata)
 
         workspace_id = WorkspaceID(metadata["workspace_id"])
@@ -817,14 +983,54 @@ class TracecatCallbackHandler(CustomLogger):
         }:
             data["api_base"] = base_url
 
+        # Enforce official-host pinning once on the final outbound api_base
+        # (covers both stored org base URLs and runtime preset overrides).
+        # Post-exchange creds already contain the merged short-lived token, so
+        # parse_federation_settings would reject them as a static+WIF conflict.
+        if stored_auth_method(provider, creds) == "workload_identity":
+            try:
+                ensure_federated_base_url(provider, data.get("api_base"))
+            except ProviderFederationSettingsError as exc:
+                raise ProxyException(
+                    message=str(exc), type="config_error", param=None, code=400
+                ) from exc
+
         if provider != "anthropic":
-            _strip_non_anthropic_beta_payload_fields(data)
+            _strip_non_anthropic_beta_payload_fields(data, call_type)
 
         model_settings = _filter_allowed_model_settings(
             model_settings_source,
             provider=provider,
         )
+        if call_type == "anthropic_messages":
+            # Agent reasoning level (clamped at run start) wins over raw workflow model_settings.
+            model_settings.pop("reasoning_effort", None)
         data.update(model_settings)
+        if call_type == "anthropic_messages":
+            # Clients must not widen the params LiteLLM forwards.
+            data.pop("allowed_openai_params", None)
+            model_facts = await _get_gateway_model_facts(
+                organization_id=organization_id,
+                catalog_id=catalog_id,
+                provider=provider,
+                model=model,
+            )
+            target_model = (
+                model_facts.target_model_name
+                if is_cloud_catalog_provider(provider) and model_facts.target_model_name
+                else (
+                    creds.get("AWS_FOUNDATION_MODEL_ID")
+                    or creds.get("AWS_INFERENCE_PROFILE_ID")
+                    or creds.get("AWS_MODEL_ID")
+                    or creds.get("AZURE_MODEL_ID")
+                )
+            )
+            send_reasoning_level_as_provider_parameter(
+                data,
+                provider,
+                target_model=target_model,
+                model_facts=model_facts,
+            )
 
         if provider == CUSTOM_MODEL_PROVIDER_SLUG:
             # Custom providers expose the OpenAI-compatible protocol. Make the
@@ -849,8 +1055,9 @@ class TracecatCallbackHandler(CustomLogger):
                 self._outbound_http_handler = OutboundLLMHTTPHandler()
             data["client"] = self._outbound_http_handler.azure_cloudflare_client(data)
 
-        # Strip after model_settings merge so they can't be re-added
-        if provider == "bedrock":
+        # Strip after model_settings merge so they can't be re-added. Messages
+        # requests keep the agent's thinking level, which Bedrock Claude reads.
+        if provider == "bedrock" and call_type != "anthropic_messages":
             _strip_bedrock_unsupported_params(data)
 
         _attach_usage_route(
@@ -1181,6 +1388,8 @@ def _inject_provider_credentials(
             )
             if inference_profile_id := creds.get("AWS_INFERENCE_PROFILE_ID"):
                 data["model"] = f"{bedrock_prefix}/{inference_profile_id}"
+                if foundation_id := creds.get("AWS_FOUNDATION_MODEL_ID"):
+                    data["base_model"] = foundation_id
             elif model_id := creds.get("AWS_MODEL_ID"):
                 data["model"] = f"{bedrock_prefix}/{model_id}"
             else:
@@ -1224,6 +1433,10 @@ def _inject_provider_credentials(
             data["api_base"] = base
             data["api_version"] = version
             data["model"] = f"azure/{deployment}"
+            if (azure_model_id := creds.get("AZURE_MODEL_ID")) and (
+                azure_model_id != deployment
+            ):
+                data["base_model"] = f"azure/{azure_model_id}"
 
         case "azure_ai":
             base = creds.get("AZURE_API_BASE")

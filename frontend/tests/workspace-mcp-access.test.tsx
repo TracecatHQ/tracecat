@@ -190,6 +190,17 @@ function mockAccess(users: MCPAccessUserRead[]) {
   })
 }
 
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
+    configurable: true,
+    value: () => false,
+  })
+  Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
+    configurable: true,
+    value: () => undefined,
+  })
+})
+
 describe("WorkspaceMcpAccess", () => {
   beforeEach(() => {
     jest.clearAllMocks()
@@ -206,8 +217,13 @@ describe("WorkspaceMcpAccess", () => {
       credentialType: undefined,
     })
 
-    fireEvent.click(screen.getByRole("button", { name: "OAuth" }))
-    fireEvent.click(screen.getByRole("button", { name: "All" }))
+    // Add Auth = OAuth via the Case-style filter menu and remove the default Status chip.
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }))
+    fireEvent.click(screen.getByText("Auth"))
+    fireEvent.click(screen.getByRole("option", { name: "OAuth" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove status filter" })
+    )
 
     expect(mockUseWorkspaceMcpAccess).toHaveBeenLastCalledWith("ws-1", {
       status: undefined,
@@ -219,6 +235,11 @@ describe("WorkspaceMcpAccess", () => {
     render(<WorkspaceMcpAccess />)
 
     expect(screen.getByText("bob.builder@example.com")).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
+    expect(screen.queryByText("Credentials")).not.toBeInTheDocument()
+    expect(screen.getByTitle(/MCP API tokens/)).toBeInTheDocument()
+    expect(screen.getByTitle(/connections/)).toBeInTheDocument()
+    expect(screen.getByText(/Last connected /)).toBeInTheDocument()
     expect(screen.queryByText("codex")).not.toBeInTheDocument()
 
     fireEvent.click(
@@ -242,7 +263,8 @@ describe("WorkspaceMcpAccess", () => {
       screen.getByRole("button", { name: /bob\.builder@example\.com/ })
     )
 
-    fireEvent.click(screen.getByRole("button", { name: "Revoke Laptop token" }))
+    fireEvent.contextMenu(screen.getByRole("cell", { name: "tc_mcp_...1234" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Revoke MCP token" }))
     fireEvent.click(screen.getByRole("button", { name: "Revoke token" }))
 
     await waitFor(() => {
@@ -257,8 +279,9 @@ describe("WorkspaceMcpAccess", () => {
       screen.getByRole("button", { name: /bob\.builder@example\.com/ })
     )
 
+    fireEvent.contextMenu(screen.getByRole("cell", { name: "tc_mcp_...1234" }))
     expect(
-      screen.getByRole("button", { name: "Revoke Laptop token" })
-    ).toBeDisabled()
+      screen.getByRole("menuitem", { name: "Revoke MCP token" })
+    ).toHaveAttribute("aria-disabled", "true")
   })
 })

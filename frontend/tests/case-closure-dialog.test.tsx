@@ -158,4 +158,110 @@ describe("CaseClosureDialog", () => {
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  it("requires a verdict and submits the selection", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="closed"
+        requiredProperties={["verdict"]}
+        requiredFields={[]}
+        requiredDropdowns={[]}
+        onSubmit={onSubmit}
+      />
+    )
+
+    const submit = screen.getByRole("button", { name: "Close case" })
+    expect(submit).toBeDisabled()
+    await user.click(screen.getByRole("combobox", { name: /verdict/i }))
+    await user.click(screen.getByRole("option", { name: "Unknown" }))
+    await user.click(submit)
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      verdict: "unknown",
+      fields: {},
+      dropdown_values: [],
+    })
+  })
+
+  it("prefills an existing verdict when another requirement is missing", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="resolved"
+        requiredProperties={["verdict"]}
+        requiredFields={requiredFields}
+        requiredDropdowns={[]}
+        currentVerdict="true_positive"
+        onSubmit={onSubmit}
+      />
+    )
+
+    expect(
+      screen.getByRole("combobox", { name: /verdict/i })
+    ).toHaveTextContent(/true positive/i)
+    const submit = screen.getByRole("button", { name: "Resolve case" })
+    expect(submit).toBeDisabled()
+    await user.type(screen.getByRole("textbox"), "Confirmed")
+    await user.click(submit)
+    expect(onSubmit).toHaveBeenCalledWith({
+      verdict: "true_positive",
+      fields: { closure_reason: "Confirmed" },
+      dropdown_values: [],
+    })
+  })
+
+  it("omits verdict when it is not required", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="closed"
+        requiredFields={[]}
+        requiredDropdowns={[]}
+        currentVerdict="benign"
+        onSubmit={onSubmit}
+      />
+    )
+
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Close case" }))
+    expect(onSubmit).toHaveBeenCalledWith({ fields: {}, dropdown_values: [] })
+  })
+
+  it("renders TEXT fields as auto-growing resizable textareas and submits multiline text", async () => {
+    const user = userEvent.setup()
+    const onSubmit = jest.fn()
+    render(
+      <CaseClosureDialog
+        open
+        onOpenChange={jest.fn()}
+        targetStatus="closed"
+        requiredFields={requiredFields}
+        requiredDropdowns={[]}
+        onSubmit={onSubmit}
+      />
+    )
+
+    const textbox = screen.getByRole("textbox")
+    expect(textbox.tagName).toBe("TEXTAREA")
+    expect(textbox).toHaveAttribute("rows", "1")
+    expect(textbox.className).toContain("resize-y")
+    expect(textbox.className).toContain("[field-sizing:content]")
+
+    await user.type(textbox, "Line 1{Enter}Line 2")
+    await user.click(screen.getByRole("button", { name: "Close case" }))
+    expect(onSubmit).toHaveBeenCalledWith({
+      fields: { closure_reason: "Line 1\nLine 2" },
+      dropdown_values: [],
+    })
+  })
 })

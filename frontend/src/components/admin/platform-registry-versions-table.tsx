@@ -1,27 +1,27 @@
 "use client"
 
 import type { Row } from "@tanstack/react-table"
-import { CheckIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import { CheckIcon, Trash2Icon } from "lucide-react"
 import { useCallback, useState } from "react"
 import type { tracecat__admin__registry__schemas__RegistryVersionRead } from "@/client"
+import {
+  PlatformRegistryActionConfirmDialog,
+  PlatformRegistryBreakGlassNotice,
+} from "@/components/admin/platform-registry-break-glass-dialog"
+import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
 import {
   DataTable,
   DataTableColumnHeader,
   type DataTableToolbarProps,
 } from "@/components/data-table"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import {
   useAdminRegistryStatus,
@@ -36,8 +36,11 @@ type RegistryVersionRead =
 export function PlatformRegistryVersionsTable() {
   const [promotingId, setPromotingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [versionPendingPromote, setVersionPendingPromote] =
+    useState<RegistryVersionRead | null>(null)
   const [versionPendingDelete, setVersionPendingDelete] =
     useState<RegistryVersionRead | null>(null)
+  const [confirmBackfillOpen, setConfirmBackfillOpen] = useState(false)
   const [selectedVersions, setSelectedVersions] = useState<
     RegistryVersionRead[]
   >([])
@@ -153,27 +156,44 @@ export function PlatformRegistryVersionsTable() {
   ).length
 
   if (isLoading) {
-    return <div className="text-muted-foreground">Loading versions...</div>
+    return (
+      <div className="px-3 py-3 text-sm text-muted-foreground">
+        Loading versions...
+      </div>
+    )
+  }
+
+  const toolbarProps: DataTableToolbarProps<RegistryVersionRead> = {
+    ...defaultToolbarProps,
+    selectAllLabel: "Select visible versions",
+    actions:
+      selectedVersions.length > 0 ? (
+        <>
+          <span className="whitespace-nowrap text-xs text-muted-foreground">
+            {selectedVersions.length} selected, {selectedMissingCount} missing
+            artifacts
+          </span>
+          <BulkActionsPalette
+            count={selectedVersions.length}
+            clear={() => {
+              setSelectedVersions([])
+              setClearSelectionTrigger((value) => value + 1)
+            }}
+            busy={backfillArtifactsPending}
+            actions={[
+              {
+                label: "Backfill artifacts",
+                run: () => setConfirmBackfillOpen(true),
+              },
+            ]}
+          />
+        </>
+      ) : undefined,
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-xs text-muted-foreground">
-          {selectedVersions.length > 0
-            ? `${selectedVersions.length} selected, ${selectedMissingCount} missing artifacts`
-            : "No versions selected"}
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleBackfillSelected}
-          disabled={selectedVersions.length === 0 || backfillArtifactsPending}
-        >
-          <RefreshCwIcon className="mr-1 size-3" />
-          {backfillArtifactsPending ? "Starting..." : "Backfill artifacts"}
-        </Button>
-      </div>
+    <div>
+      <PlatformRegistryBreakGlassNotice customRegistryHref="/organization/settings/custom-registry/versions" />
       <DataTable
         data={versions ?? []}
         getRowId={(version) => version.id}
@@ -181,21 +201,6 @@ export function PlatformRegistryVersionsTable() {
         columns={[
           {
             id: "select",
-            header: ({ table }) => (
-              <Checkbox
-                aria-label="Select visible versions"
-                checked={
-                  table.getIsAllPageRowsSelected()
-                    ? true
-                    : table.getIsSomePageRowsSelected()
-                      ? "indeterminate"
-                      : false
-                }
-                onCheckedChange={(value) =>
-                  table.toggleAllPageRowsSelected(!!value)
-                }
-              />
-            ),
             cell: ({ row }) => (
               <Checkbox
                 aria-label={`Select version ${row.original.version}`}
@@ -364,82 +369,97 @@ export function PlatformRegistryVersionsTable() {
               if (version.is_current ?? false) return null
 
               return (
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handlePromote(version)}
-                    disabled={isPromoting || isDeleting}
-                  >
-                    {isPromoting ? (
-                      "Promoting..."
-                    ) : (
-                      <>
-                        <CheckIcon className="mr-1 size-3" />
-                        Promote
-                      </>
-                    )}
-                  </Button>
-                  {canDelete && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setVersionPendingDelete(version)}
-                      disabled={isDeleting || isPromoting}
-                      className="text-destructive hover:text-destructive"
+                <RowMenu>
+                  <RowMenuButton />
+                  <RowMenuContent>
+                    <RowMenuItem
+                      onClick={() => setVersionPendingPromote(version)}
+                      disabled={isPromoting || isDeleting}
                     >
-                      {isDeleting ? (
-                        "Deleting..."
+                      {isPromoting ? (
+                        "Promoting..."
                       ) : (
                         <>
-                          <Trash2Icon className="mr-1 size-3" />
-                          Delete
+                          <CheckIcon className="mr-1 size-3" />
+                          Promote
                         </>
                       )}
-                    </Button>
-                  )}
-                </div>
+                    </RowMenuItem>
+                    {canDelete && (
+                      <RowMenuItem
+                        onClick={() => setVersionPendingDelete(version)}
+                        disabled={isDeleting || isPromoting}
+                        className="text-destructive hover:text-destructive"
+                      >
+                        {isDeleting ? (
+                          "Deleting..."
+                        ) : (
+                          <>
+                            <Trash2Icon className="mr-1 size-3" />
+                            Delete
+                          </>
+                        )}
+                      </RowMenuItem>
+                    )}
+                  </RowMenuContent>
+                </RowMenu>
               )
             },
           },
         ]}
-        toolbarProps={defaultToolbarProps}
+        toolbarProps={toolbarProps}
         showSelectedRows
         onSelectionChange={handleSelectionChange}
         clearSelectionTrigger={clearSelectionTrigger}
       />
-      <AlertDialog
+      <PlatformRegistryActionConfirmDialog
+        open={confirmBackfillOpen}
+        onOpenChange={setConfirmBackfillOpen}
+        title="Backfill registry artifacts?"
+        description={`Queue artifact rebuilds for ${selectedVersions.length} selected version${selectedVersions.length === 1 ? "" : "s"}.`}
+        confirmLabel="Backfill artifacts"
+        customRegistryHref="/organization/settings/custom-registry/versions"
+        onConfirm={() => {
+          setConfirmBackfillOpen(false)
+          void handleBackfillSelected()
+        }}
+      />
+      <PlatformRegistryActionConfirmDialog
+        open={versionPendingPromote !== null}
+        onOpenChange={(open) => {
+          if (!open) setVersionPendingPromote(null)
+        }}
+        title="Promote platform registry version?"
+        description={`Set version ${versionPendingPromote?.version ?? ""} as the current built-in registry version for all workspaces.`}
+        confirmLabel="Promote version"
+        customRegistryHref="/organization/settings/custom-registry/versions"
+        onConfirm={() => {
+          const target = versionPendingPromote
+          setVersionPendingPromote(null)
+          if (target) void handlePromote(target)
+        }}
+      />
+      <PlatformRegistryActionConfirmDialog
         open={versionPendingDelete !== null}
         onOpenChange={(open) => {
           if (!open) setVersionPendingDelete(null)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete registry version?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently removes version {versionPendingDelete?.version}.
-              Only non-current versions with no workflow usage can be deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete registry version?"
+        description={`Permanently remove version ${versionPendingDelete?.version ?? ""} if it isn't current or used by workflows.`}
+        confirmLabel="Delete"
+        destructive
+        customRegistryHref="/organization/settings/custom-registry/versions"
+        onConfirm={() => {
+          void handleConfirmDelete()
+        }}
+      />
     </div>
   )
 }
 
 const defaultToolbarProps: DataTableToolbarProps<RegistryVersionRead> = {
   filterProps: {
-    placeholder: "Filter versions...",
+    placeholder: "Search versions...",
     column: "version",
   },
 }

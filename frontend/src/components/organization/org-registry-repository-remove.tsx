@@ -9,6 +9,11 @@ import {
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import { isCustomRegistryOrigin } from "@/components/registry/utils"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/use-toast"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -91,48 +96,48 @@ export function OrgRegistryRepositoryRemoveSection() {
   }
 
   return (
-    <div className="space-y-2">
-      <div className="space-y-1">
-        <p className="text-sm font-medium leading-none">Remove repository</p>
-        <p className="text-sm text-muted-foreground">
-          Delete the custom registry with all of its synced versions and
-          actions. The SSH key is kept.
-        </p>
-      </div>
-      <ul className="divide-y rounded-md border">
-        {customRepos.map((repo) => {
-          const isConfigured = repo.origin === configuredOrigin
-          const blocked = isConfigured && !canUpdateSettings
-          return (
-            <li key={repo.id} className="flex items-center gap-3 px-3 py-2.5">
-              <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="break-all font-mono text-sm">{repo.origin}</p>
-                <p className="text-xs text-muted-foreground">
-                  {isConfigured
-                    ? "Connected repository"
-                    : "No longer connected"}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="shrink-0 text-red-600 hover:text-red-600 dark:text-red-400 dark:hover:text-red-400"
-                disabled={isRemoving || blocked}
-                title={
-                  blocked
-                    ? "Removing the connected repository also needs the settings update permission"
-                    : undefined
-                }
-                onClick={() => setRepoPendingRemove(repo)}
-              >
-                Remove
-              </Button>
-            </li>
-          )
-        })}
-      </ul>
+    <SettingsSection title="Remove repository">
+      <SettingsCard variant="destructive">
+        <ul className="divide-y divide-border/60">
+          {customRepos.map((repo) => {
+            const isConfigured = repo.origin === configuredOrigin
+            const blocked = isConfigured && !canUpdateSettings
+            return (
+              <li key={repo.id}>
+                <SettingsRow
+                  label={
+                    <span className="flex items-center gap-3 break-all font-mono">
+                      <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" />
+                      {repo.origin}
+                    </span>
+                  }
+                  description={
+                    isConfigured
+                      ? "Connected repository"
+                      : "No longer connected"
+                  }
+                >
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0 text-red-600 hover:text-red-600 dark:text-red-400 dark:hover:text-red-400"
+                    disabled={isRemoving || blocked}
+                    title={
+                      blocked
+                        ? "Removing the connected repository also needs the settings update permission"
+                        : undefined
+                    }
+                    onClick={() => setRepoPendingRemove(repo)}
+                  >
+                    Remove
+                  </Button>
+                </SettingsRow>
+              </li>
+            )
+          })}
+        </ul>
+      </SettingsCard>
 
       <ConfirmDestructiveDialog
         open={repoPendingRemove !== null}
@@ -162,6 +167,6 @@ export function OrgRegistryRepositoryRemoveSection() {
         isPending={isRemoving}
         onConfirm={handleConfirmRemove}
       />
-    </div>
+    </SettingsSection>
   )
 }

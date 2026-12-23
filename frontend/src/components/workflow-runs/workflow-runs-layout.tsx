@@ -5,7 +5,6 @@ import { format, sub } from "date-fns"
 import {
   CalendarClockIcon,
   CalendarIcon,
-  Check,
   CheckCircleIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -13,6 +12,7 @@ import {
   ClipboardListIcon,
   Clock3Icon,
   FlagTriangleRightIcon,
+  ListVideoIcon,
   SignalIcon,
   TrafficConeIcon,
   UserIcon,
@@ -36,10 +36,17 @@ import {
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
 import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
+import { BulkActionsPalette } from "@/components/command-palette/bulk-actions-palette"
 import type { FilterMode } from "@/components/filters/filter-multi-select"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import {
+  ListSelectionCheckbox,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,6 +80,7 @@ import {
   ListSortSelect,
 } from "@/components/views/list-controls"
 import {
+  ClearFiltersButton,
   SavedViewActions,
   SavedViewEditorPanel,
   SavedViewMenu,
@@ -97,13 +105,13 @@ import {
   useWorkflowRunMutations,
   useWorkflowRuns,
 } from "@/hooks/use-workflow-runs"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import { getDisplayName } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 import { ResetWorkflowRunDialog } from "./reset-workflow-run-dialog"
-import { WorkflowRunItem } from "./workflow-run-item"
+import { WorkflowRunItem, WorkflowRunsColumnHeader } from "./workflow-run-item"
 
 type RunStatus = WorkflowExecutionReadMinimal["status"]
 type GroupStatus = RunStatus | "UNKNOWN"
@@ -869,7 +877,7 @@ function TimeFilterForm({ value, onChange, onDone }: TimeFilterFormProps) {
             className="h-7 gap-1 px-2 text-xs"
             onClick={handleClear}
           >
-            Clear
+            Reset
             <Cross2Icon className="size-3" />
           </Button>
           <Button size="sm" className="h-7 px-2 text-xs" onClick={handleApply}>
@@ -981,7 +989,7 @@ function DurationFilterForm({
           className="h-7 gap-1 px-2 text-xs"
           onClick={() => onChange({ minSeconds: null, maxSeconds: null })}
         >
-          Clear
+          Reset
           <Cross2Icon className="size-3" />
         </Button>
       </div>
@@ -989,13 +997,30 @@ function DurationFilterForm({
   )
 }
 
-/** The runs page: resolves the view named in the URL, then shows the list. */
-export function WorkflowRunsLayout() {
+/**
+ * The runs page: resolves the view named in the URL, then shows the list.
+ *
+ * With `fromCaseTask`, it lists only the runs started from case tasks
+ * (response action runs), without saved views.
+ */
+export function WorkflowRunsLayout({
+  fromCaseTask = false,
+}: {
+  fromCaseTask?: boolean
+}) {
   const workspaceId = useWorkspaceId()
+  const { workspace, workspaceLoading } = useWorkspaceDetails({
+    enabled: !fromCaseTask,
+  })
   const lists = useSavedViews<WorkflowRunViewRead>("runs", workspaceId)
-  const active = useActiveSavedView(lists)
+  const active = useActiveSavedView(lists, {
+    defaultViewId: fromCaseTask
+      ? null
+      : (workspace?.settings?.default_run_view_id ?? null),
+    isDefaultLoading: !fromCaseTask && workspaceLoading,
+  })
   // Wait for the view named in the URL, so the list never flashes unfiltered.
-  if (active.isLoading) {
+  if (active.isLoading && !fromCaseTask) {
     return null
   }
   // Mount the list once per view, with the view's filters as its start state.
@@ -1004,6 +1029,7 @@ export function WorkflowRunsLayout() {
       key={active.view?.id ?? "all"}
       lists={lists}
       active={active}
+      fromCaseTask={fromCaseTask}
     />
   )
 }
@@ -1011,9 +1037,11 @@ export function WorkflowRunsLayout() {
 function WorkflowRunsList({
   lists,
   active,
+  fromCaseTask,
 }: {
   lists: SavedViewLists<WorkflowRunViewRead>
   active: ActiveSavedView<WorkflowRunViewRead>
+  fromCaseTask: boolean
 }) {
   const { view } = active
   const viewQuery = view?.query
@@ -1119,6 +1147,7 @@ function WorkflowRunsList({
       closeTimeTo: closeRange.to,
       durationGteSeconds: durationMinSeconds,
       durationLteSeconds: durationMaxSeconds,
+      fromCaseTask,
     },
     {
       limit,
@@ -1582,23 +1611,9 @@ function WorkflowRunsList({
 
   return (
     <div className="flex size-full flex-col">
-      <div className="shrink-0 border-b">
-        <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
-          <CaseViewHeaderPortal>
-            <SavedViewMenu
-              resource="runs"
-              workspaceId={workspaceId}
-              controls={controls}
-              editor={editor}
-            />
-          </CaseViewHeaderPortal>
-          <ListHeaderSearch
-            placeholder="Search runs..."
-            value={searchTerm}
-            onChange={(event) => setSearchTerm(event.target.value)}
-          />
-
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+      <PageToolbar
+        actions={
+          <>
             {showPaginationControls && (
               <>
                 <span className="text-xs text-muted-foreground">
@@ -1639,229 +1654,13 @@ function WorkflowRunsList({
             <ListColumnPicker
               options={RUN_COLUMN_OPTIONS}
               visibleColumnIds={columns}
-              onToggle={(id) => toggleColumn(id as RunColumnId)}
-            />
-          </div>
-        </header>
-
-        {editor.mode && (
-          <SavedViewEditorPanel
-            key={
-              editor.mode.kind === "create"
-                ? "create"
-                : `${editor.mode.kind}-${editor.mode.view.id}`
-            }
-            resource="runs"
-            workspaceId={workspaceId}
-            controls={controls}
-            editor={editor}
-            mode={editor.mode}
-          />
-        )}
-
-        <div className="flex items-start gap-2 py-2 pl-3 pr-4">
-          {runs.length > 0 && (
-            <button
-              type="button"
-              onClick={handleSelectAllVisible}
-              className="flex h-6 w-7 shrink-0 items-center justify-center"
-              aria-label={allVisibleSelected ? "Deselect all" : "Select all"}
-              title={allVisibleSelected ? "Deselect all" : "Select all"}
-            >
-              <span
-                className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
-                  allVisibleSelected
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-muted-foreground/40 bg-transparent"
-                )}
-              >
-                {allVisibleSelected && <Check className="size-3" aria-hidden />}
-              </span>
-            </button>
-          )}
-
-          <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <legend className="sr-only">Run filters</legend>
-            {relation !== "all" && (
-              <CaseMultiFilterChip
-                label="Relation"
-                icon={<SignalIcon className={FILTER_ICON_CLASS} />}
-                noun="relations"
-                options={RELATION_FILTER_OPTIONS}
-                value={[relation]}
-                onChange={setRelationFilter}
-                mode="include"
-                onModeChange={noMode}
-                allowExclude={false}
-              />
-            )}
-            {statusFilter.length > 0 && (
-              <CaseMultiFilterChip
-                label="Status"
-                icon={<SignalIcon className={FILTER_ICON_CLASS} />}
-                noun="statuses"
-                options={STATUS_FILTER_OPTIONS}
-                value={statusFilter}
-                onChange={setStatuses}
-                mode={statusMode}
-                onModeChange={setStatusMode}
-              />
-            )}
-            {triggerFilter.length > 0 && (
-              <CaseMultiFilterChip
-                label="Trigger"
-                icon={<WebhookIcon className={FILTER_ICON_CLASS} />}
-                noun="triggers"
-                options={TRIGGER_FILTER_OPTIONS}
-                value={triggerFilter}
-                onChange={(value) => setTriggerFilter(value as TriggerType[])}
-                mode="include"
-                onModeChange={noMode}
-                allowExclude={false}
-              />
-            )}
-            {userFilter.length > 0 && (
-              <CaseMultiFilterChip
-                label="User"
-                icon={<UserIcon className={FILTER_ICON_CLASS} />}
-                noun="users"
-                options={userFilterOptions}
-                value={userFilter}
-                onChange={setSingleUserFilter}
-                mode="include"
-                onModeChange={noMode}
-                allowExclude={false}
-              />
-            )}
-            {startTimeLabel && (
-              <CaseCustomFilterChip
-                label="Start time"
-                icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
-                summary={startTimeLabel}
-                onRemove={() =>
-                  setStartTimeFilter(createDefaultTimeFilterState())
+              onToggle={(id) => {
+                const option = RUN_COLUMN_OPTIONS.find((item) => item.id === id)
+                if (option) {
+                  toggleColumn(option.id)
                 }
-              >
-                {(onDone) => (
-                  <TimeFilterForm
-                    value={startTimeFilter}
-                    onChange={setStartTimeFilter}
-                    onDone={onDone}
-                  />
-                )}
-              </CaseCustomFilterChip>
-            )}
-            {closeTimeLabel && (
-              <CaseCustomFilterChip
-                label="End time"
-                icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
-                summary={closeTimeLabel}
-                onRemove={() =>
-                  setCloseTimeFilter(createDefaultTimeFilterState())
-                }
-              >
-                {(onDone) => (
-                  <TimeFilterForm
-                    value={closeTimeFilter}
-                    onChange={setCloseTimeFilter}
-                    onDone={onDone}
-                  />
-                )}
-              </CaseCustomFilterChip>
-            )}
-            {durationLabel && (
-              <CaseCustomFilterChip
-                label="Duration"
-                icon={<Clock3Icon className={FILTER_ICON_CLASS} />}
-                summary={durationLabel}
-                onRemove={() =>
-                  setDuration({ minSeconds: null, maxSeconds: null })
-                }
-              >
-                {() => (
-                  <DurationFilterForm
-                    minSeconds={durationMinSeconds}
-                    maxSeconds={durationMaxSeconds}
-                    onChange={setDuration}
-                  />
-                )}
-              </CaseCustomFilterChip>
-            )}
-
-            <CaseAddFilterMenu
-              properties={filterProperties}
-              showLabel={!hasFilterChips}
+              }}
             />
-
-            {selectedCount > 0 ? (
-              <>
-                <button
-                  type="button"
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                    "border-orange-500/40 bg-orange-500/10 text-orange-700 hover:bg-orange-500/15 dark:text-orange-300",
-                    "disabled:cursor-not-allowed disabled:opacity-50"
-                  )}
-                  disabled={selectedRunningCount === 0 || isMutating}
-                  onClick={() => setBulkCancelConfirmOpen(true)}
-                >
-                  Cancel selected ({selectedRunningCount})
-                </button>
-
-                <button
-                  type="button"
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                    "border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300",
-                    "disabled:cursor-not-allowed disabled:opacity-50"
-                  )}
-                  disabled={selectedRunningCount === 0 || isMutating}
-                  onClick={() => setBulkTerminateConfirmOpen(true)}
-                >
-                  Terminate selected ({selectedRunningCount})
-                </button>
-
-                <button
-                  type="button"
-                  className={cn(
-                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                    "border-blue-500/40 bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 dark:text-blue-300",
-                    "disabled:cursor-not-allowed disabled:opacity-50"
-                  )}
-                  disabled={isMutating}
-                  onClick={openBulkResetDialog}
-                >
-                  Reset selected ({selectedCount})
-                </button>
-              </>
-            ) : null}
-          </fieldset>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div>
-                  <ListSortSelect
-                    options={RUN_SORT_OPTIONS}
-                    field={sortField}
-                    direction={sortDirection}
-                    onChange={(field, direction) => {
-                      setSortField(field)
-                      setSortDirection(direction)
-                    }}
-                  />
-                </div>
-              </TooltipTrigger>
-              <TooltipContent>Sorts the runs on this page</TooltipContent>
-            </Tooltip>
-            <SavedViewActions
-              controls={controls}
-              editor={editor}
-              hasFilters={hasFilters}
-              clearFilters={resetFilters}
-            />
-
             <Select
               value={`${limit}`}
               onValueChange={(value) => setLimit(Number(value))}
@@ -1879,9 +1678,230 @@ function WorkflowRunsList({
                 ))}
               </SelectContent>
             </Select>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      >
+        {!fromCaseTask && (
+          <CaseViewHeaderPortal>
+            <SavedViewMenu
+              resource="runs"
+              workspaceId={workspaceId}
+              controls={controls}
+              editor={editor}
+            />
+          </CaseViewHeaderPortal>
+        )}
+        <ListHeaderSearch
+          aria-label={fromCaseTask ? "Search response runs" : "Search runs"}
+          placeholder={
+            fromCaseTask ? "Search response runs..." : "Search runs..."
+          }
+          value={searchTerm}
+          onChange={(event) => setSearchTerm(event.target.value)}
+        />
+      </PageToolbar>
+
+      {editor.mode && (
+        <SavedViewEditorPanel
+          key={
+            editor.mode.kind === "create"
+              ? "create"
+              : `${editor.mode.kind}-${editor.mode.view.id}`
+          }
+          resource="runs"
+          workspaceId={workspaceId}
+          controls={controls}
+          editor={editor}
+          mode={editor.mode}
+        />
+      )}
+
+      <PageFilterBar
+        className="flex-nowrap items-start"
+        selection={{
+          selectAll: runs.length > 0 && (
+            <ListSelectionCheckbox
+              aria-label={allVisibleSelected ? "Deselect all" : "Select all"}
+              checked={
+                allVisibleSelected ||
+                (selectedCount > 0 ? "indeterminate" : false)
+              }
+              onCheckedChange={handleSelectAllVisible}
+            />
+          ),
+          actions: selectedCount > 0 && (
+            <BulkActionsPalette
+              count={selectedCount}
+              clear={() => setSelectedExecutionIds(new Set())}
+              busy={isMutating}
+              actions={[
+                {
+                  label: `Cancel running runs (${selectedRunningCount})`,
+                  disabled: !selectedRunningCount,
+                  run: () => setBulkCancelConfirmOpen(true),
+                },
+                {
+                  label: `Terminate running runs (${selectedRunningCount})`,
+                  disabled: !selectedRunningCount,
+                  destructive: true,
+                  run: () => setBulkTerminateConfirmOpen(true),
+                },
+                { label: "Reset selected runs", run: openBulkResetDialog },
+              ]}
+            />
+          ),
+        }}
+        trailing={
+          <>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <div>
+                  <ListSortSelect
+                    options={RUN_SORT_OPTIONS}
+                    field={sortField}
+                    direction={sortDirection}
+                    onChange={(field, direction) => {
+                      setSortField(field)
+                      setSortDirection(direction)
+                    }}
+                  />
+                </div>
+              </TooltipTrigger>
+              <TooltipContent>Sorts the runs on this page</TooltipContent>
+            </Tooltip>
+            {fromCaseTask ? (
+              hasFilters && <ClearFiltersButton onClick={resetFilters} />
+            ) : (
+              <SavedViewActions
+                controls={controls}
+                editor={editor}
+                hasFilters={hasFilters}
+                clearFilters={resetFilters}
+              />
+            )}
+          </>
+        }
+      >
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Run filters</legend>
+          {relation !== "all" && (
+            <CaseMultiFilterChip
+              label="Relation"
+              icon={<SignalIcon className={FILTER_ICON_CLASS} />}
+              noun="relations"
+              options={RELATION_FILTER_OPTIONS}
+              value={[relation]}
+              onChange={setRelationFilter}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {statusFilter.length > 0 && (
+            <CaseMultiFilterChip
+              label="Status"
+              icon={<SignalIcon className={FILTER_ICON_CLASS} />}
+              noun="statuses"
+              options={STATUS_FILTER_OPTIONS}
+              value={statusFilter}
+              onChange={setStatuses}
+              mode={statusMode}
+              onModeChange={setStatusMode}
+            />
+          )}
+          {triggerFilter.length > 0 && (
+            <CaseMultiFilterChip
+              label="Trigger"
+              icon={<WebhookIcon className={FILTER_ICON_CLASS} />}
+              noun="triggers"
+              options={TRIGGER_FILTER_OPTIONS}
+              value={triggerFilter}
+              onChange={(value) =>
+                setTriggerFilter(
+                  TRIGGER_FILTER_OPTIONS.map((option) => option.value).filter(
+                    (trigger) => value.includes(trigger)
+                  )
+                )
+              }
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {userFilter.length > 0 && (
+            <CaseMultiFilterChip
+              label="User"
+              icon={<UserIcon className={FILTER_ICON_CLASS} />}
+              noun="users"
+              options={userFilterOptions}
+              value={userFilter}
+              onChange={setSingleUserFilter}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          )}
+          {startTimeLabel && (
+            <CaseCustomFilterChip
+              label="Start time"
+              icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
+              summary={startTimeLabel}
+              onRemove={() =>
+                setStartTimeFilter(createDefaultTimeFilterState())
+              }
+            >
+              {(onDone) => (
+                <TimeFilterForm
+                  value={startTimeFilter}
+                  onChange={setStartTimeFilter}
+                  onDone={onDone}
+                />
+              )}
+            </CaseCustomFilterChip>
+          )}
+          {closeTimeLabel && (
+            <CaseCustomFilterChip
+              label="End time"
+              icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
+              summary={closeTimeLabel}
+              onRemove={() =>
+                setCloseTimeFilter(createDefaultTimeFilterState())
+              }
+            >
+              {(onDone) => (
+                <TimeFilterForm
+                  value={closeTimeFilter}
+                  onChange={setCloseTimeFilter}
+                  onDone={onDone}
+                />
+              )}
+            </CaseCustomFilterChip>
+          )}
+          {durationLabel && (
+            <CaseCustomFilterChip
+              label="Duration"
+              icon={<Clock3Icon className={FILTER_ICON_CLASS} />}
+              summary={durationLabel}
+              onRemove={() =>
+                setDuration({ minSeconds: null, maxSeconds: null })
+              }
+            >
+              {() => (
+                <DurationFilterForm
+                  minSeconds={durationMinSeconds}
+                  maxSeconds={durationMaxSeconds}
+                  onChange={setDuration}
+                />
+              )}
+            </CaseCustomFilterChip>
+          )}
+
+          <CaseAddFilterMenu
+            properties={filterProperties}
+            showLabel={!hasFilterChips}
+          />
+        </fieldset>
+      </PageFilterBar>
 
       <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (
@@ -1889,24 +1909,29 @@ function WorkflowRunsList({
             <CenteredSpinner />
           </div>
         ) : runs.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            No runs found.
-          </div>
+          <ListEmptyState
+            icon={ListVideoIcon}
+            title="No runs found"
+            description="Runs that match your search and filters show up here."
+          />
         ) : (
-          sortedRuns.map((run) => (
-            <WorkflowRunItem
-              key={run.id}
-              run={run}
-              checked={selectedExecutionIds.has(run.id)}
-              onCheckedChange={(checked) =>
-                handleToggleRunSelection(run.id, checked)
-              }
-              onCancel={handleCancelRun}
-              onTerminate={handleTerminateRun}
-              onReset={openSingleResetDialog}
-              columns={columns}
-            />
-          ))
+          <>
+            <WorkflowRunsColumnHeader columns={columns} />
+            {sortedRuns.map((run) => (
+              <WorkflowRunItem
+                key={run.id}
+                run={run}
+                checked={selectedExecutionIds.has(run.id)}
+                onCheckedChange={(checked) =>
+                  handleToggleRunSelection(run.id, checked)
+                }
+                onCancel={handleCancelRun}
+                onTerminate={handleTerminateRun}
+                onReset={openSingleResetDialog}
+                columns={columns}
+              />
+            ))}
+          </>
         )}
       </div>
 

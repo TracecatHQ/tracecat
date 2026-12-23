@@ -38,12 +38,13 @@ import {
 } from "@/components/onboarding/setup-tracecat-model"
 import { TRIGGER_KIND_ICONS } from "@/components/triggers/trigger-kind-icons"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -319,7 +320,7 @@ export function ResourceTableHeader() {
   return (
     <div
       role="row"
-      className="sticky top-0 z-10 grid h-8 items-center gap-x-3 border-b bg-background pl-4 pr-3 text-xs font-medium text-muted-foreground"
+      className="sticky top-0 z-10 grid h-9 items-center gap-x-3 border-b bg-background px-3 text-xs font-medium text-muted-foreground"
       style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
     >
       <div role="columnheader">Type</div>
@@ -379,50 +380,58 @@ function RowShell({
   menu: React.ReactNode
 }) {
   return (
-    <div
-      role="row"
-      className="group/row grid min-h-11 items-center gap-x-3 border-b py-2 pl-4 pr-3"
-      style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
-    >
-      <div role="cell" className="flex min-w-0 items-center gap-2">
-        <span
-          className={cn(
-            "flex size-[22px] shrink-0 items-center justify-center text-muted-foreground",
-            !on && "opacity-50"
-          )}
-        >
-          {icon}
-        </span>
-        <span className="truncate text-xs text-muted-foreground">{type}</span>
-      </div>
-      <div role="cell" className="truncate text-[12.5px] font-medium">
-        {name}
-      </div>
+    <RowMenuTarget>
       <div
-        role="cell"
-        className="truncate text-xs text-muted-foreground"
-        title={description}
+        role="row"
+        className="group/row grid min-h-11 items-center gap-x-3 border-b px-3 py-2 hover:bg-muted/50"
+        style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
       >
-        {description}
+        <div role="cell" className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "flex size-[22px] shrink-0 items-center justify-center text-muted-foreground",
+              !on && "opacity-50"
+            )}
+          >
+            {icon}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">{type}</span>
+        </div>
+        <div role="cell" className="truncate text-[12.5px] font-medium">
+          {name}
+        </div>
+        <div
+          role="cell"
+          className="truncate text-xs text-muted-foreground"
+          title={description}
+        >
+          {description}
+        </div>
+        <div
+          role="cell"
+          className="flex min-w-0 flex-wrap items-center gap-1.5"
+        >
+          {vendors}
+        </div>
+        <div
+          role="cell"
+          className="flex min-w-0 flex-wrap items-center gap-1.5"
+        >
+          {status}
+        </div>
+        <div role="cell" className="flex items-center gap-1">
+          {triggers}
+        </div>
+        <div role="cell" className="flex items-center justify-end gap-1">
+          {action}
+          {menu}
+        </div>
       </div>
-      <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {vendors}
-      </div>
-      <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {status}
-      </div>
-      <div role="cell" className="flex items-center gap-1">
-        {triggers}
-      </div>
-      <div role="cell" className="flex items-center justify-end gap-1">
-        {action}
-        {menu}
-      </div>
-    </div>
+    </RowMenuTarget>
   )
 }
 
-function RowMenu({
+function ResourceRowMenu({
   href,
   label,
   onDetach,
@@ -432,22 +441,22 @@ function RowMenu({
   onDetach?: () => void
 }) {
   return (
-    <DropdownMenu>
+    <RowMenu>
       <DropdownMenuTrigger asChild>
         <Button size="icon" variant="ghost" className="size-6">
           <MoreHorizontalIcon className="size-4" />
           <span className="sr-only">More</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem asChild disabled={!href}>
+      <RowMenuContent align="end">
+        <RowMenuItem asChild disabled={!href}>
           {href ? <Link href={href}>{label}</Link> : <span>{label}</span>}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!onDetach} onSelect={() => onDetach?.()}>
+        </RowMenuItem>
+        <RowMenuItem disabled={!onDetach} onSelect={() => onDetach?.()}>
           Detach a copy
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </RowMenuItem>
+      </RowMenuContent>
+    </RowMenu>
   )
 }
 
@@ -493,7 +502,7 @@ export function SkillRow({
       status={<ReadinessStatus readiness={readiness} />}
       action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
       menu={
-        <RowMenu
+        <ResourceRowMenu
           href={
             skillId ? `/workspaces/${workspaceId}/skills/${skillId}` : undefined
           }
@@ -549,7 +558,7 @@ export function AgentRow({
       status={<ReadinessStatus readiness={readiness} />}
       action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
       menu={
-        <RowMenu
+        <ResourceRowMenu
           href={
             agentId ? `/workspaces/${workspaceId}/agents/${agentId}` : undefined
           }
@@ -698,7 +707,7 @@ export function WorkflowRow({
         status={<ReadinessStatus readiness={readiness} showSchedule={false} />}
         action={<ConnectAction readiness={readiness} onConnect={onConnect} />}
         menu={
-          <RowMenu
+          <ResourceRowMenu
             href={
               workflowId
                 ? `/workspaces/${workspaceId}/workflows/${workflowId}`

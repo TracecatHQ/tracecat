@@ -812,7 +812,7 @@ class TestCollectActionSecretsFromManifest:
     @pytest.mark.anyio
     async def test_collect_udf_secrets(self):
         """Test collecting secrets from UDF action."""
-        from tracecat_registry import RegistrySecret
+        from tracecat_registry._internal.models import RegistrySecret
 
         manifest = _make_manifest(
             {

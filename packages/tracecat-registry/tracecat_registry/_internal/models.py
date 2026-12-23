@@ -10,6 +10,19 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat_registry._internal.secret_types import (
+    SECRET_KEY_PATTERN,
+    SECRET_NAME_PATTERN,
+    oauth_token_name,
+    validate_registry_secret_invariants,
+)
+from tracecat_registry._internal.secret_types import (
+    RegistryOAuthSecret as SDKRegistryOAuthSecret,
+)
+from tracecat_registry._internal.secret_types import (
+    RegistrySecret as SDKRegistrySecret,
+)
+
 """
 IMPORTANT: Pydantic Annotated Metadata Ordering
 
@@ -51,10 +64,10 @@ adds the "type" field that the discriminator requires.
 See: https://docs.pydantic.dev/latest/concepts/validators/#ordering-of-validators-within-annotated
 """
 
-SecretName = Annotated[str, StringConstraints(pattern=r"[a-z0-9_]+")]
+SecretName = Annotated[str, StringConstraints(pattern=SECRET_NAME_PATTERN)]
 """Validator for a secret name. e.g. 'aws_access_key_id'"""
 
-SecretKey = Annotated[str, StringConstraints(pattern=r"[a-zA-Z0-9_]+")]
+SecretKey = Annotated[str, StringConstraints(pattern=SECRET_KEY_PATTERN)]
 """Validator for a secret key. e.g. 'access_key_id'"""
 
 # Keep in sync with tracecat.identifiers.workflow.WF_EXEC_ID_SCHEMA_PATTERN
@@ -85,41 +98,12 @@ class RegistrySecret(BaseModel):
 
     @model_validator(mode="after")
     def validate_keys(cls, v):
-        if isinstance(v.name, str) and v.name.endswith("_oauth"):
-            # Cannot have a RegistrySecret with _oauth suffix
-            raise ValueError(
-                "OAuth secrets are not allowed to have keys or optional_keys"
-            )
-
-        if v.keys is None and v.optional_keys is None:
-            raise ValueError(
-                "At least one of 'keys' or 'optional_keys' must be specified"
-            )
-
-        # Validate structured secret types have exact key shapes
-        match v.secret_type:
-            case "ssh_key":
-                if v.keys != ["PRIVATE_KEY"]:
-                    raise ValueError(
-                        "ssh_key secrets must declare keys=['PRIVATE_KEY']"
-                    )
-                if v.optional_keys:
-                    raise ValueError("ssh_key secrets cannot have optional_keys")
-            case "mtls":
-                if sorted(v.keys or []) != ["TLS_CERTIFICATE", "TLS_PRIVATE_KEY"]:
-                    raise ValueError(
-                        "mtls secrets must declare "
-                        "keys=['TLS_CERTIFICATE', 'TLS_PRIVATE_KEY']"
-                    )
-                if v.optional_keys:
-                    raise ValueError("mtls secrets cannot have optional_keys")
-            case "ca_cert":
-                if v.keys != ["CA_CERTIFICATE"]:
-                    raise ValueError(
-                        "ca_cert secrets must declare keys=['CA_CERTIFICATE']"
-                    )
-                if v.optional_keys:
-                    raise ValueError("ca_cert secrets cannot have optional_keys")
+        validate_registry_secret_invariants(
+            name=v.name,
+            keys=v.keys,
+            optional_keys=v.optional_keys,
+            secret_type=v.secret_type,
+        )
         return v
 
     def __hash__(self) -> int:
@@ -160,14 +144,7 @@ class RegistryOAuthSecret(BaseModel):
 
         <prefix> is the provider_id in uppercase.
         """
-        prefix = self.provider_id.upper()
-        match self.grant_type:
-            case "client_credentials":
-                return f"{prefix}_SERVICE_TOKEN"
-            case "authorization_code":
-                return f"{prefix}_USER_TOKEN"
-            case _:
-                raise ValueError(f"Invalid grant type: {self.grant_type}")
+        return oauth_token_name(self.provider_id, self.grant_type)
 
     def __hash__(self) -> int:
         """Custom hash implementation based on relevant fields."""
@@ -184,6 +161,11 @@ def _validate_registry_secret_type(value: Any) -> Any:
     3. Other legacy secrets without clear type indicators will fail validation
     4. Modern secrets with explicit 'type' field are passed through unchanged
     """
+    if isinstance(value, (SDKRegistrySecret, SDKRegistryOAuthSecret)):
+        # Convert untrusted SDK dataclass declarations to plain dicts so the
+        # discriminated-union validation below always runs on the result; never
+        # return the dataclass directly or bypass validation via model_construct.
+        return value.model_dump()
     if isinstance(value, dict) and "type" not in value:
         if "keys" in value or "optional_keys" in value:
             # Legacy custom secret with keys - set type to "custom"

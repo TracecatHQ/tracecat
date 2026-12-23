@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ContentPackRead, WorkflowDirectoryItem } from "@/client"
 import { WorkflowsDashboard } from "@/components/dashboard/workflows-dashboard"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
@@ -160,6 +161,33 @@ describe("WorkflowsDashboard built-in readiness", () => {
     mockCanReadAgents = true
     mockBuiltinFlagOn = true
     mockUseContentPack.mockReset().mockReturnValue({ contentPack: PACK })
+  })
+
+  it("offers the same workflow actions from the overflow and context menus", async () => {
+    const user = userEvent.setup()
+    renderDashboard()
+
+    await user.click(screen.getByRole("button", { name: "Open menu" }))
+    expect(
+      screen.getByRole("menuitem", { name: "Rename workflow" })
+    ).toBeVisible()
+    await user.keyboard("{Escape}")
+
+    fireEvent.contextMenu(screen.getByText("Okta inventory"))
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename workflow" })
+    ).toBeVisible()
+  })
+
+  it("aligns workflow rows to the shared list gutter", () => {
+    mockSearchParams.current = new URLSearchParams("view=list")
+    renderDashboard()
+
+    const workflow = screen.getByText("Okta inventory")
+    const row = workflow.closest('[class~="group/item"]')
+
+    expect(row).toHaveClass("pl-3", "pr-4", "gap-2")
+    expect(workflow.closest("button")).toHaveClass("ml-2")
   })
 
   it.each([

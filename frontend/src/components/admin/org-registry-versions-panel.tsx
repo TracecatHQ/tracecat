@@ -7,7 +7,13 @@ import type {
   OrgRegistryVersionRead,
 } from "@/client"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Table,
   TableBody,
@@ -102,50 +108,55 @@ export function OrgRegistryVersionsPanel({
           const isPromoting = promotingId === version.id && promotePending
 
           return (
-            <TableRow key={version.id}>
-              <TableCell>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-sm">{version.version}</span>
-                  {isCurrent && (
-                    <Badge
-                      variant="default"
-                      className="bg-green-500 hover:bg-green-600"
-                    >
-                      Current
-                    </Badge>
-                  )}
-                </div>
-              </TableCell>
-              <TableCell>
-                <code className="text-xs text-muted-foreground">
-                  {version.commit_sha?.substring(0, 7) ?? "-"}
-                </code>
-              </TableCell>
-              <TableCell>
-                <span className="text-xs text-muted-foreground">
-                  {getRelativeTime(new Date(version.created_at))}
-                </span>
-              </TableCell>
-              <TableCell>
-                {!isCurrent && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handlePromote(version)}
-                    disabled={isPromoting}
-                  >
-                    {isPromoting ? (
-                      "Promoting..."
-                    ) : (
-                      <>
-                        <CheckIcon className="mr-1 size-3" />
-                        Promote
-                      </>
+            <RowMenuTarget key={version.id}>
+              <TableRow>
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sm">{version.version}</span>
+                    {isCurrent && (
+                      <Badge
+                        variant="default"
+                        className="bg-green-500 hover:bg-green-600"
+                      >
+                        Current
+                      </Badge>
                     )}
-                  </Button>
-                )}
-              </TableCell>
-            </TableRow>
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <code className="text-xs text-muted-foreground">
+                    {version.commit_sha?.substring(0, 7) ?? "-"}
+                  </code>
+                </TableCell>
+                <TableCell>
+                  <span className="text-xs text-muted-foreground">
+                    {getRelativeTime(new Date(version.created_at))}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <RowMenu>
+                    <RowMenuButton />
+                    <RowMenuContent>
+                      {!isCurrent && (
+                        <RowMenuItem
+                          onClick={() => handlePromote(version)}
+                          disabled={isPromoting}
+                        >
+                          {isPromoting ? (
+                            "Promoting..."
+                          ) : (
+                            <>
+                              <CheckIcon className="mr-1 size-3" />
+                              Promote
+                            </>
+                          )}
+                        </RowMenuItem>
+                      )}
+                    </RowMenuContent>
+                  </RowMenu>
+                </TableCell>
+              </TableRow>
+            </RowMenuTarget>
           )
         })}
       </TableBody>

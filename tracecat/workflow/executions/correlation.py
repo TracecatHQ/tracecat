@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from typing import Final, Literal
 from uuid import UUID
 
-AGENT_SESSION_CORRELATION_KIND = "agent-session"
-CASE_TASK_CORRELATION_KIND = "case-task"
+type CorrelationKind = Literal["agent-session", "case-task"]
+
+AGENT_SESSION_CORRELATION_KIND: Final = "agent-session"
+CASE_TASK_CORRELATION_KIND: Final = "case-task"
 
 
 def build_tracecat_correlation_id(kind: str, value: UUID | str) -> str:

@@ -248,6 +248,17 @@ function renderManager(serviceAccounts: ServiceAccountRead[]) {
   )
 }
 
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", {
+    configurable: true,
+    value: () => false,
+  })
+  Object.defineProperty(HTMLElement.prototype, "releasePointerCapture", {
+    configurable: true,
+    value: () => undefined,
+  })
+})
+
 describe("ServiceAccountsManager", () => {
   const creator: UserReadMinimal = {
     id: "user-1",
@@ -326,25 +337,37 @@ describe("ServiceAccountsManager", () => {
     expect(screen.getByText("Alpha bot")).toBeInTheDocument()
     expect(screen.getByText("CI deploy access")).toBeInTheDocument()
     expect(screen.getByText("Created by alice@example.com")).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
+    expect(screen.queryByText("Created by")).not.toBeInTheDocument()
+    expect(screen.getByTitle("2 API keys")).toBeInTheDocument()
+    expect(screen.getByText(/Last used /)).toBeInTheDocument()
     expect(screen.queryByText("Bravo bot")).not.toBeInTheDocument()
     expect(screen.queryByText("Charlie bot")).not.toBeInTheDocument()
     expect(mockListApiKeys).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole("button", { name: "All" }))
+    // Clear the default "Status is Active" chip to show all statuses.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove status filter" })
+    )
 
     expect(screen.getByText("Bravo bot")).toBeInTheDocument()
     expect(screen.getByText("Charlie bot")).toBeInTheDocument()
-    expect(screen.getAllByText("Active").length).toBeGreaterThan(1)
-    expect(screen.getAllByText("Disabled").length).toBeGreaterThan(1)
-    expect(screen.getAllByText("No active key").length).toBeGreaterThan(1)
+    expect(screen.getByText("Active")).toBeInTheDocument()
+    expect(screen.getByText("Disabled")).toBeInTheDocument()
+    expect(screen.getByText("No active key")).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "Disabled" }))
+    // Add Status = Disabled via the Case-style filter menu.
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }))
+    fireEvent.click(screen.getByRole("option", { name: "Status" }))
+    fireEvent.click(screen.getByRole("option", { name: "Disabled" }))
 
     expect(screen.queryByText("Alpha bot")).not.toBeInTheDocument()
     expect(screen.getByText("Bravo bot")).toBeInTheDocument()
     expect(screen.queryByText("Charlie bot")).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "All" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove status filter" })
+    )
     fireEvent.click(screen.getByRole("button", { name: /Alpha bot/i }))
 
     await waitFor(() => {
@@ -352,8 +375,12 @@ describe("ServiceAccountsManager", () => {
     })
     expect(screen.getByText("API keys")).toBeInTheDocument()
     expect(screen.getByText("Scopes")).toBeInTheDocument()
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "API key actions" }),
+      { key: "Enter" }
+    )
     expect(
-      await screen.findByRole("button", { name: "Revoke API key" })
+      await screen.findByRole("menuitem", { name: "Revoke API key" })
     ).toBeInTheDocument()
     expect(screen.getAllByText(/alice@example\.com/).length).toBeGreaterThan(1)
   })

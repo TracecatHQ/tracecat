@@ -467,12 +467,12 @@ export function GitSyncPullTab({
               size="sm"
               onClick={() => setConfirmOpen(true)}
               disabled={pullWorkflowsIsPending || !canApplyPull}
-              className="shrink-0 gap-1.5"
+              className="h-7 shrink-0 gap-1.5 px-2.5 shadow-none"
             >
               {isApplying ? (
-                <Loader2Icon className="size-4 animate-spin" />
+                <Loader2Icon className="size-3.5 animate-spin" />
               ) : (
-                <ArrowDownIcon className="size-4" />
+                <ArrowDownIcon className="size-3.5" />
               )}
               {getPullButtonLabel({ isApplying, workspaceName })}
             </Button>
@@ -714,7 +714,7 @@ function PullPreview({
           <span>
             Secret stores: {linkedStoreCount} of{" "}
             {storeMappingRequirements.length} linked. Unlinked secrets import
-            without a store and can be linked later in Credentials.
+            without a store and can be linked later in Secrets.
           </span>
           <button
             type="button"

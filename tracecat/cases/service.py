@@ -25,17 +25,7 @@ from tracecat.audit.types import AuditMetadata, AuditMetadataValue
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, require_scope
-from tracecat.case_types.expressions import RenderValues, render
-from tracecat.case_types.references import (
-    CaseTypeReferenceKind,
-    ensure_not_referenced,
-)
-from tracecat.case_types.schemas import DEFAULT_CASE_TYPE_REF
-from tracecat.case_types.store import (
-    PinnedCaseType,
-    get_case_type_version,
-    get_pinned_case_type,
-)
+from tracecat.authz.service import workspace_membership_exists
 from tracecat.cases.agent_invocations.queue import (
     invoke_comment_agent_turns_after_commit,
 )
@@ -55,9 +45,11 @@ from tracecat.cases.dropdowns.service import (
 )
 from tracecat.cases.enums import (
     CaseAgentSessionInteractionOperation,
+    CaseClosureProperty,
     CasePriority,
     CaseSeverity,
     CaseStatus,
+    CaseVerdict,
     CaseVersionField,
     MentionTargetType,
 )
@@ -192,7 +184,11 @@ from tracecat.expressions.expectations import (
     create_expectation_model,
 )
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowUUID, generate_exec_id
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    ManagedResourceLockedError,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
@@ -223,6 +219,7 @@ from tracecat.tables.service import (
 )
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspaces.schemas import WorkspaceSettings
 
 _COMMENT_TOMBSTONE_CONTENT = "Comment deleted"
 
@@ -248,8 +245,12 @@ PENDING_CASE_NUMBER = 0
 
 
 async def _validate_case_assignee(
-    session: AsyncSession, assignee_id: uuid.UUID | None
+    session: AsyncSession,
+    assignee_id: uuid.UUID | None,
+    *,
+    workspace_id: uuid.UUID,
 ) -> None:
+    """Require an assignee to be a member of the workspace."""
     if assignee_id is None:
         return
     user_id_column = User.__table__.c.id
@@ -258,7 +259,9 @@ async def _validate_case_assignee(
         .where(user_id_column == assignee_id)
         .with_for_update(read=True, key_share=True)
     )
-    if user_id is None:
+    if user_id is None or not await workspace_membership_exists(
+        session, user_id=assignee_id, workspace_id=workspace_id
+    ):
         raise TracecatValidationError("Assignee not found")
 
 
@@ -771,7 +774,9 @@ class CasesService(BaseWorkspaceService):
                 false. No case is created.
         """
         try:
-            await _validate_case_assignee(self.session, params.assignee_id)
+            await _validate_case_assignee(
+                self.session, params.assignee_id, workspace_id=self.workspace_id
+            )
             # Ensure the workspace-scoped `case_fields` schema/table exists before we
             # take locks on the `case` table (e.g. via INSERT/UPDATE). This avoids
             # deadlocks under concurrency when schema initialization requires a
@@ -789,12 +794,6 @@ class CasesService(BaseWorkspaceService):
                 else None
             )
 
-            pinned: PinnedCaseType | None = None
-            if params.case_type not in (None, DEFAULT_CASE_TYPE_REF):
-                pinned = await get_case_type_version(
-                    self.session, self.workspace_id, params.case_type
-                )
-
             now = datetime.now(UTC)
             case = Case(
                 workspace_id=self.workspace_id,
@@ -810,7 +809,6 @@ class CasesService(BaseWorkspaceService):
                 assignee_id=params.assignee_id,
                 payload=params.payload,
                 parent_id=parent.id if parent is not None else None,
-                case_type_version_id=pinned.version.id if pinned is not None else None,
                 created_at=now,
                 updated_at=now,
             )
@@ -818,12 +816,6 @@ class CasesService(BaseWorkspaceService):
             self.session.add(case)
             # Generate the case ID without locking the workspace counter.
             await self.session.flush()
-
-            type_tasks = (
-                await self._add_case_type_tasks(case, pinned)
-                if pinned is not None
-                else []
-            )
 
             await self.versions.create_initial_versions(
                 case_id=case.id,
@@ -846,8 +838,6 @@ class CasesService(BaseWorkspaceService):
                 # finds the line it supersedes.
                 extra_lines=created_lines(snapshot, (params.fields or {}).keys()),
             )
-            if pinned is not None and type_tasks:
-                await self._record_case_type_tasks_created(case, pinned, type_tasks)
 
             for tag in resolved_tags:
                 await self.tags.link_tag(case, tag)
@@ -885,106 +875,16 @@ class CasesService(BaseWorkspaceService):
             await self.session.rollback()
             raise
 
-    async def _add_case_type_tasks(
-        self, case: Case, pinned: PinnedCaseType
-    ) -> list[CaseTask]:
-        """Create the tasks of a new case's type, in the type's order.
-
-        A task stores the type's raw title and description; reads render them
-        from the case's current values. ``position`` marks it as a case type
-        task and indexes it in the version's task list.
-        """
-        specs = pinned.definition.ordered_tasks()
-        if not specs:
-            return []
-        action_ids = pinned.definition.response_action_ids()
-        actions: dict[uuid.UUID, ResponseAction] = {}
-        if action_ids:
-            found = await self.session.scalars(
-                select(ResponseAction).where(
-                    ResponseAction.workspace_id == self.workspace_id,
-                    ResponseAction.id.in_(action_ids),
-                )
-            )
-            actions = {action.id: action for action in found}
-        if missing := action_ids - actions.keys():
-            # Deleting a response action a type uses is refused, so this is a
-            # version saved before the action was removed some other way.
-            raise TracecatValidationError(
-                f"Case type '{pinned.case_type.ref}' uses response actions "
-                f"that no longer exist: {', '.join(sorted(map(str, missing)))}"
-            )
-        tasks: list[CaseTask] = []
-        for position, spec in enumerate(specs):
-            # A stored version names its response actions by ID
-            action = (
-                actions.get(spec.response_action)
-                if isinstance(spec.response_action, uuid.UUID)
-                else None
-            )
-            tasks.append(
-                CaseTask(
-                    workspace_id=self.workspace_id,
-                    case_id=case.id,
-                    title=spec.title,
-                    description=spec.description,
-                    priority=spec.priority,
-                    workflow_id=action.workflow_id if action is not None else None,
-                    response_action_id=action.id if action is not None else None,
-                    default_trigger_values=spec.args if action is not None else None,
-                    position=position,
-                )
-            )
-        self.session.add_all(tasks)
-        return tasks
-
-    async def _record_case_type_tasks_created(
-        self,
-        case: Case,
-        pinned: PinnedCaseType,
-        tasks: Sequence[CaseTask],
-    ) -> None:
-        """Record a task created event for each task a case got from its type.
-
-        Same event as a task added by hand, so the activity feed and case
-        triggers see these tasks too. Called once the case's fields are saved:
-        the event carries the title as rendered from them.
-        """
-        await self.session.flush()
-        allowed = set(pinned.definition.fields)
-        field_values = await self.fields.get_fields(case) or {}
-        values = RenderValues(
-            fields={k: v for k, v in field_values.items() if k in allowed},
-            tables={},
-        )
-        events: list[tuple[Case, CaseEventVariant]] = []
-        for task in tasks:
-            title = render(task.title, values, markdown=False)
-            snapshot = CaseTaskSnapshot.model_validate(task).model_copy(
-                update={"title": title}
-            )
-            events.append(
-                (
-                    case,
-                    TaskCreatedEvent(task_id=task.id, title=title, task=snapshot),
-                )
-            )
-        await self.events.create_events(events)
-
     async def _missing_closure_fields(
         self, case: Case, pending_fields: dict[str, Any] | None
     ) -> list[str]:
-        """Return the required-on-closure fields of a case's type that are empty."""
+        """Return the empty required-on-closure fields."""
         field_schema = await self.fields.get_field_schema()
         required_field_names = [
             name
             for name, meta in field_schema.items()
             if meta.get("required_on_closure")
         ]
-        if (allowed := await self.fields.allowed_field_names(case)) is not None:
-            required_field_names = [
-                name for name in required_field_names if name in allowed
-            ]
         if not required_field_names:
             return []
         current_fields = await self.fields.get_fields(case) or {}
@@ -998,25 +898,36 @@ class CasesService(BaseWorkspaceService):
     async def _validate_closure_requirements(
         self,
         case: Case,
+        *,
+        required_properties: Sequence[CaseClosureProperty],
+        effective_verdict: CaseVerdict | None,
         pending_fields: dict[str, Any] | None,
         pending_dropdown_values: list[dict[str, Any]] | None,
     ) -> None:
-        """Validate that all required-on-closure fields and dropdowns are non-empty.
+        """Validate that all values required on closure are non-empty.
 
         Checks the merged state of current values + pending updates. Only runs
         when the CASE_ADDONS entitlement is active.
 
         Args:
             case: The case being updated.
+            required_properties: Built-in properties required by the workspace.
+            effective_verdict: The verdict after applying the pending update.
             pending_fields: Field values from the update request (merged on top of current).
             pending_dropdown_values: Dropdown values from the update request.
 
         Raises:
-            TracecatValidationError: If any required field or dropdown is empty.
+            TracecatValidationError: If any required value is empty.
         """
         if not await self.has_entitlement(Entitlement.CASE_ADDONS):
             return
 
+        missing_properties: list[CaseClosureProperty] = []
+        if (
+            CaseClosureProperty.VERDICT in required_properties
+            and effective_verdict is None
+        ):
+            missing_properties.append(CaseClosureProperty.VERDICT)
         missing_fields = await self._missing_closure_fields(case, pending_fields)
         missing_dropdowns: list[str] = []
 
@@ -1059,10 +970,11 @@ class CasesService(BaseWorkspaceService):
                 if not current_dropdown_map.get(defn.id):
                     missing_dropdowns.append(defn.name)
 
-        if missing_fields or missing_dropdowns:
+        if missing_fields or missing_dropdowns or missing_properties:
             detail = ClosureRequirementsDetail(
                 missing_fields=missing_fields,
                 missing_dropdowns=missing_dropdowns,
+                missing_properties=missing_properties,
             ).model_dump_json()
             raise TracecatValidationError(detail)
 
@@ -1168,13 +1080,32 @@ class CasesService(BaseWorkspaceService):
         # Update case parameters if provided
         set_fields = params.model_dump(exclude_unset=True)
         dropdown_values = set_fields.pop("dropdown_values", None)
-        await _validate_case_assignee(self.session, set_fields.get("assignee_id"))
+        if (new_assignee_id := set_fields.get("assignee_id")) != case.assignee_id:
+            await _validate_case_assignee(
+                self.session, new_assignee_id, workspace_id=self.workspace_id
+            )
 
         # Validate closure requirements before any mutations
+        closure_settings: WorkspaceSettings = {}
         if (peek_status := set_fields.get("status")) and peek_status != case.status:
             if peek_status in (CaseStatus.CLOSED, CaseStatus.RESOLVED):
+                closure_settings = (
+                    await self.session.scalar(
+                        select(Workspace.settings).where(
+                            Workspace.id == self.workspace_id
+                        )
+                    )
+                    or {}
+                )
                 await self._validate_closure_requirements(
                     case,
+                    required_properties=closure_settings.get(
+                        "case_closure_required_properties"
+                    )
+                    or (),
+                    effective_verdict=params.verdict
+                    if "verdict" in set_fields
+                    else case.verdict,
                     pending_fields=set_fields.get("fields"),
                     pending_dropdown_values=dropdown_values,
                 )
@@ -1323,22 +1254,21 @@ class CasesService(BaseWorkspaceService):
             await self.events.create_event(case=case, event=event)
 
         if closed_status is not None and case.parent_id is None:
-            await self._close_sub_cases_with_parent(case, closed_status)
+            await self._close_sub_cases_with_parent(
+                case, closed_status, closure_settings
+            )
 
     async def _close_sub_cases_with_parent(
-        self, parent: Case, status: CaseStatus
+        self, parent: Case, status: CaseStatus, settings: WorkspaceSettings
     ) -> None:
         """Close a parent's open sub-cases with the parent's closing status.
 
-        Empty required-on-closure fields and dropdowns on each sub-case are
+        Empty required-on-closure values on each sub-case are
         filled from the parent, so sub-cases carry the parent's resolution.
         Runs in the caller's transaction; skipped when the workspace setting
         ``close_sub_cases_with_parent`` is false.
         """
-        settings = await self.session.scalar(
-            select(Workspace.settings).where(Workspace.id == self.workspace_id)
-        )
-        if (settings or {}).get("close_sub_cases_with_parent") is False:
+        if settings.get("close_sub_cases_with_parent") is False:
             return
         sub_cases = await self.hierarchy.lock_open_sub_cases(parent.id)
         if not sub_cases:
@@ -1352,18 +1282,29 @@ class CasesService(BaseWorkspaceService):
             events.extend(
                 await self._fill_sub_case_closure_dropdowns(parent, sub_cases)
             )
-            # The parent's check covers only its own type's fields. A sub-case
-            # of another type can require fields the parent could not supply.
+            requires_verdict = CaseClosureProperty.VERDICT in (
+                settings.get("case_closure_required_properties") or ()
+            )
             for sub_case in sub_cases:
-                if sub_case.case_type_version_id == parent.case_type_version_id:
-                    continue
-                if missing := await self._missing_closure_fields(sub_case, None):
+                missing_properties: list[CaseClosureProperty] = []
+                if requires_verdict and sub_case.verdict is None:
+                    if parent.verdict is None:
+                        missing_properties.append(CaseClosureProperty.VERDICT)
+                    else:
+                        sub_case.verdict = parent.verdict
+                        events.append(
+                            (
+                                sub_case,
+                                VerdictChangedEvent(old=None, new=parent.verdict),
+                            )
+                        )
+                if missing_properties:
                     raise TracecatValidationError(
                         SubCaseClosureRequirementsDetail(
                             case_id=str(sub_case.id),
                             case_short_id=sub_case.short_id,
-                            missing_fields=missing,
-                            missing_dropdowns=[],
+                            missing_fields=[],
+                            missing_properties=missing_properties,
                         ).model_dump_json()
                     )
         for sub_case in sub_cases:
@@ -1408,10 +1349,6 @@ class CasesService(BaseWorkspaceService):
                 for name, value in source.items()
                 if _is_field_value_empty(values.get(name))
             }
-            if (allowed := await self.fields.allowed_field_names(sub_case)) is not None:
-                missing = {
-                    name: value for name, value in missing.items() if name in allowed
-                }
             if not missing:
                 continue
             await self.fields.upsert_field_values(sub_case, missing)
@@ -1809,7 +1746,6 @@ class CasesService(BaseWorkspaceService):
                 verdict=case.verdict,
                 assignee_id=case.assignee_id,
                 parent_id=case.parent_id,
-                case_type_version_id=case.case_type_version_id,
                 payload=cap_jsonable(case.payload),
                 fields={
                     name: cap_jsonable(value)
@@ -1944,6 +1880,27 @@ class CasesService(BaseWorkspaceService):
 _REMOVED_VALUES_BATCH_SIZE = 1_000
 
 
+def _sort_case_field_definitions(
+    definitions: list[CaseFieldReadMinimal],
+) -> list[CaseFieldReadMinimal]:
+    """Sort case field definitions by explicit position, then table column order.
+
+    Reserved columns stay first in their original table order. Positioned custom
+    fields follow in ascending ``position`` order, and unpositioned custom fields
+    follow in their original table order. Ties preserve original table order.
+    """
+
+    def _sort_key(indexed: tuple[int, CaseFieldReadMinimal]) -> tuple[int, int, int]:
+        idx, field = indexed
+        if field.reserved:
+            return (0, 0, idx)
+        if field.position is not None:
+            return (1, field.position, idx)
+        return (2, 0, idx)
+
+    return [field for _, field in sorted(enumerate(definitions), key=_sort_key)]
+
+
 class CaseFieldsService(CustomFieldsService):
     """Service that manages workspace-scoped case fields.
 
@@ -2016,6 +1973,9 @@ class CaseFieldsService(CustomFieldsService):
 
             if params.required_on_closure:
                 field_def["required_on_closure"] = True
+
+            if params.position is not None:
+                field_def["position"] = params.position
 
         await self._update_field_schema(params.name, field_def)
         await self.session.commit()
@@ -2159,7 +2119,11 @@ class CaseFieldsService(CustomFieldsService):
             field_id: The field name/id
             field_def: The field definition dict {type, options (for SELECT/MULTI_SELECT only)} or None to remove
         """
-        stmt = sa.select(CaseFields).where(CaseFields.workspace_id == self.workspace_id)
+        stmt = (
+            sa.select(CaseFields)
+            .where(CaseFields.workspace_id == self.workspace_id)
+            .with_for_update()
+        )
         result = await self.session.execute(stmt)
         definition = result.scalar_one_or_none()
 
@@ -2189,18 +2153,26 @@ class CaseFieldsService(CustomFieldsService):
     ) -> None:
         """Update a custom field column and update the schema if needed."""
         await self._ensure_field_unmanaged(field_id)
-        if params.name is not None and params.name != field_id:
-            await ensure_not_referenced(
-                self.session, self.workspace_id, CaseTypeReferenceKind.FIELD, field_id
-            )
         await self._ensure_schema_ready()
 
-        # Get current schema to preserve type info
-        current_schema = await self.get_field_schema()
-        current_field_def = current_schema.get(field_id, {})
-
-        # Update the physical column (name, default, etc.)
+        # Update the physical column first so lock ordering (cases table lock
+        # before CaseFields row FOR UPDATE) matches reorder_fields and avoids
+        # AB/BA deadlocks.
         await self.editor.update_column(field_id, params)
+
+        # Lock the workspace schema row before reading so concurrent metadata
+        # updates (e.g. display_name edits vs reorder_fields) serialize cleanly.
+        locked_definition = (
+            await self.session.execute(
+                sa.select(CaseFields)
+                .where(CaseFields.workspace_id == self.workspace_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        current_schema = (
+            dict(locked_definition.schema or {}) if locked_definition else {}
+        )
+        current_field_def = current_schema.get(field_id, {})
 
         # Determine the new field name (if renamed)
         new_field_id = params.name if params.name is not None else field_id
@@ -2251,6 +2223,18 @@ class CaseFieldsService(CustomFieldsService):
                     new_field_def["required_on_closure"] = True
             elif current_field_def.get("required_on_closure"):
                 new_field_def["required_on_closure"] = True
+
+            # Handle position metadata: omit preserves, null clears, int sets
+            if (
+                isinstance(params, CaseFieldUpdate)
+                and "position" in params.model_fields_set
+            ):
+                if params.position is not None:
+                    new_field_def["position"] = params.position
+            elif isinstance(
+                raw_pos := current_field_def.get("position"), int
+            ) and not isinstance(raw_pos, bool):
+                new_field_def["position"] = raw_pos
 
             # If field was renamed, remove old entry
             if new_field_id != field_id:
@@ -2303,9 +2287,6 @@ class CaseFieldsService(CustomFieldsService):
     async def delete_field(self, field_id: str) -> None:
         """Delete a custom field and remove it from the schema."""
         await self._ensure_field_unmanaged(field_id)
-        await ensure_not_referenced(
-            self.session, self.workspace_id, CaseTypeReferenceKind.FIELD, field_id
-        )
         await self._ensure_schema_ready()
         if field_id in self._reserved_columns:
             raise ValueError(f"Field {field_id} is a reserved field")
@@ -2424,53 +2405,146 @@ class CaseFieldsService(CustomFieldsService):
         # Read after the columns: their read locks the table, so a field rename
         # (column DDL plus schema update, one transaction) cannot commit between.
         field_schema = await self.get_field_schema()
-        return [
+        definitions = [
             CaseFieldReadMinimal.from_column(column, field_schema=field_schema)
             for column in columns
         ]
+        return _sort_case_field_definitions(definitions)
 
     async def list_field_definitions(self) -> list[CaseFieldReadMinimal]:
-        """Return the workspace's case field definitions, in table order."""
+        """Return the workspace's case field definitions, ordered by position then table order."""
         return await self._definitions(await self.list_fields())
 
-    async def allowed_field_names(self, case: Case) -> set[str] | None:
-        """Return the fields a case's type allows, or None for the default type.
+    @require_scope("case:update")
+    async def reorder_fields(
+        self, field_ids: Sequence[str]
+    ) -> list[CaseFieldReadMinimal]:
+        """Set contiguous 0-based positions for custom case fields.
 
-        A default-type case allows every field and costs no query.
+        Listed fields are placed first in the given order; any unlisted custom
+        fields follow in their current display order. Rejects duplicates,
+        reserved fields, unknown field names, and managed fields whose position
+        would change.
         """
-        if case.case_type_version_id is None:
-            return None
-        pinned = await get_pinned_case_type(
-            self.session, self.workspace_id, case.case_type_version_id
+        await hold_for_customer_write(self.session, self.workspace_id)
+        if not field_ids:
+            raise TracecatValidationError("At least one field ID must be provided")
+
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for fid in field_ids:
+            if fid in seen:
+                duplicates.append(fid)
+            seen.add(fid)
+        if duplicates:
+            raise TracecatValidationError(
+                f"Duplicate field IDs in order: {', '.join(duplicates)}"
+            )
+
+        await self._ensure_schema_ready()
+        columns = await self.list_fields()
+        custom_columns = {
+            col["name"]: col
+            for col in columns
+            if col["name"] not in self._reserved_columns
+        }
+
+        for fid in field_ids:
+            self._assert_user_field_name_allowed(fid)
+            if fid in self._reserved_columns:
+                raise TracecatValidationError(f"Field '{fid}' is a reserved field")
+            if fid not in custom_columns:
+                raise TracecatValidationError(f"Unknown case field '{fid}'")
+
+        current_definitions = await self._definitions(columns)
+        current_custom_order = [
+            defn.id for defn in current_definitions if not defn.reserved
+        ]
+        final_order = [
+            *field_ids,
+            *(fid for fid in current_custom_order if fid not in seen),
+        ]
+
+        stmt = (
+            sa.select(CaseFields)
+            .where(CaseFields.workspace_id == self.workspace_id)
+            .with_for_update()
         )
-        return set(pinned.definition.fields)
+        definition = (await self.session.execute(stmt)).scalar_one_or_none()
+        current_schema: dict[str, Any] = (
+            dict(definition.schema or {}) if definition else {}
+        )
+
+        # Leave any unchanged trailing suffix of unpositioned fields starting
+        # at the earliest unpositioned managed field untouched so unpositioned
+        # managed fields staying in place do not block swaps of earlier local
+        # fields (and later unpositioned local fields stay after them in table
+        # order). When no managed field is in the trailing suffix, every field
+        # receives a contiguous 0..N-1 position.
+        unchanged_unpos_tail_start = len(final_order)
+        while unchanged_unpos_tail_start > 0:
+            idx = unchanged_unpos_tail_start - 1
+            fid = final_order[idx]
+            existing_def = current_schema.get(fid)
+            existing_pos = (
+                existing_def.get("position") if isinstance(existing_def, dict) else None
+            )
+            if existing_pos is None and current_custom_order[idx] == fid:
+                unchanged_unpos_tail_start = idx
+            else:
+                break
+
+        trailing_unpositioned_start = len(final_order)
+        for idx in range(unchanged_unpos_tail_start, len(final_order)):
+            try:
+                await self._ensure_field_unmanaged(final_order[idx])
+            except ManagedResourceLockedError:
+                trailing_unpositioned_start = idx
+                break
+
+        # Verify managed locks before mutating any field.
+        for new_position, fid in enumerate(final_order[:trailing_unpositioned_start]):
+            existing_def = current_schema.get(fid)
+            existing_pos = (
+                existing_def.get("position") if isinstance(existing_def, dict) else None
+            )
+            if existing_pos != new_position:
+                await self._ensure_field_unmanaged(fid)
+
+        if definition is None:
+            definition = CaseFields(workspace_id=self.workspace_id, schema={})
+            self.session.add(definition)
+            await self.session.flush()
+
+        for new_position, fid in enumerate(final_order[:trailing_unpositioned_start]):
+            existing_def = current_schema.get(fid)
+            updated_def: dict[str, Any] = (
+                dict(existing_def) if isinstance(existing_def, dict) else {}
+            )
+            if "type" not in updated_def:
+                updated_def["type"] = _normalize_case_field_read_type(
+                    custom_columns[fid]["type"]
+                ).value
+            if not updated_def.get("display_name"):
+                updated_def["display_name"] = fid
+            updated_def["position"] = new_position
+            current_schema[fid] = updated_def
+
+        definition.schema = current_schema
+        flag_modified(definition, "schema")
+        await self.session.commit()
+        return await self._definitions(columns)
 
     async def read_fields(self, case: Case) -> list[CaseFieldRead]:
-        """Return the case's field definitions with its values.
-
-        A default-type case has every field. A case with a case type has the
-        type's fields, in the type's order, and the built-in fields.
-        """
+        """Return the case's field definitions with its values."""
         columns = await self.get_columns()
         if columns is None:
             return []
         values = await self._read_values(case, columns) or {}
-        fields = [
+        return [
             CaseFieldRead(**definition.model_dump(), value=values.get(definition.id))
             for definition in await self._definitions(columns)
         ]
-        if case.case_type_version_id is None:
-            return fields
-        pinned = await get_pinned_case_type(
-            self.session, self.workspace_id, case.case_type_version_id
-        )
-        order = {name: index for index, name in enumerate(pinned.definition.fields)}
-        reserved = [field for field in fields if field.reserved]
-        typed = sorted(
-            (field for field in fields if not field.reserved and field.id in order),
-            key=lambda field: order[field.id],
-        )
-        return [*reserved, *typed]
 
     async def batch_get_fields(
         self, case_ids: list[uuid.UUID], field_ids: Sequence[str]
@@ -2529,6 +2603,37 @@ class CaseFieldsService(CustomFieldsService):
             for row in rows
         }
 
+    async def batch_get_row_timestamps(
+        self, case_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[datetime, datetime]]:
+        """When each case's field value row was created and last updated."""
+        if not case_ids or await self.get_columns() is None:
+            return {}
+        conn = await self.session.connection()
+        stmt = (
+            sa.select(
+                sa.column("case_id"), sa.column("created_at"), sa.column("updated_at")
+            )
+            .select_from(sa.table(self.sanitized_table_name, schema=self.schema_name))
+            .where(sa.column("case_id").in_(case_ids))
+        )
+        result = await conn.execute(stmt)
+        return {
+            case_id: (created_at, updated_at)
+            for case_id, created_at, updated_at in result.tuples()
+        }
+
+    async def set_row_timestamps(
+        self, row_id: uuid.UUID, *, created_at: datetime, updated_at: datetime
+    ) -> None:
+        """Set a field value row's timestamps, for rows copied from elsewhere."""
+        table = self._table_definition()
+        await self.session.execute(
+            sa.update(table)
+            .where(table.c.id == row_id)
+            .values(created_at=created_at, updated_at=updated_at)
+        )
+
     async def batch_get_all_fields(
         self, case_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, dict[str, Any]]:
@@ -2567,11 +2672,6 @@ class CaseFieldsService(CustomFieldsService):
             )
         for field_name in fields:
             self._assert_user_field_name_allowed(field_name)
-        if fields and (allowed := await self.allowed_field_names(case)) is not None:
-            if outside := sorted(name for name in fields if name not in allowed):
-                raise TracecatValidationError(
-                    f"The case type does not include these fields: {', '.join(outside)}"
-                )
         normalized_fields = await self.normalize_field_values(fields)
         row_id = await self.ensure_workspace_row(case.id)
 
@@ -3592,18 +3692,6 @@ class CaseCommentsService(BaseWorkspaceService):
         )
 
 
-_CASE_TYPE_TASK_LOCKED = frozenset(
-    {
-        "title",
-        "description",
-        "workflow_id",
-        "response_action_id",
-        "default_trigger_values",
-    }
-)
-"""CaseTaskUpdate fields a case type defines; a task of the type cannot change them."""
-
-
 class CaseTasksService(BaseWorkspaceService):
     """Service for managing case tasks."""
 
@@ -3632,9 +3720,6 @@ class CaseTasksService(BaseWorkspaceService):
                 CaseTask.case_id == case_id,
             )
             .order_by(
-                # Case type tasks keep their type's order; tasks of a
-                # default-type case have no position and sort as before.
-                CaseTask.position.asc().nulls_last(),
                 CaseTask.priority.desc(),
                 cast(CaseTask.created_at, sa.DateTime),
             )
@@ -3761,11 +3846,6 @@ class CaseTasksService(BaseWorkspaceService):
         case = result.scalars().first()
         if not case:
             raise TracecatNotFoundError(f"Case {case_id} not found")
-        if case.case_type_version_id is not None:
-            raise TracecatValidationError(
-                "Tasks cannot be added to a case with a case type; its tasks "
-                "come from the type"
-            )
 
         response_action = await self._resolve_response_action(
             response_action_id=params.response_action_id, workflow_id=params.workflow_id
@@ -3779,6 +3859,10 @@ class CaseTasksService(BaseWorkspaceService):
             await self._validate_response_action_values(
                 response_action, params.default_trigger_values
             )
+
+        await _validate_case_assignee(
+            self.session, params.assignee_id, workspace_id=self.workspace_id
+        )
 
         task = CaseTask(
             workspace_id=self.workspace_id,
@@ -3859,14 +3943,6 @@ class CaseTasksService(BaseWorkspaceService):
         )
         if task is None:
             raise TracecatNotFoundError(f"Task {task_id} not found")
-        if task.position is not None and (
-            locked := sorted(params.model_fields_set & _CASE_TYPE_TASK_LOCKED)
-        ):
-            raise TracecatValidationError(
-                f"{', '.join(locked)} of a case type task cannot be changed; "
-                "only status, assignee and priority can"
-            )
-
         events_svc = CaseEventsService(session=self.session, role=self.role)
 
         # Update only provided fields and emit events
@@ -3892,6 +3968,9 @@ class CaseTasksService(BaseWorkspaceService):
             new_assignee = set_fields.pop("assignee_id")
             old_assignee = task.assignee_id
             if old_assignee != new_assignee:
+                await _validate_case_assignee(
+                    self.session, new_assignee, workspace_id=self.workspace_id
+                )
                 task.assignee_id = new_assignee
                 await events_svc.create_event(
                     case=case,
@@ -4060,11 +4139,6 @@ class CaseTasksService(BaseWorkspaceService):
         )
         if task is None:
             raise TracecatNotFoundError(f"Task {task_id} not found")
-        if task.position is not None:
-            raise TracecatValidationError(
-                "A case type task cannot be deleted from its case"
-            )
-
         events_svc = CaseEventsService(session=self.session, role=self.role)
 
         # Emit delete event before deleting to capture title

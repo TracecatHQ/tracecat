@@ -51,6 +51,15 @@ AUDITED_REWRITES: Mapping[str, tuple[tuple[bytes, bytes], ...]] = {
             b'down_revision: str | None = "1d4a8dc247e6"\n',
         ),
     ),
+    # #4671 (d47282d4c0a0) and #4648 (2264bbb355b2) both revised a7c3e91f4b2d
+    # and merged without a rebase. The receipt index runs after catalog match.
+    "d47282d4c0a0": (
+        (b"Revises: a7c3e91f4b2d\n", b"Revises: 2264bbb355b2\n"),
+        (
+            b'down_revision: str | None = "a7c3e91f4b2d"\n',
+            b'down_revision: str | None = "2264bbb355b2"\n',
+        ),
+    ),
     "9680c861644a": (
         (b"Revises: a7c3e9f1b2d4\n", b"Revises: bc3124ad3437\n"),
         (

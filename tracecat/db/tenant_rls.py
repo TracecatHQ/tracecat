@@ -111,6 +111,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "managed_detached_copy",
     "case_trigger_outbox",
     "case_view",
+    "case_transfer_job",
     "case_view_pin",
     "agent_session_view",
     "agent_session_view_pin",
@@ -124,9 +125,6 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "event_outbox",
     "table_trigger",
     "response_action",
-    "case_type",
-    "case_type_version",
-    "case_task_run",
     "agent_peer_group",
     "agent_peer_group_member",
     "agent_peer_message",
@@ -140,6 +138,8 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "trigger_extension_config",
     "trigger_emission_receipt",
     "trigger_dispatch_outcome",
+    "notification_subscription",
+    "notification_outbox",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
@@ -153,6 +153,7 @@ POST_RLS_ORG_SCOPED_TABLES = (
     "scim_connection",
     "invitation_group",
     "agent_channel_user",
+    "notification_preference",
 )
 
 POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
@@ -198,8 +199,10 @@ READ_ONLY_WORKSPACE_POLICY_TABLES = frozenset(
 )
 # group_member.organization_id is a nullable denormalization for the membership
 # foreign key; the table is governed by its parent group's policy.
+# notification is read across workspaces by the user it belongs to, so its
+# policy is keyed on the user; only the fan-out worker (RLS bypass) inserts.
 SPECIAL_WORKSPACE_POLICY_TABLES = (
-    frozenset({"oauth_state"})
+    frozenset({"oauth_state", "notification"})
     | SEARCH_POLICY_TABLES
     | READ_ONLY_WORKSPACE_POLICY_TABLES
 )
@@ -287,6 +290,9 @@ GLOBAL_TABLES: dict[str, str] = {
     "platform_secret": "Platform-owned secrets, read only by platform code.",
     "platform_settings": "Platform-wide settings shared by every organization.",
     "tunnel_ca": "One tunnel CA per installation; signs every organization's agents.",
+    "workload_identity_signing_key": (
+        "Platform-wide OIDC signing keys for Tracecat's workload identity issuer."
+    ),
     "tunnel_server_status": "One tunnel server per installation reports every agent.",
 }
 
@@ -372,6 +378,36 @@ def disable_oauth_state_special_rls() -> str:
     return f"""
         DROP POLICY IF EXISTS {policy_name("oauth_state")} ON "oauth_state";
         ALTER TABLE "oauth_state" DISABLE ROW LEVEL SECURITY;
+    """
+
+
+def enable_notification_special_rls() -> str:
+    """Let each user read and update only their own inbox rows.
+
+    The inbox lists a user's notifications from every workspace at once, so
+    the policy matches ``app.current_user_id`` rather than the workspace.
+    Inserts come only from the fan-out worker's RLS-bypass session.
+    """
+    return f"""
+        ALTER TABLE "notification" ENABLE ROW LEVEL SECURITY;
+
+        CREATE POLICY {policy_name("notification")} ON "notification"
+            FOR ALL
+            USING (
+                current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'
+                OR user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
+            )
+            WITH CHECK (
+                current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'
+                OR user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
+            );
+    """
+
+
+def disable_notification_special_rls() -> str:
+    return f"""
+        DROP POLICY IF EXISTS {policy_name("notification")} ON "notification";
+        ALTER TABLE "notification" DISABLE ROW LEVEL SECURITY;
     """
 
 

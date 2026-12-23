@@ -15,6 +15,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
+import {
   Table,
   TableBody,
   TableCell,
@@ -240,70 +247,71 @@ export function AdminOrgDomainsDialog({
                     </TableRow>
                   ) : (
                     sortedDomains.map((domain) => (
-                      <TableRow key={domain.id}>
-                        <TableCell className="font-medium">
-                          {domain.domain}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {domain.normalized_domain}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            {domain.is_primary ? (
-                              <Badge variant="secondary">Primary</Badge>
-                            ) : null}
-                            {domain.is_active ? (
-                              <Badge variant="outline">Active</Badge>
-                            ) : (
-                              <Badge variant="outline">Inactive</Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {domain.verification_method}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={
-                                isBusy || domain.is_primary || !domain.is_active
-                              }
-                              onClick={() =>
-                                handleSetPrimary(domain.id, domain.domain)
-                              }
-                            >
-                              Set primary
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={isBusy}
-                              onClick={() =>
-                                handleToggleActive(
-                                  domain.id,
-                                  domain.domain,
-                                  domain.is_active
-                                )
-                              }
-                            >
-                              {domain.is_active ? "Deactivate" : "Activate"}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-rose-600 hover:text-rose-700"
-                              disabled={isBusy}
-                              onClick={() =>
-                                handleDeleteDomain(domain.id, domain.domain)
-                              }
-                            >
-                              Delete
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
+                      <RowMenuTarget key={domain.id}>
+                        <TableRow>
+                          <TableCell className="font-medium">
+                            {domain.domain}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {domain.normalized_domain}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              {domain.is_primary ? (
+                                <Badge variant="secondary">Primary</Badge>
+                              ) : null}
+                              {domain.is_active ? (
+                                <Badge variant="outline">Active</Badge>
+                              ) : (
+                                <Badge variant="outline">Inactive</Badge>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {domain.verification_method}
+                          </TableCell>
+                          <TableCell>
+                            <RowMenu>
+                              <RowMenuButton />
+                              <RowMenuContent>
+                                <RowMenuItem
+                                  disabled={
+                                    isBusy ||
+                                    domain.is_primary ||
+                                    !domain.is_active
+                                  }
+                                  onClick={() =>
+                                    handleSetPrimary(domain.id, domain.domain)
+                                  }
+                                >
+                                  Set primary
+                                </RowMenuItem>
+                                <RowMenuItem
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleToggleActive(
+                                      domain.id,
+                                      domain.domain,
+                                      domain.is_active
+                                    )
+                                  }
+                                >
+                                  {domain.is_active ? "Deactivate" : "Activate"}
+                                </RowMenuItem>
+                                <RowMenuItem
+                                  className="text-rose-600 hover:text-rose-700"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleDeleteDomain(domain.id, domain.domain)
+                                  }
+                                >
+                                  Delete
+                                </RowMenuItem>
+                              </RowMenuContent>
+                            </RowMenu>
+                          </TableCell>
+                        </TableRow>
+                      </RowMenuTarget>
                     ))
                   )}
                 </TableBody>

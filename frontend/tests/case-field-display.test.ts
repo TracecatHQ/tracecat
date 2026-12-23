@@ -4,6 +4,7 @@ import {
   getCaseFieldEditorValue,
   isCustomFieldValueEmpty,
   orderCustomFieldsForDisplay,
+  truncateLongTextPreview,
 } from "@/lib/case-field-display"
 
 describe("case field display formatting", () => {
@@ -109,5 +110,44 @@ describe("orderCustomFieldsForDisplay", () => {
       "ws",
       "obj",
     ])
+  })
+})
+
+describe("truncateLongTextPreview", () => {
+  it("returns short values unchanged", () => {
+    expect(truncateLongTextPreview("  **Summary:** All clear  ", 100)).toEqual({
+      preview: "**Summary:** All clear",
+      truncated: false,
+    })
+  })
+
+  it("truncates long text on a word boundary and appends an ellipsis", () => {
+    const text = "alpha beta gamma delta epsilon zeta"
+    const result = truncateLongTextPreview(text, 20)
+    expect(result.truncated).toBe(true)
+    expect(result.preview).toBe("alpha beta gamma…")
+  })
+
+  it("closes an unclosed fenced code block when truncating mid-block", () => {
+    const text = '```json\n{"status": "ok", "detail": "long value here"}\n```'
+    const result = truncateLongTextPreview(text, 30)
+    expect(result.truncated).toBe(true)
+    expect(result.preview.endsWith("\n```")).toBe(true)
+  })
+
+  it("places the ellipsis on a new line when truncating right after a closing fence", () => {
+    const text = '```json\n{"a": 1}\n```\nfollowing paragraph text'
+    const result = truncateLongTextPreview(text, 21)
+    expect(result.truncated).toBe(true)
+    expect(result.preview).toBe('```json\n{"a": 1}\n```\n…')
+  })
+
+  it("caps line-dense markdown by maxLines even when under maxChars", () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`)
+    const text = `\`\`\`\n${lines.join("\n")}\n\`\`\``
+    const result = truncateLongTextPreview(text, 500, 10)
+    expect(result.truncated).toBe(true)
+    expect(result.preview.split("\n")).toHaveLength(11)
+    expect(result.preview.endsWith("\n```")).toBe(true)
   })
 })

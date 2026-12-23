@@ -1,10 +1,14 @@
 "use client"
 
 import {
+  AlertCircleIcon,
   ChevronRightIcon,
   CirclePauseIcon,
   LoaderCircleIcon,
+  LockIcon,
+  type LucideIcon,
   MessageSquareIcon,
+  MousePointerClickIcon,
   SparklesIcon,
   XCircleIcon,
 } from "lucide-react"
@@ -22,6 +26,7 @@ import {
   type TranscriptOutlineEntry,
 } from "@/components/chat/transcript-outline"
 import { getIcon, getMcpProviderIconId, ProviderIcon } from "@/components/icons"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { Spinner } from "@/components/loading/spinner"
 import { SessionChat } from "@/components/sessions/session-chat"
 import { UpdatedAtTimestamp } from "@/components/timestamps"
@@ -107,11 +112,19 @@ function getSessionTitle(session: SessionListItem): string {
   )
 }
 
-function PanelMessage({ children }: { children: React.ReactNode }) {
+function PanelEmptyState({
+  icon,
+  title,
+  description,
+}: {
+  icon: LucideIcon
+  title: string
+  description: string
+}) {
   return (
-    <p className="p-4 text-sm text-muted-foreground" role="status">
-      {children}
-    </p>
+    <div className="flex h-full w-full flex-col" role="status">
+      <ListEmptyState icon={icon} title={title} description={description} />
+    </div>
   )
 }
 
@@ -434,16 +447,30 @@ export function CaseAgentSessionsPanel({
   }
   if (!canReadSessions) {
     return (
-      <PanelMessage>
-        Your role cannot view agent sessions in this workspace.
-      </PanelMessage>
+      <PanelEmptyState
+        icon={LockIcon}
+        title="Agent sessions unavailable"
+        description="Your role cannot view agent sessions in this workspace."
+      />
     )
   }
   if (error) {
-    return <PanelMessage>Agent sessions could not be loaded.</PanelMessage>
+    return (
+      <PanelEmptyState
+        icon={AlertCircleIcon}
+        title="Could not load agent sessions"
+        description="Try refreshing the page to load agent sessions for this case."
+      />
+    )
   }
   if (!selectedSession) {
-    return <PanelMessage>No agent sessions for this case yet.</PanelMessage>
+    return (
+      <PanelEmptyState
+        icon={MousePointerClickIcon}
+        title="No agent sessions yet"
+        description="Agent sessions linked to this case appear here."
+      />
+    )
   }
 
   const selectedOutline =

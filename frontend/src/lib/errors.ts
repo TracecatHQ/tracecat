@@ -157,6 +157,20 @@ export function isManagedResourceLockedError(error: unknown): boolean {
   )
 }
 
+const NO_ORGANIZATION_MEMBERSHIPS_DETAIL =
+  "User has no organization memberships"
+
+/**
+ * Whether the API rejected an org-scoped request because the signed-in user
+ * has no organization memberships (e.g. a platform superuser on admin routes).
+ */
+export function isNoOrganizationMembershipsError(error: unknown): boolean {
+  return (
+    getErrorStatus(error) === 400 &&
+    getApiErrorDetail(error) === NO_ORGANIZATION_MEMBERSHIPS_DETAIL
+  )
+}
+
 const GLOBAL_ERROR_HANDLERS: GlobalErrorHandler[] = [
   // Forbidden responses signal missing scopes or entitlements. The UI gates
   // those surfaces inline, so they are swallowed rather than toasted. A
@@ -164,6 +178,9 @@ const GLOBAL_ERROR_HANDLERS: GlobalErrorHandler[] = [
   // detach the resource, so it falls through to the toast.
   (error) =>
     getErrorStatus(error) === 403 && !isManagedResourceLockedError(error),
+  // Platform superusers without organization memberships should not receive
+  // noisy fallback toasts from background org-scoped shell queries.
+  (error) => isNoOrganizationMembershipsError(error),
 ]
 
 /**
@@ -274,6 +291,30 @@ export function getApiErrorCode(error: unknown): string | null {
     typeof (detail as { code: unknown }).code === "string"
   ) {
     return (detail as { code: string }).code
+  }
+  return null
+}
+
+/**
+ * Extract a structured `field` name from an API error's detail payload, when
+ * the backend returns `{ "field": "...", ... }` for field-targeted errors.
+ */
+export function getApiErrorField(error: unknown): string | null {
+  if (!(error instanceof Error) || !("body" in error)) {
+    return null
+  }
+  const { body } = error
+  if (typeof body !== "object" || body === null || !("detail" in body)) {
+    return null
+  }
+  const { detail } = body
+  if (
+    typeof detail === "object" &&
+    detail !== null &&
+    "field" in detail &&
+    typeof detail.field === "string"
+  ) {
+    return detail.field
   }
   return null
 }

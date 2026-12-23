@@ -376,6 +376,7 @@ describe("Triggers UI extension slot integration", () => {
   })
 
   it("renders extension banners, trigger kind rows, and extra views in WorkspaceTriggers", async () => {
+    const user = userEvent.setup()
     const trigger = makeExtensionTrigger()
     mockTriggersListTriggers.mockResolvedValue({
       items: [trigger],
@@ -412,18 +413,25 @@ describe("Triggers UI extension slot integration", () => {
       },
     ]
 
-    renderWithClient(<WorkspaceTriggers />)
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
 
     expect(
       await screen.findByText("Extension workspace banner")
     ).toBeInTheDocument()
     expect(await screen.findByText("Custom intake")).toBeInTheDocument()
     expect(screen.getByText("stream://alpha")).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Extra view" })).toBeInTheDocument()
+    const viewSelect = screen.getByRole("combobox", { name: "Trigger view" })
+    expect(viewSelect).toHaveTextContent("Triggers")
+    viewSelect.focus()
+    await user.keyboard("{Enter}")
+    await user.click(await screen.findByRole("option", { name: "Extra view" }))
+    expect(mockReplace).toHaveBeenCalledWith(
+      "/workspaces/ws-1/triggers?kind=extra-overview",
+      { scroll: false }
+    )
 
-    // Selecting the extra view via search param renders its component.
     mockSearchParams = new URLSearchParams("kind=extra-overview")
-    renderWithClient(<WorkspaceTriggers />)
+    rerender(<WorkspaceTriggers />)
     expect(
       await screen.findByText("Extra workspace view for ws-1")
     ).toBeInTheDocument()
@@ -652,7 +660,8 @@ describe("Triggers UI extension slot integration", () => {
     expect(screen.getByText("Pick a workflow.")).toBeInTheDocument()
   })
 
-  it("does not forward extension kind params to GET /triggers and hides single kind tab beside extra views", async () => {
+  it("does not forward extension kind params to GET /triggers or list built-in kinds in the View select", async () => {
+    const user = userEvent.setup()
     mockTriggersListTriggers.mockResolvedValue({
       items: [],
       counts: [{ kind: "webhook", count: 2 }],
@@ -679,11 +688,15 @@ describe("Triggers UI extension slot integration", () => {
 
     renderWithClient(<WorkspaceTriggers />)
 
+    const viewSelect = screen.getByRole("combobox", { name: "Trigger view" })
+    expect(viewSelect).toHaveTextContent("Triggers")
+    viewSelect.focus()
+    await user.keyboard("{Enter}")
     expect(
-      await screen.findByRole("tab", { name: "Extra view" })
+      await screen.findByRole("option", { name: "Extra view" })
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole("tab", { name: /Webhook/i })
+      screen.queryByRole("option", { name: /Webhook/i })
     ).not.toBeInTheDocument()
     expect(mockTriggersListTriggers).toHaveBeenCalled()
     for (const call of mockTriggersListTriggers.mock.calls) {
@@ -703,6 +716,7 @@ describe("Triggers UI extension slot integration", () => {
   ])(
     "gates entitlement-scoped extra views in WorkspaceTriggers when $name",
     async ({ loading, granted, shown }) => {
+      const user = userEvent.setup()
       mockEntitlements = { loading, granted }
       mockExtensions.extraViews = [
         {
@@ -724,24 +738,31 @@ describe("Triggers UI extension slot integration", () => {
 
       renderWithClient(<WorkspaceTriggers />)
 
+      const viewSelect = screen.getByRole("combobox", { name: "Trigger view" })
+      // An unavailable deep link falls back to the default Triggers view.
+      expect(viewSelect).toHaveTextContent(shown ? "Gated view" : "Triggers")
+      if (shown) {
+        expect(screen.getByText("Gated view body")).toBeInTheDocument()
+      } else {
+        expect(screen.queryByText("Gated view body")).not.toBeInTheDocument()
+      }
+
+      viewSelect.focus()
+      await user.keyboard("{Enter}")
       expect(
-        await screen.findByRole("tab", { name: "Open view" })
+        await screen.findByRole("option", { name: "Open view" })
       ).toBeInTheDocument()
       if (shown) {
         expect(
-          screen.getByRole("tab", { name: "Gated view" })
+          screen.getByRole("option", { name: "Gated view", selected: true })
         ).toBeInTheDocument()
-        expect(screen.getByText("Gated view body")).toBeInTheDocument()
       } else {
         expect(
-          screen.queryByRole("tab", { name: "Gated view" })
+          screen.queryByRole("option", { name: "Gated view" })
         ).not.toBeInTheDocument()
-        expect(screen.queryByText("Gated view body")).not.toBeInTheDocument()
-        // The deep link falls back to All, like an unknown kind.
-        expect(screen.getByRole("tab", { name: /^All/ })).toHaveAttribute(
-          "aria-selected",
-          "true"
-        )
+        expect(
+          screen.getByRole("option", { name: "Triggers", selected: true })
+        ).toBeInTheDocument()
       }
     }
   )

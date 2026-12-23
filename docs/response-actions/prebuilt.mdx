@@ -1,0 +1,130 @@
+---
+title: "Pre-built Response Actions"
+sidebarTitle: "Pre-built"
+description: "Build a Response Action from an integration action, with respond, check, and revert pairs."
+---
+
+Pre-built Response Actions wrap an action from the [integrations catalog](/integrations/overview). Every `tools.*` action in the catalog can be a Response Action, a check, or a revert.
+
+```yaml response_actions/isolate-machine.yml
+version: 1
+type: response_action
+id: 6f1c2a54-9b0e-4c57-8a3d-2e7f41c0b9d2
+ref: isolate_machine
+title: Isolate machine
+action: tools.microsoft_defender_endpoint.isolate_machine
+args:
+  machine_id: ${{ TRIGGER.machine_id }}
+  isolation_type: Full
+  comment: Isolated from a Tracecat case
+check:
+  action: tools.microsoft_defender_endpoint.get_machine
+  args:
+    machine_id: ${{ TRIGGER.machine_id }}
+revert:
+  action: tools.microsoft_defender_endpoint.unisolate_machine
+  args:
+    machine_id: ${{ TRIGGER.machine_id }}
+    comment: Released from a Tracecat case
+classification:
+  defend:
+    - D3-NI
+```
+
+- Integrations ship the response and its inverse as a pair, so one file covers respond, check, and revert.
+- The action runs with the integration's [credentials](/automations/integrations/prebuilt-credentials) from your workspace.
+- `args` are the action's own inputs. Read the analyst's input with `${{ TRIGGER.<field> }}`.
+
+## Respond, check, and revert pairs
+
+| Response | Respond | Check | Revert |
+| --- | --- | --- | --- |
+| Contain host (CrowdStrike) | `tools.crowdstrike.contain_hosts` | `tools.crowdstrike.get_hosts` | `tools.crowdstrike.lift_host_containment` |
+| Isolate machine (Microsoft Defender) | `tools.microsoft_defender_endpoint.isolate_machine` | `tools.microsoft_defender_endpoint.get_machine` | `tools.microsoft_defender_endpoint.unisolate_machine` |
+| Isolate endpoint (SentinelOne) | `tools.sentinel_one.disconnect_device` | `tools.sentinel_one.lookup_agent_hostname` | `tools.sentinel_one.connect_to_network` |
+| Suspend user (Okta) | `tools.okta.suspend_user` | `tools.okta.get_user` | `tools.okta.unsuspend_user` |
+
+<CodeGroup>
+
+```yaml CrowdStrike
+ref: contain_host
+title: Contain host
+action: tools.crowdstrike.contain_hosts
+args:
+  ids:
+    - ${{ TRIGGER.device_id }}
+check:
+  action: tools.crowdstrike.get_hosts
+  args:
+    ids:
+      - ${{ TRIGGER.device_id }}
+revert:
+  action: tools.crowdstrike.lift_host_containment
+  args:
+    ids:
+      - ${{ TRIGGER.device_id }}
+classification:
+  defend:
+    - D3-NI
+```
+
+```yaml SentinelOne
+ref: isolate_endpoint
+title: Isolate endpoint
+action: tools.sentinel_one.disconnect_device
+args:
+  endpoint_id: ${{ TRIGGER.endpoint_id }}
+revert:
+  action: tools.sentinel_one.connect_to_network
+  args:
+    endpoint_id: ${{ TRIGGER.endpoint_id }}
+classification:
+  defend:
+    - D3-NI
+```
+
+```yaml Okta
+ref: suspend_user
+title: Suspend user
+action: tools.okta.suspend_user
+args:
+  user_id: ${{ TRIGGER.user_id }}
+check:
+  action: tools.okta.get_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+revert:
+  action: tools.okta.unsuspend_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+classification:
+  defend:
+    - D3-AL
+```
+
+</CodeGroup>
+
+<Note>
+  Some responses have no inverse. `tools.okta.revoke_sessions` and `tools.microsoft_entra.revoke_user_sign_in_sessions` end sessions that cannot be restored, so leave `revert` out.
+</Note>
+
+![Pre-built action picked for a new Response Action](/img/response-actions/response-action-new-action.png)
+
+## Classify with MITRE D3FEND
+
+```yaml
+classification:
+  defend:
+    - D3-NI # Network Isolation
+    - D3-AL # Account Locking
+```
+
+- `defend` lists [MITRE D3FEND](https://d3fend.mitre.org/) technique IDs.
+- Techniques show as tags on the Response Action and on the task that runs it.
+
+## Related pages
+
+- See [Custom Response Actions](/response-actions/custom) to build a Response Action from a workflow, agent, or custom action.
+- See [Create a Response Action](/response-actions/create-response-action) to add one of these in the app.
+- See [Integrations](/integrations/overview) for every pre-built action and its inputs.
+- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) for the file format in a repository.

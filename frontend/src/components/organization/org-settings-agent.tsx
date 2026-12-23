@@ -39,14 +39,24 @@ import {
   getModelLifecycleNote,
 } from "@/components/agents/agent-model-combobox"
 import { ProviderIcon } from "@/components/icons"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { AlertNotification } from "@/components/notifications"
+import {
+  type CatalogMatchFields,
+  type MatchableCatalogRow,
+  ModelMatchPickerDialog,
+  ModelMatchStatusRow,
+  pickCatalogMatchFields,
+  useCatalogModelMatch,
+} from "@/components/organization/model-match-picker-dialog"
 import { AgentCredentialsDialog } from "@/components/organization/org-agent-credentials-dialog"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
+import { RbacListItem } from "@/components/organization/rbac-list-item"
 import {
-  RbacListContainer,
-  RbacListItem,
-} from "@/components/organization/rbac-list-item"
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -59,13 +69,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Collapsible,
   CollapsibleContent,
@@ -80,12 +83,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Form,
   FormControl,
@@ -96,6 +94,12 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
@@ -412,7 +416,7 @@ type ModelSelection = {
   model_name: string
 }
 
-interface ModelCatalogEntry {
+interface ModelCatalogEntry extends Partial<CatalogMatchFields> {
   id: string
   source_id: string | null
   source_name: string | null
@@ -432,7 +436,6 @@ interface BuiltInCatalogEntry extends ModelCatalogEntry {
   credential_provider?: string | null
   credential_label?: string | null
   credentials_configured?: boolean
-  organization_id?: string | null
   metadata_display_name?: string | null
   bedrock_subscription_status?: BedrockSubscriptionStatus | null
 }
@@ -721,14 +724,26 @@ function formatTokenCount(value: number | null): string {
   }).format(value)
 }
 
-function getModelContextLabel(model: { metadata?: unknown | null }): string {
-  return formatTokenCount(getMetadataNumber(model.metadata, "max_input_tokens"))
+function getModelContextLabel(model: {
+  metadata?: unknown | null
+  matched_entry?: { max_input_tokens?: number | null } | null
+}): string {
+  return formatTokenCount(
+    getMetadataNumber(model.metadata, "max_input_tokens") ??
+      model.matched_entry?.max_input_tokens ??
+      null
+  )
 }
 
-function getModelOutputLabel(model: { metadata?: unknown | null }): string {
+function getModelOutputLabel(model: {
+  metadata?: unknown | null
+  matched_entry?: { max_output_tokens?: number | null } | null
+}): string {
   return formatTokenCount(
     getMetadataNumber(model.metadata, "max_output_tokens") ??
-      getMetadataNumber(model.metadata, "max_tokens")
+      getMetadataNumber(model.metadata, "max_tokens") ??
+      model.matched_entry?.max_output_tokens ??
+      null
   )
 }
 
@@ -1244,10 +1259,14 @@ function CustomProviderDialog({
 function CustomSourceModelRow({
   disabled,
   model,
+  onClearMatch,
+  onOpenMatchPicker,
   onToggle,
 }: {
   disabled: boolean
   model: ModelCatalogEntry
+  onClearMatch: (model: MatchableCatalogRow) => Promise<void>
+  onOpenMatchPicker: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
 }) {
   const title = getCustomSourceModelTitle(model)
@@ -1267,67 +1286,77 @@ function CustomSourceModelRow({
   ].filter(Boolean)
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <div className="min-w-0 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="truncate text-sm font-medium">{title}</p>
-          <Badge variant="outline">{model.model_provider}</Badge>
-          {model.base_url ? <Badge variant="outline">Custom URL</Badge> : null}
-        </div>
-        {detailParts.length ? (
-          <p className="truncate text-xs text-muted-foreground">
-            {detailParts.join(" · ")}
-          </p>
-        ) : null}
-        {capabilityParts.length ? (
-          <p className="truncate text-xs text-muted-foreground">
-            {capabilityParts.join(" · ")}
-          </p>
-        ) : null}
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            aria-label="Model actions"
+    <RowMenuTarget>
+      <div className="flex items-center justify-between gap-4 px-4 py-3">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate text-sm font-medium">{title}</p>
+            <Badge variant="outline">{model.model_provider}</Badge>
+            {model.base_url ? (
+              <Badge variant="outline">Custom URL</Badge>
+            ) : null}
+          </div>
+          {detailParts.length ? (
+            <p className="truncate text-xs text-muted-foreground">
+              {detailParts.join(" · ")}
+            </p>
+          ) : null}
+          {capabilityParts.length ? (
+            <p className="truncate text-xs text-muted-foreground">
+              {capabilityParts.join(" · ")}
+            </p>
+          ) : null}
+          <ModelMatchStatusRow
             disabled={disabled}
-            size="icon"
-            type="button"
-            variant="ghost"
-          >
-            <MoreVertical className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            onSelect={() => {
-              void onToggle(model)
-            }}
-          >
-            {model.enabled ? "Disable" : "Enable"}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={async () => {
-              try {
-                await navigator.clipboard.writeText(model.id)
-                toast({
-                  title: "Copied",
-                  description: `Catalog ID ${model.id} copied to clipboard.`,
-                })
-              } catch {
-                toast({
-                  title: "Copy failed",
-                  description:
-                    "Could not copy the catalog ID to your clipboard.",
-                  variant: "destructive",
-                })
-              }
-            }}
-          >
-            Copy catalog ID
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+            model={model}
+            onClearMatch={onClearMatch}
+            onOpenMatchPicker={onOpenMatchPicker}
+          />
+        </div>
+        <RowMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              aria-label="Model actions"
+              disabled={disabled}
+              size="icon"
+              type="button"
+              variant="ghost"
+            >
+              <MoreVertical className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <RowMenuContent align="end">
+            <RowMenuItem
+              onSelect={() => {
+                void onToggle(model)
+              }}
+            >
+              {model.enabled ? "Disable" : "Enable"}
+            </RowMenuItem>
+            <RowMenuItem
+              onSelect={async () => {
+                try {
+                  await navigator.clipboard.writeText(model.id)
+                  toast({
+                    title: "Copied",
+                    description: `Catalog ID ${model.id} copied to clipboard.`,
+                  })
+                } catch {
+                  toast({
+                    title: "Copy failed",
+                    description:
+                      "Could not copy the catalog ID to your clipboard.",
+                    variant: "destructive",
+                  })
+                }
+              }}
+            >
+              Copy catalog ID
+            </RowMenuItem>
+          </RowMenuContent>
+        </RowMenu>
+      </div>
+    </RowMenuTarget>
   )
 }
 
@@ -1337,6 +1366,8 @@ function ProviderAllowlistModelRow({
   label,
   model,
   showCapabilityColumns,
+  onClearMatch,
+  onOpenMatchPicker,
   onToggle,
   onEdit,
   onDelete,
@@ -1347,6 +1378,8 @@ function ProviderAllowlistModelRow({
   label: string
   model: BuiltInCatalogEntry
   showCapabilityColumns: boolean
+  onClearMatch?: (model: MatchableCatalogRow) => Promise<void>
+  onOpenMatchPicker?: (model: MatchableCatalogRow) => void
   onToggle: (model: ModelCatalogEntry) => Promise<void>
   onEdit?: (model: BuiltInCatalogEntry) => void
   onDelete?: (model: BuiltInCatalogEntry) => void
@@ -1365,121 +1398,134 @@ function ProviderAllowlistModelRow({
   const statusMessage = model.readiness_message
   const isCloudCatalogModel = isCloudCatalogProvider(model.model_provider)
   const isOrgScoped = model.organization_id != null
+  const supportsModelMatch = isOrgScoped
   const showOverflowMenu =
     isOrgScoped && isCloudCatalogModel && (onEdit || onDelete)
 
   return (
     <div className="border-b border-border/40 py-3 last:border-b-0">
-      <div
-        className={cn(
-          "grid gap-3 sm:items-center sm:gap-4",
-          showCapabilityColumns
-            ? canManageModels
-              ? "sm:grid-cols-[minmax(0,1fr)_88px_88px_7rem_2rem]"
-              : "sm:grid-cols-[minmax(0,1fr)_88px_88px_2rem]"
-            : canManageModels
-              ? "sm:grid-cols-[minmax(0,1fr)_7rem_2rem]"
-              : "sm:grid-cols-[minmax(0,1fr)_2rem]"
-        )}
-      >
-        <div className="min-w-0 space-y-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <p
-              className="min-w-0 truncate text-sm font-medium"
-              title={model.model_name}
-            >
-              {label}
-            </p>
-            {subscriptionStatus ? (
-              <BedrockSubscriptionBadge status={subscriptionStatus} />
-            ) : null}
-            {canSubscribe ? (
-              <Button
-                className="h-6 shrink-0 px-2 text-xs"
-                disabled={disabled || subscribePending}
-                onClick={async () => {
-                  setSubscribePending(true)
-                  try {
-                    await onSubscribe(model)
-                  } finally {
-                    setSubscribePending(false)
-                  }
-                }}
-                size="sm"
-                variant="outline"
+      <RowMenuTarget>
+        <div
+          className={cn(
+            "grid gap-3 sm:items-center sm:gap-4",
+            showCapabilityColumns
+              ? canManageModels
+                ? "sm:grid-cols-[minmax(0,1fr)_88px_88px_7rem_2rem]"
+                : "sm:grid-cols-[minmax(0,1fr)_88px_88px_2rem]"
+              : canManageModels
+                ? "sm:grid-cols-[minmax(0,1fr)_7rem_2rem]"
+                : "sm:grid-cols-[minmax(0,1fr)_2rem]"
+          )}
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <p
+                className="min-w-0 truncate text-sm font-medium"
+                title={model.model_name}
               >
-                {subscribePending ? (
-                  <Loader2 className="mr-1 size-3 animate-spin" />
-                ) : null}
-                Subscribe
-              </Button>
+                {label}
+              </p>
+              {subscriptionStatus ? (
+                <BedrockSubscriptionBadge status={subscriptionStatus} />
+              ) : null}
+              {canSubscribe ? (
+                <Button
+                  className="h-6 shrink-0 px-2 text-xs"
+                  disabled={disabled || subscribePending}
+                  onClick={async () => {
+                    setSubscribePending(true)
+                    try {
+                      await onSubscribe(model)
+                    } finally {
+                      setSubscribePending(false)
+                    }
+                  }}
+                  size="sm"
+                  variant="outline"
+                >
+                  {subscribePending ? (
+                    <Loader2 className="mr-1 size-3 animate-spin" />
+                  ) : null}
+                  Subscribe
+                </Button>
+              ) : null}
+            </div>
+            {showCapabilityColumns ? (
+              <p className="text-xs text-muted-foreground sm:hidden">
+                {getModelContextLabel(model)} ctx {"·"}{" "}
+                {getModelOutputLabel(model)} out
+              </p>
+            ) : null}
+            {statusMessage ? (
+              <p className="text-xs text-muted-foreground">{statusMessage}</p>
+            ) : null}
+            {supportsModelMatch ? (
+              <ModelMatchStatusRow
+                disabled={disabled || !canManageModels}
+                model={model}
+                onClearMatch={canManageModels ? onClearMatch : undefined}
+                onOpenMatchPicker={
+                  canManageModels ? onOpenMatchPicker : undefined
+                }
+              />
             ) : null}
           </div>
           {showCapabilityColumns ? (
-            <p className="text-xs text-muted-foreground sm:hidden">
-              {getModelContextLabel(model)} ctx {"·"}{" "}
-              {getModelOutputLabel(model)} out
-            </p>
+            <>
+              <p className="hidden text-right text-xs text-muted-foreground sm:block">
+                {getModelContextLabel(model)}
+              </p>
+              <p className="hidden text-right text-xs text-muted-foreground sm:block">
+                {getModelOutputLabel(model)}
+              </p>
+            </>
           ) : null}
-          {statusMessage ? (
-            <p className="text-xs text-muted-foreground">{statusMessage}</p>
+          {canManageModels ? (
+            <div className="flex items-center justify-center">
+              <Button
+                className="w-24"
+                disabled={disabled || !canEnable}
+                onClick={() => {
+                  void onToggle(model)
+                }}
+                size="sm"
+                variant={model.enabled ? "secondary" : "outline"}
+              >
+                {model.enabled ? "Disallow" : "Allow"}
+              </Button>
+            </div>
           ) : null}
-        </div>
-        {showCapabilityColumns ? (
-          <>
-            <p className="hidden text-right text-xs text-muted-foreground sm:block">
-              {getModelContextLabel(model)}
-            </p>
-            <p className="hidden text-right text-xs text-muted-foreground sm:block">
-              {getModelOutputLabel(model)}
-            </p>
-          </>
-        ) : null}
-        {canManageModels ? (
-          <div className="flex items-center justify-center">
-            <Button
-              className="w-24"
-              disabled={disabled || !canEnable}
-              onClick={() => {
-                void onToggle(model)
-              }}
-              size="sm"
-              variant={model.enabled ? "secondary" : "outline"}
-            >
-              {model.enabled ? "Disallow" : "Allow"}
-            </Button>
+          <div className="flex items-center justify-end">
+            {showOverflowMenu ? (
+              <RowMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    aria-label="Model actions"
+                    disabled={disabled}
+                    size="icon"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <MoreVertical className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <RowMenuContent align="end">
+                  {onEdit ? (
+                    <RowMenuItem onSelect={() => onEdit(model)}>
+                      Edit
+                    </RowMenuItem>
+                  ) : null}
+                  {onDelete ? (
+                    <RowMenuItem onSelect={() => onDelete(model)}>
+                      Delete
+                    </RowMenuItem>
+                  ) : null}
+                </RowMenuContent>
+              </RowMenu>
+            ) : null}
           </div>
-        ) : null}
-        <div className="flex items-center justify-end">
-          {showOverflowMenu ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  aria-label="Model actions"
-                  disabled={disabled}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <MoreVertical className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {onEdit ? (
-                  <DropdownMenuItem onSelect={() => onEdit(model)}>
-                    Edit
-                  </DropdownMenuItem>
-                ) : null}
-                {onDelete ? (
-                  <DropdownMenuItem onSelect={() => onDelete(model)}>
-                    Delete
-                  </DropdownMenuItem>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
         </div>
-      </div>
+      </RowMenuTarget>
     </div>
   )
 }
@@ -1490,6 +1536,7 @@ function ProviderConnectionItem({
   enabledCount,
   isExpanded,
   onAddCatalogModel,
+  onClearModelMatch,
   onConfigureProvider,
   onDeleteCatalogModel,
   onDeleteCredentials,
@@ -1497,6 +1544,7 @@ function ProviderConnectionItem({
   onEditCatalogModel,
   onEnableAllModels,
   onExpandedChange,
+  onOpenModelMatchPicker,
   onRefreshModels,
   onSubscribeModel,
   onToggleModel,
@@ -1508,6 +1556,7 @@ function ProviderConnectionItem({
   enabledCount: number
   isExpanded: boolean
   onAddCatalogModel?: (provider: string) => void
+  onClearModelMatch?: (model: MatchableCatalogRow) => Promise<void>
   onConfigureProvider: (provider: string) => void
   onRefreshModels?: (provider: string) => void
   onSubscribeModel?: (model: BuiltInCatalogEntry) => Promise<void>
@@ -1518,6 +1567,7 @@ function ProviderConnectionItem({
   onEditCatalogModel?: (model: BuiltInCatalogEntry) => void
   onEnableAllModels: (provider: string, label: string) => Promise<void>
   onExpandedChange: (expanded: boolean) => void
+  onOpenModelMatchPicker?: (model: MatchableCatalogRow) => void
   onToggleModel: (model: ModelCatalogEntry) => Promise<void>
   provider: BuiltInProviderConnection
 }) {
@@ -1641,95 +1691,69 @@ function ProviderConnectionItem({
               Disconnect
             </Button>
           </div>
-        ) : (
-          <div className="rounded-lg border border-dashed px-4 py-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <p className="text-sm font-medium">Connect {provider.label}</p>
-                <p className="text-xs text-muted-foreground">
-                  Use the Connect action above to add organization credentials
-                  before these models can be enabled for organization use.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
+        ) : null}
 
         {provider.last_error ? (
-          <div className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">
+          <div role="alert" className="text-sm text-destructive">
             {provider.last_error}
           </div>
         ) : null}
 
         {canManageModels ? (
-          <div className="rounded-lg border px-4 py-3">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="space-y-1">
-                <p className="text-sm font-medium">Model access</p>
-                <p className="text-xs text-muted-foreground">
-                  {allowAllChecked
-                    ? `All selectable ${provider.label} models are allowed. Turn this off to manage a whitelist.`
-                    : `Use a whitelist to choose which ${provider.label} models can appear in default-model and preset selection.`}
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <span
-                  className={cn(
-                    "text-xs font-medium",
-                    allowAllChecked
-                      ? "text-foreground"
-                      : "text-muted-foreground"
-                  )}
-                >
-                  Allow all
+          <SettingsRow
+            label="Allow all models"
+            description={
+              <>
+                <span className="block">
+                  Enable all selectable models from this provider.
                 </span>
-                <Switch
-                  checked={allowAllChecked}
-                  disabled={
-                    disabled ||
-                    !provider.credentials_configured ||
-                    !selectableProviderModelCount
-                  }
-                  onCheckedChange={(checked) => {
-                    if (checked) {
-                      setIsWhitelistMode(false)
-                      setAllowAllOverride(true)
-                      setEnabledCountOverride(selectableProviderModelCount)
-                      void onEnableAllModels(
-                        provider.provider,
-                        provider.label
-                      ).catch(() => {
-                        setAllowAllOverride(null)
-                        setEnabledCountOverride(null)
-                      })
-                      return
-                    }
-                    setIsWhitelistMode(true)
-                    setAllowAllOverride(false)
-                    setEnabledCountOverride(0)
-                    void onDisableAllModels(
-                      provider.provider,
-                      provider.label
-                    ).catch(() => {
-                      setIsWhitelistMode(false)
-                      setAllowAllOverride(null)
-                      setEnabledCountOverride(null)
-                    })
-                  }}
-                  size="md"
-                />
-              </div>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <ProviderMetaPill active={enabledSelectableProviderCount > 0}>
-                {selectableProviderModelCount
-                  ? `${enabledSelectableProviderCount} of ${selectableProviderModelCount} models enabled`
-                  : provider.credentials_configured
-                    ? "No selectable models available"
-                    : "Connect to manage platform models"}
-              </ProviderMetaPill>
-            </div>
-          </div>
+                {selectableProviderModelCount > 0 && (
+                  <span className="block">
+                    {enabledSelectableProviderCount} of{" "}
+                    {selectableProviderModelCount} models enabled
+                  </span>
+                )}
+              </>
+            }
+            className="px-0"
+          >
+            <Switch
+              aria-label="Allow all models"
+              checked={allowAllChecked}
+              disabled={
+                disabled ||
+                !provider.credentials_configured ||
+                !selectableProviderModelCount
+              }
+              onCheckedChange={(checked) => {
+                if (checked) {
+                  setIsWhitelistMode(false)
+                  setAllowAllOverride(true)
+                  setEnabledCountOverride(selectableProviderModelCount)
+                  void onEnableAllModels(
+                    provider.provider,
+                    provider.label
+                  ).catch(() => {
+                    setAllowAllOverride(null)
+                    setEnabledCountOverride(null)
+                  })
+                  return
+                }
+                setIsWhitelistMode(true)
+                setAllowAllOverride(false)
+                setEnabledCountOverride(0)
+                void onDisableAllModels(
+                  provider.provider,
+                  provider.label
+                ).catch(() => {
+                  setIsWhitelistMode(false)
+                  setAllowAllOverride(null)
+                  setEnabledCountOverride(null)
+                })
+              }}
+              size="md"
+            />
+          </SettingsRow>
         ) : null}
 
         {provider.credentials_configured ? (
@@ -1757,11 +1781,11 @@ function ProviderConnectionItem({
               ) : null}
             </div>
             {providerModels.length ? (
-              <ScrollArea className="h-96 rounded-lg border">
+              <ScrollArea className="h-96">
                 <div className="px-4">
                   <div
                     className={cn(
-                      "hidden gap-4 border-b border-border/40 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground sm:grid",
+                      "hidden gap-4 border-b border-border/40 py-3 text-xs font-medium text-muted-foreground sm:grid",
                       showCapabilityColumns
                         ? canManageModels
                           ? "grid-cols-[minmax(0,1fr)_88px_88px_7rem_2rem]"
@@ -1790,8 +1814,10 @@ function ProviderConnectionItem({
                       key={getModelSelectionKey(toModelSelection(model))}
                       label={rowLabels.get(model.id) ?? model.model_name}
                       model={model}
+                      onClearMatch={onClearModelMatch}
                       onDelete={onDeleteCatalogModel}
                       onEdit={onEditCatalogModel}
+                      onOpenMatchPicker={onOpenModelMatchPicker}
                       onSubscribe={onSubscribeModel}
                       showCapabilityColumns={showCapabilityColumns}
                       onToggle={async (nextModel) => {
@@ -1818,18 +1844,23 @@ function ProviderConnectionItem({
                 </div>
               </ScrollArea>
             ) : (
-              <div className="rounded-md border border-dashed px-3 py-4 text-sm text-muted-foreground">
-                {catalogQueryInput.trim()
-                  ? `No ${provider.label} models matched this search.`
-                  : "No selectable models are currently available for this provider."}
-              </div>
+              <ListEmptyState
+                className="!min-h-40"
+                title="No models"
+                description={
+                  catalogQueryInput.trim()
+                    ? "Try a different search."
+                    : "No selectable models are available for this provider."
+                }
+              />
             )}
           </div>
         ) : (
-          <div className="rounded-md border border-dashed px-3 py-4 text-sm text-muted-foreground">
-            Connect this provider, then allow the platform models your
-            organization should be able to choose.
-          </div>
+          <ListEmptyState
+            className="!min-h-40"
+            title="Provider not connected"
+            description="Connect this provider to manage its models."
+          />
         )}
       </div>
     </RbacListItem>
@@ -2134,6 +2165,8 @@ export function OrgSettingsAgentForm() {
   } | null>(null)
   const [deletingCatalogEntry, setDeletingCatalogEntry] =
     useState<AgentCatalogRead | null>(null)
+  const [matchingCatalogEntry, setMatchingCatalogEntry] =
+    useState<MatchableCatalogRow | null>(null)
 
   const { providerConfigs, providerConfigsLoading, providerConfigsError } =
     useProviderCredentialConfigs()
@@ -2311,7 +2344,7 @@ export function OrgSettingsAgentForm() {
               credentials_configured: credentialsConfigured,
               credential_provider: providerConfig.provider,
               credential_label: providerConfig.label,
-              organization_id: entry.organization_id,
+              ...pickCatalogMatchFields(entry),
               metadata_display_name: getCatalogMetadataString(
                 entry.model_metadata,
                 "display_name"
@@ -2390,6 +2423,7 @@ export function OrgSettingsAgentForm() {
               metadata: entry.model_metadata,
               base_url: provider.base_url,
               enabled: enabledCatalogIdToAccess.has(entry.id),
+              ...pickCatalogMatchFields(entry),
             })
           )
 
@@ -2551,6 +2585,10 @@ export function OrgSettingsAgentForm() {
       })
     },
   })
+  const {
+    saveMatchOverride: handleSaveModelMatchOverride,
+    clearMatch: handleClearModelMatch,
+  } = useCatalogModelMatch()
 
   async function handleDeleteBuiltInCredentials(
     provider: string,
@@ -2857,171 +2895,150 @@ export function OrgSettingsAgentForm() {
     : false
 
   return (
-    <div className="space-y-12">
+    <>
       {pageError ? (
-        <AlertNotification
-          level="error"
-          message={
-            getApiErrorDetail(pageError) ?? "Unable to load agent settings."
-          }
-        />
+        <p role="alert" className="text-sm text-destructive">
+          {getApiErrorDetail(pageError) ?? "Unable to load agent settings."}
+        </p>
       ) : null}
 
-      <section className="space-y-4">
-        <div className="space-y-1">
-          <h3 className="text-lg font-semibold tracking-tight">
-            Default model
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            Choose the organization-wide default from the models enabled for
-            this organization.
-          </p>
-        </div>
-
-        {defaultModelSectionLoading ? (
-          <CenteredSpinner />
-        ) : !defaultModelOptions.length ? (
-          <p className="text-sm text-muted-foreground">
-            Enable at least one model below to choose a default.
-          </p>
-        ) : (
-          <Select
-            disabled={isSelectionUpdating}
-            onValueChange={(catalogId) => {
-              if (catalogId === defaultModelSelection?.catalog_id) {
-                return
-              }
-              void handleDefaultModelChange(catalogId)
-            }}
-            value={currentDefaultModelOption?.catalog_id ?? ""}
+      <SettingsSection title="Models">
+        <SettingsCard>
+          <SettingsRow
+            label="Default model"
+            description={
+              isSelectionUpdating
+                ? "Saving changes…"
+                : "The default for agents in this organization."
+            }
           >
-            <SelectTrigger className="h-12 px-4 [&>svg]:shrink-0">
-              {currentDefaultModelOption ? (
-                <div className="flex min-w-0 items-center gap-3 text-left">
-                  <ProviderIcon
-                    className="size-5 rounded-sm p-0.5"
-                    providerId={getProviderIconId(
-                      currentDefaultModelOption.model_provider
-                    )}
-                  />
-                  <div className="min-w-0 space-y-0.5">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {currentDefaultModelOption.model_name}
-                      </span>
-                      {currentDefaultModelOption.lifecycle ? (
-                        <span
-                          className="shrink-0 text-xs text-muted-foreground"
-                          title={
-                            getModelLifecycleNote(
-                              currentDefaultModelOption.lifecycle
-                            ) ?? undefined
-                          }
-                        >
-                          {getModelLifecycleLabel(
-                            currentDefaultModelOption.lifecycle
-                          )}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {currentDefaultModelOption.source_label}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <SelectValue placeholder="Choose a default model" />
-              )}
-            </SelectTrigger>
-            <SelectContent>
-              {defaultModelOptions.map((model) => {
-                const isSelected =
-                  model.catalog_id === defaultModelSelection?.catalog_id
-
-                return (
-                  <SelectItem key={model.catalog_id} value={model.catalog_id}>
-                    <div className="flex min-w-0 items-start gap-3 py-1">
+            {defaultModelSectionLoading ? (
+              <CenteredSpinner />
+            ) : !defaultModelOptions.length ? (
+              <p className="text-xs text-muted-foreground">
+                Enable a model to choose a default.
+              </p>
+            ) : (
+              <Select
+                disabled={isSelectionUpdating}
+                onValueChange={(catalogId) => {
+                  if (catalogId === defaultModelSelection?.catalog_id) {
+                    return
+                  }
+                  void handleDefaultModelChange(catalogId)
+                }}
+                value={currentDefaultModelOption?.catalog_id ?? ""}
+              >
+                <SelectTrigger
+                  aria-label="Default model"
+                  className="h-9 w-72 [&>svg]:shrink-0"
+                >
+                  {currentDefaultModelOption ? (
+                    <div className="flex min-w-0 items-center gap-3 text-left">
                       <ProviderIcon
-                        className="mt-0.5 size-5 rounded-sm p-0.5"
-                        providerId={getProviderIconId(model.model_provider)}
+                        className="size-5 rounded-sm p-0.5"
+                        providerId={getProviderIconId(
+                          currentDefaultModelOption.model_provider
+                        )}
                       />
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="truncate text-sm font-medium">
-                            {model.model_name}
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {currentDefaultModelOption.model_name}
                           </span>
-                          {isSelected ? (
-                            <span className="shrink-0 text-xs text-muted-foreground">
-                              Current default
+                          {currentDefaultModelOption.lifecycle ? (
+                            <span
+                              className="shrink-0 text-xs text-muted-foreground"
+                              title={
+                                getModelLifecycleNote(
+                                  currentDefaultModelOption.lifecycle
+                                ) ?? undefined
+                              }
+                            >
+                              {getModelLifecycleLabel(
+                                currentDefaultModelOption.lifecycle
+                              )}
                             </span>
                           ) : null}
-                        </div>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {model.source_label}
-                        </p>
-                        {model.lifecycle ? (
-                          <p className="truncate text-xs text-muted-foreground">
-                            {getModelLifecycleNote(model.lifecycle)}
-                          </p>
-                        ) : null}
+                        </span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {currentDefaultModelOption.source_label}
+                        </span>
                       </div>
                     </div>
-                  </SelectItem>
-                )
-              })}
-            </SelectContent>
-          </Select>
-        )}
+                  ) : (
+                    <SelectValue placeholder="Choose a default model" />
+                  )}
+                </SelectTrigger>
+                <SelectContent>
+                  {defaultModelOptions.map((model) => {
+                    const isSelected =
+                      model.catalog_id === defaultModelSelection?.catalog_id
 
-        {isSelectionUpdating ? (
-          <p className="text-xs text-muted-foreground">Saving changes…</p>
-        ) : null}
+                    return (
+                      <SelectItem
+                        key={model.catalog_id}
+                        value={model.catalog_id}
+                      >
+                        <div className="flex min-w-0 items-start gap-3 py-1">
+                          <ProviderIcon
+                            className="mt-0.5 size-5 rounded-sm p-0.5"
+                            providerId={getProviderIconId(model.model_provider)}
+                          />
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate text-sm font-medium">
+                                {model.model_name}
+                              </span>
+                              {isSelected ? (
+                                <span className="shrink-0 text-xs text-muted-foreground">
+                                  Current default
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {model.source_label}
+                            </p>
+                            {model.lifecycle ? (
+                              <p className="truncate text-xs text-muted-foreground">
+                                {getModelLifecycleNote(model.lifecycle)}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                      </SelectItem>
+                    )
+                  })}
+                </SelectContent>
+              </Select>
+            )}
+          </SettingsRow>
+          <SettingsRow
+            label="Auto-migrate retired models"
+            description="Use the replacement when a provider retires a model and the replacement is enabled."
+          >
+            <Switch
+              aria-label="Auto-migrate retired models"
+              checked={
+                agentSettings?.agent_auto_migrate_retired_models ?? false
+              }
+              disabled={!agentSettings || updateAgentSettingsIsPending}
+              onCheckedChange={(checked) => {
+                void updateAgentSettings({
+                  requestBody: { agent_auto_migrate_retired_models: checked },
+                })
+              }}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
-        <div className="flex items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-sm font-medium">Auto-migrate retired models</p>
-            <p className="text-xs text-muted-foreground">
-              Runs on a model its provider has retired move to the replacement
-              model, if it is enabled. Otherwise they keep the retired model.
-            </p>
-          </div>
-          <Switch
-            aria-label="Auto-migrate retired models"
-            checked={agentSettings?.agent_auto_migrate_retired_models ?? false}
-            disabled={!agentSettings || updateAgentSettingsIsPending}
-            onCheckedChange={(checked) => {
-              void updateAgentSettings({
-                requestBody: { agent_auto_migrate_retired_models: checked },
-              })
-            }}
-          />
-        </div>
-      </section>
-
-      <section className="space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              Provider connections
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Connect a provider, open it, and allow the organization-level
-              models your workspaces can draw from.
-            </p>
-          </div>
-        </div>
-        <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">
-            {agentAddonsEnabled
-              ? "The platform catalog stays shared, while each workspace can still restrict itself to a smaller subset of the organization-enabled catalog."
-              : "Connect providers here. Upgrade to manage which organization-level models are enabled."}
-          </p>
-        </div>
-        <div className="space-y-4">
+      <SettingsSection title="Provider connections">
+        <SettingsCard>
           {providerSectionLoading ? (
             <CenteredSpinner />
           ) : builtInProviders.length ? (
-            <RbacListContainer>
+            <>
               {builtInProviders.map((provider) => {
                 const enabledCount = provider.discovered_models.filter(
                   (model) => model.enabled
@@ -3046,6 +3063,9 @@ export function OrgSettingsAgentForm() {
                         ? handleOpenAddCatalogModel
                         : undefined
                     }
+                    onClearModelMatch={async (model) => {
+                      await handleClearModelMatch(model.id, model.model_name)
+                    }}
                     onConfigureProvider={setCredentialsProvider}
                     onDeleteCatalogModel={
                       supportsCatalogAuthoring
@@ -3063,6 +3083,7 @@ export function OrgSettingsAgentForm() {
                     onExpandedChange={(expanded) => {
                       setExpandedProvider(expanded ? provider.provider : null)
                     }}
+                    onOpenModelMatchPicker={setMatchingCatalogEntry}
                     onRefreshModels={
                       supportsModelRefresh(provider.provider)
                         ? handleRefreshBuiltInProvider
@@ -3079,123 +3100,122 @@ export function OrgSettingsAgentForm() {
                   />
                 )
               })}
-            </RbacListContainer>
+            </>
           ) : (
-            <div className="rounded-md border border-dashed px-3 py-4 text-sm text-muted-foreground">
-              No platform providers are available.
-            </div>
+            <ListEmptyState
+              className="!min-h-40"
+              title="No providers"
+              description="No platform providers are available to connect."
+            />
           )}
-        </div>
-      </section>
+        </SettingsCard>
+      </SettingsSection>
 
-      <section className="space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              Custom sources
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Add any other OpenAI-compatible gateway. Ollama, vLLM, LiteLLM,
-              and OpenRouter are available as built-in providers above.
-            </p>
-          </div>
+      <SettingsSection
+        title="Custom sources"
+        action={
           <Button
             onClick={() => {
               setEditingProvider(null)
               setCustomProviderDialogOpen(true)
             }}
             variant="outline"
+            size="sm"
           >
             Add custom source
           </Button>
-        </div>
-
-        {customSourcesSectionLoading ? (
-          <CenteredSpinner />
-        ) : customSourceCards.length ? (
-          <div className="space-y-4">
-            {customSourceCards.map((source) => (
-              <Card key={source.id}>
-                <CardHeader className="space-y-4">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="flex items-start gap-3">
+        }
+      >
+        <SettingsCard>
+          {customSourcesSectionLoading ? (
+            <CenteredSpinner />
+          ) : customSourceCards.length ? (
+            customSourceCards.map((source) => (
+              <div key={source.id}>
+                <SettingsRow
+                  label={
+                    <span className="flex items-center gap-2">
                       <ProviderIcon
-                        className="size-8 rounded-md"
+                        className="size-6 rounded-md"
                         providerId={getCustomSourceIconId(source)}
                       />
-                      <div className="space-y-2">
-                        <CardTitle>{source.display_name}</CardTitle>
-                        <CardDescription>
-                          {getCustomSourceTypeLabel(source.type)}
-                          {getCustomSourceFlavorLabel(source.flavor)
-                            ? ` · ${getCustomSourceFlavorLabel(source.flavor)}`
-                            : ""}
-                          {` · ${formatStatus(source.discovery_status)}`}
-                        </CardDescription>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        disabled={
-                          refreshProviderMutation.isPending ||
-                          deleteCustomProviderMutation.isPending
-                        }
-                        onClick={() => {
-                          setEditingProvider(source.provider)
-                          setCustomProviderDialogOpen(true)
-                        }}
-                        size="sm"
-                        variant="outline"
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        disabled={
-                          refreshProviderMutation.isPending ||
-                          deleteCustomProviderMutation.isPending
-                        }
-                        onClick={() => {
-                          void handleRefreshCustomProvider(source)
-                        }}
-                        size="sm"
-                        variant="outline"
-                      >
-                        Refresh
-                      </Button>
-                      <Button
-                        disabled={
-                          refreshProviderMutation.isPending ||
-                          deleteCustomProviderMutation.isPending
-                        }
-                        onClick={() => setDeletingProvider(source.provider)}
-                        size="sm"
-                        variant="outline"
-                      >
-                        Delete
-                      </Button>
-                    </div>
+                      <span className="truncate">{source.display_name}</span>
+                    </span>
+                  }
+                  description={
+                    <>
+                      <span className="block">
+                        {getCustomSourceTypeLabel(source.type)}
+                        {getCustomSourceFlavorLabel(source.flavor)
+                          ? ` · ${getCustomSourceFlavorLabel(source.flavor)}`
+                          : ""}
+                        {` · ${formatStatus(source.discovery_status)}`}
+                      </span>
+                      <span className="block">
+                        Last refreshed:{" "}
+                        {formatDateTime(source.last_refreshed_at)}
+                      </span>
+                      {source.base_url && (
+                        <span className="block break-all font-mono">
+                          {source.base_url}
+                        </span>
+                      )}
+                    </>
+                  }
+                >
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      disabled={
+                        refreshProviderMutation.isPending ||
+                        deleteCustomProviderMutation.isPending
+                      }
+                      onClick={() => {
+                        setEditingProvider(source.provider)
+                        setCustomProviderDialogOpen(true)
+                      }}
+                      size="sm"
+                      variant="outline"
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      disabled={
+                        refreshProviderMutation.isPending ||
+                        deleteCustomProviderMutation.isPending
+                      }
+                      onClick={() => {
+                        void handleRefreshCustomProvider(source)
+                      }}
+                      size="sm"
+                      variant="outline"
+                    >
+                      Refresh
+                    </Button>
+                    <Button
+                      disabled={
+                        refreshProviderMutation.isPending ||
+                        deleteCustomProviderMutation.isPending
+                      }
+                      onClick={() => setDeletingProvider(source.provider)}
+                      size="sm"
+                      variant="outline"
+                    >
+                      Delete
+                    </Button>
                   </div>
-                  <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
-                    <p>
-                      Last refreshed: {formatDateTime(source.last_refreshed_at)}
-                    </p>
-                    {source.base_url ? (
-                      <p>
-                        Base URL:{" "}
-                        <span className="font-mono">{source.base_url}</span>
-                      </p>
-                    ) : null}
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
+                </SettingsRow>
+                <div className="divide-y divide-border/60 border-t border-border/60">
                   {source.last_error ? (
-                    <div className="rounded-lg border border-destructive/40 p-4 text-sm text-destructive">
+                    <div
+                      role="alert"
+                      className="px-4 py-3 text-sm text-destructive"
+                    >
                       {source.last_error}
                     </div>
                   ) : null}
 
                   {!source.base_url ? (
-                    <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                    <div className="px-4 py-3 text-sm text-muted-foreground">
                       Set a base URL before refreshing this custom endpoint.
                     </div>
                   ) : null}
@@ -3203,7 +3223,7 @@ export function OrgSettingsAgentForm() {
                   {source.models.length ? (
                     <>
                       {!agentAddonsEnabled ? (
-                        <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                        <div className="px-4 py-3 text-sm text-muted-foreground">
                           Upgrade to enable or disable specific source-backed
                           models for presets and defaults.
                         </div>
@@ -3213,35 +3233,36 @@ export function OrgSettingsAgentForm() {
                           disabled={!agentAddonsEnabled || isSelectionUpdating}
                           key={getModelSelectionKey(toModelSelection(model))}
                           model={model}
+                          onClearMatch={async (target) => {
+                            await handleClearModelMatch(
+                              target.id,
+                              target.model_name
+                            )
+                          }}
+                          onOpenMatchPicker={setMatchingCatalogEntry}
                           onToggle={handleModelToggle}
                         />
                       ))}
                     </>
                   ) : (
-                    <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                      Refresh this source, then enable the entries you want
-                      available to presets and defaults.
-                    </div>
+                    <ListEmptyState
+                      className="!min-h-40"
+                      title="No models"
+                      description="Refresh this source to discover its models."
+                    />
                   )}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        ) : (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-              <div className="space-y-1">
-                <p className="text-sm font-medium">No custom sources yet</p>
-                <p className="text-sm text-muted-foreground">
-                  Use custom sources only when you need a user-defined endpoint
-                  beyond the platform provider cards and shared platform
-                  catalog.
-                </p>
+                </div>
               </div>
-            </CardContent>
-          </Card>
-        )}
-      </section>
+            ))
+          ) : (
+            <ListEmptyState
+              className="!min-h-40"
+              title="No custom sources"
+              description="Add a custom source to connect another OpenAI-compatible gateway."
+            />
+          )}
+        </SettingsCard>
+      </SettingsSection>
 
       <AgentCredentialsDialog
         isOpen={credentialsProvider !== null}
@@ -3307,6 +3328,23 @@ export function OrgSettingsAgentForm() {
         provider={cloudModelDialog?.provider ?? null}
       />
 
+      <ModelMatchPickerDialog
+        entry={matchingCatalogEntry}
+        onClear={async (catalogId) => {
+          await handleClearModelMatch(
+            catalogId,
+            matchingCatalogEntry?.model_name
+          )
+        }}
+        onSaveOverride={handleSaveModelMatchOverride}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMatchingCatalogEntry(null)
+          }
+        }}
+        open={matchingCatalogEntry !== null}
+      />
+
       <AlertDialog
         onOpenChange={(open) => {
           if (!open) {
@@ -3320,7 +3358,7 @@ export function OrgSettingsAgentForm() {
             <AlertDialogTitle>Delete catalog model</AlertDialogTitle>
             <AlertDialogDescription>
               {deletingCatalogEntry
-                ? `Delete ${deletingCatalogEntry.model_name} from the catalog? Any workspace access rows for this model will also be removed.`
+                ? `Delete ${deletingCatalogEntry.model_name} from the catalog? The model will no longer be available in this organization.`
                 : "Delete this catalog entry?"}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -3340,6 +3378,6 @@ export function OrgSettingsAgentForm() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   )
 }

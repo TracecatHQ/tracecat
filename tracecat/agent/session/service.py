@@ -268,7 +268,17 @@ class SubagentSessionReadOnlyError(ValueError):
     """A direct turn or steer targeted a spawned subagent session."""
 
 
+class ImportedSessionReadOnlyError(SubagentSessionReadOnlyError):
+    """A turn, steer, or fork targeted a session that a case import created."""
+
+
 def _require_parent_session(agent_session: AgentSession) -> None:
+    # An imported session is a record of a chat that ran on another instance:
+    # its harness state was never here, so it cannot be continued.
+    if agent_session.imported_at is not None:
+        raise ImportedSessionReadOnlyError(
+            "Imported chat sessions are read-only and cannot receive new messages"
+        )
     # Only the parent's runtime executes a spawned child; a direct turn would
     # target a harness binding it does not own.
     if agent_session.spawned_by_session_id is not None:
@@ -4418,7 +4428,7 @@ class AgentSessionService(BaseWorkspaceService):
                             model_provider=preset_config.model_provider,
                             catalog_id=preset_config.catalog_id,
                             actions=[],  # No tools for forked sessions
-                            enable_thinking=preset_config.enable_thinking,
+                            reasoning_effort=preset_config.reasoning_effort,
                         )
                 else:
                     # No preset - use org default model with fork context
@@ -5242,6 +5252,7 @@ class AgentSessionService(BaseWorkspaceService):
             TracecatNotFoundError: If the parent session is not found.
             EntitlementRequired: If the source session's backend needs an
                 entitlement the organization lacks.
+            ImportedSessionReadOnlyError: If a case import created the source.
         """
         history_boundary = (
             select(func.max(AgentSessionHistory.surrogate_id))
@@ -5264,6 +5275,10 @@ class AgentSessionService(BaseWorkspaceService):
                 f"Source session with ID {source_session_id} not found"
             )
         source, boundary = captured
+        if source.imported_at is not None:
+            raise ImportedSessionReadOnlyError(
+                "Imported chat sessions are read-only and cannot be forked"
+            )
         if (
             spawned_by_session_id is not None
             and await self.get_session(spawned_by_session_id) is None

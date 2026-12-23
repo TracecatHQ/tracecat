@@ -1514,6 +1514,27 @@ export const $AgentCatalogRead = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     lifecycle: {
       anyOf: [
         {
@@ -1527,6 +1548,61 @@ export const $AgentCatalogRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -1537,6 +1613,11 @@ export const $AgentCatalogRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
@@ -2505,6 +2586,10 @@ export const $AgentFolderDirectoryItem = {
       type: "integer",
       title: "Num Items",
     },
+    num_agents: {
+      type: "integer",
+      title: "Num Agents",
+    },
   },
   type: "object",
   required: [
@@ -2516,6 +2601,7 @@ export const $AgentFolderDirectoryItem = {
     "updated_at",
     "type",
     "num_items",
+    "num_agents",
   ],
   title: "AgentFolderDirectoryItem",
 } as const
@@ -3481,10 +3567,15 @@ export const $AgentPresetCreate = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3849,10 +3940,15 @@ export const $AgentPresetRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -3943,6 +4039,18 @@ export const $AgentPresetRead = {
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -3953,9 +4061,25 @@ export const $AgentPresetRead = {
       format: "date-time",
       title: "Updated At",
     },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
+    },
   },
   type: "object",
-  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
+  required: [
+    "id",
+    "workspace_id",
+    "name",
+    "slug",
+    "created_at",
+    "updated_at",
+    "enable_thinking",
+  ],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -4779,16 +4903,15 @@ export const $AgentPresetUpdate = {
       ],
       title: "Retries",
     },
-    enable_thinking: {
+    reasoning_effort: {
       anyOf: [
         {
-          type: "boolean",
+          $ref: "#/components/schemas/ReasoningLevel",
         },
         {
           type: "null",
         },
       ],
-      title: "Enable Thinking",
     },
     enable_internet_access: {
       anyOf: [
@@ -4829,6 +4952,20 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Resource Bindings",
+    },
+    enable_thinking: {
+      anyOf: [
+        {
+          type: "boolean",
+          const: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Enable Thinking",
+      description:
+        "Deprecated: use reasoning_effort. True turns a preset at off on.",
     },
   },
   type: "object",
@@ -5295,10 +5432,15 @@ export const $AgentPresetVersionRead = {
       title: "Retries",
       default: 3,
     },
-    enable_thinking: {
-      type: "boolean",
-      title: "Enable Thinking",
-      default: true,
+    reasoning_effort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ReasoningLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     enable_internet_access: {
       type: "boolean",
@@ -5366,6 +5508,18 @@ export const $AgentPresetVersionRead = {
       title: "Skill Resource Bindings",
       description: "Tables and cases the attached skills declare; read-only.",
     },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the selected model's context window is below the recommended minimum for agents.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -5375,6 +5529,14 @@ export const $AgentPresetVersionRead = {
       type: "string",
       format: "date-time",
       title: "Updated At",
+    },
+    enable_thinking: {
+      type: "boolean",
+      title: "Enable Thinking",
+      description:
+        "Deprecated: API readers written before ``reasoning_effort`` read this.",
+      deprecated: true,
+      readOnly: true,
     },
   },
   type: "object",
@@ -5386,6 +5548,7 @@ export const $AgentPresetVersionRead = {
     "restore_skills",
     "created_at",
     "updated_at",
+    "enable_thinking",
   ],
   title: "AgentPresetVersionRead",
   description: "Full response model for an immutable preset version.",
@@ -8512,6 +8675,26 @@ export const $AttachmentDeletedEventRead = {
   description: "Event for when an attachment is deleted from a case.",
 } as const
 
+export const $AuditCustomPayloadReveal = {
+  properties: {
+    audit_webhook_custom_payload: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Audit Webhook Custom Payload",
+    },
+  },
+  type: "object",
+  title: "AuditCustomPayloadReveal",
+  description: "Explicitly revealed custom JSON payload for an audit webhook.",
+} as const
+
 export const $AuditSettingsRead = {
   properties: {
     audit_webhook_url: {
@@ -8525,31 +8708,23 @@ export const $AuditSettingsRead = {
       ],
       title: "Audit Webhook Url",
     },
-    audit_webhook_custom_headers: {
-      anyOf: [
-        {
-          additionalProperties: {
-            type: "string",
-          },
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Headers",
+    audit_webhook_custom_header_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Header Names",
+      description:
+        "Names of the stored custom HTTP headers (values are not exposed).",
     },
-    audit_webhook_custom_payload: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Payload",
+    audit_webhook_custom_payload_keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Payload Keys",
+      description:
+        "Top-level keys of the stored custom JSON payload (values are not exposed).",
     },
     audit_webhook_payload_attribute: {
       anyOf: [
@@ -8613,6 +8788,18 @@ export const $AuditSettingsUpdate = {
       title: "Audit Webhook Custom Headers",
       description:
         "Custom headers to include in audit webhook requests. Header names are case-insensitive.",
+    },
+    audit_webhook_custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/HeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.",
     },
     audit_webhook_custom_payload: {
       anyOf: [
@@ -10255,6 +10442,11 @@ export const $BuiltinCaseViewId = {
   const: "assigned_to_me",
 } as const
 
+export const $BundleFormat = {
+  type: "string",
+  enum: ["parquet", "csv"],
+} as const
+
 export const $CaseAgentSessionBackfillStatus = {
   type: "string",
   enum: ["running", "completed", "failed"],
@@ -10627,6 +10819,13 @@ export const $CaseBatchUpdate = {
   required: ["case_ids", "update"],
   title: "CaseBatchUpdate",
   description: "Request body for updating multiple cases.",
+} as const
+
+export const $CaseClosureProperty = {
+  type: "string",
+  enum: ["verdict"],
+  title: "CaseClosureProperty",
+  description: "Built-in case properties that can be required on closure.",
 } as const
 
 export const $CaseCommentAgentAttributionRead = {
@@ -11187,19 +11386,6 @@ export const $CaseCreate = {
       ],
       title: "Parent Id",
       description: "Create the case as a sub-case of this top-level case.",
-    },
-    case_type: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Type",
-      description:
-        "Ref of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.",
     },
   },
   type: "object",
@@ -13592,6 +13778,258 @@ export const $CaseEventsWithUsers = {
   title: "CaseEventsWithUsers",
 } as const
 
+export const $CaseExportDownload = {
+  properties: {
+    url: {
+      type: "string",
+      title: "Url",
+    },
+    file_name: {
+      type: "string",
+      title: "File Name",
+    },
+    expires_in: {
+      type: "integer",
+      title: "Expires In",
+      description: "Seconds until the link stops working.",
+    },
+  },
+  type: "object",
+  required: ["url", "file_name", "expires_in"],
+  title: "CaseExportDownload",
+  description: "A short-lived link to an export bundle.",
+} as const
+
+export const $CaseExportJobCreate = {
+  properties: {
+    created_after: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created After",
+      description: "Only cases created at or after this time.",
+    },
+    created_before: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created Before",
+      description: "Only cases created before this time.",
+    },
+    format: {
+      $ref: "#/components/schemas/BundleFormat",
+      description:
+        "Parquet bundles can be imported. CSV bundles are export-only.",
+      default: "parquet",
+    },
+    include_sessions: {
+      type: "boolean",
+      title: "Include Sessions",
+      description:
+        "Include agent chat sessions of the cases. Tool output in a session can hold sensitive data.",
+      default: false,
+    },
+    include_attachment_bytes: {
+      type: "boolean",
+      title: "Include Attachment Bytes",
+      description:
+        "Include attachment contents, not only their names and hashes.",
+      default: true,
+    },
+    retention_days: {
+      type: "integer",
+      maximum: 7,
+      minimum: 1,
+      title: "Retention Days",
+      description: "Days the finished bundle stays downloadable.",
+      default: 3,
+    },
+  },
+  type: "object",
+  title: "CaseExportJobCreate",
+  description: "Which cases to export and what to put in the bundle.",
+} as const
+
+export const $CaseExportJobRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    status: {
+      $ref: "#/components/schemas/TransferStatus",
+    },
+    params: {
+      $ref: "#/components/schemas/CaseExportJobCreate",
+    },
+    progress: {
+      $ref: "#/components/schemas/CaseExportProgress",
+    },
+    result: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseExportResult",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    created_by: {
+      type: "string",
+      format: "uuid",
+      title: "Created By",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    expires_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Expires At",
+      description: "When the bundle is deleted.",
+    },
+    can_download: {
+      type: "boolean",
+      title: "Can Download",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["id", "status", "params", "progress", "created_by", "created_at"],
+  title: "CaseExportJobRead",
+  description: "An export job.",
+} as const
+
+export const $CaseExportProgress = {
+  properties: {
+    total_cases: {
+      type: "integer",
+      title: "Total Cases",
+      default: 0,
+    },
+    exported_cases: {
+      type: "integer",
+      title: "Exported Cases",
+      default: 0,
+    },
+  },
+  type: "object",
+  title: "CaseExportProgress",
+  description: "How far an export has got.",
+} as const
+
+export const $CaseExportResult = {
+  properties: {
+    cases: {
+      type: "integer",
+      title: "Cases",
+      default: 0,
+    },
+    rows: {
+      additionalProperties: {
+        type: "integer",
+      },
+      type: "object",
+      title: "Rows",
+    },
+    attachment_files: {
+      type: "integer",
+      title: "Attachment Files",
+      default: 0,
+    },
+    attachment_bytes: {
+      type: "integer",
+      title: "Attachment Bytes",
+      default: 0,
+    },
+    missing_attachments: {
+      type: "integer",
+      title: "Missing Attachments",
+      description: "Attachments whose contents were not in storage.",
+      default: 0,
+    },
+    size: {
+      type: "integer",
+      title: "Size",
+      description: "Bundle size in bytes.",
+      default: 0,
+    },
+    sha256: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Sha256",
+      description: "SHA-256 of the bundle.",
+    },
+  },
+  type: "object",
+  title: "CaseExportResult",
+  description: "What a finished export bundle holds.",
+} as const
+
 export const $CaseFieldCreate = {
   properties: {
     name: {
@@ -13668,6 +14106,19 @@ export const $CaseFieldCreate = {
       type: "boolean",
       title: "Required On Closure",
       default: false,
+    },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Omit to append after positioned fields in table order.",
     },
   },
   type: "object",
@@ -13757,6 +14208,19 @@ export const $CaseFieldRead = {
       type: "boolean",
       title: "Required On Closure",
       default: false,
+    },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.",
     },
     value: {
       title: "Value",
@@ -13849,6 +14313,19 @@ export const $CaseFieldReadMinimal = {
       type: "boolean",
       title: "Required On Closure",
       default: false,
+    },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.",
     },
   },
   type: "object",
@@ -13986,10 +14463,42 @@ export const $CaseFieldUpdate = {
       ],
       title: "Required On Closure",
     },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Optional display order position (lower values appear first). Omit to keep current position; pass null to clear.",
+    },
   },
   type: "object",
   title: "CaseFieldUpdate",
   description: "Update a case field.",
+} as const
+
+export const $CaseFieldsOrderUpdate = {
+  properties: {
+    field_ids: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      minItems: 1,
+      title: "Field Ids",
+      description:
+        "Ordered list of custom field names. Listed fields are assigned contiguous positions starting at 0; unlisted custom fields follow in their existing order.",
+    },
+  },
+  type: "object",
+  required: ["field_ids"],
+  title: "CaseFieldsOrderUpdate",
+  description: "Set the display order of custom case fields.",
 } as const
 
 export const $CaseFilterField = {
@@ -14085,6 +14594,365 @@ export const $CaseFilterMetadata = {
   description: "Discoverable filter fields and shared query limits.",
 } as const
 
+export const $CaseImportIssue = {
+  properties: {
+    code: {
+      type: "string",
+      enum: [
+        "user_unmatched",
+        "case_number_conflict",
+        "case_exists",
+        "field_created",
+        "dropdown_created",
+        "parent_unresolved",
+        "mention_dropped",
+        "tag_created",
+        "dropdown_unmatched",
+        "field_unmatched",
+        "field_value_rejected",
+        "workflow_unlinked",
+        "response_action_unlinked",
+        "linked_row_unresolved",
+        "attachment_bytes_missing",
+        "attachment_rejected",
+        "agent_preset_unlinked",
+      ],
+      title: "Code",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+    count: {
+      type: "integer",
+      title: "Count",
+      default: 1,
+    },
+    examples: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Examples",
+    },
+  },
+  type: "object",
+  required: ["code", "message"],
+  title: "CaseImportIssue",
+  description:
+    "One line of the migration log: something that was not carried over as is.",
+} as const
+
+export const $CaseImportJobCreate = {
+  properties: {
+    upload_id: {
+      type: "string",
+      format: "uuid",
+      title: "Upload Id",
+      description: "ID returned by the bundle upload.",
+    },
+    dry_run: {
+      type: "boolean",
+      title: "Dry Run",
+      description:
+        "Validate the bundle and report what would happen; write nothing.",
+      default: true,
+    },
+    on_case_number_conflict: {
+      $ref: "#/components/schemas/CaseNumberConflict",
+      description:
+        "When a case number is already used in this workspace: `fail` the job before writing, or `renumber` the imported case.",
+      default: "fail",
+    },
+    file_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "File Name",
+    },
+  },
+  type: "object",
+  required: ["upload_id"],
+  title: "CaseImportJobCreate",
+  description: "Start a dry run or an import of an uploaded bundle.",
+} as const
+
+export const $CaseImportJobRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    status: {
+      $ref: "#/components/schemas/TransferStatus",
+    },
+    dry_run: {
+      type: "boolean",
+      title: "Dry Run",
+    },
+    on_case_number_conflict: {
+      $ref: "#/components/schemas/CaseNumberConflict",
+    },
+    file_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "File Name",
+    },
+    progress: {
+      $ref: "#/components/schemas/CaseImportProgress",
+    },
+    report: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseImportReport",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    created_by: {
+      type: "string",
+      format: "uuid",
+      title: "Created By",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    can_undo: {
+      type: "boolean",
+      title: "Can Undo",
+      default: false,
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "status",
+    "dry_run",
+    "on_case_number_conflict",
+    "progress",
+    "created_by",
+    "created_at",
+  ],
+  title: "CaseImportJobRead",
+  description: "An import job.",
+} as const
+
+export const $CaseImportProgress = {
+  properties: {
+    stage: {
+      type: "string",
+      title: "Stage",
+      default: "queued",
+    },
+    total_cases: {
+      type: "integer",
+      title: "Total Cases",
+      default: 0,
+    },
+    imported_cases: {
+      type: "integer",
+      title: "Imported Cases",
+      default: 0,
+    },
+  },
+  type: "object",
+  title: "CaseImportProgress",
+  description: "How far an import has got.",
+} as const
+
+export const $CaseImportReport = {
+  properties: {
+    dry_run: {
+      type: "boolean",
+      title: "Dry Run",
+    },
+    source_workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Source Workspace Id",
+    },
+    source_exported_at: {
+      type: "string",
+      format: "date-time",
+      title: "Source Exported At",
+    },
+    cases_in_bundle: {
+      type: "integer",
+      title: "Cases In Bundle",
+      default: 0,
+    },
+    cases_imported: {
+      type: "integer",
+      title: "Cases Imported",
+      default: 0,
+    },
+    cases_skipped: {
+      type: "integer",
+      title: "Cases Skipped",
+      description: "Cases already imported from the same source.",
+      default: 0,
+    },
+    cases_renumbered: {
+      type: "integer",
+      title: "Cases Renumbered",
+      default: 0,
+    },
+    rows: {
+      additionalProperties: {
+        type: "integer",
+      },
+      type: "object",
+      title: "Rows",
+      description: "Rows per bundle table.",
+    },
+    users_matched: {
+      type: "integer",
+      title: "Users Matched",
+      default: 0,
+    },
+    users_unmatched: {
+      type: "integer",
+      title: "Users Unmatched",
+      default: 0,
+    },
+    sessions_imported: {
+      type: "integer",
+      title: "Sessions Imported",
+      default: 0,
+    },
+    blocking: {
+      type: "boolean",
+      title: "Blocking",
+      description: "True when the import cannot run as configured.",
+      default: false,
+    },
+    issues: {
+      items: {
+        $ref: "#/components/schemas/CaseImportIssue",
+      },
+      type: "array",
+      title: "Issues",
+    },
+  },
+  type: "object",
+  required: ["dry_run", "source_workspace_id", "source_exported_at"],
+  title: "CaseImportReport",
+  description: "Result of a dry run or an import.",
+} as const
+
+export const $CaseImportUploadCreate = {
+  properties: {
+    size: {
+      type: "integer",
+      exclusiveMinimum: 0,
+      title: "Size",
+      description:
+        "Exact size of the bundle in bytes. Storage refuses any other.",
+    },
+  },
+  type: "object",
+  required: ["size"],
+  title: "CaseImportUploadCreate",
+  description: "Reserve an upload for a bundle of a known size.",
+} as const
+
+export const $CaseImportUploadRead = {
+  properties: {
+    upload_id: {
+      type: "string",
+      format: "uuid",
+      title: "Upload Id",
+    },
+    upload_url: {
+      type: "string",
+      title: "Upload Url",
+      description: "Short-lived link to send the bundle to.",
+    },
+    method: {
+      type: "string",
+      const: "PUT",
+      title: "Method",
+      default: "PUT",
+    },
+    headers: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Headers",
+      description: "Headers the upload request must carry.",
+    },
+    expires_in: {
+      type: "integer",
+      title: "Expires In",
+      description: "Seconds until the link stops working.",
+    },
+    max_bytes: {
+      type: "integer",
+      title: "Max Bytes",
+      description: "Largest bundle an import accepts.",
+    },
+  },
+  type: "object",
+  required: ["upload_id", "upload_url", "headers", "expires_in", "max_bytes"],
+  title: "CaseImportUploadRead",
+  description: `Where to send a bundle so it can be imported.
+
+The bundle goes straight to object storage, not through the API.`,
+} as const
+
 export const $CaseLinkedTableRead = {
   properties: {
     table_id: {
@@ -14118,7 +14986,7 @@ export const $CaseLinkedTableRead = {
   type: "object",
   required: ["table_id", "row_count", "columns"],
   title: "CaseLinkedTableRead",
-  description: `One table linked to a case, or always shown by the case type with no rows.
+  description: `One table linked to a case.
 
 \`\`row_count\`\` counts links, including links whose source row was deleted.
 
@@ -14133,6 +15001,11 @@ export const $CaseListLayout = {
   enum: ["minimal", "columns"],
   title: "CaseListLayout",
   description: "How the cases page lays out the case list.",
+} as const
+
+export const $CaseNumberConflict = {
+  type: "string",
+  enum: ["fail", "renumber"],
 } as const
 
 export const $CaseParentRead = {
@@ -14723,16 +15596,6 @@ export const $CaseRead = {
     num_sub_cases: {
       type: "integer",
       title: "Num Sub Cases",
-    },
-    case_type: {
-      $ref: "#/components/schemas/CaseTypeRef",
-      description:
-        "The case's type, pinned to the version it was created with.",
-      default: {
-        ref: "default",
-        name: "Default",
-        version: 1,
-      },
     },
   },
   type: "object",
@@ -16360,25 +17223,6 @@ export const $CaseTaskCreate = {
   title: "CaseTaskCreate",
 } as const
 
-export const $CaseTaskGroupRead = {
-  properties: {
-    index: {
-      type: "integer",
-      title: "Index",
-      description: "Position of the group in the case type.",
-    },
-    title: {
-      type: "string",
-      title: "Title",
-      description: "Group title with expressions rendered.",
-    },
-  },
-  type: "object",
-  required: ["index", "title"],
-  title: "CaseTaskGroupRead",
-  description: "The case type task group a task belongs to.",
-} as const
-
 export const $CaseTaskRead = {
   properties: {
     id: {
@@ -16480,30 +17324,6 @@ export const $CaseTaskRead = {
         },
       ],
       title: "Default Trigger Values",
-    },
-    position: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Position",
-      description:
-        "Order of a task that comes from the case's type. Null for a task of a default-type case.",
-    },
-    group: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/CaseTaskGroupRead",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description: "Case type task group the task belongs to.",
     },
   },
   type: "object",
@@ -16717,6 +17537,19 @@ export const $CaseTaskUpdate = {
   title: "CaseTaskUpdate",
 } as const
 
+export const $CaseTransferError = {
+  properties: {
+    detail: {
+      type: "string",
+      title: "Detail",
+    },
+  },
+  type: "object",
+  required: ["detail"],
+  title: "CaseTransferError",
+  description: "Error body of the case export and import endpoints.",
+} as const
+
 export const $CaseTriggerConfig = {
   properties: {
     status: {
@@ -16852,848 +17685,6 @@ export const $CaseTriggerUpdate = {
   },
   type: "object",
   title: "CaseTriggerUpdate",
-} as const
-
-export const $CaseTypeCreate = {
-  properties: {
-    ref: {
-      type: "string",
-      pattern: "^[a-z][a-z0-9_]{0,63}$",
-      title: "Ref",
-      description: "Immutable slug used to create cases of this type.",
-    },
-    name: {
-      type: "string",
-      maxLength: 64,
-      minLength: 1,
-      title: "Name",
-      description: "Display name.",
-    },
-    description: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 5000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Description",
-    },
-    icon: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-          pattern: "^lucide:[a-z0-9-]+$",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon",
-      description:
-        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.",
-    },
-    icon_color: {
-      anyOf: [
-        {
-          type: "string",
-          pattern: "^#[0-9a-fA-F]{6}$",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon Color",
-      description: "Hex color of the icon, such as `#ef4444`.",
-    },
-    definition: {
-      $ref: "#/components/schemas/CaseTypeDefinition-Input",
-    },
-  },
-  type: "object",
-  required: ["ref", "name"],
-  title: "CaseTypeCreate",
-} as const
-
-export const $CaseTypeDefinition_Input = {
-  properties: {
-    fields: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      maxItems: 200,
-      title: "Fields",
-      description: "IDs of the custom fields a case of this type has.",
-    },
-    tables: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      maxItems: 20,
-      title: "Tables",
-      description:
-        "Names of the tables always shown on the case, even with no rows.",
-    },
-    task_groups: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTaskGroup-Input",
-      },
-      type: "array",
-      maxItems: 50,
-      title: "Task Groups",
-    },
-    tasks: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTask",
-      },
-      type: "array",
-      title: "Tasks",
-      description: "Tasks outside any group, after the groups.",
-    },
-  },
-  additionalProperties: false,
-  type: "object",
-  title: "CaseTypeDefinition",
-  description: "What one version of a case type defines.",
-} as const
-
-export const $CaseTypeDefinition_Output = {
-  properties: {
-    fields: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      maxItems: 200,
-      title: "Fields",
-      description: "IDs of the custom fields a case of this type has.",
-    },
-    tables: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      maxItems: 20,
-      title: "Tables",
-      description:
-        "Names of the tables always shown on the case, even with no rows.",
-    },
-    task_groups: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTaskGroup-Output",
-      },
-      type: "array",
-      maxItems: 50,
-      title: "Task Groups",
-    },
-    tasks: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTask",
-      },
-      type: "array",
-      title: "Tasks",
-      description: "Tasks outside any group, after the groups.",
-    },
-  },
-  additionalProperties: false,
-  type: "object",
-  title: "CaseTypeDefinition",
-  description: "What one version of a case type defines.",
-} as const
-
-export const $CaseTypePreviewCreate = {
-  properties: {
-    ref: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Ref",
-      description: "A saved case type to render.",
-    },
-    version: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Version",
-      description: "Version of the saved type. Defaults to the latest.",
-    },
-    definition: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/CaseTypeDefinition-Input",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description: "An unsaved definition to render.",
-    },
-    case_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Id",
-      description:
-        "Render with this case's field and linked table values. Without it, each expression renders as a {name} placeholder.",
-    },
-  },
-  type: "object",
-  title: "CaseTypePreviewCreate",
-  description: `Render a saved case type or an unsaved definition.
-
-Give exactly one of \`\`ref\`\` or \`\`definition\`\`.`,
-} as const
-
-export const $CaseTypePreviewRead = {
-  properties: {
-    case_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Id",
-    },
-    fields: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Fields",
-    },
-    tables: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Tables",
-    },
-    task_groups: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTaskGroupPreview",
-      },
-      type: "array",
-      title: "Task Groups",
-    },
-    tasks: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTaskPreview",
-      },
-      type: "array",
-      title: "Tasks",
-    },
-    problems: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeProblem",
-      },
-      type: "array",
-      title: "Problems",
-      description:
-        "References that do not exist in the workspace: unknown fields, tables or response actions. Empty when the type can be saved.",
-    },
-  },
-  type: "object",
-  required: ["fields", "tables", "task_groups", "tasks", "problems"],
-  title: "CaseTypePreviewRead",
-} as const
-
-export const $CaseTypeProblem = {
-  properties: {
-    message: {
-      type: "string",
-      title: "Message",
-    },
-    path: {
-      items: {
-        anyOf: [
-          {
-            type: "string",
-          },
-          {
-            type: "integer",
-          },
-        ],
-      },
-      type: "array",
-      title: "Path",
-      description:
-        "Where it is in the definition, e.g. ['tasks', 0, 'response_action'].",
-    },
-  },
-  type: "object",
-  required: ["message", "path"],
-  title: "CaseTypeProblem",
-  description:
-    "A reference in a definition that does not exist in the workspace.",
-} as const
-
-export const $CaseTypeRead = {
-  properties: {
-    id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Id",
-      description: "Null for the default type.",
-    },
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-    name: {
-      type: "string",
-      title: "Name",
-    },
-    description: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Description",
-    },
-    icon: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon",
-    },
-    icon_color: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon Color",
-    },
-    version: {
-      type: "integer",
-      title: "Version",
-      description: "The version this definition belongs to.",
-    },
-    case_count: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Count",
-      description: "Cases of this type, across its versions.",
-    },
-    created_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Created At",
-    },
-    updated_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Updated At",
-    },
-    latest_version: {
-      type: "integer",
-      title: "Latest Version",
-    },
-    definition: {
-      $ref: "#/components/schemas/CaseTypeDefinition-Output",
-    },
-    eligible_fields: {
-      items: {
-        $ref: "#/components/schemas/CaseFieldReadMinimal",
-      },
-      type: "array",
-      title: "Eligible Fields",
-      description:
-        "Definitions of the custom fields a case of this type can set. The default type allows every field.",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "ref",
-    "name",
-    "version",
-    "latest_version",
-    "definition",
-    "eligible_fields",
-  ],
-  title: "CaseTypeRead",
-  description:
-    "One version of a case type with the field definitions it allows.",
-} as const
-
-export const $CaseTypeReadMinimal = {
-  properties: {
-    id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Id",
-      description: "Null for the default type.",
-    },
-    ref: {
-      type: "string",
-      title: "Ref",
-    },
-    name: {
-      type: "string",
-      title: "Name",
-    },
-    description: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Description",
-    },
-    icon: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon",
-    },
-    icon_color: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon Color",
-    },
-    version: {
-      type: "integer",
-      title: "Version",
-      description: "Latest version; new cases are created with it.",
-    },
-    case_count: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Count",
-      description: "Cases of this type, across its versions.",
-    },
-    created_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Created At",
-    },
-    updated_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Updated At",
-    },
-  },
-  type: "object",
-  required: ["id", "ref", "name", "version"],
-  title: "CaseTypeReadMinimal",
-} as const
-
-export const $CaseTypeRef = {
-  properties: {
-    ref: {
-      type: "string",
-      title: "Ref",
-      description: `\`default\` for a case with no case type.`,
-    },
-    name: {
-      type: "string",
-      title: "Name",
-    },
-    version: {
-      type: "integer",
-      title: "Version",
-    },
-    icon: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-          pattern: "^lucide:[a-z0-9-]+$",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon",
-      description:
-        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.",
-    },
-    icon_color: {
-      anyOf: [
-        {
-          type: "string",
-          pattern: "^#[0-9a-fA-F]{6}$",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon Color",
-      description: "Hex color of the icon, such as `#ef4444`.",
-    },
-  },
-  type: "object",
-  required: ["ref", "name", "version"],
-  title: "CaseTypeRef",
-  description: "The type of a case.",
-} as const
-
-export const $CaseTypeTask = {
-  properties: {
-    title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Title",
-      description: "May hold ${{ case.fields.<field> }} expressions.",
-    },
-    description: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 1000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Description",
-      description:
-        "Markdown. May hold ${{ case.fields.<field> }} and ${{ case.tables.<table> }} expressions.",
-    },
-    priority: {
-      $ref: "#/components/schemas/CasePriority",
-      default: "unknown",
-    },
-    response_action: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "string",
-          pattern: "^[a-z][a-z0-9_]{0,63}$",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Response Action",
-      description:
-        "Ref or ID of the response action the task runs. A saved definition reads back with the ref.",
-    },
-    args: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Args",
-      description:
-        "Static inputs for the response action. Expressions are not rendered here.",
-    },
-  },
-  additionalProperties: false,
-  type: "object",
-  required: ["title"],
-  title: "CaseTypeTask",
-  description: "A task every case of the type is created with.",
-} as const
-
-export const $CaseTypeTaskGroup_Input = {
-  properties: {
-    title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Title",
-      description: "May hold ${{ case.fields.<field> }} expressions.",
-    },
-    tasks: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTask",
-      },
-      type: "array",
-      title: "Tasks",
-    },
-  },
-  additionalProperties: false,
-  type: "object",
-  required: ["title"],
-  title: "CaseTypeTaskGroup",
-  description: "A titled, ordered group of tasks.",
-} as const
-
-export const $CaseTypeTaskGroup_Output = {
-  properties: {
-    title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Title",
-      description: "May hold ${{ case.fields.<field> }} expressions.",
-    },
-    tasks: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTask",
-      },
-      type: "array",
-      title: "Tasks",
-    },
-  },
-  additionalProperties: false,
-  type: "object",
-  required: ["title"],
-  title: "CaseTypeTaskGroup",
-  description: "A titled, ordered group of tasks.",
-} as const
-
-export const $CaseTypeTaskGroupPreview = {
-  properties: {
-    title: {
-      $ref: "#/components/schemas/PreviewText",
-    },
-    tasks: {
-      items: {
-        $ref: "#/components/schemas/CaseTypeTaskPreview",
-      },
-      type: "array",
-      title: "Tasks",
-    },
-  },
-  type: "object",
-  required: ["title", "tasks"],
-  title: "CaseTypeTaskGroupPreview",
-} as const
-
-export const $CaseTypeTaskPreview = {
-  properties: {
-    position: {
-      type: "integer",
-      title: "Position",
-    },
-    title: {
-      $ref: "#/components/schemas/PreviewText",
-    },
-    description: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/PreviewText",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    priority: {
-      $ref: "#/components/schemas/CasePriority",
-    },
-    response_action: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Response Action",
-      description: "Ref of the response action the task runs.",
-    },
-    response_action_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Response Action Id",
-      description: "ID of that response action. Null when it does not exist.",
-    },
-  },
-  type: "object",
-  required: ["position", "title", "priority"],
-  title: "CaseTypeTaskPreview",
-} as const
-
-export const $CaseTypeUpdate = {
-  properties: {
-    name: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 64,
-          minLength: 1,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Name",
-    },
-    description: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 5000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Description",
-    },
-    icon: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-          pattern: "^lucide:[a-z0-9-]+$",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon",
-      description:
-        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`. Null clears it.",
-    },
-    icon_color: {
-      anyOf: [
-        {
-          type: "string",
-          pattern: "^#[0-9a-fA-F]{6}$",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Icon Color",
-      description: "Hex color of the icon, such as `#ef4444`. Null clears it.",
-    },
-    definition: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/CaseTypeDefinition-Input",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description:
-        "A definition that differs from the latest version creates a new version. Existing cases keep the version they were created with.",
-    },
-  },
-  type: "object",
-  title: "CaseTypeUpdate",
 } as const
 
 export const $CaseUpdate = {
@@ -18808,6 +18799,94 @@ export const $CatalogMappingSelection = {
   title: "CatalogMappingSelection",
   description:
     "User-selected target catalog row for one source catalog reference.",
+} as const
+
+export const $CatalogMatchSource = {
+  type: "string",
+  enum: ["auto", "user"],
+  title: "CatalogMatchSource",
+  description:
+    "Stored provenance of an org-scoped catalog row's bundled model match.",
+} as const
+
+export const $CatalogMatchState = {
+  type: "string",
+  enum: ["auto", "user", "cleared", "unavailable", "unmatched"],
+  title: "CatalogMatchState",
+  description:
+    "Derived API/display state of an org-scoped catalog row's bundled match.",
+} as const
+
+export const $CatalogModelMatchRead = {
+  properties: {
+    catalog_id: {
+      type: "string",
+      format: "uuid",
+      title: "Catalog Id",
+    },
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      default: "unmatched",
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    suggestions: {
+      items: {
+        $ref: "#/components/schemas/ModelMatchCandidateRead",
+      },
+      type: "array",
+      title: "Suggestions",
+    },
+  },
+  type: "object",
+  required: ["catalog_id", "model_provider", "model_name"],
+  title: "CatalogModelMatchRead",
+  description:
+    "Active bundled match (override or automatic) and ranked override options for one org row.",
+} as const
+
+export const $CatalogModelMatchUpdate = {
+  properties: {
+    match_id: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Match Id",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["match_id"],
+  title: "CatalogModelMatchUpdate",
+  description:
+    "Set a persistent bundled model match override on an org-scoped catalog row.",
 } as const
 
 export const $CategoryRead = {
@@ -22989,6 +23068,69 @@ export const $CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
   title: "CursorPaginatedResponse[MCPPersonalAccessTokenRead]",
 } as const
 
+export const $CursorPaginatedResponse_NotificationRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/NotificationRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[NotificationRead]",
+} as const
+
 export const $CursorPaginatedResponse_ServiceAccountApiKeyRead_ = {
   properties: {
     items: {
@@ -23365,6 +23507,69 @@ export const $CursorPaginatedResponse_SkillVersionReadMinimal_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[SkillVersionReadMinimal]",
+} as const
+
+export const $CursorPaginatedResponse_SubscriberRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/SubscriberRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[SubscriberRead]",
 } as const
 
 export const $CursorPaginatedResponse_TableFolderRead_ = {
@@ -23950,6 +24155,14 @@ export const $DSLEnvironment = {
     workspace_id: {
       type: "string",
       title: "Workspace Id",
+    },
+    app_url: {
+      type: "string",
+      title: "App Url",
+    },
+    workspace_url: {
+      type: "string",
+      title: "Workspace Url",
     },
     variables: {
       additionalProperties: true,
@@ -25350,6 +25563,13 @@ export const $EffectiveEntitlements = {
         "Whether users may save custom views of workflow runs and agent sessions",
       default: false,
     },
+    case_import_export: {
+      type: "boolean",
+      title: "Case import and export",
+      description:
+        "Whether workspace admins may export cases to a bundle and import a bundle into a workspace",
+      default: false,
+    },
   },
   type: "object",
   title: "EffectiveEntitlements",
@@ -25535,6 +25755,7 @@ export const $Entitlement = {
     "table_triggers",
     "custom_branding",
     "custom_views",
+    "case_import_export",
   ],
   title: "Entitlement",
   description: "Available feature entitlements.",
@@ -25661,6 +25882,12 @@ export const $EntitlementsDict = {
       title: "Custom views",
       description:
         "Whether users may save custom views of workflow runs and agent sessions",
+    },
+    case_import_export: {
+      type: "boolean",
+      title: "Case import and export",
+      description:
+        "Whether workspace admins may export cases to a bundle and import a bundle into a workspace",
     },
   },
   type: "object",
@@ -26299,12 +26526,6 @@ export const $ExprValidationResult = {
   required: ["status", "expression_type"],
   title: "ExprValidationResult",
   description: "Result of visiting an expression node.",
-} as const
-
-export const $ExpressionKind = {
-  type: "string",
-  enum: ["fields", "tables"],
-  title: "ExpressionKind",
 } as const
 
 export const $ExpressionValidationRequest = {
@@ -29817,6 +30038,37 @@ export const $HTTPValidationError = {
   title: "HTTPValidationError",
 } as const
 
+export const $HeaderPatch = {
+  properties: {
+    set: {
+      additionalProperties: {
+        type: "string",
+        format: "password",
+        writeOnly: true,
+      },
+      type: "object",
+      title: "Set",
+      description: "Headers to add or replace, as header name to new value",
+    },
+    remove: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Remove",
+      description: "Names of stored headers to delete",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "HeaderPatch",
+  description: `Per-header changes merged into stored HTTP headers server-side.
+
+Stored header values are write-only, so an editor cannot round-trip them.
+Headers omitted from the patch keep their stored values. Header names match
+case-insensitively.`,
+} as const
+
 export const $HealthResponse = {
   properties: {
     status: {
@@ -30860,6 +31112,11 @@ export const $JsonPatchValue = {
 
 export const $JsonValue = {} as const
 
+export const $JwksPasteFormat = {
+  type: "string",
+  enum: ["document", "keys_array"],
+} as const
+
 export const $LayoutActionPosition = {
   properties: {
     ref: {
@@ -31659,6 +31916,33 @@ export const $MCPHTTPOAuth2ConnectionSpec = {
   description: "HTTP MCP server using MCP OAuth.",
 } as const
 
+export const $MCPHeaderPatch = {
+  properties: {
+    set: {
+      additionalProperties: {
+        type: "string",
+        format: "password",
+        writeOnly: true,
+      },
+      type: "object",
+      title: "Set",
+      description: "Headers to add or replace, as header name to new value",
+    },
+    remove: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Remove",
+      description: "Names of stored headers to delete",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "MCPHeaderPatch",
+  description: "Per-header changes to the stored MCP custom headers.",
+} as const
+
 export const $MCPHttpIntegrationCreate = {
   properties: {
     name: {
@@ -31871,6 +32155,18 @@ export const $MCPHttpIntegrationTestConnectionRequest = {
       title: "Custom Credentials",
       description:
         "JSON object of custom headers; falls back to stored headers when omitted",
+    },
+    custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MCPHeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Unsaved per-header changes, merged into the stored headers of mcp_integration_id. Mutually exclusive with custom_credentials.",
     },
   },
   type: "object",
@@ -32090,6 +32386,13 @@ export const $MCPIntegrationRead = {
       type: "boolean",
       title: "Has Stdio Env",
       default: false,
+    },
+    custom_header_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Custom Header Names",
     },
     timeout: {
       anyOf: [
@@ -32314,6 +32617,18 @@ export const $MCPIntegrationUpdate = {
       title: "Custom Credentials",
       description:
         "Custom credentials as JSON headers. Required for custom auth type; optional additional headers for OAuth2 auth type.",
+    },
+    custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MCPHeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with custom_credentials.",
     },
     stdio_command: {
       anyOf: [
@@ -34266,6 +34581,65 @@ export const $MessageAuthor = {
   description: "The Tracecat user who sent a message.",
 } as const
 
+export const $MessageCreate = {
+  properties: {
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+    link: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Link",
+      description:
+        "A Tracecat page path under /workspaces/ or /organization/, such as /workspaces/{id}/cases/{id}.",
+    },
+    user_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      maxItems: 1000,
+      title: "User Ids",
+    },
+    to_workspace: {
+      type: "boolean",
+      title: "To Workspace",
+      description: "Send to every member of the workspace.",
+      default: false,
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["title"],
+  title: "MessageCreate",
+  description: `Send a message to named users, or to every member of the workspace.
+
+Sending to the whole workspace needs the \`\`notification:broadcast\`\` scope.`,
+} as const
+
 export const $MessageKind = {
   type: "string",
   enum: [
@@ -34334,6 +34708,20 @@ export const $MessageOrigin = {
   type: "object",
   required: ["kind"],
   title: "MessageOrigin",
+} as const
+
+export const $MessageQueued = {
+  properties: {
+    status: {
+      type: "string",
+      const: "queued",
+      title: "Status",
+      default: "queued",
+    },
+  },
+  type: "object",
+  title: "MessageQueued",
+  description: "The message is queued; recipients receive it shortly.",
 } as const
 
 export const $MfaPolicyRead = {
@@ -34486,6 +34874,28 @@ export const $ModelConfig = {
   title: "ModelConfig",
 } as const
 
+export const $ModelContextWindowWarning = {
+  properties: {
+    max_input_tokens: {
+      type: "integer",
+      title: "Max Input Tokens",
+    },
+    recommended_min_tokens: {
+      type: "integer",
+      title: "Recommended Min Tokens",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["max_input_tokens", "recommended_min_tokens", "message"],
+  title: "ModelContextWindowWarning",
+  description:
+    "Advisory warning when a model's context window is below the recommended minimum.",
+} as const
+
 export const $ModelCredentialCreate = {
   properties: {
     provider: {
@@ -34501,6 +34911,18 @@ export const $ModelCredentialCreate = {
       type: "object",
       title: "Credentials",
       description: "Provider-specific credentials (e.g., api_key)",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Authentication method to save; defaults to the stored method, or api_key when none is stored",
     },
   },
   type: "object",
@@ -34518,6 +34940,18 @@ export const $ModelCredentialUpdate = {
       type: "object",
       title: "Credentials",
       description: "Provider-specific credentials to update",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Authentication method to save; defaults to the stored method",
     },
   },
   type: "object",
@@ -34570,6 +35004,160 @@ export const $ModelLifecycleRead = {
 export const $ModelLifecycleStatus = {
   type: "string",
   enum: ["deprecated", "retired"],
+} as const
+
+export const $ModelMatchCandidateRead = {
+  properties: {
+    match_id: {
+      type: "string",
+      title: "Match Id",
+    },
+    base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Base Model",
+    },
+    provider_slug: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Slug",
+    },
+    provider_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Name",
+    },
+    provider_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Model Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    score: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Score",
+    },
+    input_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Input Cost Per Token",
+    },
+    output_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Token",
+    },
+    output_cost_per_reasoning_token: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Reasoning Token",
+    },
+    has_long_context_pricing: {
+      type: "boolean",
+      title: "Has Long Context Pricing",
+      default: false,
+    },
+    max_input_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Input Tokens",
+    },
+    max_output_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Output Tokens",
+    },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+    },
+  },
+  type: "object",
+  required: ["match_id"],
+  title: "ModelMatchCandidateRead",
+  description:
+    "One bundled model entry (confirmed match or ranked suggestion) for a custom row.",
 } as const
 
 export const $ModelSecretConfig = {
@@ -34705,6 +35293,58 @@ export const $ModelUsage = {
 
 Keys match the TypeScript SDK's \`\`ModelUsage\`\` shape (camelCase), since
 the value is passed through verbatim from the CLI's \`\`modelUsage\`\` field.`,
+} as const
+
+export const $MySubscriptionRead = {
+  properties: {
+    resource_type: {
+      $ref: "#/components/schemas/NotificationResourceType",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    state: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionState",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Null when the user has neither subscribed nor muted.",
+    },
+    reason: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SubscriptionReason",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Why the subscription exists, when it does.",
+    },
+  },
+  type: "object",
+  required: ["resource_type", "resource_id"],
+  title: "MySubscriptionRead",
+  description: "The requesting user's subscription to one resource.",
+} as const
+
+export const $MySubscriptionUpdate = {
+  properties: {
+    state: {
+      $ref: "#/components/schemas/SubscriptionState",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["state"],
+  title: "MySubscriptionUpdate",
+  description: "Subscribe to, or mute, a resource.",
 } as const
 
 export const $NativeTunnelCreate = {
@@ -34868,6 +35508,263 @@ export const $NotClause_Output = {
   required: ["not"],
   title: "NotClause",
   description: "The negation of one filter.",
+} as const
+
+export const $NotificationBulkRead = {
+  properties: {
+    read: {
+      type: "boolean",
+      const: true,
+      title: "Read",
+      default: true,
+    },
+    workspace_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workspace Id",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "NotificationBulkRead",
+  description: "Mark every unread item read, optionally in one workspace only.",
+} as const
+
+export const $NotificationBulkReadResult = {
+  properties: {
+    updated: {
+      type: "integer",
+      title: "Updated",
+    },
+  },
+  type: "object",
+  required: ["updated"],
+  title: "NotificationBulkReadResult",
+  description: "How many items changed.",
+} as const
+
+export const $NotificationPreferenceRead = {
+  properties: {
+    type: {
+      type: "string",
+      title: "Type",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+    default_enabled: {
+      type: "boolean",
+      title: "Default Enabled",
+    },
+  },
+  type: "object",
+  required: ["type", "enabled", "default_enabled"],
+  title: "NotificationPreferenceRead",
+  description: "Whether the requesting user receives one notification type.",
+} as const
+
+export const $NotificationPreferenceUpdate = {
+  properties: {
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["enabled"],
+  title: "NotificationPreferenceUpdate",
+  description: "Turn one notification type on or off.",
+} as const
+
+export const $NotificationRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+    },
+    type: {
+      type: "string",
+      title: "Type",
+    },
+    resource_type: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/NotificationResourceType",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    resource_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource Id",
+    },
+    actor_type: {
+      $ref: "#/components/schemas/ChangeActorType",
+    },
+    actor_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Id",
+    },
+    actor_via: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeVia",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    actor_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Name",
+      description: "The sender's name when it was sent.",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+    link: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Link",
+    },
+    read_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Read At",
+    },
+    archived_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived At",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["id", "workspace_id", "type", "actor_type", "title", "created_at"],
+  title: "NotificationRead",
+  description: "One item in the requesting user's inbox.",
+} as const
+
+export const $NotificationResourceType = {
+  type: "string",
+  enum: ["case", "workflow", "agent_preset"],
+  title: "NotificationResourceType",
+  description: "A kind of resource that users can subscribe to.",
+} as const
+
+export const $NotificationStatus = {
+  type: "string",
+  enum: ["inbox", "unread", "read", "archived", "all"],
+  title: "NotificationStatus",
+  description: "Which of a user's notifications to list.",
+} as const
+
+export const $NotificationUpdate = {
+  properties: {
+    read: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Read",
+    },
+    archived: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Archived",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "NotificationUpdate",
+  description: "Mark items read or unread, or archive or restore them.",
 } as const
 
 export const $OAuth2AuthorizeResponse = {
@@ -35323,6 +36220,19 @@ export const $OrgMemberRead = {
         },
       ],
       title: "Last Login At",
+    },
+    mfa_enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mfa Enabled",
+      description:
+        "Whether the member has a security key enrolled. Null for invitations and for callers who cannot manage members.",
     },
     expires_at: {
       anyOf: [
@@ -36552,11 +37462,11 @@ export const $Page_AgentPeerGroupRead_ = {
   title: "Page[AgentPeerGroupRead]",
 } as const
 
-export const $Page_CaseTypeReadMinimal_ = {
+export const $Page_CaseExportJobRead_ = {
   properties: {
     items: {
       items: {
-        $ref: "#/components/schemas/CaseTypeReadMinimal",
+        $ref: "#/components/schemas/CaseExportJobRead",
       },
       type: "array",
       title: "Items",
@@ -36588,7 +37498,46 @@ export const $Page_CaseTypeReadMinimal_ = {
   },
   type: "object",
   required: ["items"],
-  title: "Page[CaseTypeReadMinimal]",
+  title: "Page[CaseExportJobRead]",
+} as const
+
+export const $Page_CaseImportJobRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/CaseImportJobRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[CaseImportJobRead]",
 } as const
 
 export const $Page_DetachedCopyRead_ = {
@@ -37438,31 +38387,23 @@ export const $PlatformAuditSettingsRead = {
       ],
       title: "Audit Webhook Url",
     },
-    audit_webhook_custom_headers: {
-      anyOf: [
-        {
-          additionalProperties: {
-            type: "string",
-          },
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Headers",
+    audit_webhook_custom_header_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Header Names",
+      description:
+        "Names of the stored custom HTTP headers (values are not exposed).",
     },
-    audit_webhook_custom_payload: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Audit Webhook Custom Payload",
+    audit_webhook_custom_payload_keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Audit Webhook Custom Payload Keys",
+      description:
+        "Top-level keys of the stored custom JSON payload (values are not exposed).",
     },
     audit_webhook_payload_attribute: {
       anyOf: [
@@ -37526,6 +38467,18 @@ export const $PlatformAuditSettingsUpdate = {
       title: "Audit Webhook Custom Headers",
       description:
         "Custom headers to include in audit webhook requests. Header names are case-insensitive.",
+    },
+    audit_webhook_custom_header_patch: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/HeaderPatch",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.",
     },
     audit_webhook_custom_payload: {
       anyOf: [
@@ -38002,55 +38955,6 @@ export const $PresetToolSourceRead = {
   description: "The authored or skill origin of a policy-affected tool.",
 } as const
 
-export const $PreviewExpression = {
-  properties: {
-    expression: {
-      type: "string",
-      title: "Expression",
-      description: "For example case.fields.sender_domain.",
-    },
-    kind: {
-      $ref: "#/components/schemas/ExpressionKind",
-    },
-    name: {
-      type: "string",
-      title: "Name",
-    },
-    resolved: {
-      type: "boolean",
-      title: "Resolved",
-      description:
-        "False when no case was given or the case has no value for it.",
-    },
-  },
-  type: "object",
-  required: ["expression", "kind", "name", "resolved"],
-  title: "PreviewExpression",
-} as const
-
-export const $PreviewText = {
-  properties: {
-    raw: {
-      type: "string",
-      title: "Raw",
-    },
-    rendered: {
-      type: "string",
-      title: "Rendered",
-    },
-    expressions: {
-      items: {
-        $ref: "#/components/schemas/PreviewExpression",
-      },
-      type: "array",
-      title: "Expressions",
-    },
-  },
-  type: "object",
-  required: ["raw", "rendered", "expressions"],
-  title: "PreviewText",
-} as const
-
 export const $PriorityChangedEventRead = {
   properties: {
     wf_exec_id: {
@@ -38127,6 +39031,11 @@ export const $PriorityChangedEventRead = {
   description: "Event for when a case priority is changed.",
 } as const
 
+export const $ProviderAuthMethod = {
+  type: "string",
+  enum: ["api_key", "workload_identity"],
+} as const
+
 export const $ProviderCredentialConfig = {
   properties: {
     provider: {
@@ -38156,6 +39065,55 @@ export const $ProviderCredentialConfig = {
   required: ["provider", "label", "fields"],
   title: "ProviderCredentialConfig",
   description: "Model for provider credential configuration.",
+} as const
+
+export const $ProviderCredentialConfigRead = {
+  properties: {
+    provider: {
+      type: "string",
+      maxLength: 100,
+      minLength: 1,
+      title: "Provider",
+      description: "The provider name",
+    },
+    label: {
+      type: "string",
+      maxLength: 200,
+      minLength: 1,
+      title: "Label",
+      description: "Human-readable label for the provider",
+    },
+    fields: {
+      items: {
+        $ref: "#/components/schemas/ProviderCredentialField",
+      },
+      type: "array",
+      title: "Fields",
+      description: "Required credential fields",
+    },
+    supports_workload_identity: {
+      type: "boolean",
+      title: "Supports Workload Identity",
+      description: "Whether the provider accepts workload identity federation",
+      default: false,
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Stored authentication method; None when not configured",
+    },
+  },
+  type: "object",
+  required: ["provider", "label", "fields"],
+  title: "ProviderCredentialConfigRead",
+  description:
+    "Provider credential configuration with the organization's stored method.",
 } as const
 
 export const $ProviderCredentialField = {
@@ -38205,6 +39163,17 @@ export const $ProviderCredentialField = {
       ],
       title: "Default",
       description: "Default value pre-filled when no credential is stored yet",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Authentication method this field belongs to; None for both",
     },
   },
   type: "object",
@@ -38950,6 +39919,14 @@ export const $RateLimitInfo = {
   title: "RateLimitInfo",
 } as const
 
+export const $ReasoningLevel = {
+  type: "string",
+  enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+  title: "ReasoningLevel",
+  description:
+    "Reasoning effort a model accepts; member order (none to most) ranks levels.",
+} as const
+
 export const $ReasoningUIPart = {
   properties: {
     type: {
@@ -39074,6 +40051,11 @@ export const $RegistryActionOptions = {
         },
       ],
       title: "Required Entitlements",
+    },
+    requires_network: {
+      type: "boolean",
+      title: "Requires Network",
+      default: true,
     },
   },
   type: "object",
@@ -40764,7 +41746,7 @@ export const $ResponseActionCreate = {
       ],
       title: "Ref",
       description:
-        "Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Defaults to one built from the workflow's alias or the title.",
+        "Slug that case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Defaults to one built from the workflow's alias or the title.",
     },
     title: {
       anyOf: [
@@ -40884,7 +41866,7 @@ export const $ResponseActionRead = {
       type: "string",
       title: "Ref",
       description:
-        "Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace.",
+        "Slug that case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace.",
     },
     kind: {
       $ref: "#/components/schemas/ResponseActionKind",
@@ -41277,7 +42259,7 @@ export const $ResponseActionUpdate = {
       ],
       title: "Ref",
       description:
-        "Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Changing it fails with 409 while a case type or case task uses the response action.",
+        "Slug that case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Changing it fails with 409 while a case task uses the response action.",
     },
     title: {
       anyOf: [
@@ -43220,6 +44202,7 @@ export const $RuntimeErrorKind = {
     "agent.llm.gateway_auth_failed",
     "agent.llm.provider_auth_failed",
     "agent.llm.budget_exceeded",
+    "agent.llm.context_window_exceeded",
     "agent.llm.rate_limited",
     "agent.llm.read_timeout",
     "agent.llm.stream_interrupted",
@@ -44728,9 +45711,9 @@ export const $ScimUserRequest = {
   title: "ScimUserRequest",
   description: `An inbound User resource on POST or PUT.
 
-\`\`userName\`\` is the only attribute Tracecat stores as identity; the display
-and name attributes are accepted so providers do not see a validation
-failure, but nothing here maps onto a Tracecat column.`,
+\`\`userName\`\` maps to \`\`User.email\`\`. \`\`name.givenName\`\` and
+\`\`name.familyName\`\` (falling back to \`\`name.formatted\`\` or \`\`displayName\`\`)
+map to \`\`User.first_name\`\` and \`\`User.last_name\`\`.`,
 } as const
 
 export const $ScimUserResource = {
@@ -47089,6 +48072,52 @@ export const $SessionMfaState = {
   title: "SessionMfaState",
 } as const
 
+export const $SessionPolicyRead = {
+  properties: {
+    session_max_age_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Session Max Age Seconds",
+    },
+    platform_max_age_seconds: {
+      type: "integer",
+      title: "Platform Max Age Seconds",
+    },
+  },
+  type: "object",
+  required: ["session_max_age_seconds", "platform_max_age_seconds"],
+  title: "SessionPolicyRead",
+  description: "How long members of the organization stay signed in.",
+} as const
+
+export const $SessionPolicyUpdate = {
+  properties: {
+    session_max_age_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 300,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Session Max Age Seconds",
+      description:
+        "Sign members out this many seconds after they sign in. Cannot exceed the platform limit. Null removes the organization limit.",
+    },
+  },
+  type: "object",
+  required: ["session_max_age_seconds"],
+  title: "SessionPolicyUpdate",
+} as const
+
 export const $SessionRead = {
   properties: {
     id: {
@@ -47769,6 +48798,10 @@ export const $SkillFolderDirectoryItem = {
       type: "integer",
       title: "Num Items",
     },
+    num_skills: {
+      type: "integer",
+      title: "Num Skills",
+    },
   },
   type: "object",
   required: [
@@ -47780,6 +48813,7 @@ export const $SkillFolderDirectoryItem = {
     "updated_at",
     "type",
     "num_items",
+    "num_skills",
   ],
   title: "SkillFolderDirectoryItem",
 } as const
@@ -49544,6 +50578,42 @@ export const $SubCasesRemovedEventRead = {
   description: "Event for when sub-cases are removed from this case.",
 } as const
 
+export const $SubscriberRead = {
+  properties: {
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    reason: {
+      $ref: "#/components/schemas/SubscriptionReason",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["user_id", "reason", "created_at"],
+  title: "SubscriberRead",
+  description: "A user subscribed to a resource.",
+} as const
+
+export const $SubscriptionReason = {
+  type: "string",
+  enum: ["creator", "assignee", "commenter", "owner", "manual"],
+  title: "SubscriptionReason",
+  description: "Why a subscription row exists.",
+} as const
+
+export const $SubscriptionState = {
+  type: "string",
+  enum: ["subscribed", "muted"],
+  title: "SubscriptionState",
+  description: "Whether a user follows a resource or has muted it.",
+} as const
+
 export const $SubscriptionStatus = {
   type: "string",
   enum: ["pending", "confirmed"],
@@ -49600,6 +50670,18 @@ export const $SyncOperationCommand = {
       type: "integer",
       minimum: 0,
       title: "State Revision",
+    },
+    push: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SyncPushApplyOverrides",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Optional push delivery overrides (commit message, new branch name, PR mode).",
     },
   },
   additionalProperties: false,
@@ -49867,6 +50949,55 @@ export const $SyncPreviewResource = {
   title: "SyncPreviewResource",
 } as const
 
+export const $SyncPushApplyOverrides = {
+  properties: {
+    message: {
+      anyOf: [
+        {
+          type: "string",
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+      description: "Updated commit message for the push.",
+    },
+    branch: {
+      anyOf: [
+        {
+          type: "string",
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branch",
+      description:
+        "Updated target branch name when creating a new branch from the previewed base.",
+    },
+    create_pr: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Create Pr",
+      description: "Updated pull/merge request preference for the push.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "SyncPushApplyOverrides",
+  description:
+    "Push delivery options that may change after preview without altering its diff.",
+} as const
+
 export const $SyncPushResult = {
   properties: {
     commit: {
@@ -49890,11 +51021,11 @@ export const $SyncResourceType = {
     "case_tag",
     "case_field",
     "case_dropdown",
+    "case_closure_requirements",
     "case_duration",
     "variable",
     "secret_metadata",
     "response_action",
-    "case_type",
     "trigger",
     "event_source",
   ],
@@ -50360,6 +51491,10 @@ export const $TableFolderDirectoryItem = {
       type: "integer",
       title: "Num Items",
     },
+    num_tables: {
+      type: "integer",
+      title: "Num Tables",
+    },
   },
   type: "object",
   required: [
@@ -50371,6 +51506,7 @@ export const $TableFolderDirectoryItem = {
     "updated_at",
     "type",
     "num_items",
+    "num_tables",
   ],
   title: "TableFolderDirectoryItem",
 } as const
@@ -50544,6 +51680,11 @@ export const $TableReadMinimal = {
         },
       ],
       title: "Folder Id",
+    },
+    column_count: {
+      type: "integer",
+      title: "Column Count",
+      default: 0,
     },
     created_at: {
       type: "string",
@@ -54019,6 +55160,19 @@ export const $ToolUseBlock = {
   title: "ToolUseBlock",
 } as const
 
+export const $TransferStatus = {
+  type: "string",
+  enum: [
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "undoing",
+    "undone",
+    "expired",
+  ],
+} as const
+
 export const $Trigger = {
   properties: {
     type: {
@@ -54458,7 +55612,8 @@ export const $TriggerRunOrigin = {
         },
       ],
       title: "Name",
-      description: "Null if the trigger was deleted since",
+      description:
+        "Null if the trigger was deleted or its kind is not installed",
     },
     kind: {
       anyOf: [
@@ -54466,9 +55621,20 @@ export const $TriggerRunOrigin = {
           $ref: "#/components/schemas/TriggerKind",
         },
         {
+          type: "string",
+        },
+        {
           type: "null",
         },
       ],
+      title: "Kind",
+    },
+    deleted: {
+      type: "boolean",
+      title: "Deleted",
+      description:
+        "True only when no trigger row exists for this ID in the workspace",
+      default: false,
     },
   },
   type: "object",
@@ -54787,9 +55953,13 @@ export const $TriggerSummary = {
           $ref: "#/components/schemas/TriggerKind",
         },
         {
+          type: "string",
+        },
+        {
           type: "null",
         },
       ],
+      title: "Kind",
       description:
         "Trigger kind, or None if the trigger cannot be read in this workspace",
     },
@@ -55570,6 +56740,19 @@ export const $UIMessage = {
   title: "UIMessage",
   description: `Pydantic model for AI SDK UI Messages, used for validation between
 frontend and backend.`,
+} as const
+
+export const $UnreadCount = {
+  properties: {
+    count: {
+      type: "integer",
+      title: "Count",
+    },
+  },
+  type: "object",
+  required: ["count"],
+  title: "UnreadCount",
+  description: "Unread, unarchived items in the requesting user's inbox.",
 } as const
 
 export const $UnreadableTemporalPayload = {
@@ -61376,32 +62559,6 @@ export const $WorkflowRunReadMinimal = {
       description:
         "Workflow alias from workspace metadata or execution search attributes.",
     },
-    case_task_title: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Task Title",
-      description:
-        "Title of the case type task as it read when this run started. Set when filtering by `case_task_id` on a task that comes from a case type.",
-    },
-    case_task_description: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Task Description",
-      description:
-        "Description of the case type task as it read when this run started.",
-    },
     revertible: {
       type: "boolean",
       title: "Revertible",
@@ -62437,6 +63594,56 @@ export const $WorkflowUpdatedActivity = {
   title: "WorkflowUpdatedActivity",
 } as const
 
+export const $WorkloadIdentitySetupRead = {
+  properties: {
+    issuer_url: {
+      type: "string",
+      title: "Issuer Url",
+    },
+    subject: {
+      type: "string",
+      title: "Subject",
+    },
+    audience: {
+      type: "string",
+      title: "Audience",
+    },
+    jwks_keys: {
+      items: {
+        additionalProperties: {
+          type: "string",
+        },
+        type: "object",
+      },
+      type: "array",
+      title: "Jwks Keys",
+      description: "Public signing keys, without the JWKS wrapper",
+    },
+    jwks_paste_format: {
+      $ref: "#/components/schemas/JwksPasteFormat",
+      description:
+        "Whether inline JWKS paste expects a JWKS document or bare keys array",
+    },
+    registration_hint: {
+      type: "string",
+      title: "Registration Hint",
+      description:
+        "Provider-specific console instructions for registering this issuer",
+    },
+  },
+  type: "object",
+  required: [
+    "issuer_url",
+    "subject",
+    "audience",
+    "jwks_keys",
+    "jwks_paste_format",
+    "registration_hint",
+  ],
+  title: "WorkloadIdentitySetupRead",
+  description: "Values a provider needs to trust Tracecat-issued assertions.",
+} as const
+
 export const $WorkspaceAgentModelAccessRead = {
   properties: {
     inherit_all: {
@@ -62545,6 +63752,27 @@ export const $WorkspaceAgentModelCandidate = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62569,6 +63797,61 @@ export const $WorkspaceAgentModelCandidate = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62579,6 +63862,11 @@ export const $WorkspaceAgentModelCandidate = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "WorkspaceAgentModelCandidate",
   description:
@@ -62680,6 +63968,27 @@ export const $WorkspaceAgentModelRead = {
       ],
       title: "Model Metadata",
     },
+    matched_model_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Model Id",
+    },
+    match_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CatalogMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62715,6 +64024,61 @@ export const $WorkspaceAgentModelRead = {
         "Deprecation of a platform model; ``None`` while it is current.",
       readOnly: true,
     },
+    reasoning_levels: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ReasoningLevel",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reasoning Levels",
+      description:
+        "Reasoning efforts the model accepts; ``None`` when unknown.",
+      readOnly: true,
+    },
+    default_reasoning_level: {
+      $ref: "#/components/schemas/ReasoningLevel",
+      description:
+        "Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).",
+      readOnly: true,
+    },
+    context_window_warning: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelContextWindowWarning",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Advisory warning when the model's context window is below the recommended minimum.",
+      readOnly: true,
+    },
+    matched_entry: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchCandidateRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Effective active bundled match (user override or stored auto match) for an org row.",
+      readOnly: true,
+    },
+    match_state: {
+      $ref: "#/components/schemas/CatalogMatchState",
+      description:
+        "Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).",
+      readOnly: true,
+    },
   },
   type: "object",
   required: [
@@ -62725,6 +64089,11 @@ export const $WorkspaceAgentModelRead = {
     "model_name",
     "model_metadata",
     "lifecycle",
+    "reasoning_levels",
+    "default_reasoning_level",
+    "context_window_warning",
+    "matched_entry",
+    "match_state",
   ],
   title: "WorkspaceAgentModelRead",
   description:
@@ -62808,6 +64177,19 @@ export const $WorkspaceMember = {
     via_group: {
       type: "boolean",
       title: "Via Group",
+    },
+    mfa_enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mfa Enabled",
+      description:
+        "Whether the workspace member has a security key enrolled. Null for callers who cannot manage workspace members.",
     },
   },
   type: "object",
@@ -63219,6 +64601,39 @@ export const $WorkspaceSettingsRead = {
         },
       ],
     },
+    default_case_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Case View Id",
+    },
+    default_run_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Run View Id",
+    },
+    default_session_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Session View Id",
+    },
     case_comment_tabs: {
       anyOf: [
         {
@@ -63232,6 +64647,20 @@ export const $WorkspaceSettingsRead = {
         },
       ],
       title: "Case Comment Tabs",
+    },
+    case_closure_required_properties: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/CaseClosureProperty",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Closure Required Properties",
     },
     effective_allowed_attachment_extensions: {
       items: {
@@ -63368,7 +64797,7 @@ export const $WorkspaceSettingsUpdate = {
       ],
       title: "Close Sub Cases With Parent",
       description:
-        "Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.",
+        "Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure properties, fields, and dropdowns from the parent. Defaults to true.",
     },
     default_case_layout: {
       anyOf: [
@@ -63381,6 +64810,45 @@ export const $WorkspaceSettingsUpdate = {
       ],
       description:
         "Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
+    },
+    default_case_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Case View Id",
+      description:
+        "Built-in or workspace-shared case view ID opened by default when members visit Cases without a ?view= parameter. Null uses All cases.",
+    },
+    default_run_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Run View Id",
+      description:
+        "Workspace-shared workflow run view ID opened by default when members visit Runs without a ?view= parameter. Null uses All runs.",
+    },
+    default_session_view_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Default Session View Id",
+      description:
+        "Built-in or workspace-shared agent session view ID opened by default when members visit Sessions without a ?view= parameter. Null uses All sessions.",
     },
     case_comment_tabs: {
       anyOf: [
@@ -63397,6 +64865,22 @@ export const $WorkspaceSettingsUpdate = {
       title: "Case Comment Tabs",
       description:
         "Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.",
+    },
+    case_closure_required_properties: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/CaseClosureProperty",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Closure Required Properties",
+      description:
+        "Built-in case properties that must have a value before closing or resolving a case. Defaults to none.",
     },
   },
   type: "object",

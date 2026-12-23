@@ -277,6 +277,10 @@ class SyncLifecycleService(BaseWorkspaceService):
     ) -> SyncOperationRead:
         # Validate visibility before asking the workflow to accept a command.
         current = await self.get(operation_id)
+        if params.push is not None and (kind != "apply" or current.direction != "push"):
+            raise SyncOperationConflictError(
+                "Push overrides are only valid when applying a push preview"
+            )
         # Reject lost push permission before the workflow consumes its preview.
         # The activity still refreshes authorization at the write boundary.
         if current.direction == "push":
@@ -311,6 +315,21 @@ class SyncLifecycleService(BaseWorkspaceService):
             current.status == "completed"
             and params.preview_revision == current.preview_revision
         ):
+            if kind == "apply":
+                requested_push = (
+                    params.push.model_dump(mode="json")
+                    if params.push is not None
+                    else None
+                )
+                applied_push = (
+                    (history.summary or {}).get("apply_push")
+                    if history is not None
+                    else None
+                )
+                if requested_push != applied_push:
+                    raise SyncOperationConflictError(
+                        "This operation changed or expired. Refresh its state before confirming."
+                    )
             return current
         conflict = False
         missing = False
@@ -324,14 +343,20 @@ class SyncLifecycleService(BaseWorkspaceService):
                 if kind == "apply"
                 else WorkspaceSyncLifecycleWorkflow.retry
             )
+            update_id = f"{kind}/{params.command_id}/{params.preview_revision}/{params.state_revision}"
+            if params.push is not None:
+                update_id = f"{update_id}/{fingerprint(params.push.model_dump(mode='json'))[:16]}"
             await handle.execute_update(
                 update,
                 SyncCommand(
-                    params.command_id, params.preview_revision, params.state_revision
+                    params.command_id,
+                    params.preview_revision,
+                    params.state_revision,
+                    params.push,
                 ),
                 # Identical retransmissions deduplicate; changed inputs reach the
                 # workflow's command-ID collision check instead of SDK caching.
-                id=f"{kind}/{params.command_id}/{params.preview_revision}/{params.state_revision}",
+                id=update_id,
                 rpc_timeout=_RPC_TIMEOUT,
             )  # ty: ignore[no-matching-overload]
         except WorkflowUpdateFailedError as exc:

@@ -154,7 +154,11 @@ export function BitbucketDataCenterTokenSetup() {
               </>
             ) : (
               canUpdate && (
-                <Button size="sm" onClick={() => setDialogOpen(true)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDialogOpen(true)}
+                >
                   Connect
                 </Button>
               )

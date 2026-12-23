@@ -283,6 +283,7 @@ class _CasesAsync:
         tags: list[str] | None | Unset = ...,
         fields: dict[str, Any] | None | Unset = ...,
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
+        create_missing_tags: bool = ...,
     ) -> types.CaseRead: ...
     async def get_case(
         self,
@@ -499,26 +500,7 @@ class _CasesAsync:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
         parent_case_id: str | Unset = ...,
-        case_type: str | Unset = ...,
     ) -> types.Case: ...
-    async def list_case_types(
-        self,
-        *,
-        search: str | None = ...,
-        limit: int = ...,
-        cursor: str | None = ...,
-    ) -> dict[str, Any]: ...
-    async def get_case_type(
-        self, ref: str, *, version: int | None = ...
-    ) -> dict[str, Any]: ...
-    async def preview_case_type(
-        self,
-        *,
-        ref: str | None = ...,
-        version: int | None = ...,
-        definition: dict[str, Any] | None = ...,
-        case_id: str | None = ...,
-    ) -> dict[str, Any]: ...
     async def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str
     ) -> types.CaseBatchResponse: ...
@@ -682,6 +664,7 @@ class _Cases:
         tags: list[str] | None | Unset = ...,
         fields: dict[str, Any] | None | Unset = ...,
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
+        create_missing_tags: bool = ...,
     ) -> types.CaseRead: ...
     def get_case(
         self,
@@ -898,26 +881,7 @@ class _Cases:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
         parent_case_id: str | Unset = ...,
-        case_type: str | Unset = ...,
     ) -> types.Case: ...
-    def list_case_types(
-        self,
-        *,
-        search: str | None = ...,
-        limit: int = ...,
-        cursor: str | None = ...,
-    ) -> dict[str, Any]: ...
-    def get_case_type(
-        self, ref: str, *, version: int | None = ...
-    ) -> dict[str, Any]: ...
-    def preview_case_type(
-        self,
-        *,
-        ref: str | None = ...,
-        version: int | None = ...,
-        definition: dict[str, Any] | None = ...,
-        case_id: str | None = ...,
-    ) -> dict[str, Any]: ...
     def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str
     ) -> types.CaseBatchResponse: ...
@@ -1121,6 +1085,30 @@ class _Forms:
     def get_submission(self, submission_id: str) -> dict[str, Any]: ...
     def delete_submission(self, submission_id: str) -> None: ...
     def download_file(self, file_id: str) -> dict[str, Any]: ...
+
+class _NotificationsAsync:
+    async def send_message(
+        self,
+        *,
+        title: str,
+        body: str | None = ...,
+        link: str | None = ...,
+        user_ids: list[str] | None = ...,
+        to_workspace: bool = ...,
+    ) -> dict[str, Any]: ...
+
+class _Notifications:
+    @property
+    def aio(self) -> _NotificationsAsync: ...
+    def send_message(
+        self,
+        *,
+        title: str,
+        body: str | None = ...,
+        link: str | None = ...,
+        user_ids: list[str] | None = ...,
+        to_workspace: bool = ...,
+    ) -> dict[str, Any]: ...
 
 class _TablesAsync:
     async def search(
@@ -1606,6 +1594,7 @@ agents: _Agents
 cases: _Cases
 deduplicate: _Deduplicate
 forms: _Forms
+notifications: _Notifications
 tables: _Tables
 variables: _Variables
 workflows: _Workflows

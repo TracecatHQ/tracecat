@@ -26,6 +26,7 @@ import {
   SlackClientCredentialFields,
   SlackManualSetup,
 } from "@/components/agents/external-channels/slack-setup-fields"
+import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { ProviderIcon } from "@/components/icons"
 import {
   AlertDialog,
@@ -40,8 +41,21 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { useAdminSlackApp } from "@/hooks/use-admin"
-import { getApiErrorDetail } from "@/lib/errors"
+import {
+  getApiErrorDetail,
+  getErrorStatus,
+  isEntitlementRequiredError,
+} from "@/lib/errors"
 
 // Slack requires a square app icon between 512px and 2000px.
 const TRACECAT_ICON_URL = "/tracecat-icon-1024.png"
@@ -63,13 +77,21 @@ export function PlatformSlackAppSettings() {
     removeSlackAppError,
   } = useAdminSlackApp()
   const [created, setCreated] = useState(false)
-  const [editing, setEditing] = useState(false)
+  const [credentialsOpen, setCredentialsOpen] = useState(false)
 
   if (slackAppIsLoading) {
     return <div className="text-muted-foreground">Loading...</div>
   }
   // A failed refetch keeps the loaded app, so typed credentials survive it.
   if (!slackApp) {
+    if (
+      isEntitlementRequiredError(slackAppError) ||
+      getErrorStatus(slackAppError) === 404
+    ) {
+      return (
+        <EntitlementRequiredEmptyState description="The Slack app is unavailable on your current plan." />
+      )
+    }
     return (
       <p className="text-sm text-muted-foreground">
         {getApiErrorDetail(slackAppError) ?? "Failed to load the Slack app."}
@@ -90,7 +112,7 @@ export function PlatformSlackAppSettings() {
   // A removed app starts over at Create, not in a stale edit form.
   const removeAndReset = async () => {
     await removeSlackApp()
-    setEditing(false)
+    setCredentialsOpen(false)
     setCreated(false)
   }
   const removeAction = (
@@ -103,6 +125,15 @@ export function PlatformSlackAppSettings() {
   const removeErrorLine = removeError ? (
     <p className="text-sm text-destructive">{removeError}</p>
   ) : null
+  const credentialsDialog = (
+    <SlackAppCredentialsDialog
+      open={credentialsOpen}
+      onOpenChange={setCredentialsOpen}
+      slackApp={slackApp}
+      onSave={saveSlackApp}
+      saving={saveSlackAppIsPending}
+    />
+  )
   const settingsFooter = (
     <div className="px-4 py-3">{manual("Slack settings for this app")}</div>
   )
@@ -127,7 +158,10 @@ export function PlatformSlackAppSettings() {
             <CreateInSlackButton
               createUrl={manifest.create_url}
               variant={created ? "outline" : "default"}
-              onOpen={() => setCreated(true)}
+              onOpen={() => {
+                setCreated(true)
+                setCredentialsOpen(true)
+              }}
             />
             {created ? null : (
               <Button
@@ -135,51 +169,63 @@ export function PlatformSlackAppSettings() {
                 size="sm"
                 variant="link"
                 className="h-auto px-0 text-xs text-muted-foreground"
-                onClick={() => setCreated(true)}
+                onClick={() => {
+                  setCreated(true)
+                  setCredentialsOpen(true)
+                }}
               >
                 I already have the app
               </Button>
             )}
+            {created ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setCredentialsOpen(true)}
+              >
+                Enter credentials
+              </Button>
+            ) : null}
           </div>
           {manual("Create the app by hand instead")}
         </div>
-        {created ? (
-          <div className="space-y-4 p-4">
-            <SlackAppCredentials
-              slackApp={slackApp}
-              onSave={saveSlackApp}
-              saving={saveSlackAppIsPending}
-            />
-          </div>
-        ) : null}
+        {credentialsDialog}
       </SlackAppCard>
     )
   }
 
-  if (editing || slackApp.unreadable) {
+  if (slackApp.unreadable) {
     return (
       <SlackAppCard
         status={
-          slackApp.unreadable ? (
-            <StatusLabel icon={TriangleAlert} destructive>
-              Can&apos;t read credentials
-            </StatusLabel>
-          ) : (
-            <StatusLabel icon={CircleCheck}>Ready</StatusLabel>
-          )
+          <StatusLabel icon={TriangleAlert} destructive>
+            Can&apos;t read credentials
+          </StatusLabel>
         }
       >
         <div className="space-y-4 p-4">
-          <SlackAppCredentials
-            slackApp={slackApp}
-            onSave={saveSlackApp}
-            saving={saveSlackAppIsPending}
-            onSaved={() => setEditing(false)}
-            onCancel={slackApp.unreadable ? undefined : () => setEditing(false)}
-            extraActions={removeAction}
-          />
+          <div className="space-y-1">
+            <h4 className="text-sm font-medium">
+              Paste the app&apos;s credentials again
+            </h4>
+            <p className="text-xs text-muted-foreground">
+              The saved ones can&apos;t be read. Tracecat for Slack stays off
+              until they are saved again.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setCredentialsOpen(true)}
+            >
+              Enter credentials
+            </Button>
+            {removeAction}
+          </div>
           {removeErrorLine}
         </div>
+        {credentialsDialog}
         {settingsFooter}
       </SlackAppCard>
     )
@@ -198,11 +244,12 @@ export function PlatformSlackAppSettings() {
         slackApp={slackApp}
         onMark={mark}
         marking={markSlackAppSetupStepsIsPending}
-        onReplace={() => setEditing(true)}
+        onReplace={() => setCredentialsOpen(true)}
         removeAction={removeAction}
       >
         {removeErrorLine}
       </SlackAppSummary>
+      {credentialsDialog}
       {settingsFooter}
     </SlackAppCard>
   )
@@ -465,21 +512,66 @@ function RemoveSlackApp({
   )
 }
 
+const SLACK_CREDENTIALS_FORM_ID = "slack-app-credentials-form"
+
+/** The dialog that takes the app's IDs and secrets. Closes once they save. */
+function SlackAppCredentialsDialog({
+  open,
+  onOpenChange,
+  slackApp,
+  onSave,
+  saving,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  slackApp: SlackPlatformAppRead
+  onSave: AdminSlackApp["saveSlackApp"]
+  saving: boolean
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && saving) return
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent size="md" className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            {slackApp.unreadable
+              ? "Paste the app's credentials again"
+              : "Paste the app's credentials"}
+          </DialogTitle>
+          <DialogDescription>
+            All four are under Basic Information → App Credentials. Saved
+            secrets are kept unless you type new ones.
+          </DialogDescription>
+        </DialogHeader>
+        {open ? (
+          <SlackAppCredentials
+            slackApp={slackApp}
+            onSave={onSave}
+            saving={saving}
+            onSaved={() => onOpenChange(false)}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 /** The app's IDs and secrets; saved secrets are never shown, only kept. */
 function SlackAppCredentials({
   slackApp,
   onSave,
   saving,
   onSaved,
-  onCancel,
-  extraActions,
 }: {
   slackApp: SlackPlatformAppRead
   onSave: AdminSlackApp["saveSlackApp"]
   saving: boolean
   onSaved?: () => void
-  onCancel?: () => void
-  extraActions?: ReactNode
 }) {
   const [appId, setAppId] = useState(slackApp.app_id ?? "")
   const [clientId, setClientId] = useState(slackApp.client_id ?? "")
@@ -529,86 +621,73 @@ function SlackAppCredentials({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-48 flex-1 space-y-1">
-          <h4 className="text-sm font-medium">
-            {slackApp.unreadable
-              ? "Paste the app's credentials again"
-              : "Paste the app's credentials"}
-          </h4>
-          <p className="text-xs text-muted-foreground">
-            {slackApp.unreadable ? "The saved ones can't be read. " : null}
-            All four are under Basic Information → App Credentials.
-          </p>
-        </div>
-        <Button type="button" size="sm" variant="outline" asChild>
-          <a
-            href={slackAppSettingsUrl(appId, "general")}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open Basic Information
-            <ExternalLink className="ml-2 size-4" />
-          </a>
-        </Button>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <CredentialField
-          id="slack-app-id"
-          label="App ID"
-          value={appId}
-          onChange={setAppId}
-          disabled={saving}
-          placeholder="A0123456789"
-        />
-        <SlackClientCredentialFields
-          idPrefix="slack-app"
-          clientId={clientId}
-          onClientIdChange={setClientId}
-          clientSecret={clientSecret}
-          onClientSecretChange={setClientSecret}
-          signingSecret={signingSecret}
-          onSigningSecretChange={setSigningSecret}
-          clientSecretSaved={sameApp && slackApp.client_secret_set}
-          signingSecretSaved={sameApp && slackApp.signing_secret_set}
-          disabled={saving}
-        />
-      </div>
-      {socket ? (
-        <SlackAppTokenFields
-          idPrefix="slack"
-          appToken={appToken}
-          onAppTokenChange={setAppToken}
-          refreshToken={appRefreshToken}
-          onRefreshTokenChange={setAppRefreshToken}
-          disabled={saving}
-          appTokenPlaceholder={placeholder(
-            slackApp.app_token_set,
-            "xoxe.xapp-..."
-          )}
-        />
-      ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="sm" disabled={!canSave || saving}>
-            {saving ? "Saving..." : "Save"}
+    <form
+      id={SLACK_CREDENTIALS_FORM_ID}
+      onSubmit={handleSubmit}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <DialogBody>
+        <div>
+          <Button type="button" size="sm" variant="outline" asChild>
+            <a
+              href={slackAppSettingsUrl(appId, "general")}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Basic Information
+              <ExternalLink className="ml-2 size-4" />
+            </a>
           </Button>
-          {onCancel ? (
-            <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-              Keep current credentials
-            </Button>
-          ) : null}
-          {canSave ? null : (
-            <span className="text-xs text-muted-foreground">
-              {socket
-                ? "Fill in the credentials above to save."
-                : "Fill in all four to save."}
-            </span>
-          )}
         </div>
-        {extraActions}
-      </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <CredentialField
+            id="slack-app-id"
+            label="App ID"
+            value={appId}
+            onChange={setAppId}
+            disabled={saving}
+            placeholder="A0123456789"
+          />
+          <SlackClientCredentialFields
+            idPrefix="slack-app"
+            clientId={clientId}
+            onClientIdChange={setClientId}
+            clientSecret={clientSecret}
+            onClientSecretChange={setClientSecret}
+            signingSecret={signingSecret}
+            onSigningSecretChange={setSigningSecret}
+            clientSecretSaved={sameApp && slackApp.client_secret_set}
+            signingSecretSaved={sameApp && slackApp.signing_secret_set}
+            disabled={saving}
+          />
+        </div>
+        {socket ? (
+          <SlackAppTokenFields
+            idPrefix="slack"
+            appToken={appToken}
+            onAppTokenChange={setAppToken}
+            refreshToken={appRefreshToken}
+            onRefreshTokenChange={setAppRefreshToken}
+            disabled={saving}
+            appTokenPlaceholder={placeholder(
+              slackApp.app_token_set,
+              "xoxe.xapp-..."
+            )}
+          />
+        ) : null}
+      </DialogBody>
+      <DialogFooter className="items-center">
+        {canSave ? null : (
+          <span className="mr-auto text-xs text-muted-foreground">
+            {socket
+              ? "Fill in the credentials above to save."
+              : "Fill in all four to save."}
+          </span>
+        )}
+        <Button type="submit" size="sm" disabled={!canSave || saving}>
+          {saving ? "Saving..." : "Save"}
+        </Button>
+      </DialogFooter>
     </form>
   )
 }

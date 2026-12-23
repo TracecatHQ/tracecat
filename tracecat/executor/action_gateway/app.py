@@ -173,9 +173,6 @@ def _include_internal_routers(app: FastAPI) -> None:
     from tracecat.agent.skill.internal_router import (
         router as internal_agent_skill_router,
     )
-    from tracecat.case_types.internal_router import (
-        router as internal_case_types_router,
-    )
     from tracecat.cases.attachments.internal_router import (
         router as internal_case_attachments_router,
     )
@@ -195,6 +192,9 @@ def _include_internal_routers(app: FastAPI) -> None:
         router as internal_deduplicate_router,
     )
     from tracecat.forms.internal_router import router as internal_forms_router
+    from tracecat.notifications.internal_router import (
+        router as internal_notifications_router,
+    )
     from tracecat.tables.internal_router import router as internal_tables_router
     from tracecat.tags.internal_router import router as internal_workflow_tags_router
     from tracecat.variables.internal_router import router as internal_variables_router
@@ -206,7 +206,6 @@ def _include_internal_routers(app: FastAPI) -> None:
     app.include_router(internal_agent_skill_router)
     app.include_router(internal_case_attachments_router)
     app.include_router(internal_cases_router)
-    app.include_router(internal_case_types_router)
     app.include_router(internal_deduplicate_router)
     app.include_router(internal_case_rows_router)
     app.include_router(internal_case_linked_cases_router)
@@ -215,6 +214,7 @@ def _include_internal_routers(app: FastAPI) -> None:
     app.include_router(internal_case_tag_definitions_router)
     app.include_router(internal_case_views_router)
     app.include_router(internal_forms_router)
+    app.include_router(internal_notifications_router)
     app.include_router(internal_tables_router)
     app.include_router(internal_workflow_tags_router)
     app.include_router(internal_variables_router)

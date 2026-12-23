@@ -3,8 +3,10 @@
 from typing import cast
 
 import orjson
+from cryptography.fernet import InvalidToken
 
 from tracecat.auth.sandbox import AuthSandbox
+from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
 from tracecat.contexts import ctx_secret_masks
@@ -14,6 +16,7 @@ from tracecat.integrations.mcp_validation import MCPConfigurationError
 from tracecat.parse import traverse_expressions
 from tracecat.secrets.common import MaskedSecretError, call_with_masked_errors
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.secrets.encryption import decrypt_value
 from tracecat.secrets.masking import SecretMaskCollector
 from tracecat.variables.schemas import VariableSearch
 from tracecat.variables.service import VariablesService
@@ -60,6 +63,25 @@ def require_header_expression_scope(raw_headers: str, *, role: Role) -> None:
         return
     if isinstance(parsed, dict) and any(traverse_expressions(list(parsed.values()))):
         check_scopes(role, "integration:update")
+
+
+def stored_header_names(encrypted_headers: bytes | None) -> list[str]:
+    """Return the names of stored MCP custom headers, never their values.
+
+    Malformed stored headers yield no names; they are rejected with a proper
+    error when they are decrypted for use.
+    """
+    if not encrypted_headers:
+        return []
+    try:
+        parsed = orjson.loads(
+            decrypt_value(encrypted_headers, key=get_db_encryption_key())
+        )
+    except (InvalidToken, orjson.JSONDecodeError, UnicodeDecodeError, ValueError):
+        return []
+    if not isinstance(parsed, dict):
+        return []
+    return [name for name in parsed if isinstance(name, str)]
 
 
 async def _resolve_mcp_header_values(

@@ -661,6 +661,19 @@ class DSLWorkflow:
                 retry_policy=RETRY_POLICIES["activity:fail_fast"],
             )
 
+        app_url = config.TRACECAT__PUBLIC_APP_URL.rstrip("/")
+        workspace_url = f"{app_url}/workspaces/{self.workspace_id}"
+        workflow_url = f"{workspace_url}/workflows/{args.wf_id.short()}"
+        execution_url = (
+            f"{workflow_url}/executions/{match.group('execution_id')}"
+            if (
+                match := re.match(
+                    identifiers.workflow.WF_EXEC_ID_PATTERN, self.wf_exec_id
+                )
+            )
+            else None
+        )
+
         # Prepare user facing context
         # trigger_inputs is already a StoredObject from args or normalize_trigger_inputs_activity
         # TRIGGER is always present - None signals no trigger inputs were provided
@@ -675,9 +688,13 @@ class DSLWorkflow:
                     "execution_id": self.wf_exec_id,
                     "run_id": self.wf_run_id,
                     "trigger_type": get_trigger_type(wf_info),
+                    "url": workflow_url,
+                    "execution_url": execution_url,
                 },
                 environment=self.runtime_config.environment,
                 workspace_id=str(self.workspace_id),
+                app_url=app_url,
+                workspace_url=workspace_url,
                 variables={},
             ),
         )
@@ -1146,7 +1163,7 @@ class DSLWorkflow:
                                 output_type=action_args.output_type,
                                 model_settings=action_args.model_settings,
                                 retries=action_args.retries,
-                                enable_thinking=action_args.enable_thinking,
+                                reasoning_effort=action_args.reasoning_effort,
                                 base_url=action_args.base_url
                                 if action_args.catalog_id is None
                                 else None,
@@ -1911,7 +1928,7 @@ class DSLWorkflow:
                     output_type=action_args.output_type,
                     model_settings=action_args.model_settings,
                     retries=action_args.retries,
-                    enable_thinking=action_args.enable_thinking,
+                    reasoning_effort=action_args.reasoning_effort,
                     base_url=action_args.base_url,
                     actions=action_args.actions,
                     tool_approvals=action_args.tool_approvals,
@@ -2546,7 +2563,7 @@ class DSLWorkflow:
                     ).short()
                     exec_id = match.group("execution_id")
                     url = (
-                        f"{config.TRACECAT__PUBLIC_APP_URL}/workspaces/{self.role.workspace_id}"
+                        f"{config.TRACECAT__PUBLIC_APP_URL.rstrip('/')}/workspaces/{self.role.workspace_id}"
                         f"/workflows/{workflow_id}/executions/{exec_id}"
                     )
                 except Exception as e:

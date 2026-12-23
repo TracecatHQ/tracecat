@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { AgentSessionViewRead } from "@/client"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -11,6 +11,7 @@ import type { SavedViewControls } from "@/hooks/use-saved-views"
 
 const pinView = jest.fn()
 const unpinView = jest.fn()
+const updateWorkspace = jest.fn().mockResolvedValue({})
 
 jest.mock("next/navigation", () => ({
   usePathname: () => "/workspaces/workspace-1/sessions",
@@ -20,6 +21,20 @@ jest.mock("@/hooks/use-auth", () => ({
 }))
 jest.mock("@/providers/scopes", () => ({
   useHasScope: () => true,
+}))
+jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceDetails: () => ({
+    workspace: {
+      id: "workspace-1",
+      settings: { default_session_view_id: null, default_run_view_id: null },
+    },
+  }),
+}))
+jest.mock("@/lib/hooks", () => ({
+  useWorkspaceSettings: () => ({
+    updateWorkspace,
+    isUpdating: false,
+  }),
 }))
 jest.mock("@/hooks/use-saved-views", () => ({
   useSavedViewMutations: () => ({
@@ -46,6 +61,7 @@ function controls(savedViewsEnabled: boolean): SavedViewControls {
       view: null,
       isLoading: false,
       isMissing: false,
+      isUsingDefault: false,
       selectView: jest.fn(),
     },
     lists: {
@@ -142,5 +158,20 @@ describe("saved views with the custom views entitlement", () => {
 
     await waitFor(() => expect(viewEditor.open).toHaveBeenCalledTimes(2))
     expect(viewEditor.open).toHaveBeenCalledWith({ kind: "create" })
+  })
+
+  it("supports setting default session view via right-click on view name", async () => {
+    const user = userEvent.setup()
+    renderMenu(controls(true))
+
+    await user.click(screen.getByRole("button", { name: "Session views" }))
+    fireEvent.contextMenu(screen.getByText("Approval required"))
+
+    await user.click(await screen.findByText("Set as default"))
+    await waitFor(() =>
+      expect(updateWorkspace).toHaveBeenCalledWith({
+        settings: { default_session_view_id: "approval_required" },
+      })
+    )
   })
 })

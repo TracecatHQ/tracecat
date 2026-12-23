@@ -44,6 +44,9 @@ class AgentFolderDelete(BaseModel):
 class AgentFolderDirectoryItem(AgentFolderRead):
     type: Literal["folder"]
     num_items: int
+    """Direct children: subfolders plus agent presets."""
+    num_agents: int
+    """Agent presets anywhere under the folder, at any depth."""
 
 
 class AgentPresetDirectoryItem(BaseModel):

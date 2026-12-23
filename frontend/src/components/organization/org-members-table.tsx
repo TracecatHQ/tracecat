@@ -2,9 +2,17 @@
 
 import { DialogTrigger } from "@radix-ui/react-dialog"
 import { DotsHorizontalIcon, PlusIcon } from "@radix-ui/react-icons"
-import type { ColumnDef } from "@tanstack/react-table"
-import { FolderIcon, GlobeIcon, MinusIcon } from "lucide-react"
-import { useMemo, useRef, useState } from "react"
+import {
+  CircleDotIcon,
+  FolderIcon,
+  GlobeIcon,
+  type LucideIcon,
+  MinusIcon,
+  ShieldIcon,
+  UserIcon,
+  UsersIcon,
+} from "lucide-react"
+import { type ReactNode, useMemo, useRef, useState } from "react"
 import {
   type GroupRoleAssignmentReadWithDetails,
   invitationsGetInvitationToken,
@@ -15,13 +23,34 @@ import {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  DataTable,
-  DataTableColumnHeader,
-  type DataTableToolbarProps,
-} from "@/components/data-table"
-import { AbbreviatedBadgeList } from "@/components/organization/abbreviated-badge-list"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
+import { ListEmptyState } from "@/components/list-empty-state"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { ChangeMemberEmailDialog } from "@/components/organization/change-member-email-dialog"
 import { InviteMemberDialogButton } from "@/components/organization/invite-member-dialog"
+import {
+  RbacBadge,
+  RbacCountBadge,
+  RbacDetailRow,
+  RbacListContainer,
+  RbacListItem,
+  RbacStatusBadge,
+} from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,16 +72,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuGroup,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
@@ -62,7 +91,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { getApiErrorDetail, type TracecatApiError } from "@/lib/errors"
+import { getApiErrorDetail, getErrorStatus } from "@/lib/errors"
 import { getRelativeTime } from "@/lib/event-history"
 import {
   useAppInfo,
@@ -80,7 +109,14 @@ import {
 } from "@/lib/rbac"
 import { toast } from "../ui/use-toast"
 
-export function OrgMembersTable() {
+/** Props for {@link OrgMembersTable}. */
+export interface OrgMembersTableProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+/** Organization members as a full-width table with search and invite. */
+export function OrgMembersTable({ viewSwitcher }: OrgMembersTableProps) {
   const [selectedMember, setSelectedMember] = useState<OrgMemberRead | null>(
     null
   )
@@ -89,6 +125,14 @@ export function OrgMembersTable() {
   const [isRemoveMemberOpen, setIsRemoveMemberOpen] = useState(false)
   const [removeConfirmationEmail, setRemoveConfirmationEmail] = useState("")
   const [isChangeEmailOpen, setIsChangeEmailOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [statusFilter, setStatusFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
+  const [accessFilters, setAccessFilters] = useState<
+    Record<string, MultiFilterState<string>>
+  >({})
+  const [expandedMember, setExpandedMember] = useState<string | null>(null)
   const { appInfo } = useAppInfo()
   const basicAuthEnabled =
     appInfo?.auth_allowed_types.includes("basic") ?? false
@@ -116,16 +160,10 @@ export function OrgMembersTable() {
     ],
     [canReadRbac, canReadGroups]
   )
-  const filterFields = useMemo(
-    () =>
-      accessColumns.map((column) => ({
-        column: column.id,
-        title: column.filterTitle,
-        options: filterOptions(orgMembers ?? [], column.getItems),
-      })),
-    [accessColumns, orgMembers]
+  // Roles stay on the rows but are not offered as a filter.
+  const filterColumns = accessColumns.filter(
+    (column) => column.id !== ROLES_COLUMN.id
   )
-
   const handleRemoveMember = async () => {
     if (
       selectedMember?.user_id &&
@@ -157,14 +195,227 @@ export function OrgMembersTable() {
     }
   }
 
-  const toolbarProps: DataTableToolbarProps<OrgMemberRead> = {
-    ...defaultToolbarProps,
-    fields: filterFields,
-    actions: <InviteMemberDialogButton />,
+  const hasFilterChips =
+    isMultiFilterActive(statusFilter) ||
+    Object.values(accessFilters).some(isMultiFilterActive)
+  const isFiltered = searchQuery.trim().length > 0 || hasFilterChips
+  const statusOptions = useMemo(
+    () =>
+      STATUS_FILTERS.filter((option) => option.value !== ALL_VALUE).map(
+        (option) => ({
+          value: option.value,
+          label: option.label,
+        })
+      ),
+    []
+  )
+  const visibleMembers = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    return (orgMembers ?? [])
+      .filter((member) => {
+        if (
+          query &&
+          !`${member.email} ${memberName(member)}`.toLowerCase().includes(query)
+        ) {
+          return false
+        }
+        if (!matchesMultiFilter(member.status, statusFilter)) {
+          return false
+        }
+        return accessColumns.every((column) => {
+          const filter = accessFilters[column.id]
+          if (!filter || !isMultiFilterActive(filter)) {
+            return true
+          }
+          const itemIds = column.getItems(member).map((item) => item.id)
+          return matchesMultiFilter(itemIds, filter)
+        })
+      })
+      .sort((a, b) => a.email.localeCompare(b.email))
+  }, [orgMembers, searchQuery, statusFilter, accessFilters, accessColumns])
+
+  const memberFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "status",
+      label: "Status",
+      icon: <CircleDotIcon className="size-3.5 text-muted-foreground" />,
+      options: statusOptions,
+      value: statusFilter.values,
+      onChange: (values) => setStatusFilter((prev) => ({ ...prev, values })),
+    },
+    ...filterColumns.map((column): CaseFilterProperty => {
+      const Icon = column.icon
+      const filter = accessFilters[column.id] ?? createEmptyMultiFilter()
+      return {
+        kind: "multi",
+        key: column.id,
+        label: column.filterTitle,
+        icon: <Icon className="size-3.5 text-muted-foreground" />,
+        options: filterOptions(orgMembers ?? [], column.getItems),
+        value: filter.values,
+        onChange: (values) =>
+          setAccessFilters((current) => ({
+            ...current,
+            [column.id]: {
+              ...(current[column.id] ?? createEmptyMultiFilter()),
+              values,
+            },
+          })),
+      }
+    }),
+  ]
+
+  function renderMemberActions(member: OrgMemberRead) {
+    const isInvited = member.status === "invited"
+    return (
+      <RowMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            className="size-7 p-0 opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100"
+            onFocus={(event) => {
+              roleMenuTrigger.current = event.currentTarget
+            }}
+            onPointerDown={(event) => {
+              roleMenuTrigger.current = event.currentTarget
+            }}
+          >
+            <span className="sr-only">Open menu</span>
+            <DotsHorizontalIcon className="size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <RowMenuContent align="end">
+          {isInvited ? (
+            <>
+              {canInviteMembers && (
+                <>
+                  <RowMenuItem
+                    onSelect={async () => {
+                      if (!member.invitation_id) return
+                      try {
+                        const { token } = await invitationsGetInvitationToken({
+                          invitationId: member.invitation_id,
+                        })
+                        const url = `${window.location.origin}/invitations/accept?token=${token}`
+                        await navigator.clipboard.writeText(url)
+                        toast({
+                          title: "Copied",
+                          description: "Invitation link copied to clipboard",
+                        })
+                      } catch {
+                        toast({
+                          title: "Error",
+                          description: "Failed to copy invitation link",
+                          variant: "destructive",
+                        })
+                      }
+                    }}
+                  >
+                    Copy invitation link
+                  </RowMenuItem>
+                  <RowMenuItem
+                    disabled={resendInvitationIsPending}
+                    onSelect={async () => {
+                      if (!member.invitation_id) return
+                      try {
+                        await resendInvitation(member.invitation_id)
+                        toast({
+                          title: "Invitation email queued",
+                          description: member.email,
+                        })
+                      } catch (error) {
+                        if (getErrorStatus(error) === 409) {
+                          toast({
+                            title: "You just sent an invitation email",
+                            description: "Please try again shortly.",
+                          })
+                          return
+                        }
+                        toast({
+                          title: "Failed to resend invitation",
+                          description: getApiErrorDetail(error) ?? undefined,
+                          variant: "destructive",
+                        })
+                      }
+                    }}
+                  >
+                    Resend invitation email
+                  </RowMenuItem>
+                  <RowMenuSeparator />
+                  <AlertDialogTrigger asChild>
+                    <RowMenuItem
+                      className="text-rose-500 focus:text-rose-600"
+                      onSelect={() => setSelectedMember(member)}
+                    >
+                      Revoke invitation
+                    </RowMenuItem>
+                  </AlertDialogTrigger>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <RowMenuItem
+                onClick={() => {
+                  if (member.user_id) {
+                    navigator.clipboard.writeText(member.user_id)
+                  }
+                }}
+              >
+                Copy user ID
+              </RowMenuItem>
+              {(canReadRbac || canChangeEmail || canRemoveMembers) && (
+                <RowMenuGroup>
+                  {canReadRbac && (
+                    <DialogTrigger asChild>
+                      <RowMenuItem
+                        onClick={() => {
+                          setSelectedMember(member)
+                          setIsChangeRoleOpen(true)
+                        }}
+                      >
+                        Manage roles
+                      </RowMenuItem>
+                    </DialogTrigger>
+                  )}
+                  {canChangeEmail && (
+                    <RowMenuItem
+                      onSelect={() => {
+                        setSelectedMember(member)
+                        setIsChangeEmailOpen(true)
+                      }}
+                    >
+                      Change email
+                    </RowMenuItem>
+                  )}
+                  {canRemoveMembers && (
+                    <>
+                      {(canReadRbac || canChangeEmail) && <RowMenuSeparator />}
+                      <AlertDialogTrigger asChild>
+                        <RowMenuItem
+                          className="text-rose-500 focus:text-rose-600"
+                          onClick={() => {
+                            setSelectedMember(member)
+                            setRemoveConfirmationEmail("")
+                          }}
+                        >
+                          Remove from organization
+                        </RowMenuItem>
+                      </AlertDialogTrigger>
+                    </>
+                  )}
+                </RowMenuGroup>
+              )}
+            </>
+          )}
+        </RowMenuContent>
+      </RowMenu>
+    )
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <ChangeMemberEmailDialog
         member={isChangeEmailOpen ? selectedMember : null}
         open={isChangeEmailOpen}
@@ -189,290 +440,188 @@ export function OrgMembersTable() {
             }
           }}
         >
-          <DataTable
-            data={orgMembers ?? []}
-            initialSortingState={[{ id: "email", desc: false }]}
-            columns={[
-              {
-                accessorKey: "email",
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Email"
+          <div className="flex min-h-0 flex-1 flex-col">
+            <HeaderActionsPortal>
+              <InviteMemberDialogButton />
+            </HeaderActionsPortal>
+            <PageToolbar
+              actions={
+                <ListCount
+                  count={visibleMembers.length}
+                  label={visibleMembers.length === 1 ? "member" : "members"}
+                />
+              }
+            >
+              <ListHeaderSearch
+                placeholder="Search members..."
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+              />
+            </PageToolbar>
+            <PageFilterBar
+              className="flex-nowrap items-start"
+              trailing={
+                isFiltered ? (
+                  <FilterResetButton
+                    onReset={() => {
+                      setSearchQuery("")
+                      setStatusFilter(createEmptyMultiFilter())
+                      setAccessFilters({})
+                    }}
                   />
-                ),
-                cell: ({ row }) => (
-                  <div className="text-xs">
-                    {row.getValue<OrgMemberRead["email"]>("email")}
-                  </div>
-                ),
-                enableSorting: true,
-                enableHiding: false,
-              },
-              {
-                id: "name",
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Name"
+                ) : undefined
+              }
+            >
+              <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                <legend className="sr-only">Member filters</legend>
+                {viewSwitcher}
+                {isMultiFilterActive(statusFilter) ? (
+                  <CaseMultiFilterChip
+                    label="Status"
+                    noun="status"
+                    icon={
+                      <CircleDotIcon className="size-3.5 text-muted-foreground" />
+                    }
+                    options={statusOptions}
+                    value={statusFilter.values}
+                    onChange={(values) =>
+                      setStatusFilter((prev) => ({ ...prev, values }))
+                    }
+                    mode={statusFilter.mode}
+                    onModeChange={(mode) =>
+                      setStatusFilter((prev) => ({ ...prev, mode }))
+                    }
                   />
-                ),
-                cell: ({ row }) => {
-                  const { first_name, last_name } = row.original
-                  const name = [first_name, last_name].filter(Boolean).join(" ")
-                  return <div className="text-xs">{name || "-"}</div>
-                },
-                enableSorting: false,
-                enableHiding: false,
-              },
-              {
-                id: "role_name",
-                accessorFn: (member) => organizationTier(member.role_slug),
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Organization"
-                  />
-                ),
-                cell: ({ row }) => (
-                  <div className="text-xs">
-                    {organizationTier(row.original.role_slug)}
-                  </div>
-                ),
-                enableSorting: true,
-                enableHiding: false,
-              },
-              ...accessColumns.map(accessColumnDef),
-              {
-                accessorKey: "status",
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Status"
-                  />
-                ),
-                cell: ({ row }) => {
-                  const memberStatus =
-                    row.getValue<OrgMemberRead["status"]>("status")
-                  const variant =
-                    memberStatus === "active"
-                      ? "default"
-                      : memberStatus === "inactive"
-                        ? "secondary"
-                        : "outline"
-                  return (
-                    <Badge variant={variant}>
-                      {memberStatus.charAt(0).toUpperCase() +
-                        memberStatus.slice(1)}
-                    </Badge>
-                  )
-                },
-                enableSorting: true,
-                enableHiding: false,
-              },
-              {
-                accessorKey: "last_login_at",
-                header: ({ column }) => (
-                  <DataTableColumnHeader
-                    className="text-xs"
-                    column={column}
-                    title="Last login"
-                  />
-                ),
-                cell: ({ row }) => {
-                  const lastLoginAt =
-                    row.getValue<OrgMemberRead["last_login_at"]>(
-                      "last_login_at"
-                    )
-                  if (!lastLoginAt) {
-                    return <div className="text-xs">-</div>
+                ) : null}
+                {filterColumns.map((column) => {
+                  const filter = accessFilters[column.id]
+                  if (!filter || !isMultiFilterActive(filter)) {
+                    return null
                   }
-                  const date = new Date(lastLoginAt)
-                  const ago = getRelativeTime(date)
+                  const Icon = column.icon
                   return (
-                    <div className="space-x-2 text-xs">
-                      <span>{date.toLocaleString()}</span>
-                      <span className="text-muted-foreground">({ago})</span>
-                    </div>
+                    <CaseMultiFilterChip
+                      key={column.id}
+                      label={column.filterTitle}
+                      noun={column.filterTitle.toLowerCase()}
+                      icon={<Icon className="size-3.5 text-muted-foreground" />}
+                      options={filterOptions(orgMembers ?? [], column.getItems)}
+                      value={filter.values}
+                      onChange={(values) =>
+                        setAccessFilters((current) => ({
+                          ...current,
+                          [column.id]: {
+                            ...(current[column.id] ?? createEmptyMultiFilter()),
+                            values,
+                          },
+                        }))
+                      }
+                      mode={filter.mode}
+                      onModeChange={(mode) =>
+                        setAccessFilters((current) => ({
+                          ...current,
+                          [column.id]: {
+                            ...(current[column.id] ?? createEmptyMultiFilter()),
+                            mode,
+                          },
+                        }))
+                      }
+                    />
                   )
-                },
-                enableSorting: true,
-                enableHiding: false,
-              },
-              {
-                id: "actions",
-                enableHiding: false,
-                cell: ({ row }) => {
-                  const member = row.original
-                  const isInvited = member.status === "invited"
-
+                })}
+                <CaseAddFilterMenu
+                  properties={memberFilterProperties}
+                  showLabel={!hasFilterChips}
+                />
+              </fieldset>
+            </PageFilterBar>
+            {visibleMembers.length === 0 ? (
+              <ListEmptyState
+                icon={UsersIcon}
+                title={isFiltered ? "No members found" : "No members yet"}
+                description={
+                  isFiltered
+                    ? "No members found matching your criteria."
+                    : "Invite a member to give them access to this organization."
+                }
+              />
+            ) : (
+              <RbacListContainer>
+                {visibleMembers.map((member) => {
+                  const memberKey = member.user_id ?? member.email
+                  const name = memberName(member)
                   return (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          className="size-8 p-0"
-                          onFocus={(event) => {
-                            roleMenuTrigger.current = event.currentTarget
-                          }}
-                          onPointerDown={(event) => {
-                            roleMenuTrigger.current = event.currentTarget
-                          }}
-                        >
-                          <span className="sr-only">Open menu</span>
-                          <DotsHorizontalIcon className="size-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {isInvited ? (
-                          <>
-                            {canInviteMembers && (
-                              <>
-                                <DropdownMenuItem
-                                  onSelect={async () => {
-                                    if (!member.invitation_id) return
-                                    try {
-                                      const { token } =
-                                        await invitationsGetInvitationToken({
-                                          invitationId: member.invitation_id,
-                                        })
-                                      const url = `${window.location.origin}/invitations/accept?token=${token}`
-                                      await navigator.clipboard.writeText(url)
-                                      toast({
-                                        title: "Copied",
-                                        description:
-                                          "Invitation link copied to clipboard",
-                                      })
-                                    } catch {
-                                      toast({
-                                        title: "Error",
-                                        description:
-                                          "Failed to copy invitation link",
-                                        variant: "destructive",
-                                      })
-                                    }
-                                  }}
-                                >
-                                  Copy invitation link
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  disabled={resendInvitationIsPending}
-                                  onSelect={async () => {
-                                    if (!member.invitation_id) return
-                                    try {
-                                      await resendInvitation(
-                                        member.invitation_id
-                                      )
-                                      toast({
-                                        title: "Invitation email queued",
-                                        description: member.email,
-                                      })
-                                    } catch (error) {
-                                      const apiError = error as TracecatApiError
-                                      if (apiError.status === 409) {
-                                        toast({
-                                          title:
-                                            "You just sent an invitation email",
-                                          description:
-                                            "Please try again shortly.",
-                                        })
-                                        return
-                                      }
-                                      toast({
-                                        title: "Failed to resend invitation",
-                                        description:
-                                          getApiErrorDetail(apiError) ??
-                                          undefined,
-                                        variant: "destructive",
-                                      })
-                                    }
-                                  }}
-                                >
-                                  Resend invitation email
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                <AlertDialogTrigger asChild>
-                                  <DropdownMenuItem
-                                    className="text-rose-500 focus:text-rose-600"
-                                    onSelect={() => setSelectedMember(member)}
-                                  >
-                                    Revoke invitation
-                                  </DropdownMenuItem>
-                                </AlertDialogTrigger>
-                              </>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            <DropdownMenuItem
-                              onClick={() => {
-                                if (member.user_id) {
-                                  navigator.clipboard.writeText(member.user_id)
-                                }
-                              }}
+                    <RbacListItem
+                      key={memberKey}
+                      icon={<UserIcon className="size-4" />}
+                      title={member.email}
+                      badges={
+                        <>
+                          {name ? (
+                            <span className="truncate text-xs text-muted-foreground">
+                              {name}
+                            </span>
+                          ) : null}
+                          <RbacBadge>
+                            {organizationTier(member.role_slug)}
+                          </RbacBadge>
+                          <RbacStatusBadge
+                            label={capitalize(member.status)}
+                            tone={
+                              member.status === "active" ? "positive" : "muted"
+                            }
+                          />
+                          {typeof member.mfa_enabled === "boolean" ? (
+                            <RbacStatusBadge
+                              label={member.mfa_enabled ? "MFA" : "No MFA"}
+                              tone={member.mfa_enabled ? "positive" : "muted"}
+                            />
+                          ) : null}
+                        </>
+                      }
+                      isExpanded={expandedMember === memberKey}
+                      onExpandedChange={(expanded) =>
+                        setExpandedMember(expanded ? memberKey : null)
+                      }
+                      trailing={
+                        <>
+                          {accessColumns.map((column) => (
+                            <RbacCountBadge
+                              key={column.id}
+                              label={column.title.toLowerCase()}
+                              count={column.getItems(member).length}
                             >
-                              Copy user ID
-                            </DropdownMenuItem>
-                            {(canReadRbac ||
-                              canChangeEmail ||
-                              canRemoveMembers) && (
-                              <DropdownMenuGroup>
-                                {canReadRbac && (
-                                  <DialogTrigger asChild>
-                                    <DropdownMenuItem
-                                      onClick={() => {
-                                        setSelectedMember(member)
-                                        setIsChangeRoleOpen(true)
-                                      }}
-                                    >
-                                      Manage roles
-                                    </DropdownMenuItem>
-                                  </DialogTrigger>
-                                )}
-                                {canChangeEmail && (
-                                  <DropdownMenuItem
-                                    onSelect={() => {
-                                      setSelectedMember(member)
-                                      setIsChangeEmailOpen(true)
-                                    }}
-                                  >
-                                    Change email
-                                  </DropdownMenuItem>
-                                )}
-                                {canRemoveMembers && (
-                                  <>
-                                    {(canReadRbac || canChangeEmail) && (
-                                      <DropdownMenuSeparator />
-                                    )}
-                                    <AlertDialogTrigger asChild>
-                                      <DropdownMenuItem
-                                        className="text-rose-500 focus:text-rose-600"
-                                        onClick={() => {
-                                          setSelectedMember(member)
-                                          setRemoveConfirmationEmail("")
-                                        }}
-                                      >
-                                        Remove from organization
-                                      </DropdownMenuItem>
-                                    </AlertDialogTrigger>
-                                  </>
-                                )}
-                              </DropdownMenuGroup>
-                            )}
-                          </>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                              <column.icon className="size-3 shrink-0 text-muted-foreground" />
+                            </RbacCountBadge>
+                          ))}
+                          <span
+                            className="shrink-0 text-xs text-muted-foreground"
+                            title={
+                              member.last_login_at
+                                ? new Date(
+                                    member.last_login_at
+                                  ).toLocaleString()
+                                : undefined
+                            }
+                          >
+                            {member.last_login_at
+                              ? `Last login ${getRelativeTime(new Date(member.last_login_at))}`
+                              : "Never logged in"}
+                          </span>
+                        </>
+                      }
+                      actions={renderMemberActions(member)}
+                    >
+                      <MemberDetails
+                        member={member}
+                        accessColumns={accessColumns}
+                      />
+                    </RbacListItem>
                   )
-                },
-              },
-            ]}
-            toolbarProps={toolbarProps}
-          />
+                })}
+              </RbacListContainer>
+            )}
+          </div>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>
@@ -546,6 +695,7 @@ type AccessColumn = {
   id: string
   title: string
   filterTitle: string
+  icon: LucideIcon
   getItems: (member: OrgMemberRead) => NamedItem[]
   abbreviate: (name: string) => string
 }
@@ -554,6 +704,7 @@ const ROLES_COLUMN: AccessColumn = {
   id: "roles",
   title: "Roles",
   filterTitle: "Role",
+  icon: ShieldIcon,
   getItems: (member) => member.roles ?? [],
   abbreviate: abbreviateRoleName,
 }
@@ -562,6 +713,7 @@ const WORKSPACES_COLUMN: AccessColumn = {
   id: "workspaces",
   title: "Workspace",
   filterTitle: "Workspace",
+  icon: FolderIcon,
   getItems: (member) => member.workspaces ?? [],
   abbreviate: abbreviateName,
 }
@@ -570,40 +722,69 @@ const GROUPS_COLUMN: AccessColumn = {
   id: "groups",
   title: "Groups",
   filterTitle: "Group",
+  icon: UsersIcon,
   getItems: (member) => member.groups ?? [],
   abbreviate: abbreviateName,
 }
 
-function accessColumnDef({
-  id,
-  title,
-  getItems,
-  abbreviate,
-}: AccessColumn): ColumnDef<OrgMemberRead> {
-  function itemIds(member: OrgMemberRead) {
-    return getItems(member).map((item) => item.id)
-  }
-  return {
-    id,
-    accessorFn: itemIds,
-    getUniqueValues: itemIds,
-    filterFn: "arrIncludesSome",
-    header: ({ column }) => (
-      <DataTableColumnHeader
-        className="text-xs"
-        column={column}
-        title={title}
-      />
-    ),
-    cell: ({ row }) => (
-      <AbbreviatedBadgeList
-        items={getItems(row.original)}
-        abbreviate={abbreviate}
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  }
+const ALL_VALUE = "all"
+
+type StatusFilter = typeof ALL_VALUE | OrgMemberRead["status"]
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: ALL_VALUE, label: "All" },
+  { value: "active", label: "Active" },
+  { value: "invited", label: "Invited" },
+  { value: "inactive", label: "Inactive" },
+]
+
+function memberName(member: OrgMemberRead): string {
+  return [member.first_name, member.last_name].filter(Boolean).join(" ")
+}
+
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
+/** What a member can reach, shown when their row is expanded. */
+function MemberDetails({
+  member,
+  accessColumns,
+}: {
+  member: OrgMemberRead
+  accessColumns: AccessColumn[]
+}) {
+  return (
+    <div className="space-y-2">
+      <RbacDetailRow label="Name">{memberName(member) || "-"}</RbacDetailRow>
+      {accessColumns.map((column) => {
+        const items = column.getItems(member)
+        return (
+          <RbacDetailRow key={column.id} label={column.title}>
+            {items.length === 0 ? (
+              <span className="text-muted-foreground">None</span>
+            ) : (
+              <div className="flex flex-wrap gap-1">
+                {items.map((item) => (
+                  <RbacBadge key={item.id}>{item.name}</RbacBadge>
+                ))}
+              </div>
+            )}
+          </RbacDetailRow>
+        )
+      })}
+      {typeof member.mfa_enabled === "boolean" ? (
+        <RbacDetailRow label="MFA">
+          {member.mfa_enabled ? "Security key enrolled" : "Not set up"}
+        </RbacDetailRow>
+      ) : null}
+      <RbacDetailRow label="Last login">
+        {member.last_login_at
+          ? new Date(member.last_login_at).toLocaleString()
+          : "Never"}
+      </RbacDetailRow>
+    </div>
+  )
 }
 
 function filterOptions(
@@ -1056,11 +1237,4 @@ export function ManageUserRolesDialog({
       </AlertDialog>
     </DialogContent>
   )
-}
-
-const defaultToolbarProps: DataTableToolbarProps<OrgMemberRead> = {
-  filterProps: {
-    placeholder: "Filter by email...",
-    column: "email",
-  },
 }

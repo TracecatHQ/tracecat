@@ -1,17 +1,17 @@
 "use client"
 
 import { DatabaseIcon } from "lucide-react"
-import { casesDeleteField } from "@/client"
+import { useEffect, useState } from "react"
+import {
+  type CaseFieldReadMinimal,
+  casesDeleteField,
+  casesUpdateFieldsOrder,
+} from "@/client"
+import { CaseSettingsEmptyState } from "@/components/cases/case-settings-page"
 import { CustomFieldsTable } from "@/components/cases/custom-fields-table"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
+import { TablePage } from "@/components/page-toolbar"
 import { toast } from "@/components/ui/use-toast"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 import { invalidateCaseFieldQueries } from "@/lib/cases/invalidation"
@@ -20,6 +20,7 @@ import { useCaseFields } from "@/lib/hooks"
 import { useMutation, useQueryClient } from "@/lib/query"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
+/** Case custom fields (case columns) configuration page. */
 export function CustomFieldsView() {
   const workspaceId = useWorkspaceId()
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
@@ -27,6 +28,65 @@ export function CustomFieldsView() {
 
   const { caseFields, caseFieldsIsLoading, caseFieldsError } =
     useCaseFields(workspaceId)
+  const [optimisticFields, setOptimisticFields] = useState<
+    CaseFieldReadMinimal[] | null
+  >(null)
+
+  useEffect(() => {
+    setOptimisticFields(null)
+  }, [caseFields])
+
+  const {
+    mutateAsync: reorderCaseFields,
+    isPending: reorderCaseFieldsIsPending,
+  } = useMutation({
+    mutationFn: async (fieldIds: string[]) => {
+      return await casesUpdateFieldsOrder({
+        workspaceId,
+        requestBody: { field_ids: fieldIds },
+      })
+    },
+    onSuccess: async () => {
+      await invalidateCaseFieldQueries(queryClient, workspaceId)
+    },
+    onError: (error) => {
+      setOptimisticFields(null)
+      console.error("Failed to reorder case fields", error)
+      toast({
+        title: "Error reordering fields",
+        description:
+          getApiErrorDetail(error) ??
+          "Failed to update field order. Please try again.",
+        variant: "destructive",
+      })
+    },
+  })
+
+  const handleReorderFields = async (orderedIds: string[]) => {
+    if (!caseFields) {
+      return
+    }
+    const reserved = caseFields.filter((f) => f.reserved)
+    const customById = new Map(
+      caseFields.filter((f) => !f.reserved).map((f) => [f.id, f])
+    )
+    const reorderedCustom: CaseFieldReadMinimal[] = []
+    const seen = new Set<string>()
+    for (const id of orderedIds) {
+      const found = customById.get(id)
+      if (found && !seen.has(id)) {
+        seen.add(id)
+        reorderedCustom.push({ ...found, position: reorderedCustom.length })
+      }
+    }
+    for (const field of caseFields) {
+      if (!field.reserved && !seen.has(field.id)) {
+        reorderedCustom.push({ ...field, position: reorderedCustom.length })
+      }
+    }
+    setOptimisticFields([...reserved, ...reorderedCustom])
+    await reorderCaseFields(orderedIds)
+  }
 
   const { mutateAsync: deleteCaseField, isPending: deleteCaseFieldIsPending } =
     useMutation({
@@ -98,31 +158,25 @@ export function CustomFieldsView() {
     )
   }
 
+  if (caseFields.filter((field) => !field.reserved).length === 0) {
+    return (
+      <CaseSettingsEmptyState
+        icon={<DatabaseIcon className="size-6" />}
+        title="No custom fields defined yet"
+        description="Custom fields add your own columns to every case."
+      />
+    )
+  }
+
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-8 py-8">
-        {caseFields.filter((field) => !field.reserved).length === 0 ? (
-          <Empty className="h-full">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <DatabaseIcon className="size-6" />
-              </EmptyMedia>
-              <EmptyTitle>No custom fields defined yet</EmptyTitle>
-              <EmptyDescription>
-                Add your first custom field using the button in the header
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <div className="space-y-4">
-            <CustomFieldsTable
-              fields={caseFields}
-              onDeleteField={handleDeleteField}
-              isDeleting={deleteCaseFieldIsPending}
-            />
-          </div>
-        )}
-      </div>
-    </div>
+    <TablePage>
+      <CustomFieldsTable
+        fields={optimisticFields ?? caseFields}
+        onDeleteField={handleDeleteField}
+        onReorderFields={handleReorderFields}
+        isDeleting={deleteCaseFieldIsPending}
+        isReordering={reorderCaseFieldsIsPending}
+      />
+    </TablePage>
   )
 }

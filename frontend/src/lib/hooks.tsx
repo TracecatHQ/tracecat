@@ -27,6 +27,7 @@ import {
   agentGetDefaultModelSelection,
   agentGetProviderCredentialConfig,
   agentGetProvidersStatus,
+  agentGetProviderWorkloadIdentitySetup,
   agentListProviderCredentialConfigs,
   agentSessionsListSessions,
   agentSetDefaultModel,
@@ -249,6 +250,7 @@ import {
   settingsGetAuditSettings,
   settingsGetGitSettings,
   settingsGetSamlSettings,
+  settingsRevealAuditCustomPayload,
   settingsTestAuditWebhook,
   settingsUpdateAgentSettings,
   settingsUpdateAppSettings,
@@ -350,6 +352,7 @@ import {
   type WorkflowsMoveWorkflowToFolderData,
   type WorkflowsRemoveTagData,
   type WorkflowsUpdateWorkflowData,
+  type WorkloadIdentitySetupRead,
   type WorkspaceAgentModelListResponse,
   type WorkspaceCreate,
   type WorkspaceReadMinimal,
@@ -386,6 +389,7 @@ import {
   getAuditWebhookTestTitle,
 } from "@/lib/audit-webhook-test"
 import { listCaseDurationDefinitions } from "@/lib/case-durations"
+import { caseClosureMessage } from "@/lib/cases/closure-message"
 import {
   activeCaseCommentInvocationIds,
   activeCaseCommentThreadInvocationIds,
@@ -780,6 +784,13 @@ export function useGenerateWebhookApiKey(
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // The Triggers page reads the key from the webhook and trigger queries.
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
     },
     onError: (error) => {
       console.error("Failed to generate webhook API key:", error)
@@ -805,6 +816,13 @@ export function useRevokeWebhookApiKey(
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // The Triggers page reads the key from the webhook and trigger queries.
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "API key revoked",
         description: "Webhook API key revoked successfully.",
@@ -835,6 +853,13 @@ export function useDeleteWebhookApiKey(
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // The Triggers page reads the key from the webhook and trigger queries.
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "API key deleted",
         description: "Webhook API key removed successfully.",
@@ -3250,13 +3275,8 @@ export function useOrgSamlSettings() {
   } = useMutation({
     mutationFn: async (params: SettingsUpdateSamlSettingsData) =>
       await settingsUpdateSamlSettings(params),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["org-saml-settings"] })
-      toast({
-        title: "Updated SAML settings",
-        description: "SAML settings updated successfully.",
-      })
-    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["org-saml-settings"] }),
     onError: (error: TracecatApiError) => {
       switch (error.status) {
         case 403:
@@ -3310,13 +3330,9 @@ export function useOrgAppSettings() {
   } = useMutation({
     mutationFn: async (params: SettingsUpdateAppSettingsData) =>
       await settingsUpdateAppSettings(params),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["org-app-settings"] })
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ["workspace"] })
-      toast({
-        title: "Updated application settings",
-        description: "Application settings updated successfully.",
-      })
+      await queryClient.invalidateQueries({ queryKey: ["org-app-settings"] })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -3426,6 +3442,22 @@ export function useOrgAuditSettings() {
       },
     })
 
+  const {
+    mutateAsync: revealCustomPayload,
+    isPending: revealCustomPayloadIsPending,
+  } = useMutation({
+    mutationFn: async () => {
+      const result = await settingsRevealAuditCustomPayload()
+      return result.audit_webhook_custom_payload ?? null
+    },
+    onError: (error: TracecatApiError) => {
+      toast({
+        title: "Failed to reveal custom payload",
+        description: getApiErrorDetail(error) ?? "Please try again.",
+      })
+    },
+  })
+
   return {
     // Get
     auditSettings,
@@ -3435,6 +3467,9 @@ export function useOrgAuditSettings() {
     updateAuditSettings,
     updateAuditSettingsIsPending,
     updateAuditSettingsError,
+    // Reveal custom payload
+    revealCustomPayload,
+    revealCustomPayloadIsPending,
     // Test
     testAuditWebhook,
     testAuditWebhookIsPending,
@@ -3743,6 +3778,9 @@ export function useDeleteColumn() {
     mutationFn: async (params: TablesDeleteColumnData) =>
       await tablesDeleteColumn(params),
     onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: ["tables", variables.workspaceId],
+      })
       queryClient.invalidateQueries({
         queryKey: ["rows", variables.tableId],
       })
@@ -4186,33 +4224,6 @@ export function useCreateCase(workspaceId: string) {
   }
 }
 
-/** Readable message for a parent close blocked by a sub-case's empty required fields. */
-export function subCaseClosureMessage(error: TracecatApiError): string | null {
-  const detail = error.body?.detail
-  if (typeof detail !== "string") {
-    return null
-  }
-  try {
-    const parsed: unknown = JSON.parse(detail)
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "case_short_id" in parsed &&
-      typeof parsed.case_short_id === "string" &&
-      "missing_fields" in parsed &&
-      Array.isArray(parsed.missing_fields) &&
-      parsed.missing_fields.every(
-        (field): field is string => typeof field === "string"
-      )
-    ) {
-      return `Sub-case ${parsed.case_short_id} is missing required fields: ${parsed.missing_fields.join(", ")}`
-    }
-  } catch {
-    return null
-  }
-  return null
-}
-
 export function useUpdateCase({
   workspaceId,
   caseId,
@@ -4248,7 +4259,7 @@ export function useUpdateCase({
           console.error("Error updating case", error)
           return toast({
             title: "Error updating case",
-            description: `An error occurred while updating the case: ${subCaseClosureMessage(error) ?? getApiErrorDetail(error) ?? "Please try again."}`,
+            description: `An error occurred while updating the case: ${caseClosureMessage(error.body?.detail) ?? getApiErrorDetail(error) ?? "Please try again."}`,
             variant: "destructive",
           })
       }
@@ -6308,6 +6319,29 @@ export function useProviderCredentialConfig(provider: string | null) {
   }
 }
 
+export function useProviderWorkloadIdentitySetup(provider: string | null) {
+  const {
+    data: workloadIdentitySetup,
+    isLoading: workloadIdentitySetupLoading,
+    error: workloadIdentitySetupError,
+  } = useQuery<WorkloadIdentitySetupRead>({
+    queryKey: ["agent-provider-workload-identity-setup", provider],
+    queryFn: async () => {
+      if (!provider) {
+        throw new Error("Provider is required")
+      }
+      return await agentGetProviderWorkloadIdentitySetup({ provider })
+    },
+    enabled: !!provider,
+  })
+
+  return {
+    workloadIdentitySetup,
+    workloadIdentitySetupLoading,
+    workloadIdentitySetupError,
+  }
+}
+
 export function useDeleteProviderCredentials() {
   const queryClient = useQueryClient()
 
@@ -6512,7 +6546,8 @@ export function useDragDivider({
 
 export function useWorkspaceSettings(
   workspaceId: string,
-  onWorkspaceDeleted?: () => void
+  onWorkspaceDeleted?: () => void,
+  { quiet = false }: { quiet?: boolean } = {}
 ) {
   const queryClient = useQueryClient()
 
@@ -6524,13 +6559,16 @@ export function useWorkspaceSettings(
         requestBody: params,
       })
     },
-    onSuccess: () => {
+    onSuccess: (workspace) => {
+      queryClient.setQueryData(["workspace", workspaceId], workspace)
       queryClient.invalidateQueries({ queryKey: ["workspace", workspaceId] })
       queryClient.invalidateQueries({ queryKey: ["workspaces"] })
-      toast({
-        title: "Workspace updated",
-        description: "Workspace settings updated successfully.",
-      })
+      if (!quiet) {
+        toast({
+          title: "Workspace updated",
+          description: "Workspace settings updated successfully.",
+        })
+      }
     },
     onError: (error) => {
       console.error("Failed to update workspace", error)

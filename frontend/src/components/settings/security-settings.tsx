@@ -3,11 +3,27 @@
 import { KeyRound, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { RecoveryCodes } from "@/components/auth/recovery-codes"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import { SignInCredentials } from "@/components/settings/sign-in-credentials"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/use-toast"
 import { useSecurityKeys } from "@/hooks/use-mfa"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -22,7 +38,8 @@ function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleDateString() : "Never"
 }
 
-export function SecuritySettings() {
+/** Security keys, recovery codes, and sign-in credentials. */
+export function SecuritySettings({ platform = false }: { platform?: boolean }) {
   const { data: status } = useQuery({
     queryKey: MFA_STATUS_QUERY_KEY,
     queryFn: getMfaStatus,
@@ -38,6 +55,7 @@ export function SecuritySettings() {
   } = useSecurityKeys()
   const [name, setName] = useState("")
   const [registering, setRegistering] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
 
   const addKey = async () => {
@@ -45,6 +63,7 @@ export function SecuritySettings() {
     try {
       const result = await registerSecurityKey(name.trim() || "Security key")
       setName("")
+      setAddOpen(false)
       if (result.recovery_codes?.length) {
         setRecoveryCodes(result.recovery_codes)
       }
@@ -71,108 +90,147 @@ export function SecuritySettings() {
   return (
     <div className="space-y-8">
       <SignInCredentials />
-      <div className="space-y-1">
-        <h3 className="text-lg font-semibold">Security keys and passkeys</h3>
-        <p className="text-sm text-muted-foreground">
-          Sign in with a hardware security key (such as a YubiKey) or a passkey
-          from your browser or password manager. Once added, you&apos;ll need it
-          every time you sign in.
-          {status?.required_by_policy &&
-            " Your organization requires at least one."}
-        </p>
-        {status && !status.webauthn_available && (
-          <p className="text-sm text-destructive">
-            {status.webauthn_unavailable_reason}
-          </p>
-        )}
-      </div>
-
-      <div className="divide-y rounded-md border">
-        {hasKeys ? (
-          credentials?.map((credential) => (
-            <div
-              key={credential.id}
-              className="flex items-center justify-between gap-4 p-3"
+      <Dialog
+        open={addOpen}
+        onOpenChange={(open) => {
+          if (!open && registering) return
+          setAddOpen(open)
+        }}
+      >
+        <DialogContent size="sm" className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Add security key</DialogTitle>
+            <DialogDescription>
+              Name the key, then follow your browser&apos;s prompt.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void addKey()
+            }}
+          >
+            <DialogBody>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-security-key-name" className="text-xs">
+                  Key name
+                </Label>
+                <Input
+                  id="new-security-key-name"
+                  placeholder="Security key"
+                  value={name}
+                  maxLength={100}
+                  disabled={registering}
+                  onChange={(e) => setName(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Shown in your list of keys, so you can tell them apart.
+                </p>
+              </div>
+            </DialogBody>
+            <DialogFooter>
+              <Button size="sm" type="submit" disabled={registering}>
+                {registering ? "Waiting for key..." : "Add security key"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <SettingsSection title="Security keys and passkeys">
+        <SettingsCard>
+          <SettingsRow
+            label="Add a security key or passkey"
+            description={
+              <>
+                {platform
+                  ? "Verify privileged admin actions with a security key or passkey."
+                  : "Use a security key or passkey at sign-in."}
+                {status?.required_by_policy &&
+                  " Your organization requires at least one."}
+                {status && !status.webauthn_available && (
+                  <span className="mt-1 block text-destructive">
+                    Security keys are unavailable.
+                  </span>
+                )}
+              </>
+            }
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAddOpen(true)}
+              disabled={registering || status?.webauthn_available === false}
             >
-              <div className="flex min-w-0 items-center gap-3">
-                <KeyRound className="size-4 shrink-0 text-muted-foreground" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium">
-                      {credential.name}
-                    </span>
+              Add security key
+            </Button>
+          </SettingsRow>
+          {hasKeys ? (
+            credentials?.map((credential) => (
+              <SettingsRow
+                key={credential.id}
+                label={
+                  <span className="flex items-center gap-2">
+                    <KeyRound className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{credential.name}</span>
                     <Badge variant="secondary">
                       {credential.backup_eligible
                         ? "Synced passkey"
                         : "Security key"}
                     </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Added {formatDate(credential.created_at)} · Last used{" "}
-                    {formatDate(credential.last_used_at)}
-                  </p>
-                </div>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Remove ${credential.name}`}
-                disabled={deletePending}
-                onClick={() =>
-                  void deleteCredential(credential.id).catch(() => undefined)
+                  </span>
                 }
+                description={`Added ${formatDate(credential.created_at)} · Last used ${formatDate(credential.last_used_at)}`}
               >
-                <Trash2 className="size-4" />
-              </Button>
-            </div>
-          ))
-        ) : (
-          <p className="p-3 text-sm text-muted-foreground">
-            No security keys yet.
-          </p>
-        )}
-      </div>
-
-      <div className="flex gap-2">
-        <Input
-          aria-label="New security key name"
-          placeholder="Name, e.g. YubiKey 5C"
-          value={name}
-          maxLength={100}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <Button
-          onClick={addKey}
-          disabled={registering || status?.webauthn_available === false}
-        >
-          {registering ? "Waiting for key..." : "Add security key"}
-        </Button>
-      </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove ${credential.name}`}
+                  disabled={deletePending}
+                  onClick={() =>
+                    void deleteCredential(credential.id).catch(() => undefined)
+                  }
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </SettingsRow>
+            ))
+          ) : (
+            <ListEmptyState
+              className="!min-h-40"
+              icon={KeyRound}
+              title="No security keys"
+              description="Add a security key or passkey to verify your sign-ins."
+            />
+          )}
+        </SettingsCard>
+      </SettingsSection>
 
       {hasKeys && (
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold">Recovery codes</h3>
-            <p className="text-sm text-muted-foreground">
-              {status?.recovery_codes_remaining ?? 0} unused. Generating new
-              codes invalidates the old ones.
-            </p>
-          </div>
+        <SettingsSection title="Recovery codes">
+          <SettingsCard>
+            <SettingsRow
+              label="Generate recovery codes"
+              description={`${status?.recovery_codes_remaining ?? 0} unused. Generating new codes invalidates the old ones.`}
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={regeneratePending}
+                onClick={async () => {
+                  try {
+                    setRecoveryCodes(await regenerateRecoveryCodes())
+                  } catch {
+                    // Toast is shown by the mutation.
+                  }
+                }}
+              >
+                Generate new recovery codes
+              </Button>
+            </SettingsRow>
+          </SettingsCard>
           {recoveryCodes && <RecoveryCodes codes={recoveryCodes} />}
-          <Button
-            variant="outline"
-            disabled={regeneratePending}
-            onClick={async () => {
-              try {
-                setRecoveryCodes(await regenerateRecoveryCodes())
-              } catch {
-                // Toast is shown by the mutation.
-              }
-            }}
-          >
-            Generate new recovery codes
-          </Button>
-        </div>
+        </SettingsSection>
       )}
     </div>
   )

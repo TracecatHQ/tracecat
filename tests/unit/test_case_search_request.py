@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
 import pytest
@@ -22,6 +22,7 @@ from tracecat.cases.search_schemas import CaseQuery, CaseSearchRequest
 from tracecat.cases.search_service import CaseSearchService
 from tracecat.db.models import Case
 from tracecat.exceptions import TracecatValidationError
+from tracecat.pagination import PageParams, paginate
 from tracecat.query.compiler import compile_filter
 from tracecat.query.filters import (
     MAX_FILTER_CONDITIONS,
@@ -223,3 +224,71 @@ def test_legacy_adapter_preserves_any_tag_and_assignee_or_semantics() -> None:
             {"field": "dropdowns.verdict", "op": "in", "value": ["selected"]},
         ]
     }
+
+
+def test_case_table_declares_pagination_indexes() -> None:
+    table = Case.__table__
+    assert isinstance(table, sa.Table)
+    indexes = {
+        str(index.name): index for index in table.indexes if index.name is not None
+    }
+    expected_ddls = {
+        "ix_case_workspace_updated_at_id": (
+            'CREATE INDEX ix_case_workspace_updated_at_id ON "case" '
+            "(workspace_id, updated_at DESC, id DESC)"
+        ),
+        "ix_case_workspace_status_updated_at_id": (
+            'CREATE INDEX ix_case_workspace_status_updated_at_id ON "case" '
+            "(workspace_id, status, updated_at DESC, id DESC)"
+        ),
+        "ix_case_workspace_status_created_at_id": (
+            'CREATE INDEX ix_case_workspace_status_created_at_id ON "case" '
+            "(workspace_id, status, created_at DESC, id DESC)"
+        ),
+    }
+    for name, expected_ddl in expected_ddls.items():
+        assert name in indexes
+        compiled = str(
+            sa.schema.CreateIndex(indexes[name]).compile(dialect=postgresql.dialect())
+        )
+        assert compiled == expected_ddl
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("order_by", "column"),
+    [("updated_at", Case.updated_at), ("created_at", Case.created_at)],
+)
+async def test_case_search_timestamp_sort_omits_nulls_last_for_index_order(
+    order_by: str,
+    column: sa.ColumnElement[object],
+) -> None:
+    executed: list[sa.Select[tuple[Case]]] = []
+
+    async def fake_execute(statement: sa.Select[tuple[Case]]) -> AsyncMock:
+        executed.append(statement)
+        result = AsyncMock()
+        result.all = lambda: []
+        return result
+
+    session = AsyncMock()
+    session.get_bind = MagicMock(return_value=MagicMock(dialect=postgresql.dialect()))
+    session.execute = fake_execute
+    stmt = sa.select(Case).where(
+        Case.workspace_id == WORKSPACE_ID,
+        Case.status == CaseStatus.CLOSED,
+    )
+    with patch(
+        "tracecat.pagination.get_signing_secret",
+        return_value="synthetic-signing-secret",
+    ):
+        await paginate(
+            session,
+            stmt,
+            page=PageParams(limit=100),
+            order_by=(column.desc(), Case.id.desc()),
+        )
+    assert len(executed) == 1
+    compiled = str(executed[0].compile(dialect=postgresql.dialect()))
+    assert "NULLS LAST" not in compiled
+    assert f'ORDER BY "case".{order_by} DESC, "case".id DESC' in compiled

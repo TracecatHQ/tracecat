@@ -19,6 +19,8 @@ import httpx
 import orjson
 import pytest
 from opentelemetry.propagate import get_global_textmap, set_global_textmap
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
@@ -27,6 +29,8 @@ from opentelemetry.trace import SpanKind, StatusCode
 from tenacity import AsyncRetrying, RetryCallState
 
 from tracecat import config as app_config
+from tracecat.agent import metrics as agent_metrics
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.diagnostics import (
     MAX_LLM_ERROR_BODY_BYTES,
@@ -56,7 +60,11 @@ from tracecat.agent.sandbox.llm_proxy import (
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
-from tracecat.agent.usage.types import LLMUsageAttribution, LLMUsageClaim
+from tracecat.agent.usage.types import (
+    LLMCallTarget,
+    LLMUsageAttribution,
+    LLMUsageClaim,
+)
 from tracecat.observability.otel import (
     get_platform_tracing,
     initialize_platform_tracing,
@@ -3294,6 +3302,117 @@ async def test_routing_plan_invalid_diagnostic_token_does_not_block_forwarding(
     assert len(errors) == 1
 
 
+def test_routing_plan_keys_the_smallest_context_window_by_request_model() -> None:
+    def subagent(
+        alias: str,
+        model_name: str,
+        max_input_tokens: int | None,
+        route: str | None = None,
+    ) -> SandboxSubagentConfig:
+        return SandboxSubagentConfig(
+            alias=alias,
+            description="Child.",
+            prompt="Child.",
+            config=SandboxAgentConfig(model_name=model_name, model_provider="openai", max_input_tokens=max_input_tokens),
+            mcp_auth_token="synthetic-token",
+            model_route=route,
+        )  # fmt: skip
+
+    plan = build_llm_routing_plan(
+        SandboxAgentConfig(
+            model_name="synthetic-shared",
+            model_provider="openai",
+            max_input_tokens=5000,
+        ),
+        [
+            subagent("small", "synthetic-shared", 1000),
+            subagent("unsized", "synthetic-shared", None),
+            subagent("large", "synthetic-shared", 9000),
+            subagent("scoped", "synthetic-child", 2000, "synthetic-child-route"),
+            subagent("unsized-own", "synthetic-unsized", None),
+        ],
+    )
+
+    shared = get_litellm_route_model(
+        model_provider="openai", model_name="synthetic-shared"
+    )
+    assert plan.max_input_tokens_by_model == {
+        shared: 1000,
+        "synthetic-child-route": 2000,
+    }
+
+
+_HI = {"role": "user", "content": "hello"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("max_input_tokens", "messages", "message"),
+    [
+        pytest.param(200_000, [_HI, {"role": "assistant", "content": "hi"}, _HI],
+                     "The prompt exceeds the model's context window of 200,000 tokens; start a new session or reduce the input", id="catalog-window"),
+        pytest.param(None, [_HI, {"role": "assistant", "content": "hi"}, _HI],
+                     "The prompt exceeds the model's context window; start a new session or reduce the input", id="no-catalog-window"),
+        # The first call overflowing means the window cannot fit the agent itself.
+        pytest.param(32_768, [_HI], "The model's context window of 32,768 tokens is too small for this agent's instructions and tools; choose a model with a larger window or reduce instructions and tools", id="first-call"),
+    ],
+)  # fmt: skip
+async def test_context_window_overflow_names_the_model_limit(
+    tmp_path: Path,
+    max_input_tokens: int | None,
+    messages: list[dict[str, str]],
+    message: str,
+) -> None:
+    plan = await materialize_routing_plan(
+        build_llm_routing_plan(
+            SandboxAgentConfig(
+                model_name="synthetic-model",
+                # No LiteLLM route prefix, so the request model is the route key.
+                model_provider="synthetic-provider",
+                max_input_tokens=max_input_tokens,
+            )
+        ),
+        None,
+    )
+
+    response_text, errors = await _forward(
+        tmp_path,
+        lambda request: httpx.Response(
+            400, json={"error": {"type": "tracecat_llm_context_window_exceeded"}}
+        ),
+        _request(orjson.dumps({"model": "synthetic-model", "messages": messages})),
+        routing_plan=plan,
+    )
+
+    assert response_text.startswith("HTTP/1.1 400")
+    [error] = errors
+    classification = error.classification
+    assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.message == message
+
+
+def test_direct_openai_context_length_code_is_a_context_window_overflow() -> None:
+    classification = _http_error_classification(
+        400,
+        route_is_direct=True,
+        body=orjson.dumps(
+            {
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": "context_length_exceeded",
+                }
+            }
+        ),
+        model="synthetic-model",
+        max_input_tokens=32_768,
+    )
+
+    assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
+    assert "32,768 tokens" in classification.message
+
+
 @pytest.fixture
 def span_exporter(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     # Initialization replaces the process-global propagator; restore it after.
@@ -4372,3 +4491,337 @@ async def test_shared_proxy_enforces_per_proxy_concurrency_cap() -> None:
                 await proxy_b.stop()
     finally:
         await shared.aclose()
+
+
+_USAGE_STREAM = (
+    b'event: message_start\ndata: {"type":"message_start",'
+    b'"message":{"usage":{"input_tokens":5,"output_tokens":1}}}\n\n'
+    b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+)
+_ROOT_ATTRIBUTION = LLMUsageAttribution(
+    session_id=uuid.uuid4(),
+    workspace_id=uuid.uuid4(),
+    organization_id=uuid.uuid4(),
+    run_id=uuid.uuid4(),
+    agent_preset_id=uuid.uuid4(),
+    agent_preset_version_id=uuid.uuid4(),
+)
+_SUBAGENT_PRESET = AgentPresetVersionRef(
+    preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+)
+_CHILD_SESSION_ID = uuid.uuid4()
+_CHILD_USAGE = LLMUsageClaim(
+    run_id=uuid.uuid4(),
+    agent_preset_id=uuid.uuid4(),
+    agent_preset_version_id=uuid.uuid4(),
+)
+_CHILD_ATTRIBUTION = _CHILD_USAGE.attribution(
+    session_id=_CHILD_SESSION_ID,
+    workspace_id=_ROOT_ATTRIBUTION.workspace_id,
+    organization_id=_ROOT_ATTRIBUTION.organization_id,
+)
+
+
+def _caller_token(
+    *,
+    session_id: uuid.UUID,
+    workspace_id: uuid.UUID = _ROOT_ATTRIBUTION.workspace_id,
+    organization_id: uuid.UUID = _ROOT_ATTRIBUTION.organization_id,
+    ttl_seconds: int | None = None,
+) -> str:
+    return mint_llm_token(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        session_id=session_id,
+        model="direct-model",
+        provider="openai",
+        usage=_CHILD_USAGE,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def _recorded_direct_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    authorization: str | None,
+) -> tuple[LLMUsageAttribution, LLMCallTarget]:
+    recorded: list[tuple[LLMUsageAttribution, LLMCallTarget]] = []
+
+    async def record(
+        attribution: LLMUsageAttribution, *, target: LLMCallTarget, **_: object
+    ) -> None:
+        recorded.append((attribution, target))
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
+    )
+    headers = {"Content-Type": "application/json"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=_USAGE_STREAM
+        ),
+        _request({"model": "direct-model", "stream": True}, headers=headers),
+        routing_plan=_direct_plan(
+            "https://provider.example",
+            alias="direct-model",
+            authorization="Bearer byo-direct-key",
+        ),
+        usage_attribution=_ROOT_ATTRIBUTION,
+        subagent_presets={"direct-model": _SUBAGENT_PRESET},
+    )
+    [call] = recorded
+    return call
+
+
+@pytest.fixture
+def usage_metric_reader(monkeypatch: pytest.MonkeyPatch) -> InMemoryMetricReader:
+    reader = InMemoryMetricReader()
+    meter = MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
+    monkeypatch.setattr(
+        agent_metrics, "_instruments", agent_metrics._Instruments.create(meter)
+    )
+    return reader
+
+
+def _attribution_fallback_points(
+    reader: InMemoryMetricReader,
+) -> list[NumberDataPoint]:
+    metrics_data = reader.get_metrics_data()
+    if metrics_data is None:
+        return []
+    return [
+        point
+        for resource in metrics_data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agent.usage.attribution_fallbacks"
+        for point in metric.data.data_points
+        if isinstance(point, NumberDataPoint)
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("authorization", "expected_attribution", "expected_preset", "expected_reason"),
+    [
+        pytest.param(
+            lambda: f"Bearer   {_caller_token(session_id=_CHILD_SESSION_ID)}  ",
+            _CHILD_ATTRIBUTION,
+            None,
+            None,
+            id="extra-whitespace",
+        ),
+        pytest.param(
+            lambda: None,
+            _ROOT_ATTRIBUTION,
+            _SUBAGENT_PRESET,
+            "missing",
+            id="missing",
+        ),
+        pytest.param(
+            lambda: "Bearer not-a-jwt",
+            _ROOT_ATTRIBUTION,
+            _SUBAGENT_PRESET,
+            "invalid_or_expired",
+            id="invalid",
+        ),
+        pytest.param(
+            lambda: "Bearer   ",
+            _ROOT_ATTRIBUTION,
+            _SUBAGENT_PRESET,
+            "invalid_or_expired",
+            id="blank-bearer",
+        ),
+        pytest.param(
+            lambda: "Basic dXNlcjpwYXNz",
+            _ROOT_ATTRIBUTION,
+            _SUBAGENT_PRESET,
+            "unsupported_scheme",
+            id="non-bearer",
+        ),
+        pytest.param(
+            lambda: f"Bearer {_caller_token(session_id=uuid.uuid4(), ttl_seconds=-60)}",
+            _ROOT_ATTRIBUTION,
+            _SUBAGENT_PRESET,
+            "invalid_or_expired",
+            id="expired",
+        ),
+        pytest.param(
+            lambda: (
+                "Bearer "
+                + _caller_token(session_id=uuid.uuid4(), workspace_id=uuid.uuid4())
+            ),
+            _ROOT_ATTRIBUTION,
+            _SUBAGENT_PRESET,
+            "tenant_mismatch",
+            id="other-workspace",
+        ),
+        pytest.param(
+            lambda: (
+                "Bearer "
+                + _caller_token(session_id=uuid.uuid4(), organization_id=uuid.uuid4())
+            ),
+            _ROOT_ATTRIBUTION,
+            _SUBAGENT_PRESET,
+            "tenant_mismatch",
+            id="other-organization",
+        ),
+    ],
+)
+async def test_direct_call_attribution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    usage_metric_reader: InMemoryMetricReader,
+    authorization: Callable[[], str | None],
+    expected_attribution: LLMUsageAttribution,
+    expected_preset: AgentPresetVersionRef | None,
+    expected_reason: str | None,
+) -> None:
+    attribution, target = await _recorded_direct_call(
+        tmp_path, monkeypatch, authorization()
+    )
+
+    assert attribution == expected_attribution
+    assert target.subagent_preset == expected_preset
+    points = _attribution_fallback_points(usage_metric_reader)
+    if expected_reason is None:
+        assert points == []
+    else:
+        [point] = points
+        assert point.value == 1
+        assert dict(point.attributes or {}) == {"reason": expected_reason}
+
+
+@pytest.mark.anyio
+async def test_unmetered_direct_call_does_not_count_attribution_fallback(
+    tmp_path: Path,
+    usage_metric_reader: InMemoryMetricReader,
+) -> None:
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            content=orjson.dumps({"input_tokens": 50}),
+        ),
+        _request(
+            {"model": "direct-model"},
+            path="/v1/messages/count_tokens",
+            headers={"Content-Type": "application/json"},
+        ),
+        routing_plan=_direct_plan("https://provider.example", alias="direct-model"),
+        usage_attribution=_ROOT_ATTRIBUTION,
+    )
+
+    assert _attribution_fallback_points(usage_metric_reader) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "header_names",
+    [
+        pytest.param(("Authorization", "Authorization"), id="same-case"),
+        pytest.param(("authorization", "Authorization"), id="mixed-case"),
+    ],
+)
+async def test_proxy_rejects_duplicate_authorization_headers(
+    short_socket_path: Path,
+    header_names: tuple[str, str],
+) -> None:
+    upstream_called = False
+
+    def fail_if_called(_: httpx.Request) -> httpx.Response:
+        nonlocal upstream_called
+        upstream_called = True
+        return httpx.Response(200)
+
+    body = orjson.dumps({"model": "direct-model", "stream": True})
+    raw_http = (
+        b"POST /v1/messages HTTP/1.1\r\n"
+        b"Host: localhost\r\n"
+        b"Content-Type: application/json\r\n"
+        + f"{header_names[0]}: Bearer tok-a\r\n".encode("ascii")
+        + f"{header_names[1]}: Bearer tok-b\r\n".encode("ascii")
+        + f"Content-Length: {len(body)}\r\n".encode("ascii")
+        + b"Connection: close\r\n\r\n"
+        + body
+    )
+
+    proxy = LLMSocketProxy(
+        socket_path=short_socket_path,
+        routing_plan=_direct_plan("https://provider.example", alias="direct-model"),
+        usage_recorder=LLMUsageRecorder(_ROOT_ATTRIBUTION, {}),
+    )
+    await proxy.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(fail_if_called)
+        ) as upstream_client:
+            proxy._client = upstream_client
+            proxy._direct_client = upstream_client
+            reader, writer = await asyncio.open_unix_connection(str(short_socket_path))
+            writer.write(raw_http)
+            await writer.drain()
+            response = await reader.read()
+            writer.close()
+            await writer.wait_closed()
+    finally:
+        await proxy.stop()
+
+    assert response.startswith(b"HTTP/1.1 400 ")
+    assert b"Duplicate Authorization header" in response
+    assert not upstream_called
+
+
+_WEB_SEARCH = {
+    "thinking": {"type": "disabled"},
+    "tool_choice": {"type": "tool", "name": "web_search"},
+}
+_CLI_DEFAULT = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "level", "fields", "expected"),
+    [
+        # The CLI sends its default effort, since it has no minimal effort.
+        ("/v1/messages", ReasoningLevel.MINIMAL, _CLI_DEFAULT, {"reasoning_effort": "minimal"}),
+        ("/v1/messages/count_tokens", ReasoningLevel.MINIMAL, _CLI_DEFAULT, {"reasoning_effort": None}),
+        # The CLI's web search forces its tool, which thinking would reject.
+        ("/v1/messages", ReasoningLevel.HIGH, _WEB_SEARCH, {**_WEB_SEARCH, "output_config": None}),
+    ],
+    ids=["messages", "count-tokens-unchanged", "web-search-unchanged"],
+)  # fmt: skip
+async def test_forward_request_restates_reasoning_level_except_on_side_requests(
+    tmp_path: Path,
+    path: str,
+    level: ReasoningLevel,
+    fields: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        received.append(orjson.loads(request.content))
+        return _ok(request)
+
+    plan = replace(
+        _routing_plan(managed_local_provider_cleanup=False),
+        reasoning_by_model={"gpt-5": level},
+    )
+    await _forward(
+        tmp_path,
+        handler,
+        _request(
+            {"model": "gpt-5", "messages": _HELLO, **fields},
+            path=path,
+            headers=_LLM_HEADERS,
+        ),
+        routing_plan=plan,
+    )
+
+    [payload] = received
+    assert {key: payload.get(key) for key in expected} == expected

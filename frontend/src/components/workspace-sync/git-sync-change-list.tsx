@@ -50,7 +50,6 @@ interface ChangeItem {
 interface ChangeGroup {
   type: string
   label: string
-  abbr: string
   items: ChangeItem[]
 }
 
@@ -102,7 +101,7 @@ export function GitSyncPreviewButton({
       type="button"
       variant="outline"
       size="sm"
-      className="shrink-0 gap-1.5 text-foreground"
+      className="h-7 shrink-0 gap-1.5 px-2.5 text-foreground shadow-none"
       disabled={disabled || isLoading}
       onClick={onPreview}
     >
@@ -297,9 +296,6 @@ export function GitSyncChangeList({
                       isOpen && "rotate-90"
                     )}
                   />
-                  <span className="flex size-[22px] shrink-0 items-center justify-center rounded bg-muted font-mono text-[9px] font-semibold text-muted-foreground">
-                    {group.abbr}
-                  </span>
                   <span className="w-40 shrink-0 truncate text-sm font-medium">
                     {group.label}
                   </span>
@@ -381,7 +377,7 @@ function ChangeRow({
       </span>
     </>
   )
-  const rowClassName = "flex h-10 w-full items-center gap-2.5 pl-[74px] pr-5"
+  const rowClassName = "flex h-10 w-full items-center gap-2.5 pl-11 pr-5"
 
   if (diffs.length === 0) {
     return (
@@ -418,7 +414,7 @@ function ChangeRow({
             diff={diff}
             showPath={diffs.length > 1 || diff.source_path !== item.path}
             source={source}
-            className="mb-2.5 ml-[74px] mr-5"
+            className="mb-2.5 ml-11 mr-5"
           />
         ))}
     </li>
@@ -489,7 +485,6 @@ function buildChangeGroups(
       return {
         type,
         label: meta?.label ?? type,
-        abbr: meta?.abbr ?? type.slice(0, 2).toUpperCase(),
         items: (itemsByType.get(type) ?? []).sort(compareItems),
       }
     })

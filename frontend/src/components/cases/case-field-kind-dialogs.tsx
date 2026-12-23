@@ -8,7 +8,14 @@ import { type Diagnostic, linter, lintGutter } from "@codemirror/lint"
 import { EditorView } from "@codemirror/view"
 import CodeMirror from "@uiw/react-codemirror"
 import { useTheme } from "next-themes"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  type ComponentPropsWithoutRef,
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react"
 import { CaseDescriptionEditor } from "@/components/cases/case-description-editor"
 import { tracecatSyntaxHighlighting } from "@/components/editor/codemirror/syntax-highlight"
 import { Button } from "@/components/ui/button"
@@ -22,6 +29,7 @@ import {
   DialogTitle,
   nonDismissableDialogProps,
 } from "@/components/ui/dialog"
+import { cn } from "@/lib/utils"
 
 // The expandable field editors (long text, JSON) open in panel dialogs sized
 // to their editor. A draft is lost on close, so only the close button, Escape
@@ -63,8 +71,8 @@ export function LongTextFieldDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        size="lg"
-        className="max-w-3xl"
+        size="xl"
+        className="w-[calc(100vw-2rem)] max-w-5xl"
         {...nonDismissableDialogProps}
       >
         <DialogHeader>
@@ -235,23 +243,29 @@ export function JsonFieldDialog({
 
 // -- Inline renderers for the case panel --
 
-interface ExpandFieldCellProps {
-  onClick: () => void
+interface ExpandFieldCellProps
+  extends Omit<ComponentPropsWithoutRef<typeof Button>, "children"> {
   hasValue: boolean
 }
 
 /**
  * Inline cell for expandable fields (LONG_TEXT, JSONB): shows "Expand" or "Add..." button.
  */
-export function ExpandFieldCell({ onClick, hasValue }: ExpandFieldCellProps) {
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-7 w-full justify-end px-2 text-sm font-normal text-muted-foreground"
-      onClick={onClick}
-    >
-      {hasValue ? "Expand" : "Add..."}
-    </Button>
-  )
-}
+export const ExpandFieldCell = forwardRef<
+  HTMLButtonElement,
+  ExpandFieldCellProps
+>(({ hasValue, className, ...props }, ref) => (
+  <Button
+    ref={ref}
+    variant="ghost"
+    size="sm"
+    className={cn(
+      "h-7 w-full justify-end px-2 text-sm font-normal text-muted-foreground",
+      className
+    )}
+    {...props}
+  >
+    {hasValue ? "Expand" : "Add..."}
+  </Button>
+))
+ExpandFieldCell.displayName = "ExpandFieldCell"

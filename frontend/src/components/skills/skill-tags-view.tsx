@@ -5,6 +5,7 @@ import type { TagUpdate } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { TablePage } from "@/components/page-toolbar"
 import { TagCatalogTable } from "@/components/tags/tag-catalog-table"
 import {
   Empty,
@@ -56,36 +57,36 @@ export function SkillTagsView() {
     )
   }
 
+  if (!skillTags || skillTags.length === 0) {
+    return (
+      <TablePage>
+        <Empty className="flex-1">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <TagIcon className="size-6" />
+            </EmptyMedia>
+            <EmptyTitle>No tags defined yet</EmptyTitle>
+            <EmptyDescription>
+              Create a tag to group and filter skills.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </TablePage>
+    )
+  }
+
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-8 py-8">
-        {!skillTags || skillTags.length === 0 ? (
-          <Empty className="h-full">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <TagIcon className="size-6" />
-              </EmptyMedia>
-              <EmptyTitle>No tags defined yet</EmptyTitle>
-              <EmptyDescription>
-                Add your first tag using the button in the header
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <div className="space-y-4">
-            <TagCatalogTable
-              tags={skillTags}
-              onDeleteTag={handleDeleteTag}
-              onUpdateTag={handleUpdateTag}
-              isDeleting={deleteSkillTagIsPending}
-              isUpdating={updateSkillTagIsPending}
-              canUpdateTag={canUpdateSkill}
-              canDeleteTag={canDeleteSkill}
-              resourceLabel="skills"
-            />
-          </div>
-        )}
-      </div>
-    </div>
+    <TablePage>
+      <TagCatalogTable
+        tags={skillTags}
+        onDeleteTag={handleDeleteTag}
+        onUpdateTag={handleUpdateTag}
+        isDeleting={deleteSkillTagIsPending}
+        isUpdating={updateSkillTagIsPending}
+        canUpdateTag={canUpdateSkill}
+        canDeleteTag={canDeleteSkill}
+        resourceLabel="skills"
+      />
+    </TablePage>
   )
 }

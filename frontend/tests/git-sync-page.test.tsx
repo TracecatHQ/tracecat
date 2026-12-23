@@ -168,7 +168,10 @@ function setup({
     .mocked(useWorkspaceSyncExportPreview)
     .mockImplementation(function usePreview(_id, options) {
       const key = JSON.stringify([
-        options.push,
+        options.isCreatingBranch ? null : options.push?.branch,
+        options.push?.resources,
+        options.push?.include_schedules,
+        options.push?.package_include,
         options.compareRef,
         options.provider,
       ])
@@ -433,6 +436,11 @@ describe("GitSyncView connected", () => {
     await waitFor(() =>
       expect(mockExportWorkspace).toHaveBeenCalledWith({
         operationId: "push-operation",
+        push: {
+          branch: expect.stringMatching(/^sync\/workspace-/),
+          create_pr: true,
+          message: "Export workspace config",
+        },
       })
     )
     await waitFor(() =>
@@ -886,8 +894,146 @@ describe("GitSyncView connected", () => {
     await waitFor(() =>
       expect(mockExportWorkspace).toHaveBeenCalledWith({
         operationId: "push-operation",
+        push: {
+          branch: "release",
+          create_pr: false,
+          message: "Export workspace config",
+        },
       })
     )
+  })
+
+  it("keeps a loaded push preview across commit message, new branch, and mode edits", async () => {
+    const user = userEvent.setup()
+    mockExportWorkspace.mockResolvedValue({
+      commit: {
+        status: "committed",
+        sha: "c".repeat(40),
+        ref: "sync/custom-branch",
+        base_ref: "main",
+        pr_url: null,
+        message: "Updated commit message",
+      },
+      files: ["tracecat.json"],
+    })
+    renderWithTooltips(
+      <GitSyncView
+        workspace={setup({
+          preview: {
+            files: ["workflows/triage.yml"],
+            resource_counts: { workflows: 1 },
+            resource_diffs: [
+              {
+                resource_type: "workflow",
+                source_id: "triage",
+                source_path: "workflows/triage.yml",
+                change_type: "modified",
+                title: "Triage",
+                diff: "@@ -1 +1 @@\n-old\n+new",
+              },
+            ],
+          },
+        })}
+        canPush
+        canPull
+        canManageConnection
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Push and open PR" })
+      ).toBeEnabled()
+    )
+
+    const messageBox = screen.getByRole("textbox", { name: "Commit message" })
+    await user.clear(messageBox)
+    await user.type(messageBox, "Updated commit message")
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Preview again" })).toBeVisible()
+    expect(
+      screen.getByRole("button", { name: "Push and open PR" })
+    ).toBeEnabled()
+
+    await user.click(screen.getByRole("button", { name: /^Branch/ }))
+    const branchInput = screen.getByLabelText("New branch from main")
+    await user.clear(branchInput)
+    await user.type(branchInput, "sync/custom-branch")
+    await user.click(screen.getByRole("button", { name: "Create branch" }))
+    expect(screen.getByRole("button", { name: "Preview again" })).toBeVisible()
+    expect(
+      screen.getByRole("button", { name: "Push and open PR" })
+    ).toBeEnabled()
+
+    await user.click(screen.getByRole("button", { name: "Push options" }))
+    await user.click(screen.getByRole("menuitemradio", { name: /Push only/ }))
+    const bar = screen.getByRole("group", { name: "Push actions" })
+    const pushButton = within(bar).getByRole("button", {
+      name: "Push to sync/custom-branch",
+    })
+    expect(pushButton).toBeEnabled()
+
+    await user.click(pushButton)
+    await confirmAction(user)
+    await waitFor(() =>
+      expect(mockExportWorkspace).toHaveBeenCalledWith({
+        operationId: "push-operation",
+        push: {
+          branch: "sync/custom-branch",
+          create_pr: false,
+          message: "Updated commit message",
+        },
+      })
+    )
+  })
+
+  it("resets the push preview when switching to a different existing branch", async () => {
+    const user = userEvent.setup()
+    renderWithTooltips(
+      <GitSyncView
+        workspace={setup({
+          branches: [
+            { name: "main", is_default: true },
+            { name: "release", is_default: false },
+            { name: "staging", is_default: false },
+          ],
+          preview: {
+            files: ["workflows/triage.yml"],
+            resource_counts: { workflows: 1 },
+            resource_diffs: [
+              {
+                resource_type: "workflow",
+                source_id: "triage",
+                source_path: "workflows/triage.yml",
+                change_type: "modified",
+                title: "Triage",
+                diff: "@@ -1 +1 @@\n-old\n+new",
+              },
+            ],
+          },
+        })}
+        canPush
+        canPull
+        canManageConnection
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Preview again" })
+      ).toBeVisible()
+    )
+
+    await user.click(screen.getByRole("button", { name: /^Branch/ }))
+    await user.click(screen.getByRole("option", { name: /staging/ }))
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Preview" })).toBeVisible()
+    )
+    expect(
+      screen.queryByRole("button", { name: "Preview again" })
+    ).not.toBeInTheDocument()
   })
 
   it("waits to open the matches dialog until Pull is on screen", async () => {
@@ -1182,7 +1328,7 @@ describe("GitSyncView connected", () => {
     // Optional: no dialog, no block, and pulling is already allowed.
     expect(
       await screen.findByText(
-        "Secret stores: 0 of 1 linked. Unlinked secrets import without a store and can be linked later in Credentials."
+        "Secret stores: 0 of 1 linked. Unlinked secrets import without a store and can be linked later in Secrets."
       )
     ).toBeInTheDocument()
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()

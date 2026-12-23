@@ -99,7 +99,10 @@ export function TextWidget(props: FormWidgetProps) {
         {...shared}
         value={text}
         onChange={({ target }) => onChange(target.value)}
-        className={formControlClass(invalid, "h-24 resize-y leading-5")}
+        className={formControlClass(
+          invalid,
+          "h-auto min-h-24 max-h-[400px] resize-y leading-5 [field-sizing:content]"
+        )}
       />
     )
   }

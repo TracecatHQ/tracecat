@@ -100,7 +100,7 @@ describe("Workspace channels table", () => {
     await within(grid).findByText("soc-alerts")
 
     await userEvent.type(
-      screen.getByRole("searchbox", { name: "Search channels" }),
+      screen.getByRole("textbox", { name: "Search channels" }),
       "#phish"
     )
 
@@ -114,15 +114,15 @@ describe("Workspace channels table", () => {
     expect(within(grid).queryByText("Everywhere else")).toBeNull()
 
     await userEvent.clear(
-      screen.getByRole("searchbox", { name: "Search channels" })
+      screen.getByRole("textbox", { name: "Search channels" })
     )
     await userEvent.type(
-      screen.getByRole("searchbox", { name: "Search channels" }),
+      screen.getByRole("textbox", { name: "Search channels" }),
       "nothing"
     )
     expect(
       await within(grid).findByText(
-        "No channels match. Invite a bot to the channel, then add it here."
+        "Invite a bot to the channel, then add it here."
       )
     ).toBeInTheDocument()
   })

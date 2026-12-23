@@ -3,6 +3,58 @@ import { slugify } from "@/lib/utils"
 
 export const MAX_CASE_FIELD_FRACTION_DIGITS = 6
 export const MAX_CASE_FIELD_REFERENCE_LENGTH = 100
+export const LONG_TEXT_PREVIEW_MAX_CHARS = 500
+export const LONG_TEXT_PREVIEW_MAX_LINES = 16
+
+/**
+ * Truncate a markdown long-text custom field value for hover-card previews.
+ * Caps both character count and line count so line-dense markdown still fits
+ * without scrolling, prefers breaking on a word boundary near `maxChars`, and
+ * closes any unclosed fenced code block.
+ */
+export function truncateLongTextPreview(
+  value: string,
+  maxChars = LONG_TEXT_PREVIEW_MAX_CHARS,
+  maxLines = LONG_TEXT_PREVIEW_MAX_LINES
+): { preview: string; truncated: boolean } {
+  const trimmed = value.trim()
+  const lines = trimmed.split(/\r?\n/)
+  const exceedsLines = lines.length > maxLines
+  const exceedsChars = trimmed.length > maxChars
+
+  if (!exceedsChars && !exceedsLines) {
+    return { preview: trimmed, truncated: false }
+  }
+
+  let candidate = exceedsLines ? lines.slice(0, maxLines).join("\n") : trimmed
+  if (candidate.length > maxChars) {
+    const hardSlice = candidate.slice(0, maxChars)
+    const minBoundary = Math.floor(maxChars * 0.7)
+    let breakIndex = -1
+    for (let i = hardSlice.length - 1; i >= minBoundary; i -= 1) {
+      if (/\s/.test(hardSlice[i] ?? "")) {
+        breakIndex = i
+        break
+      }
+    }
+    candidate =
+      breakIndex >= minBoundary ? hardSlice.slice(0, breakIndex) : hardSlice
+  }
+
+  let preview = candidate.trimEnd()
+
+  const fenceMatches = preview.match(/^```/gm)
+  const hasUnclosedFence = (fenceMatches?.length ?? 0) % 2 === 1
+  if (hasUnclosedFence) {
+    preview = `${preview}\n\`\`\``
+  } else if (/(?:^|\n)```+$/.test(preview)) {
+    preview = `${preview}\n…`
+  } else {
+    preview = `${preview}…`
+  }
+
+  return { preview, truncated: true }
+}
 
 /**
  * Derive the snake_case API reference used to store and address a case field.

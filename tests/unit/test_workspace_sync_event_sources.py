@@ -25,7 +25,7 @@ from tracecat.db.models import (
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.git.types import GitUrl
 from tracecat.managed_resources.rollout import (
-    _without_triggers,
+    _without_customer_owned_resources,
 )
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseOrgService
@@ -1060,7 +1060,7 @@ def test_managed_rollouts_carry_no_event_sources() -> None:
         paths={SyncResourceType.EVENT_SOURCE: {source.id: path}},
     )
 
-    stripped = _without_triggers(snapshot)
+    stripped = _without_customer_owned_resources(snapshot)
 
     assert stripped.spec.event_sources == {}
     assert stripped.files == {MANIFEST_FILENAME: "{}"}

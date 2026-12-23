@@ -14,9 +14,14 @@ import { useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 import type { FormReadMinimal, WorkflowReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import { CatalogHeader } from "@/components/catalog/catalog-header"
+import { ListCount } from "@/components/dashboard/list-controls"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import {
+  PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,12 +49,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyDescription,
@@ -57,6 +57,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -273,13 +279,20 @@ export function FormsDashboard() {
           onClose={() => setFormToDelete(null)}
         />
       )}
-      <CatalogHeader
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search forms..."
-        displayCount={filteredForms.length}
-        countLabel={filteredForms.length === 1 ? "form" : "forms"}
-      />
+      <PageToolbar
+        actions={
+          <ListCount
+            count={filteredForms.length}
+            label={filteredForms.length === 1 ? "form" : "forms"}
+          />
+        }
+      >
+        <ListHeaderSearch
+          placeholder="Search forms..."
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+        />
+      </PageToolbar>
       <div className="min-h-0 flex-1 overflow-auto">
         {filteredForms.length === 0 ? (
           <div className="flex h-full p-6">
@@ -294,7 +307,7 @@ export function FormsDashboard() {
                 <EmptyDescription>
                   {search
                     ? "No forms match your search."
-                    : "Create a form to let people start a workflow by filling in its inputs."}
+                    : "Create a form to let people start a workflow."}
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -306,122 +319,126 @@ export function FormsDashboard() {
                 ? new Date(form.last_submitted_at)
                 : null
               return (
-                <li
-                  key={form.id}
-                  className="flex items-center gap-3 border-b border-border/50 px-3 py-1.5 transition-colors hover:bg-muted/50"
-                >
-                  <span className="flex size-7 flex-none items-center justify-center">
-                    <ClipboardListIcon className="size-4 text-muted-foreground" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <Link
-                      href={`/workspaces/${workspaceId}/forms/${form.id}`}
-                      className="block truncate text-xs font-medium hover:underline focus-visible:underline focus-visible:outline-none"
-                    >
-                      {form.title}
-                    </Link>
-                    {form.workflow_id &&
-                      (canReadWorkflows ? (
-                        <Link
-                          href={`/workspaces/${workspaceId}/workflows/${form.workflow_id}`}
-                          className="flex w-fit max-w-full items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                        >
-                          <WorkflowIcon className="size-3 flex-none" />
-                          <span className="truncate">
-                            {form.workflow_title}
+                <RowMenuTarget key={form.id}>
+                  <li
+                    className={cn(
+                      "flex items-center gap-3 border-b border-border/50 px-3 py-1.5 transition-colors hover:bg-muted/50",
+                      PAGE_LIST_ROW_TRAILING_GUTTER_CLASS
+                    )}
+                  >
+                    <span className="flex size-7 flex-none items-center justify-center">
+                      <ClipboardListIcon className="size-4 text-muted-foreground" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        href={`/workspaces/${workspaceId}/forms/${form.id}`}
+                        className="block truncate text-xs font-medium hover:underline focus-visible:underline focus-visible:outline-none"
+                      >
+                        {form.title}
+                      </Link>
+                      {form.workflow_id &&
+                        (canReadWorkflows ? (
+                          <Link
+                            href={`/workspaces/${workspaceId}/workflows/${form.workflow_id}`}
+                            className="flex w-fit max-w-full items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                          >
+                            <WorkflowIcon className="size-3 flex-none" />
+                            <span className="truncate">
+                              {form.workflow_title}
+                            </span>
+                          </Link>
+                        ) : (
+                          <span className="flex w-fit max-w-full items-center gap-1 text-[11px] text-muted-foreground">
+                            <WorkflowIcon className="size-3 flex-none" />
+                            <span className="truncate">
+                              {form.workflow_title}
+                            </span>
                           </span>
-                        </Link>
-                      ) : (
-                        <span className="flex w-fit max-w-full items-center gap-1 text-[11px] text-muted-foreground">
-                          <WorkflowIcon className="size-3 flex-none" />
-                          <span className="truncate">
-                            {form.workflow_title}
-                          </span>
-                        </span>
-                      ))}
-                  </div>
-                  <div className="flex flex-none items-center gap-2">
-                    <Badge
-                      variant="secondary"
-                      className={cn(BADGE_CLASS, "gap-1.5")}
-                    >
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "size-2 rounded-full",
-                          form.status === "online"
-                            ? "bg-emerald-500"
-                            : "bg-muted-foreground/40"
-                        )}
-                      />
-                      {form.status === "online" ? "Online" : "Offline"}
-                    </Badge>
-                    {typeof form.submission_count === "number" && (
-                      <Badge variant="secondary" className={BADGE_CLASS}>
-                        {form.submission_count === 1
-                          ? "1 submission"
-                          : `${form.submission_count.toLocaleString()} submissions`}
+                        ))}
+                    </div>
+                    <div className="flex flex-none items-center gap-2">
+                      <Badge
+                        variant="secondary"
+                        className={cn(BADGE_CLASS, "gap-1.5")}
+                      >
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "size-2 rounded-full",
+                            form.status === "online"
+                              ? "bg-emerald-500"
+                              : "bg-muted-foreground/40"
+                          )}
+                        />
+                        {form.status === "online" ? "Online" : "Offline"}
                       </Badge>
-                    )}
-                    {lastSubmittedAt && (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge
-                            variant="secondary"
-                            className={cn(BADGE_CLASS, "cursor-default")}
+                      {typeof form.submission_count === "number" && (
+                        <Badge variant="secondary" className={BADGE_CLASS}>
+                          {form.submission_count === 1
+                            ? "1 submission"
+                            : `${form.submission_count.toLocaleString()} submissions`}
+                        </Badge>
+                      )}
+                      {lastSubmittedAt && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Badge
+                              variant="secondary"
+                              className={cn(BADGE_CLASS, "cursor-default")}
+                            >
+                              {shortTimeAgo(lastSubmittedAt)}
+                            </Badge>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            Last submitted {format(lastSubmittedAt, "PPpp")}
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
+                      <RowMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="size-7 p-0"
                           >
-                            {shortTimeAgo(lastSubmittedAt)}
-                          </Badge>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          Last submitted {format(lastSubmittedAt, "PPpp")}
-                        </TooltipContent>
-                      </Tooltip>
-                    )}
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="size-7 p-0"
-                        >
-                          <span className="sr-only">
-                            Open menu for {form.title}
-                          </span>
-                          <DotsHorizontalIcon className="size-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem asChild className="text-xs">
-                          <a
-                            href={`/forms/${form.id}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            <span className="sr-only">
+                              Open menu for {form.title}
+                            </span>
+                            <DotsHorizontalIcon className="size-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <RowMenuContent align="end">
+                          <RowMenuItem asChild className="text-xs">
+                            <a
+                              href={`/forms/${form.id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <ExternalLinkIcon className="mr-2 size-3" />
+                              Open form
+                            </a>
+                          </RowMenuItem>
+                          <RowMenuItem
+                            className="text-xs"
+                            onClick={() => copyFormLink(form.id)}
                           >
-                            <ExternalLinkIcon className="mr-2 size-3" />
-                            Open form
-                          </a>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          className="text-xs"
-                          onClick={() => copyFormLink(form.id)}
-                        >
-                          <CopyIcon className="mr-2 size-3" />
-                          Copy link
-                        </DropdownMenuItem>
-                        {canDelete && (
-                          <DropdownMenuItem
-                            className="text-xs text-destructive focus:text-destructive"
-                            onClick={() => setFormToDelete(form)}
-                          >
-                            <Trash2Icon className="mr-2 size-3" />
-                            Delete
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </li>
+                            <CopyIcon className="mr-2 size-3" />
+                            Copy link
+                          </RowMenuItem>
+                          {canDelete && (
+                            <RowMenuItem
+                              className="text-xs text-destructive focus:text-destructive"
+                              onClick={() => setFormToDelete(form)}
+                            >
+                              <Trash2Icon className="mr-2 size-3" />
+                              Delete
+                            </RowMenuItem>
+                          )}
+                        </RowMenuContent>
+                      </RowMenu>
+                    </div>
+                  </li>
+                </RowMenuTarget>
               )
             })}
           </ul>

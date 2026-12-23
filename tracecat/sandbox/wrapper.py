@@ -450,8 +450,8 @@ if __name__ == "__main__":
 '''
 
 # Install script for package installation phase
-# SECURITY: Dependencies are read from a JSON file to prevent code injection
-# via malicious package names. Never interpolate user input into this script.
+# SECURITY: Dependencies are read from host-validated files (0o600) to prevent
+# code injection and CLI-flag injection. Never interpolate user input here.
 INSTALL_SCRIPT = """
 import json
 import os
@@ -502,21 +502,6 @@ def _enforce_nproc_limit() -> None:
 
 _enforce_nproc_limit()
 
-# Read dependencies from secure JSON file (written with 0o600 permissions)
-deps_path = Path("/work/dependencies.json")
-if not deps_path.exists():
-    print("No dependencies.json found", file=sys.stderr)
-    sys.exit(1)
-
-deps = json.loads(deps_path.read_text())
-if not isinstance(deps, list):
-    print("dependencies.json must contain a list", file=sys.stderr)
-    sys.exit(1)
-
-if not deps:
-    print("No dependencies to install")
-    sys.exit(0)
-
 # Build uv pip install command with PyPI index configuration
 cmd = ["uv", "pip", "install", "--target", "/cache/site-packages", "--python", sys.executable]
 
@@ -533,7 +518,39 @@ if extra_index_urls:
         if url:
             cmd.extend(["--extra-index-url", url])
 
-cmd.extend(deps)
+reqs_path = Path("/work/requirements.txt")
+deps_path = Path("/work/dependencies.json")
+
+if reqs_path.exists():
+    reqs_content = reqs_path.read_text(encoding="utf-8")
+    if not reqs_content.strip():
+        print("No dependencies to install")
+        sys.exit(0)
+    install_config_path = Path("/work/install_config.json")
+    require_hashes = False
+    if install_config_path.exists():
+        install_config = json.loads(install_config_path.read_text(encoding="utf-8"))
+        if not isinstance(install_config, dict):
+            print("install_config.json must contain an object", file=sys.stderr)
+            sys.exit(1)
+        require_hashes = bool(install_config.get("require_hashes", False))
+    if require_hashes:
+        cmd.append("--require-hashes")
+    cmd.extend(["-r", str(reqs_path)])
+elif deps_path.exists():
+    # Local-path install path used by trusted internal callers (e.g. registry sync).
+    deps = json.loads(deps_path.read_text(encoding="utf-8"))
+    if not isinstance(deps, list):
+        print("dependencies.json must contain a list", file=sys.stderr)
+        sys.exit(1)
+    if not deps:
+        print("No dependencies to install")
+        sys.exit(0)
+    cmd.append("--")
+    cmd.extend(deps)
+else:
+    print("No requirements.txt or dependencies.json found", file=sys.stderr)
+    sys.exit(1)
 
 result = subprocess.run(
     cmd,

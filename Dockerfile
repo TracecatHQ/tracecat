@@ -167,11 +167,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Release binaries and the YARA Forge core ruleset, each pinned by sha256.
 # betterleaks and yq publish Sigstore-signed checksums; ripgrep, yara-x and
 # YARA Forge do not, so theirs are the digests of the reviewed release assets.
-# Every release cleared a one-week cooldown when pinned. The ruleset is
-# precompiled with the pinned yr, which fails the build on a rule error.
+# Releases cleared a one-week cooldown when pinned (betterleaks 2.0.3 pinned
+# explicitly). The ruleset is precompiled with the pinned yr, which fails the
+# build on a rule error.
 ARG RIPGREP_VERSION=16.0.0
 ARG YARA_X_VERSION=1.25.0
-ARG BETTERLEAKS_VERSION=1.10.1
+ARG BETTERLEAKS_VERSION=2.0.3
 ARG YQ_VERSION=4.54.3
 ARG YARA_FORGE_VERSION=20261129
 RUN set -eu; \
@@ -180,13 +181,13 @@ RUN set -eu; \
         amd64) \
             rg_target="x86_64-unknown-linux-musl"; rg_sha256="54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"; \
             yr_target="x86_64-unknown-linux-gnu"; yr_sha256="d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8"; \
-            betterleaks_arch="x64"; betterleaks_sha256="c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e"; \
+            betterleaks_arch="x64"; betterleaks_sha256="08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac"; \
             yq_sha256="129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"; \
             ;; \
         arm64) \
             rg_target="aarch64-unknown-linux-musl"; rg_sha256="374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110"; \
             yr_target="aarch64-unknown-linux-gnu"; yr_sha256="06d73202cfccaa842c883083988812fe1e484241f563f41a2c0bfcd2d33a51c4"; \
-            betterleaks_arch="arm64"; betterleaks_sha256="62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf"; \
+            betterleaks_arch="arm64"; betterleaks_sha256="8790663ed57553f56aa8b750773c745fc900a5bf88055a224317fea37f096927"; \
             yq_sha256="89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67"; \
             ;; \
         *) echo "Unsupported static-analysis tool architecture: ${arch}" >&2; exit 1 ;; \
@@ -237,7 +238,9 @@ RUN --network=none set -eu; \
     ssdeep -s sample.txt | grep -q sample.txt; \
     7z a -bd -pinfected sample.7z sample.txt > /dev/null; \
     7z t -bd -pinfected sample.7z > /dev/null; \
-    if betterleaks dir --no-banner --log-level error leak.ini > /dev/null; then exit 1; fi; \
+    betterleaks fs --no-banner --log-level error --redact sample.txt > /dev/null; \
+    rc=0; betterleaks fs --no-banner --log-level error --redact --exit-code 42 leak.ini > /dev/null || rc=$?; \
+    test "${rc}" = "42"; \
     yr --version; \
     yr scan -C /usr/local/share/yara-forge/yara-rules-core.yarc sample.txt > /dev/null; \
     # The wrapper keeps a scan within a small per-user thread cap on any host.

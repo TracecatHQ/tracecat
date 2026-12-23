@@ -9,7 +9,11 @@ import type {
 } from "@/client"
 import { normalizeVisibleColumnIds } from "@/hooks/use-case-column-visibility"
 import { useCaseView, useCaseViewMutations } from "@/hooks/use-case-views"
-import type { UseCasesResult } from "@/hooks/use-cases"
+import {
+  clearPersistedCasesFilterState,
+  type UseCasesResult,
+} from "@/hooks/use-cases"
+import { DEFAULT_CASES_FILTERS } from "@/lib/case-query"
 import {
   type CaseViewFilters,
   columnsEqual,
@@ -22,36 +26,56 @@ import {
 /** The URL search parameter that names the open case view. */
 export const VIEW_PARAM = "view"
 
-/** The view named in the URL, loaded and split for the filter bar. */
+/** Explicit `?view=all` override so users can open All cases even with a default view set. */
+export const ALL_CASE_VIEWS_PARAM = "all"
+
+/** The view named in the URL (or workspace default), loaded and split for the filter bar. */
 export interface ActiveCaseView {
-  /** The `?view=` value, or null when no view is open. */
+  /** The resolved view ID, or null when no view is open. */
   viewId: string | null
   view: CaseViewDetail | null
   mapped: CaseViewFilters | null
   isLoading: boolean
   /** The view could not be loaded, for example because it was deleted. */
   isError: boolean
+  /** True when `viewId` came from the workspace default rather than `?view=`. */
+  isUsingDefault: boolean
   selectView: (viewId: string | null) => void
 }
 
 /**
- * Read `?view=` from the URL and load that case view.
+ * Read `?view=` from the URL (falling back to the workspace default view)
+ * and load that case view.
  *
  * The cases page mounts its list once per view (keyed by `viewId`) with the
  * view's filters as the starting state, so nothing here has to be applied
  * or undone later.
  *
  * @param enabled - Whether views are available (the case add-ons
- *   entitlement). When false, `?view=` is ignored and nothing is fetched.
+ *   entitlement). When false, `?view=` and the default view are ignored.
+ * @param defaultViewId - Workspace default case view ID, used when `?view=` is omitted.
  */
 export function useActiveCaseView(
   workspaceId: string,
-  enabled = true
+  enabled = true,
+  defaultViewId: string | null = null
 ): ActiveCaseView {
   const searchParams = useSearchParams()
   const router = useRouter()
   const pathname = usePathname()
-  const viewId = enabled ? (searchParams?.get(VIEW_PARAM) ?? null) : null
+  const urlViewParam = searchParams?.get(VIEW_PARAM) ?? null
+  const isUsingDefault =
+    enabled && urlViewParam === null && defaultViewId !== null
+  let viewId: string | null = null
+  if (enabled) {
+    if (urlViewParam === ALL_CASE_VIEWS_PARAM) {
+      viewId = null
+    } else if (urlViewParam !== null) {
+      viewId = urlViewParam
+    } else {
+      viewId = defaultViewId
+    }
+  }
   const { data, isLoading, isError } = useCaseView(workspaceId, viewId)
   const view = viewId !== null && data?.id === viewId ? data : null
   const mapped = useMemo(() => (view ? viewToFilters(view) : null), [view])
@@ -60,17 +84,29 @@ export function useActiveCaseView(
     (nextViewId: string | null) => {
       const params = new URLSearchParams(searchParams?.toString())
       if (nextViewId === null) {
-        params.delete(VIEW_PARAM)
+        if (defaultViewId !== null) {
+          params.set(VIEW_PARAM, ALL_CASE_VIEWS_PARAM)
+        } else {
+          params.delete(VIEW_PARAM)
+        }
       } else {
         params.set(VIEW_PARAM, nextViewId)
       }
       const query = params.toString()
       router.push(query ? `${pathname}?${query}` : (pathname ?? ""))
     },
-    [pathname, router, searchParams]
+    [defaultViewId, pathname, router, searchParams]
   )
 
-  return { viewId, view, mapped, isLoading, isError, selectView }
+  return {
+    viewId,
+    view,
+    mapped,
+    isLoading,
+    isError,
+    isUsingDefault,
+    selectView,
+  }
 }
 
 /** The columns the list shows, and how to change them. */
@@ -190,6 +226,8 @@ export interface CaseViewControls {
   save: () => Promise<void>
   saveAsNew: (name: string, visibility: CaseViewVisibility) => Promise<void>
   reset: () => void
+  /** Open the built-in "All cases" view and restore its default filters. */
+  selectAllCases: () => void
   isSaving: boolean
   /** Why the current search cannot be saved, or null when it can. */
   saveBlockedReason: string | null
@@ -327,12 +365,22 @@ export function useCaseViewControls({
     resetLayout()
   }, [mapped, replaceFilters, resetColumns, resetLayout])
 
+  const selectAllCases = useCallback(() => {
+    clearPersistedCasesFilterState(workspaceId)
+    if (active.viewId === null) {
+      replaceFilters(DEFAULT_CASES_FILTERS, { resetPagination: true })
+      return
+    }
+    active.selectView(null)
+  }, [workspaceId, active, replaceFilters])
+
   return {
     active,
     isModified,
     save,
     saveAsNew,
     reset,
+    selectAllCases,
     isSaving: createView.isPending || updateView.isPending,
     saveBlockedReason,
   }

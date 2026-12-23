@@ -3,10 +3,13 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from tracecat.sync import CommitInfo, PullResourceDiff, PullResult
-from tracecat.workflow.store.schemas import WorkflowSyncPullRequest
+from tracecat.workflow.store.schemas import (
+    WorkflowSyncPullRequest,
+    validate_short_branch_name,
+)
 from tracecat.workspace_sync.operations.types import (
     SyncDirection,
     SyncStage,
@@ -17,6 +20,7 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceRemoteSnapshot,
     WorkspaceSyncExportPreview,
     WorkspaceSyncExportRequest,
+    strip_legacy_case_types_from_manifest,
 )
 
 
@@ -39,6 +43,46 @@ class SyncOperationCreate(BaseModel):
         return self
 
 
+class SyncPushApplyOverrides(BaseModel):
+    """Push delivery options that may change after preview without altering its diff."""
+
+    model_config = ConfigDict(extra="forbid")
+    message: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Updated commit message for the push.",
+    )
+    branch: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Updated target branch name when creating a new branch from the previewed base.",
+    )
+    create_pr: bool | None = Field(
+        default=None,
+        description="Updated pull/merge request preference for the push.",
+    )
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("message cannot be empty or whitespace")
+        return cleaned
+
+    @field_validator("branch")
+    @classmethod
+    def validate_branch(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("branch cannot be empty or whitespace")
+        return validate_short_branch_name(cleaned, field_name="branch")
+
+
 class SyncOperationCommand(BaseModel):
     """Repeat the same command ID and reviewed revisions after a lost response."""
 
@@ -46,6 +90,10 @@ class SyncOperationCommand(BaseModel):
     command_id: uuid.UUID
     preview_revision: int = Field(ge=0)
     state_revision: int = Field(ge=0)
+    push: SyncPushApplyOverrides | None = Field(
+        default=None,
+        description="Optional push delivery overrides (commit message, new branch name, PR mode).",
+    )
 
 
 class SyncOperationError(BaseModel):
@@ -115,3 +163,28 @@ class StoredSyncArtifact(BaseModel):
     prepared: PreparedSync
     snapshot_skill_contents: dict[str, dict[str, str]] = Field(default_factory=dict)
     projection_skill_contents: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def strip_legacy_case_types(cls, value: object) -> object:
+        if not isinstance(value, dict) or not isinstance(
+            prepared := value.get("prepared"), dict
+        ):
+            return value
+        for key in ("projection", "snapshot"):
+            if not isinstance(source := prepared.get(key), dict):
+                continue
+            if isinstance(paths := source.get("paths"), dict):
+                paths.pop("case_type", None)
+            if isinstance(manifest := source.get("manifest"), dict):
+                strip_legacy_case_types_from_manifest(manifest)
+            if isinstance(targets := source.get("mapping_targets"), list):
+                source["mapping_targets"] = [
+                    target
+                    for target in targets
+                    if not (
+                        isinstance(target, dict)
+                        and target.get("resource_type") == "case_type"
+                    )
+                ]
+        return value

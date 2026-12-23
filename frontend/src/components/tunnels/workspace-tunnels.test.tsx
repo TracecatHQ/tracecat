@@ -7,9 +7,6 @@ import {
 } from "@/components/tunnels/workspace-tunnels"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
-const UNAVAILABLE_REASON =
-  "Native tunnels require TRACECAT__TUNNEL_PUBLIC_HOST, the host site agents dial"
-
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
@@ -106,7 +103,7 @@ describe("SiteAgentInstallDialog", () => {
 })
 
 describe("WorkspaceTunnels", () => {
-  it("shows the API's reason when tunnels are unavailable", () => {
+  it("hides the API's setup details when tunnels are unavailable", () => {
     render(
       <TooltipProvider>
         <WorkspaceTunnels />
@@ -114,6 +111,9 @@ describe("WorkspaceTunnels", () => {
     )
 
     expect(screen.getByText("Tunnels are not set up")).toBeInTheDocument()
-    expect(screen.getByText(UNAVAILABLE_REASON)).toBeInTheDocument()
+    expect(
+      screen.getByText("Ask your administrator to turn on tunnels.")
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/TRACECAT__/)).not.toBeInTheDocument()
   })
 })

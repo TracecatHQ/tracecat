@@ -372,7 +372,7 @@ describe("Used by", () => {
     expect(screen.getByText("10 secrets in 4 workspaces")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "4 secrets" })).toHaveAttribute(
       "href",
-      "/workspaces/alpha/credentials"
+      "/workspaces/alpha/secrets"
     )
     expect(screen.queryByText("Delta")).not.toBeInTheDocument()
 
@@ -385,7 +385,7 @@ describe("Used by", () => {
     )
     expect(screen.getByRole("link", { name: /Delta/ })).toHaveAttribute(
       "href",
-      "/workspaces/delta/credentials"
+      "/workspaces/delta/secrets"
     )
     expect(screen.getAllByText("Alpha")).toHaveLength(1)
   })
@@ -407,7 +407,7 @@ describe("Used by", () => {
 
     expect(screen.getByRole("link", { name: "3 secrets" })).toHaveAttribute(
       "href",
-      "/workspaces/alpha/credentials"
+      "/workspaces/alpha/secrets"
     )
     expect(screen.getByText("Unknown workspace")).toBeInTheDocument()
     expect(screen.getByText("2 secrets")).toBeInTheDocument()

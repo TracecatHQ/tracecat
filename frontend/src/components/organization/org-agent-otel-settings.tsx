@@ -2,11 +2,35 @@
 
 import { Trash2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import type { AgentOtelSettingsRead } from "@/client"
+import type { AgentOtelSettingsUpdate } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import { AlertNotification } from "@/components/notifications"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -22,6 +46,7 @@ import { useOrgAgentOtelSettings } from "@/hooks/use-org-agent-otel-settings"
 import {
   type AgentOtelForm,
   type AgentOtelPrivacyFlagKey,
+  type AgentOtelResourceAttribute,
   type AgentOtelSignals,
   type AgentOtelTemporality,
   agentOtelConfigToEnvMap,
@@ -33,7 +58,6 @@ import {
   validateAgentOtelHeaderEntries,
   validateForm,
 } from "@/lib/agent-otel"
-import { cn } from "@/lib/utils"
 
 /** Radix Select forbids an empty item value, so unset is a named sentinel. */
 const UNSET_OPTION = "default"
@@ -65,12 +89,7 @@ function newHeaderRow(): HeaderRow {
   return { id: crypto.randomUUID(), name: "", value: "" }
 }
 
-/**
- * Organization-level agent telemetry settings form. Presents the flat OTel
- * `env` map as dedicated form controls, offers a one-shot paste import for
- * `KEY=value` text, and exposes write-only collector headers as structured
- * name/value rows.
- */
+/** Organization telemetry, export preferences, and write-only collector headers. */
 export function OrgAgentOtelSettings() {
   const canUpdateSettings = useScopeCheck("org:settings:update")
   const {
@@ -82,301 +101,303 @@ export function OrgAgentOtelSettings() {
   const [enabled, setEnabled] = useState(false)
   const [form, setForm] = useState<AgentOtelForm>(emptyAgentOtelForm)
   const [headerRows, setHeaderRows] = useState<HeaderRow[]>([])
-  const [clearSavedHeaders, setClearSavedHeaders] = useState(false)
-  const [dirty, setDirty] = useState(false)
+  const [newAttributes, setNewAttributes] = useState<
+    AgentOtelResourceAttribute[]
+  >([])
+  const [enableAfterEndpoint, setEnableAfterEndpoint] = useState(false)
+  const [confirmClearHeaders, setConfirmClearHeaders] = useState(false)
+  const [headersDialogOpen, setHeadersDialogOpen] = useState(false)
+  const saving = useRef(false)
   const settingsLoadFailed =
     !agentOtelSettingsIsLoading && agentOtelSettings === undefined
-  // Pending covers the PATCH plus the refetch it awaits, so the seeding
-  // effect can't clobber edits made while a save is in flight.
   const editingDisabled =
     canUpdateSettings !== true ||
     agentOtelSettingsIsLoading ||
     settingsLoadFailed ||
     updateAgentOtelSettingsIsPending
-  const fieldsDisabled = !enabled || editingDisabled
-  // Signature of the last server config folded into local state.
-  const lastServerSig = useRef<string | undefined>(undefined)
+  const telemetryEnabled = enabled || enableAfterEndpoint
+  const fieldsDisabled = !telemetryEnabled || editingDisabled
+  const serverConfig = agentOtelSettings?.agent_otel_config
+  const serverSignature = JSON.stringify(serverConfig ?? null)
+  const lastServerSignature = useRef<string | undefined>(undefined)
 
-  function seedFromServer(settings: AgentOtelSettingsRead | undefined) {
-    lastServerSig.current = JSON.stringify(settings?.agent_otel_config ?? null)
-    setEnabled(settings?.agent_otel_config?.enabled ?? false)
-    setForm(envMapToForm(agentOtelConfigToEnvMap(settings?.agent_otel_config)))
-    setHeaderRows([])
-    setClearSavedHeaders(false)
-    setDirty(false)
-  }
-
-  // Re-seed whenever the server config changes, but never over unsaved edits;
-  // a dirty form is rehydrated only by an explicit save or reset.
   useEffect(() => {
-    if (!agentOtelSettings) {
-      return
+    if (serverSignature !== lastServerSignature.current) {
+      lastServerSignature.current = serverSignature
+      setEnabled(serverConfig?.enabled ?? false)
+      setForm(envMapToForm(agentOtelConfigToEnvMap(serverConfig)))
     }
-    const sig = JSON.stringify(agentOtelSettings.agent_otel_config ?? null)
-    if (sig === lastServerSig.current || dirty) {
-      return
-    }
-    seedFromServer(agentOtelSettings)
-  }, [agentOtelSettings, dirty])
+  }, [serverConfig, serverSignature])
 
-  function updateForm(patch: Partial<AgentOtelForm>) {
-    setDirty(true)
-    setForm((prev) => ({ ...prev, ...patch }))
+  async function persist(requestBody: AgentOtelSettingsUpdate) {
+    if (editingDisabled || saving.current) {
+      return false
+    }
+    saving.current = true
+    try {
+      await updateAgentOtelSettings({ requestBody })
+      return true
+    } catch {
+      return false
+    } finally {
+      saving.current = false
+    }
   }
 
-  function handleEnabledChange(next: boolean) {
-    setDirty(true)
-    setEnabled(next)
+  async function persistConfig(nextEnabled: boolean, nextForm: AgentOtelForm) {
+    const issue = validateForm(nextForm, {
+      requireOtlpEndpoint: nextEnabled,
+    })[0]
+    if (issue) {
+      toast({
+        title: "Invalid telemetry settings",
+        description: issue
+          .replaceAll("OTEL_EXPORTER_OTLP_ENDPOINT", "Collector endpoint")
+          .replaceAll("OTEL_METRIC_EXPORT_INTERVAL", "Metric export interval")
+          .replaceAll("OTEL_LOGS_EXPORT_INTERVAL", "Logs export interval")
+          .replaceAll("OTEL_RESOURCE_ATTRIBUTES", "Resource attributes"),
+        variant: "destructive",
+      })
+      return false
+    }
+    const previousSignature = lastServerSignature.current
+    const saved = await persist({
+      agent_otel_config: envMapToAgentOtelConfig(
+        nextEnabled,
+        formToEnvMap(nextForm)
+      ),
+    })
+    if (saved) {
+      if (lastServerSignature.current === previousSignature) {
+        setEnabled(nextEnabled)
+        setForm(nextForm)
+      }
+      setEnableAfterEndpoint(false)
+    }
+    return saved
+  }
+
+  async function handleEnabledChange(next: boolean) {
+    if (!next && enableAfterEndpoint) {
+      setEnableAfterEndpoint(false)
+      return
+    }
+    if (
+      next &&
+      !form.endpoint.trim() &&
+      Object.values(form.signals).some(Boolean)
+    ) {
+      setEnableAfterEndpoint(true)
+      return
+    }
+    await persistConfig(next, form)
+  }
+
+  async function saveField(patch: Partial<AgentOtelForm>) {
+    if (!(await persistConfig(telemetryEnabled, { ...form, ...patch }))) {
+      throw new Error("Telemetry setting was not saved.")
+    }
   }
 
   function toggleSignal(key: keyof AgentOtelSignals, checked: boolean) {
-    setDirty(true)
-    setForm((prev) => ({
-      ...prev,
-      signals: { ...prev.signals, [key]: checked },
-    }))
+    void persistConfig(telemetryEnabled, {
+      ...form,
+      signals: { ...form.signals, [key]: checked },
+    })
   }
 
   function handleFlagChange(key: AgentOtelPrivacyFlagKey, checked: boolean) {
-    setDirty(true)
-    setForm((prev) => ({ ...prev, flags: { ...prev.flags, [key]: checked } }))
+    void persistConfig(telemetryEnabled, {
+      ...form,
+      flags: { ...form.flags, [key]: checked },
+    })
   }
 
   function handleTemporalityChange(next: string) {
-    let value: AgentOtelTemporality = ""
+    let temporality: AgentOtelTemporality = ""
     if (next === "delta" || next === "cumulative") {
-      value = next
+      temporality = next
     }
-    updateForm({ temporality: value })
+    void persistConfig(telemetryEnabled, { ...form, temporality })
   }
 
-  function handleAttributeChange(
-    id: string,
-    patch: { name?: string; value?: string }
+  async function saveAttribute(
+    row: AgentOtelResourceAttribute,
+    patch: Partial<AgentOtelResourceAttribute>
   ) {
-    setDirty(true)
-    setForm((prev) => ({
-      ...prev,
-      resourceAttributes: prev.resourceAttributes.map((row) =>
-        row.id === id ? { ...row, ...patch } : row
-      ),
-    }))
-  }
-
-  function handleAddAttribute() {
-    setDirty(true)
-    setForm((prev) => ({
-      ...prev,
-      resourceAttributes: [
-        ...prev.resourceAttributes,
-        newResourceAttributeRow(),
-      ],
-    }))
+    const next = { ...row, ...patch }
+    const isNew = newAttributes.some(({ id }) => id === row.id)
+    if (isNew && (!next.name.trim() || !next.value.trim())) {
+      setNewAttributes((rows) =>
+        rows.map((draft) => (draft.id === row.id ? next : draft))
+      )
+      return
+    }
+    const resourceAttributes = isNew
+      ? [...form.resourceAttributes, next]
+      : form.resourceAttributes.map((attribute) =>
+          attribute.id === row.id ? next : attribute
+        )
+    await saveField({ resourceAttributes })
+    if (isNew) {
+      setNewAttributes((rows) => rows.filter(({ id }) => id !== row.id))
+    }
   }
 
   function handleRemoveAttribute(id: string) {
-    setDirty(true)
-    setForm((prev) => ({
-      ...prev,
-      resourceAttributes: prev.resourceAttributes.filter(
+    if (newAttributes.some((row) => row.id === id)) {
+      setNewAttributes((rows) => rows.filter((row) => row.id !== id))
+      return
+    }
+    void persistConfig(telemetryEnabled, {
+      ...form,
+      resourceAttributes: form.resourceAttributes.filter(
         (row) => row.id !== id
       ),
-    }))
+    })
   }
 
-  function handleHeaderRowChange(id: string, patch: Partial<HeaderRow>): void {
-    setDirty(true)
-    setClearSavedHeaders(false)
-    setHeaderRows((prev) =>
-      prev.map((row) => (row.id === id ? { ...row, ...patch } : row))
+  function handleHeaderRowChange(id: string, patch: Partial<HeaderRow>) {
+    setHeaderRows((rows) =>
+      rows.map((row) => (row.id === id ? { ...row, ...patch } : row))
     )
   }
 
-  function handleAddHeaderRow() {
-    setDirty(true)
-    setClearSavedHeaders(false)
-    setHeaderRows((prev) => [...prev, newHeaderRow()])
-  }
-
-  function handleRemoveHeaderRow(id: string) {
-    setDirty(true)
-    setHeaderRows((prev) => prev.filter((row) => row.id !== id))
-  }
-
-  function handleClearSavedHeaders() {
-    setDirty(true)
-    setHeaderRows([])
-    setClearSavedHeaders(true)
-  }
-
-  function handleReset() {
-    seedFromServer(agentOtelSettings)
-  }
-
-  // Serialize validated header rows into the API's name -> value map.
-  function headerRowsToMap(): Record<string, string> {
-    const map: Record<string, string> = Object.create(null)
-    for (const row of headerRows) {
-      if (row.name.trim() !== "") {
-        // Trimmed: edge whitespace is an unsendable HTTP header value.
-        map[row.name.trim()] = row.value.trim()
-      }
-    }
-    return map
-  }
-
-  const formIssues = validateForm(form, { requireOtlpEndpoint: enabled })
   const nonEmptyHeaderRows = headerRows.filter(
     (row) => row.name.trim() !== "" || row.value.trim() !== ""
   )
-  const headersDirty = nonEmptyHeaderRows.length > 0
   const headerIssues = validateAgentOtelHeaderEntries(nonEmptyHeaderRows)
-  const hasIssues = formIssues.length > 0 || headerIssues.length > 0
 
-  async function handleSave() {
-    if (formIssues.length > 0) {
-      toast({ title: "Invalid environment", description: formIssues[0] })
+  async function replaceHeaders() {
+    if (nonEmptyHeaderRows.length === 0 || headerIssues.length > 0) {
       return
     }
-    if (headerIssues.length > 0) {
-      toast({ title: "Invalid headers", description: headerIssues[0] })
-      return
+    const headers = Object.fromEntries(
+      nonEmptyHeaderRows.map((row) => [row.name.trim(), row.value.trim()])
+    )
+    if (await persist({ agent_otel_headers: headers })) {
+      setHeaderRows([])
+      setHeadersDialogOpen(false)
     }
-
-    // Headers are write-only: non-blank draft rows replace the entire saved
-    // map, an explicit clear sends {}, and blank rows leave it unchanged.
-    let headersField: Record<string, string> | undefined
-    if (clearSavedHeaders) {
-      headersField = {}
-    } else if (headersDirty) {
-      headersField = headerRowsToMap()
-    }
-
-    await updateAgentOtelSettings({
-      requestBody: {
-        agent_otel_config: envMapToAgentOtelConfig(enabled, formToEnvMap(form)),
-        agent_otel_headers: headersField,
-      },
-    })
-    // The form now shows the saved values; mark it clean and let the pristine
-    // resync effect adopt the canonical read when the refetch lands. A stale
-    // cache read matches the pre-save baseline sig, so it cannot reseed.
-    setHeaderRows([])
-    setClearSavedHeaders(false)
-    setDirty(false)
   }
 
-  const saveDisabled =
-    editingDisabled || updateAgentOtelSettingsIsPending || hasIssues
+  async function clearHeaders() {
+    if (await persist({ agent_otel_headers: {} })) {
+      setHeaderRows([])
+    }
+  }
 
   return (
-    <section className="space-y-8">
-      {settingsLoadFailed && (
-        <AlertNotification
-          level="error"
-          message="Agent telemetry settings could not be loaded. Editing is disabled to protect the saved configuration."
-          className="m-0"
-        />
-      )}
-      {canUpdateSettings === false && !settingsLoadFailed && (
-        <AlertNotification
-          message="You can view these settings, but you do not have permission to update them."
-          className="m-0"
-        />
-      )}
+    <>
+      <SettingsSection title="Telemetry">
+        <SettingsCard>
+          <SettingsRow
+            label={
+              <Label htmlFor="agent-telemetry-enabled">
+                Enable agent telemetry
+              </Label>
+            }
+            description={
+              <>
+                Export telemetry from agent runs in this organization.
+                {enableAfterEndpoint && (
+                  <span className="block">
+                    Add a collector endpoint to turn on telemetry.
+                  </span>
+                )}
+                {settingsLoadFailed && (
+                  <span role="alert" className="block text-destructive">
+                    Could not load telemetry settings. Editing is disabled.
+                  </span>
+                )}
+                {canUpdateSettings === false && !settingsLoadFailed && (
+                  <span className="block">
+                    You do not have permission to update these settings.
+                  </span>
+                )}
+              </>
+            }
+          >
+            <Switch
+              id="agent-telemetry-enabled"
+              checked={telemetryEnabled}
+              onCheckedChange={handleEnabledChange}
+              disabled={editingDisabled}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
-      <div className="flex flex-row items-center justify-between rounded-lg border p-4">
-        <div className="space-y-0.5">
-          <p className="text-sm font-medium">Enable agent telemetry</p>
-          <p className="text-xs text-muted-foreground">
-            When off, no OTel env vars are passed to agent runs.
-          </p>
-        </div>
-        <Switch
-          aria-label="Enable agent telemetry"
-          checked={enabled}
-          onCheckedChange={handleEnabledChange}
-          disabled={editingDisabled}
-        />
-      </div>
-
-      <div
-        aria-disabled={fieldsDisabled}
-        className={cn(
-          "space-y-4 transition-opacity",
-          fieldsDisabled && "pointer-events-none opacity-50"
-        )}
-      >
-        <div className="space-y-1">
-          <h3 className="text-lg font-semibold tracking-tight">Connection</h3>
-          <p className="text-sm text-muted-foreground">
-            Every agent run in this organization exports to this collector.
-          </p>
-        </div>
-        <div className="space-y-4 rounded-lg border p-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="otel-endpoint" className="text-xs">
-              Collector endpoint
-            </Label>
-            <Input
+      <SettingsSection title="Connection">
+        <SettingsCard>
+          <SettingsRow
+            label={<Label htmlFor="otel-endpoint">Collector endpoint</Label>}
+            description="URL where agent telemetry is sent."
+          >
+            <AutoSaveInput
               id="otel-endpoint"
+              normalize={(value) => value.trim()}
               value={form.endpoint}
-              onChange={(e) => updateForm({ endpoint: e.target.value })}
+              onSave={(value) => saveField({ endpoint: value.trim() })}
               disabled={fieldsDisabled}
               placeholder="https://collector.example.com"
-              className="text-xs"
+              className="h-8 w-60"
             />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="otel-metric-interval" className="text-xs">
+          </SettingsRow>
+          <SettingsRow
+            label={
+              <Label htmlFor="otel-metric-interval">
                 Metric export interval (ms)
               </Label>
-              <Input
-                id="otel-metric-interval"
-                type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
-                value={form.metricIntervalMs}
-                onChange={(e) =>
-                  updateForm({ metricIntervalMs: e.target.value })
-                }
-                disabled={fieldsDisabled}
-                placeholder="60000"
-                className="text-xs"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="otel-logs-interval" className="text-xs">
+            }
+            description="Time between metric exports."
+          >
+            <AutoSaveInput
+              id="otel-metric-interval"
+              type="number"
+              min={1}
+              step={1}
+              inputMode="numeric"
+              value={form.metricIntervalMs}
+              onSave={(value) => saveField({ metricIntervalMs: value.trim() })}
+              disabled={fieldsDisabled}
+              placeholder="60000"
+              className="h-8 w-48"
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={
+              <Label htmlFor="otel-logs-interval">
                 Logs export interval (ms)
               </Label>
-              <Input
-                id="otel-logs-interval"
-                type="number"
-                min={1}
-                step={1}
-                inputMode="numeric"
-                value={form.logsIntervalMs}
-                onChange={(e) => updateForm({ logsIntervalMs: e.target.value })}
-                disabled={fieldsDisabled}
-                placeholder="5000"
-                className="text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="otel-temporality" className="text-xs">
-              Metrics temporality
-            </Label>
+            }
+            description="Time between log exports."
+          >
+            <AutoSaveInput
+              id="otel-logs-interval"
+              type="number"
+              min={1}
+              step={1}
+              inputMode="numeric"
+              value={form.logsIntervalMs}
+              onSave={(value) => saveField({ logsIntervalMs: value.trim() })}
+              disabled={fieldsDisabled}
+              placeholder="5000"
+              className="h-8 w-48"
+            />
+          </SettingsRow>
+          <SettingsRow
+            label={
+              <Label htmlFor="otel-temporality">Metrics temporality</Label>
+            }
+            description="Choose how metric values accumulate between exports."
+          >
             <Select
               value={form.temporality || UNSET_OPTION}
               onValueChange={handleTemporalityChange}
               disabled={fieldsDisabled}
             >
-              <SelectTrigger id="otel-temporality" className="text-xs">
+              <SelectTrigger id="otel-temporality" className="h-8 w-48">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -385,11 +406,12 @@ export function OrgAgentOtelSettings() {
                 <SelectItem value="cumulative">Cumulative</SelectItem>
               </SelectContent>
             </Select>
-          </div>
-
-          <div className="space-y-2">
-            <Label className="text-xs">Signals</Label>
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-6">
+          </SettingsRow>
+          <SettingsRow
+            label="Signals"
+            description="Choose which signals to export."
+          >
+            <div className="flex flex-wrap justify-end gap-4">
               {SIGNAL_LABELS.map(({ key, label }) => (
                 <div key={key} className="flex items-center gap-2">
                   <Checkbox
@@ -400,209 +422,240 @@ export function OrgAgentOtelSettings() {
                     }
                     disabled={fieldsDisabled}
                   />
-                  <Label
-                    htmlFor={`otel-signal-${key}`}
-                    className="text-xs font-normal"
-                  >
+                  <Label htmlFor={`otel-signal-${key}`} className="font-normal">
                     {label}
                   </Label>
                 </div>
               ))}
             </div>
-          </div>
-          {formIssues.length > 0 && (
-            <p className="text-xs text-muted-foreground">{formIssues[0]}</p>
-          )}
-          <div className="space-y-3 border-t pt-4">
-            <div className="space-y-1">
-              <p className="text-sm font-medium">Headers</p>
-              <p className="text-xs text-muted-foreground">
-                Encrypted, write-only collector headers. Saved values are not
-                shown again, and saving new headers replaces all previously
-                saved headers.
-              </p>
-            </div>
-            {headerRows.length > 0 && (
-              <div className="space-y-2">
-                {headerRows.map((row) => (
-                  <div key={row.id} className="flex items-center gap-2">
-                    <Input
-                      value={row.name}
-                      onChange={(e) =>
-                        handleHeaderRowChange(row.id, { name: e.target.value })
-                      }
-                      disabled={fieldsDisabled}
-                      placeholder="Header name"
-                      className="text-xs"
-                    />
-                    <Input
-                      type="password"
-                      value={row.value}
-                      onChange={(e) =>
-                        handleHeaderRowChange(row.id, { value: e.target.value })
-                      }
-                      disabled={fieldsDisabled}
-                      placeholder="Header value"
-                      className="text-xs"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleRemoveHeaderRow(row.id)}
-                      disabled={fieldsDisabled}
-                      aria-label="Remove header"
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {headerIssues.length > 0 && (
-              <p className="text-xs text-destructive" role="alert">
-                {headerIssues[0]}
-              </p>
-            )}
+          </SettingsRow>
+          <SettingsRow
+            label="Headers"
+            description="Replace all saved headers with the entries you provide."
+          >
             <div className="flex items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={handleAddHeaderRow}
+                onClick={() => {
+                  setHeaderRows([newHeaderRow()])
+                  setHeadersDialogOpen(true)
+                }}
                 disabled={fieldsDisabled}
               >
-                Add header
+                Replace headers
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={handleClearSavedHeaders}
-                disabled={fieldsDisabled || clearSavedHeaders}
+                onClick={() => setConfirmClearHeaders(true)}
+                disabled={fieldsDisabled}
                 className="text-destructive hover:text-destructive"
               >
                 Clear saved headers
               </Button>
             </div>
-            {clearSavedHeaders && (
-              <p className="text-xs text-muted-foreground">
-                Saved headers will be cleared when you save.
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
 
-      <div
-        aria-disabled={fieldsDisabled}
-        className={cn(
-          "space-y-4 transition-opacity",
-          fieldsDisabled && "pointer-events-none opacity-50"
-        )}
+      <SettingsSection title="Exported data">
+        <SettingsCard>
+          {PRIVACY_FLAG_LABELS.map(({ key, label }) => (
+            <SettingsRow
+              key={key}
+              label={<Label htmlFor={`otel-flag-${key}`}>{label}</Label>}
+            >
+              <Checkbox
+                id={`otel-flag-${key}`}
+                checked={form.flags[key]}
+                onCheckedChange={(checked) =>
+                  handleFlagChange(key, checked === true)
+                }
+                disabled={fieldsDisabled}
+              />
+            </SettingsRow>
+          ))}
+          <SettingsRow
+            label="Resource attributes"
+            description="Attach attributes to every exported signal."
+          >
+            <div className="w-72 space-y-2">
+              {(form.resourceAttributes.length > 0 ||
+                newAttributes.length > 0) && (
+                <div className="space-y-2">
+                  {[...form.resourceAttributes, ...newAttributes].map((row) => (
+                    <div key={row.id} className="flex items-center gap-2">
+                      <AutoSaveInput
+                        value={row.name}
+                        onSave={(name) =>
+                          saveAttribute(row, { name: name.trim() })
+                        }
+                        disabled={fieldsDisabled}
+                        placeholder="Attribute name"
+                        className="text-xs"
+                      />
+                      <AutoSaveInput
+                        value={row.value}
+                        onSave={(value) =>
+                          saveAttribute(row, { value: value.trim() })
+                        }
+                        disabled={fieldsDisabled}
+                        placeholder="Attribute value"
+                        className="text-xs"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRemoveAttribute(row.id)}
+                        disabled={fieldsDisabled}
+                        aria-label="Remove attribute"
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setNewAttributes((rows) => [
+                    ...rows,
+                    newResourceAttributeRow(),
+                  ])
+                }
+                disabled={fieldsDisabled}
+              >
+                Add attribute
+              </Button>
+            </div>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+      <Dialog
+        open={headersDialogOpen}
+        onOpenChange={(open) => {
+          setHeadersDialogOpen(open)
+          if (!open) {
+            setHeaderRows([])
+          }
+        }}
       >
-        <div className="space-y-1">
-          <h3 className="text-lg font-semibold tracking-tight">
-            Exported data
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            Prompt and tool content stay out of exported telemetry unless
-            enabled here.
-          </p>
-        </div>
-        <div className="space-y-4 rounded-lg border p-4">
-          <div className="space-y-3">
-            <p className="text-sm font-medium">Privacy and cardinality</p>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {PRIVACY_FLAG_LABELS.map(({ key, label }) => (
-                <div key={key} className="flex items-center gap-2">
-                  <Checkbox
-                    id={`otel-flag-${key}`}
-                    checked={form.flags[key]}
-                    onCheckedChange={(checked) =>
-                      handleFlagChange(key, checked === true)
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>Replace headers</DialogTitle>
+            <DialogDescription>
+              These entries replace every saved collector header. Saved values
+              are never shown again.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <div className="space-y-2">
+              {headerRows.map((row) => (
+                <div
+                  key={row.id}
+                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"
+                >
+                  <Input
+                    value={row.name}
+                    onChange={(e) =>
+                      handleHeaderRowChange(row.id, {
+                        name: e.target.value,
+                      })
                     }
                     disabled={fieldsDisabled}
+                    placeholder="Header name"
+                    className="text-xs"
                   />
-                  <Label
-                    htmlFor={`otel-flag-${key}`}
-                    className="text-xs font-normal"
+                  <Input
+                    type="password"
+                    value={row.value}
+                    onChange={(e) =>
+                      handleHeaderRowChange(row.id, {
+                        value: e.target.value,
+                      })
+                    }
+                    disabled={fieldsDisabled}
+                    placeholder="Header value"
+                    className="text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() =>
+                      setHeaderRows((rows) =>
+                        rows.filter(({ id }) => id !== row.id)
+                      )
+                    }
+                    disabled={fieldsDisabled}
+                    aria-label="Remove header"
                   >
-                    {label}
-                  </Label>
+                    <Trash2 className="size-4" />
+                  </Button>
                 </div>
               ))}
             </div>
-          </div>
-          <div className="space-y-3 border-t pt-4">
-            <div className="space-y-1">
-              <p className="text-sm font-medium">Resource attributes</p>
-              <p className="text-xs text-muted-foreground">
-                Attached to every exported signal, for example service.name.
+            {headerIssues.length > 0 && (
+              <p className="text-xs text-destructive" role="alert">
+                {headerIssues[0]}
               </p>
-            </div>
-            {form.resourceAttributes.length > 0 && (
-              <div className="space-y-2">
-                {form.resourceAttributes.map((row) => (
-                  <div key={row.id} className="flex items-center gap-2">
-                    <Input
-                      value={row.name}
-                      onChange={(e) =>
-                        handleAttributeChange(row.id, { name: e.target.value })
-                      }
-                      disabled={fieldsDisabled}
-                      placeholder="Attribute name"
-                      className="text-xs"
-                    />
-                    <Input
-                      value={row.value}
-                      onChange={(e) =>
-                        handleAttributeChange(row.id, { value: e.target.value })
-                      }
-                      disabled={fieldsDisabled}
-                      placeholder="Attribute value"
-                      className="text-xs"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleRemoveAttribute(row.id)}
-                      disabled={fieldsDisabled}
-                      aria-label="Remove attribute"
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
             )}
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setHeaderRows((rows) => [...rows, newHeaderRow()])
+                }
+                disabled={fieldsDisabled}
+              >
+                Add header
+              </Button>
+            </div>
+          </DialogBody>
+          <DialogFooter>
             <Button
               type="button"
-              variant="outline"
               size="sm"
-              onClick={handleAddAttribute}
-              disabled={fieldsDisabled}
+              onClick={replaceHeaders}
+              disabled={
+                fieldsDisabled ||
+                nonEmptyHeaderRows.length === 0 ||
+                headerIssues.length > 0
+              }
             >
-              Add attribute
+              Replace headers
             </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex justify-end gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={handleReset}
-          disabled={editingDisabled || !dirty}
-        >
-          Reset
-        </Button>
-        <Button type="button" onClick={handleSave} disabled={saveDisabled}>
-          {updateAgentOtelSettingsIsPending ? "Saving..." : "Save config"}
-        </Button>
-      </div>
-    </section>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <AlertDialog
+        open={confirmClearHeaders}
+        onOpenChange={setConfirmClearHeaders}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear saved headers?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Agent telemetry will be sent without collector headers.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={clearHeaders}>
+              Clear headers
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }

@@ -6,11 +6,17 @@ import {
   CaretSortIcon,
   DotsHorizontalIcon,
 } from "@radix-ui/react-icons"
-import { AlertTriangleIcon } from "lucide-react"
-import { useMemo, useState } from "react"
+import { InfoIcon } from "lucide-react"
+import { type ReactNode, useMemo, useState } from "react"
 import type { TierRead } from "@/client"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { ListEmptyState } from "@/components/list-empty-state"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import {
+  PAGE_TABLE_ACTION_CELL_GUTTER_CLASS,
+  PageFilterBar,
+  PageToolbar,
+} from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,19 +30,19 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import {
   Table,
   TableBody,
@@ -48,6 +54,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useAdminTiers } from "@/hooks/use-admin"
 import { useFeatureFlag } from "@/hooks/use-feature-flags"
+import { useTierLicenseGate } from "@/hooks/use-tier-license-gate"
 import {
   getEnabledTierEntitlements,
   TIER_ENTITLEMENT_GROUPS,
@@ -85,8 +92,8 @@ export interface AdminTiersTableProps {
   orgCountByTierId?: ReadonlyMap<string, number>
   overrideOrgCountByTierId?: ReadonlyMap<string, number>
   orgsUnavailable?: boolean
-  selectedTierId?: string | null
-  onSelectTierOrgs?: (tierId: string) => void
+  /** Create actions shown at the right end of the toolbar. */
+  actions?: ReactNode
 }
 
 /** Table listing platform tiers with concurrency limits, org counts, and feature counts. */
@@ -94,14 +101,14 @@ export function AdminTiersTable({
   orgCountByTierId,
   overrideOrgCountByTierId,
   orgsUnavailable = false,
-  selectedTierId,
-  onSelectTierOrgs,
+  actions,
 }: AdminTiersTableProps) {
   const [filterText, setFilterText] = useState("")
   const [sortState, setSortState] = useState<TierSortState>(null)
   const [editTierId, setEditTierId] = useState<string | null>(null)
   const [selectedTier, setSelectedTier] = useState<TierRead | null>(null)
   const { tiers, deleteTier } = useAdminTiers()
+  const isTierChangeBlocked = useTierLicenseGate()
   const { isFeatureEnabled, hasFeatureData } = useFeatureFlag()
 
   const showConcurrencyOffBanner =
@@ -189,6 +196,10 @@ export function AdminTiersTable({
     if (!selectedTier) {
       return
     }
+    if (isTierChangeBlocked()) {
+      setSelectedTier(null)
+      return
+    }
     try {
       await deleteTier(selectedTier.id)
       toast({
@@ -209,33 +220,23 @@ export function AdminTiersTable({
   }
 
   return (
-    <div className="space-y-4">
-      {showConcurrencyOffBanner ? (
-        <Alert variant="warning">
-          <AlertTriangleIcon className="size-4" />
-          <AlertTitle>
-            Concurrency limits are off for this deployment
-          </AlertTitle>
-          <AlertDescription>
-            Concurrency and per-run values below are saved but not enforced
-            until the{" "}
-            <code className="rounded bg-amber-100/80 px-1 py-0.5 font-mono text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-              workflow-concurrency-limits
-            </code>{" "}
-            flag is on. API rate limits remain enforced.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <div className="flex items-center justify-between gap-2">
-        <Input
-          placeholder="Filter tiers..."
+    <div className="flex flex-col">
+      <PageToolbar actions={actions}>
+        <ListHeaderSearch
+          placeholder="Search tiers..."
           aria-label="Filter tiers"
           value={filterText}
           onChange={(event) => setFilterText(event.target.value)}
-          className="h-8 w-[220px] text-xs focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
-      </div>
+      </PageToolbar>
+      {showConcurrencyOffBanner ? (
+        <PageFilterBar>
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <InfoIcon className="size-3.5" />
+            Concurrency limits are off. API rate limits remain enforced.
+          </span>
+        </PageFilterBar>
+      ) : null}
 
       <AlertDialog
         onOpenChange={(isOpen) => {
@@ -244,12 +245,11 @@ export function AdminTiersTable({
           }
         }}
       >
-        <div className="w-full overflow-hidden rounded-md border border-border">
+        <div className="w-full overflow-hidden border-b [&_td:first-child]:pl-[18px] [&_td]:px-3 [&_th:first-child]:pl-[18px] [&_th]:h-9 [&_th]:px-3">
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead
-                  rowSpan={2}
                   aria-sort={getAriaSort("display_name", activeSortState)}
                   className="text-xs whitespace-nowrap"
                 >
@@ -261,7 +261,6 @@ export function AdminTiersTable({
                   />
                 </TableHead>
                 <TableHead
-                  rowSpan={2}
                   aria-sort={
                     hasOrgCounts
                       ? getAriaSort("orgs", activeSortState)
@@ -278,40 +277,11 @@ export function AdminTiersTable({
                   />
                 </TableHead>
                 <TableHead
-                  colSpan={3}
-                  className="border-l border-border text-xs whitespace-nowrap"
-                >
-                  Concurrency · work waits
-                </TableHead>
-                <TableHead className="border-l border-border text-xs whitespace-nowrap">
-                  Per run · run fails
-                </TableHead>
-                <TableHead className="border-l border-border text-xs whitespace-nowrap">
-                  API
-                </TableHead>
-                <TableHead
-                  rowSpan={2}
-                  aria-sort={getAriaSort("features", activeSortState)}
-                  className="border-l border-border text-xs whitespace-nowrap"
-                >
-                  <SortableHeaderButton
-                    label="Features"
-                    sortKey="features"
-                    sortState={activeSortState}
-                    onSort={handleToggleSort}
-                  />
-                </TableHead>
-                <TableHead rowSpan={2} className="w-10 text-right">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-              <TableRow className="hover:bg-transparent">
-                <TableHead
                   aria-sort={getAriaSort(
                     "max_concurrent_actions",
                     activeSortState
                   )}
-                  className="border-l border-border text-xs whitespace-nowrap"
+                  className="text-xs whitespace-nowrap"
                 >
                   <SortableHeaderButton
                     label="Actions"
@@ -353,7 +323,7 @@ export function AdminTiersTable({
                     "max_action_executions_per_workflow",
                     activeSortState
                   )}
-                  className="border-l border-border text-xs whitespace-nowrap"
+                  className="text-xs whitespace-nowrap"
                 >
                   <SortableHeaderButton
                     label="Actions per run"
@@ -364,7 +334,7 @@ export function AdminTiersTable({
                 </TableHead>
                 <TableHead
                   aria-sort={getAriaSort("api_rate_limit", activeSortState)}
-                  className="border-l border-border text-xs whitespace-nowrap"
+                  className="text-xs whitespace-nowrap"
                 >
                   <SortableHeaderButton
                     label="Requests/s"
@@ -373,16 +343,30 @@ export function AdminTiersTable({
                     onSort={handleToggleSort}
                   />
                 </TableHead>
+                <TableHead
+                  aria-sort={getAriaSort("features", activeSortState)}
+                  className="text-xs whitespace-nowrap"
+                >
+                  <SortableHeaderButton
+                    label="Features"
+                    sortKey="features"
+                    sortState={activeSortState}
+                    onSort={handleToggleSort}
+                  />
+                </TableHead>
+                <TableHead className="w-10 text-right">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredTiers.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={9}
-                    className="h-20 text-center text-xs text-muted-foreground"
-                  >
-                    No tiers match.
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={9} className="p-0">
+                    <ListEmptyState
+                      title="No tiers found"
+                      description="No tiers found matching your criteria."
+                    />
                   </TableCell>
                 </TableRow>
               ) : (
@@ -393,140 +377,125 @@ export function AdminTiersTable({
                   const overrideOrgCount = hasOrgCounts
                     ? (overrideOrgCountByTierId?.get(tier.id) ?? 0)
                     : 0
-                  const isSelected = selectedTierId === tier.id
 
                   return (
-                    <TableRow
-                      key={tier.id}
-                      data-state={isSelected ? "selected" : undefined}
-                    >
-                      <TableCell className="whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            className={cn(
-                              "text-xs font-medium hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring rounded-sm",
-                              !tier.is_active && "text-muted-foreground"
-                            )}
-                            onClick={() => setEditTierId(tier.id)}
-                          >
-                            {tier.display_name}
-                          </button>
-                          {tier.is_default ? (
-                            <Badge
-                              variant="outline"
-                              className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+                    <RowMenuTarget key={tier.id}>
+                      <TableRow>
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              className={cn(
+                                "text-xs font-medium hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring rounded-sm",
+                                !tier.is_active && "text-muted-foreground"
+                              )}
+                              onClick={() => setEditTierId(tier.id)}
                             >
-                              Default
-                            </Badge>
-                          ) : null}
-                          {!tier.is_active ? (
-                            <Badge
-                              variant="secondary"
-                              className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
-                            >
-                              Inactive
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                        {orgCount === null ? (
-                          <span className="text-muted-foreground">—</span>
-                        ) : onSelectTierOrgs ? (
-                          <button
-                            type="button"
-                            className="inline-flex items-center gap-1 rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                            onClick={() => onSelectTierOrgs(tier.id)}
-                          >
-                            <span className="font-medium text-foreground">
+                              {tier.display_name}
+                            </button>
+                            {tier.is_default ? (
+                              <Badge
+                                variant="outline"
+                                className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+                              >
+                                Default
+                              </Badge>
+                            ) : null}
+                            {!tier.is_active ? (
+                              <Badge
+                                variant="secondary"
+                                className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+                              >
+                                Inactive
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                          {orgCount === null ? (
+                            <span className="text-muted-foreground">—</span>
+                          ) : (
+                            <span>
                               {orgCount}
-                            </span>
-                            {overrideOrgCount > 0 ? (
-                              <span className="text-muted-foreground">
-                                · {overrideOrgCount}{" "}
-                                {overrideOrgCount === 1
-                                  ? "override"
-                                  : "overrides"}
-                              </span>
-                            ) : null}
-                          </button>
-                        ) : (
-                          <span>
-                            {orgCount}
-                            {overrideOrgCount > 0 ? (
-                              <span className="text-muted-foreground">
-                                {" "}
-                                · {overrideOrgCount}{" "}
-                                {overrideOrgCount === 1
-                                  ? "override"
-                                  : "overrides"}
-                              </span>
-                            ) : null}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
-                        <LimitCell value={tier.max_concurrent_actions} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <LimitCell value={tier.max_concurrent_tool_calls} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <LimitCell value={tier.max_concurrent_agent_turns} />
-                      </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
-                        <LimitCell
-                          value={tier.max_action_executions_per_workflow}
-                        />
-                      </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
-                        <LimitCell value={tier.api_rate_limit} />
-                      </TableCell>
-                      <TableCell className="border-l border-border whitespace-nowrap">
-                        <TierFeaturesPopover tier={tier} />
-                      </TableCell>
-                      <TableCell className="p-2 text-right">
-                        <div className="flex justify-end">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" className="size-8 p-0">
-                                <span className="sr-only">
-                                  Open menu for {tier.display_name}
+                              {overrideOrgCount > 0 ? (
+                                <span className="text-muted-foreground">
+                                  {" "}
+                                  · {overrideOrgCount}{" "}
+                                  {overrideOrgCount === 1
+                                    ? "override"
+                                    : "overrides"}
                                 </span>
-                                <DotsHorizontalIcon className="size-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  navigator.clipboard.writeText(tier.id)
-                                }
-                              >
-                                Copy ID
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => setEditTierId(tier.id)}
-                              >
-                                Edit tier
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <AlertDialogTrigger asChild>
-                                <DropdownMenuItem
-                                  className="text-rose-500 focus:text-rose-600"
-                                  disabled={tier.is_default}
-                                  onClick={() => setSelectedTier(tier)}
+                              ) : null}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.max_concurrent_actions} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.max_concurrent_tool_calls} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.max_concurrent_agent_turns} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell
+                            value={tier.max_action_executions_per_workflow}
+                          />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <LimitCell value={tier.api_rate_limit} />
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <TierFeaturesPopover tier={tier} />
+                        </TableCell>
+                        <TableCell className="p-2 text-right">
+                          <div
+                            className={cn(
+                              "flex justify-end",
+                              PAGE_TABLE_ACTION_CELL_GUTTER_CLASS
+                            )}
+                          >
+                            <RowMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button variant="ghost" className="size-7 p-0">
+                                  <span className="sr-only">
+                                    Open menu for {tier.display_name}
+                                  </span>
+                                  <DotsHorizontalIcon className="size-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <RowMenuContent align="end">
+                                <RowMenuItem
+                                  onClick={() =>
+                                    navigator.clipboard.writeText(tier.id)
+                                  }
                                 >
-                                  {tier.is_default
-                                    ? "Cannot delete default tier"
-                                    : "Delete"}
-                                </DropdownMenuItem>
-                              </AlertDialogTrigger>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </TableCell>
-                    </TableRow>
+                                  Copy ID
+                                </RowMenuItem>
+                                <RowMenuItem
+                                  onSelect={() => setEditTierId(tier.id)}
+                                >
+                                  Edit tier
+                                </RowMenuItem>
+                                <RowMenuSeparator />
+                                <AlertDialogTrigger asChild>
+                                  <RowMenuItem
+                                    className="text-rose-500 focus:text-rose-600"
+                                    disabled={tier.is_default}
+                                    onClick={() => setSelectedTier(tier)}
+                                  >
+                                    {tier.is_default
+                                      ? "Cannot delete default tier"
+                                      : "Delete"}
+                                  </RowMenuItem>
+                                </AlertDialogTrigger>
+                              </RowMenuContent>
+                            </RowMenu>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    </RowMenuTarget>
                   )
                 })
               )}

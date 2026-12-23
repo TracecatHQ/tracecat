@@ -21,10 +21,11 @@ from tracecat.cases.schemas import (
     CaseFieldReadMinimal,
     CaseFieldUpdate,
 )
-from tracecat.cases.service import CaseFieldsService
+from tracecat.cases.service import CaseFieldsService, _sort_case_field_definitions
 from tracecat.custom_fields.types import CustomFieldColumn
 from tracecat.db.models import Case
-from tracecat.exceptions import TracecatNotFoundError
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.managed_resources.guard import ManagedResourceLockedError
 from tracecat.tables.enums import SqlType
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -481,3 +482,238 @@ class TestCaseFieldsService:
 
         exists = await conn.run_sync(check_exists)
         assert exists is True
+
+    async def test_sort_case_field_definitions_preserves_default_and_orders_positions(
+        self,
+    ) -> None:
+        """Reserved stay first, positioned sort ascending, unpositioned keep table order."""
+
+        def _make(
+            name: str, *, reserved: bool = False, position: int | None = None
+        ) -> CaseFieldReadMinimal:
+            return CaseFieldReadMinimal(
+                id=name,
+                name=name,
+                display_name=name,
+                type=CaseFieldReadType.TEXT,
+                description="",
+                nullable=True,
+                default=None,
+                reserved=reserved,
+                position=position,
+            )
+
+        fields = [
+            _make("id", reserved=True),
+            _make("case_id", reserved=True),
+            _make("unpos_first"),
+            _make("pos_ten", position=10),
+            _make("pos_zero_a", position=0),
+            _make("unpos_second"),
+            _make("pos_neg", position=-5),
+            _make("pos_zero_b", position=0),
+        ]
+
+        ordered = _sort_case_field_definitions(fields)
+        assert [f.id for f in ordered] == [
+            "id",
+            "case_id",
+            "pos_neg",
+            "pos_zero_a",
+            "pos_zero_b",
+            "pos_ten",
+            "unpos_first",
+            "unpos_second",
+        ]
+
+        # When no custom field has a position, original table order is preserved.
+        unpositioned = [
+            _make("id", reserved=True),
+            _make("alpha"),
+            _make("beta"),
+            _make("gamma"),
+        ]
+        assert [f.id for f in _sort_case_field_definitions(unpositioned)] == [
+            "id",
+            "alpha",
+            "beta",
+            "gamma",
+        ]
+
+    async def test_create_update_and_clear_field_position(
+        self, case_fields_service: CaseFieldsService, test_case: Case
+    ) -> None:
+        """Field position is persisted on create, preserved/updated/cleared on update, and applied to reads."""
+        await case_fields_service.create_field(
+            CaseFieldCreate(
+                name="field_first_created",
+                display_name="First Created",
+                type=SqlType.TEXT,
+            )
+        )
+        await case_fields_service.create_field(
+            CaseFieldCreate(
+                name="field_pos_two",
+                display_name="Position Two",
+                type=SqlType.TEXT,
+                position=2,
+            )
+        )
+        await case_fields_service.create_field(
+            CaseFieldCreate(
+                name="field_pos_zero",
+                display_name="Position Zero",
+                type=SqlType.TEXT,
+                position=0,
+            )
+        )
+
+        defs = [
+            f
+            for f in await case_fields_service.list_field_definitions()
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in defs] == [
+            ("field_pos_zero", 0),
+            ("field_pos_two", 2),
+            ("field_first_created", None),
+        ]
+
+        # read_fields on a case returns fields in the same sorted order.
+        case_fields = [
+            f
+            for f in await case_fields_service.read_fields(test_case)
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in case_fields] == [
+            ("field_pos_zero", 0),
+            ("field_pos_two", 2),
+            ("field_first_created", None),
+        ]
+
+        # Updating display_name without specifying position keeps existing position.
+        await case_fields_service.update_field(
+            "field_pos_two",
+            CaseFieldUpdate(display_name="Position Two Renamed"),
+        )
+        defs = [
+            f
+            for f in await case_fields_service.list_field_definitions()
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in defs] == [
+            ("field_pos_zero", 0),
+            ("field_pos_two", 2),
+            ("field_first_created", None),
+        ]
+
+        # Explicitly setting position=None clears it so the field falls back to table order.
+        await case_fields_service.update_field(
+            "field_pos_zero",
+            CaseFieldUpdate(position=None),
+        )
+        defs = [
+            f
+            for f in await case_fields_service.list_field_definitions()
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in defs] == [
+            ("field_pos_two", 2),
+            ("field_first_created", None),
+            ("field_pos_zero", None),
+        ]
+
+    async def test_reorder_fields_assigns_contiguous_positions_and_validates(
+        self, case_fields_service: CaseFieldsService
+    ) -> None:
+        """reorder_fields assigns 0..N-1 positions, appends unlisted custom fields, and validates inputs."""
+        for name in ("alpha", "beta", "gamma"):
+            await case_fields_service.create_field(
+                CaseFieldCreate(
+                    name=name,
+                    display_name=name.title(),
+                    type=SqlType.TEXT,
+                )
+            )
+
+        # Partial reorder puts listed fields first, unlisted follow in existing order.
+        reordered = [
+            f
+            for f in await case_fields_service.reorder_fields(["gamma", "alpha"])
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in reordered] == [
+            ("gamma", 0),
+            ("alpha", 1),
+            ("beta", 2),
+        ]
+
+        # Full reorder updates contiguous positions.
+        reordered = [
+            f
+            for f in await case_fields_service.reorder_fields(
+                ["beta", "gamma", "alpha"]
+            )
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in reordered] == [
+            ("beta", 0),
+            ("gamma", 1),
+            ("alpha", 2),
+        ]
+
+        # Validation: empty list, duplicates, reserved fields, unknown fields.
+        with pytest.raises(TracecatValidationError, match="At least one field ID"):
+            await case_fields_service.reorder_fields([])
+
+        with pytest.raises(TracecatValidationError, match="Duplicate field IDs"):
+            await case_fields_service.reorder_fields(["alpha", "alpha"])
+
+        with pytest.raises(TracecatValidationError, match="reserved field"):
+            await case_fields_service.reorder_fields(["id"])
+
+        with pytest.raises(TracecatValidationError, match="Unknown case field"):
+            await case_fields_service.reorder_fields(["does_not_exist"])
+
+    async def test_reorder_fields_keeps_trailing_unpositioned_managed_field_unlocked(
+        self, case_fields_service: CaseFieldsService, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Swapping local fields before an unpositioned managed field does not mutate or reject it."""
+        for name in ("local_a", "local_b", "managed_tail", "local_after_managed"):
+            await case_fields_service.create_field(
+                CaseFieldCreate(
+                    name=name,
+                    display_name=name.title(),
+                    type=SqlType.TEXT,
+                )
+            )
+
+        async def _check_unmanaged(field_id: str) -> None:
+            if field_id == "managed_tail":
+                raise ManagedResourceLockedError("case_field", uuid.uuid4())
+
+        monkeypatch.setattr(
+            case_fields_service, "_ensure_field_unmanaged", _check_unmanaged
+        )
+
+        # Swapping local_a and local_b leaves managed_tail (and the trailing
+        # unpositioned local field after it) in their original slots.
+        reordered = [
+            f
+            for f in await case_fields_service.reorder_fields(
+                ["local_b", "local_a", "managed_tail", "local_after_managed"]
+            )
+            if not f.reserved
+        ]
+        assert [(f.id, f.position) for f in reordered] == [
+            ("local_b", 0),
+            ("local_a", 1),
+            ("managed_tail", None),
+            ("local_after_managed", None),
+        ]
+
+        # Moving managed_tail out of its trailing slot is still rejected.
+        with pytest.raises(ManagedResourceLockedError):
+            await case_fields_service.reorder_fields(
+                ["managed_tail", "local_b", "local_a", "local_after_managed"]
+            )

@@ -1,16 +1,34 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { KeyIcon, PlusIcon, SearchIcon } from "lucide-react"
+import { KeyIcon, PlusIcon } from "lucide-react"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type { ScopeRead, ScopeSource } from "@/client"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import {
   RbacDetailRow,
   RbacListContainer,
   RbacListEmpty,
-  RbacListHeader,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,23 +50,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { RowMenu, RowMenuContent, RowMenuItem } from "@/components/ui/row-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { useRbacScopes } from "@/lib/hooks"
@@ -58,12 +64,33 @@ const SCOPE_SOURCE_COLORS: Record<ScopeSource, string> = {
   custom: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300",
 }
 
-export function OrgRbacScopes() {
+const SCOPE_SOURCE_OPTIONS: Array<{ value: ScopeSource; label: string }> = [
+  { value: "platform", label: "Platform" },
+  { value: "custom", label: "Custom" },
+]
+
+function isScopeSource(value: string): value is ScopeSource {
+  return value === "platform" || value === "custom"
+}
+
+/** Props for {@link OrgRbacScopes}. */
+export interface OrgRbacScopesProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacScopes({ viewSwitcher }: OrgRbacScopesProps) {
   const [selectedScope, setSelectedScope] = useState<ScopeRead | null>(null)
   const [expandedScopeId, setExpandedScopeId] = useState<string | null>(null)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
-  const [sourceFilter, setSourceFilter] = useState<ScopeSource | "all">("all")
+  const [sourceFilter, setSourceFilter] = useState<
+    MultiFilterState<ScopeSource>
+  >(createEmptyMultiFilter)
   const [searchQuery, setSearchQuery] = useState("")
+  const singleSource =
+    sourceFilter.mode === "include" && sourceFilter.values.length === 1
+      ? sourceFilter.values[0]
+      : undefined
   const {
     scopes,
     isLoading,
@@ -74,20 +101,29 @@ export function OrgRbacScopes() {
     deleteScopeIsPending,
   } = useRbacScopes({
     includeSystem: true,
-    source: sourceFilter === "all" ? undefined : sourceFilter,
+    source: singleSource,
   })
 
   const filteredScopes = useMemo(() => {
-    if (!searchQuery.trim()) return scopes
-    const query = searchQuery.toLowerCase()
-    return scopes.filter(
-      (scope) =>
+    const query = searchQuery.trim().toLowerCase()
+    return scopes.filter((scope) => {
+      if (!matchesMultiFilter(scope.source, sourceFilter)) {
+        return false
+      }
+      if (!query) {
+        return true
+      }
+      return (
         scope.name.toLowerCase().includes(query) ||
         scope.description?.toLowerCase().includes(query) ||
         scope.resource.toLowerCase().includes(query) ||
         scope.action.toLowerCase().includes(query)
-    )
-  }, [scopes, searchQuery])
+      )
+    })
+  }, [scopes, searchQuery, sourceFilter])
+
+  const hasSourceChip = isMultiFilterActive(sourceFilter)
+  const isFiltered = searchQuery.trim().length > 0 || hasSourceChip
 
   const handleCreateScope = async (name: string, description: string) => {
     await createScope({ name, description: description || undefined })
@@ -118,45 +154,91 @@ export function OrgRbacScopes() {
           }
         }}
       >
-        <div className="space-y-4">
-          <RbacListHeader
-            left={
-              <div className="flex items-center gap-3">
-                <div className="relative">
-                  <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    placeholder="Search scopes..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="h-9 w-[200px] pl-8"
-                  />
-                </div>
-                <Select
-                  value={sourceFilter}
-                  onValueChange={(v) =>
-                    setSourceFilter(v as ScopeSource | "all")
+        <div className="flex flex-col">
+          <HeaderActionsPortal>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 bg-background text-xs"
+              onClick={() => setIsCreateOpen(true)}
+            >
+              <PlusIcon className="mr-1 size-3.5" />
+              Create scope
+            </Button>
+          </HeaderActionsPortal>
+          <PageToolbar
+            actions={
+              <ListCount
+                count={filteredScopes.length}
+                label={filteredScopes.length === 1 ? "scope" : "scopes"}
+              />
+            }
+          >
+            <ListHeaderSearch
+              placeholder="Search scopes..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </PageToolbar>
+          <PageFilterBar
+            className="flex-nowrap items-start"
+            trailing={
+              isFiltered ? (
+                <FilterResetButton
+                  onReset={() => {
+                    setSearchQuery("")
+                    setSourceFilter(createEmptyMultiFilter())
+                  }}
+                />
+              ) : undefined
+            }
+          >
+            <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <legend className="sr-only">Scope filters</legend>
+              {viewSwitcher}
+              {hasSourceChip ? (
+                <CaseMultiFilterChip
+                  label="Source"
+                  noun="source"
+                  icon={<KeyIcon className="size-3.5 text-muted-foreground" />}
+                  options={SCOPE_SOURCE_OPTIONS}
+                  value={sourceFilter.values}
+                  onChange={(values) =>
+                    setSourceFilter((prev) => ({
+                      ...prev,
+                      values: values.filter(isScopeSource),
+                    }))
                   }
-                >
-                  <SelectTrigger className="h-9 w-[130px]">
-                    <SelectValue placeholder="Filter by source" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All sources</SelectItem>
-                    <SelectItem value="platform">Platform</SelectItem>
-                    <SelectItem value="custom">Custom</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            }
-            right={
-              <DialogTrigger asChild>
-                <Button size="sm">
-                  <PlusIcon className="mr-2 size-4" />
-                  Create scope
-                </Button>
-              </DialogTrigger>
-            }
-          />
+                  mode={sourceFilter.mode}
+                  onModeChange={(mode) =>
+                    setSourceFilter((prev) => ({ ...prev, mode }))
+                  }
+                />
+              ) : null}
+              <CaseAddFilterMenu
+                properties={
+                  [
+                    {
+                      kind: "multi",
+                      key: "source",
+                      label: "Source",
+                      icon: (
+                        <KeyIcon className="size-3.5 text-muted-foreground" />
+                      ),
+                      options: SCOPE_SOURCE_OPTIONS,
+                      value: sourceFilter.values,
+                      onChange: (values) =>
+                        setSourceFilter((prev) => ({
+                          ...prev,
+                          values: values.filter(isScopeSource),
+                        })),
+                    },
+                  ] satisfies CaseFilterProperty[]
+                }
+                showLabel={!hasSourceChip}
+              />
+            </fieldset>
+          </PageFilterBar>
 
           {isLoading ? (
             <RbacListContainer>
@@ -178,7 +260,7 @@ export function OrgRbacScopes() {
             <RbacListContainer>
               <RbacListEmpty
                 message={
-                  searchQuery || sourceFilter !== "all"
+                  isFiltered
                     ? "No scopes match your filters"
                     : "No scopes found"
                 }
@@ -209,7 +291,7 @@ export function OrgRbacScopes() {
                     setExpandedScopeId(expanded ? scope.id : null)
                   }
                   actions={
-                    <DropdownMenu>
+                    <RowMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           variant="ghost"
@@ -219,33 +301,33 @@ export function OrgRbacScopes() {
                           <DotsHorizontalIcon className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
+                      <RowMenuContent align="end">
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(scope.name)
                           }
                         >
                           Copy scope name
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
+                        </RowMenuItem>
+                        <RowMenuItem
                           onClick={() =>
                             navigator.clipboard.writeText(scope.id)
                           }
                         >
                           Copy scope ID
-                        </DropdownMenuItem>
+                        </RowMenuItem>
                         {scope.source === "custom" && (
                           <AlertDialogTrigger asChild>
-                            <DropdownMenuItem
+                            <RowMenuItem
                               className="text-rose-500 focus:text-rose-600"
                               onClick={() => setSelectedScope(scope)}
                             >
                               Delete
-                            </DropdownMenuItem>
+                            </RowMenuItem>
                           </AlertDialogTrigger>
                         )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                      </RowMenuContent>
+                    </RowMenu>
                   }
                 >
                   <div className="space-y-3">

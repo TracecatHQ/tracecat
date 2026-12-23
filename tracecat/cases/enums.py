@@ -67,6 +67,12 @@ class CaseVerdict(StrEnum):
     TEST = "test"
 
 
+class CaseClosureProperty(StrEnum):
+    """Built-in case properties that can be required on closure."""
+
+    VERDICT = "verdict"
+
+
 class CaseStatus(StrEnum):
     """Case status values aligned with OCSF Incident Finding status."""
 

@@ -22,11 +22,16 @@ from tracecat.auth.mfa.policy import (
 )
 from tracecat.auth.mfa.schemas import MfaPolicyRead, MfaPolicyUpdate
 from tracecat.auth.mfa.webauthn import webauthn_unavailable_reason
+from tracecat.auth.session_policy import (
+    ORG_SESSION_MAX_AGE_KEY,
+    clear_session_policy_cache,
+)
 from tracecat.authz.controls import require_scope
 from tracecat.config import SAML_PUBLIC_ACS_URL
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import OrganizationDomain
 from tracecat.exceptions import TracecatValidationError
+from tracecat.headers import header_names_from_mapping
 from tracecat.identifiers import OrganizationID
 from tracecat.settings.schemas import (
     AgentOtelSettingsRead,
@@ -35,6 +40,7 @@ from tracecat.settings.schemas import (
     AgentSettingsUpdate,
     AppSettingsRead,
     AppSettingsUpdate,
+    AuditCustomPayloadReveal,
     AuditSettingsRead,
     AuditSettingsUpdate,
     AuditWebhookTestResult,
@@ -48,13 +54,18 @@ from tracecat.settings.schemas import (
     SAMLSettingsUpdate,
     SecuritySettingsRead,
     SecuritySettingsUpdate,
+    SessionPolicyRead,
+    SessionPolicyUpdate,
     SettingCreate,
     SettingUpdate,
     parse_stored_ip_allowlists,
+    payload_keys_from_mapping,
 )
 from tracecat.settings.service import (
+    AUDIT_SETTINGS_KEYS,
     AgentOtelEndpointNotAllowedError,
     SettingsService,
+    resolve_audit_webhook_header_patch,
 )
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
@@ -267,13 +278,17 @@ async def get_audit_settings(
     session: AsyncDBSession,
 ) -> AuditSettingsRead:
     service = SettingsService(session, role)
-    keys = AuditSettingsRead.keys(exclude={"decryption_failed_keys"})
-    settings = await service.list_org_settings(keys=keys)
+    settings = await service.list_org_settings(keys=AUDIT_SETTINGS_KEYS)
     settings_dict, decryption_failed_keys = service.get_values_with_decryption_fallback(
         settings
     )
+    stored_headers = settings_dict.pop("audit_webhook_custom_headers", None)
+    stored_payload = settings_dict.pop("audit_webhook_custom_payload", None)
     return AuditSettingsRead(
-        **settings_dict, decryption_failed_keys=decryption_failed_keys
+        **settings_dict,
+        audit_webhook_custom_header_names=header_names_from_mapping(stored_headers),
+        audit_webhook_custom_payload_keys=payload_keys_from_mapping(stored_payload),
+        decryption_failed_keys=decryption_failed_keys,
     )
 
 
@@ -287,6 +302,19 @@ async def update_audit_settings(
 ) -> None:
     service = SettingsService(session, role)
     await service.update_audit_settings(params)
+
+
+@router.post("/audit/custom-payload/reveal", response_model=AuditCustomPayloadReveal)
+@require_scope("org:settings:update")
+async def reveal_audit_custom_payload(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+) -> AuditCustomPayloadReveal:
+    """Explicitly reveal the stored audit webhook custom JSON payload."""
+    service = SettingsService(session, role)
+    payload = await service.reveal_audit_webhook_custom_payload()
+    return AuditCustomPayloadReveal(audit_webhook_custom_payload=payload)
 
 
 @router.get("/security", response_model=SecuritySettingsRead)
@@ -369,6 +397,62 @@ async def update_mfa_policy(
     return await get_mfa_policy(role=role, session=session)
 
 
+@router.get("/security/session-policy", response_model=SessionPolicyRead)
+@require_scope("org:settings:read")
+async def get_session_policy(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+) -> SessionPolicyRead:
+    """How long members of the organization stay signed in."""
+    service = SettingsService(session, role)
+    setting = await service.get_org_setting(ORG_SESSION_MAX_AGE_KEY)
+    value = service.get_value(setting) if setting is not None else None
+    return SessionPolicyRead(
+        session_max_age_seconds=value
+        if isinstance(value, int) and not isinstance(value, bool)
+        else None,
+        platform_max_age_seconds=config.SESSION_EXPIRE_TIME_SECONDS,
+    )
+
+
+@router.patch("/security/session-policy", response_model=SessionPolicyRead)
+@require_scope("org:settings:update")
+async def update_session_policy(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+    params: SessionPolicyUpdate,
+) -> SessionPolicyRead:
+    """Set or remove the organization's maximum sign-in session length.
+
+    A member of several organizations gets the shortest limit any of them
+    sets. Sessions already older than the new limit end on their next request.
+    """
+    max_age = params.session_max_age_seconds
+    if max_age is not None and max_age > config.SESSION_EXPIRE_TIME_SECONDS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Session length cannot exceed the platform limit of "
+                f"{config.SESSION_EXPIRE_TIME_SECONDS} seconds"
+            ),
+        )
+    service = SettingsService(session, role)
+    if setting := await service.get_org_setting(ORG_SESSION_MAX_AGE_KEY):
+        await service.update_org_setting(setting, SettingUpdate(value=max_age))
+    elif max_age is not None:
+        await service.create_org_setting(
+            SettingCreate(
+                key=ORG_SESSION_MAX_AGE_KEY,
+                value=max_age,
+                is_sensitive=False,
+            )
+        )
+    clear_session_policy_cache()
+    return await get_session_policy(role=role, session=session)
+
+
 @router.patch("/security", status_code=status.HTTP_204_NO_CONTENT)
 @require_scope("org:settings:update")
 async def update_security_settings(
@@ -416,12 +500,60 @@ async def test_audit_webhook(
     params: AuditSettingsUpdate,
 ) -> AuditWebhookTestResult:
     """Probe the submitted audit webhook configuration with a marked test event."""
+    submitted_url = (params.audit_webhook_url or "").strip()
+    if not submitted_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audit webhook is not configured",
+        )
+    resolved = params
+    needs_stored_headers = "audit_webhook_custom_headers" not in params.model_fields_set
+    needs_stored_payload = "audit_webhook_custom_payload" not in params.model_fields_set
+    if needs_stored_headers or needs_stored_payload:
+        # Read stored secrets in a short-lived session and release it before
+        # starting the outbound HTTP probe. Only reuse stored secrets when the
+        # probe targets the saved webhook URL so they cannot be redirected.
+        async with SettingsService.with_session(role=role) as service:
+            (
+                stored_url,
+                stored_headers,
+                failed,
+                stored_payload,
+            ) = await service.get_stored_audit_webhook_secrets()
+        same_target = stored_url is not None and stored_url == submitted_url
+        has_stored_headers = bool(stored_headers) or failed
+        if (
+            not same_target
+            and has_stored_headers
+            and params.audit_webhook_custom_header_patch is not None
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot reuse stored audit webhook headers when testing a different URL",
+            )
+        updates: dict[str, object] = {}
+        if needs_stored_headers:
+            if params.audit_webhook_custom_header_patch is not None:
+                updates["audit_webhook_custom_headers"] = (
+                    resolve_audit_webhook_header_patch(
+                        stored_headers if same_target else None,
+                        params.audit_webhook_custom_header_patch,
+                        decryption_failed=failed if same_target else False,
+                    )
+                )
+                updates["audit_webhook_custom_header_patch"] = None
+            elif same_target:
+                updates["audit_webhook_custom_headers"] = stored_headers
+        if needs_stored_payload and same_target:
+            updates["audit_webhook_custom_payload"] = stored_payload
+        if updates:
+            resolved = params.model_copy(update=updates)
     try:
         return await AuditService.probe_webhook(
             sink="organization",
             organization_id=role.organization_id,
             role=role,
-            settings=params,
+            settings=resolved,
         )
     except AuditWebhookNotConfiguredError as exc:
         raise HTTPException(

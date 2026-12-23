@@ -11,7 +11,7 @@ import uuid
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -44,6 +44,12 @@ from tracecat.agent.cancellation import (
     TURN_CANCEL_POLL_INTERVAL_SECONDS,
     read_turn_cancel_signal,
 )
+from tracecat.agent.catalog.model_lookup import (
+    load_selected_model_facts,
+    log_context_window_warnings,
+)
+from tracecat.agent.catalog.reasoning import resolve_reasoning_effort
+from tracecat.agent.catalog.types import CatalogModelFacts
 from tracecat.agent.common.config import (
     TRACECAT__AGENT_SANDBOX_MEMORY_MB,
     TRACECAT__EXECUTOR_BACKEND,
@@ -76,6 +82,7 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work_dir
+from tracecat.agent.llm_routing import get_agent_target_model_name
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
@@ -105,6 +112,7 @@ from tracecat.agent.runtime.claude_code.broker import (
     ClaudeTurnRequest,
     ConcurrentSessionTurnError,
 )
+from tracecat.agent.runtime.claude_code.reasoning import claude_code_reasoning_levels
 from tracecat.agent.runtime.session_paths import build_agent_sandbox_path_mapping
 from tracecat.agent.runtime_services import (
     get_claude_runtime_broker,
@@ -403,6 +411,7 @@ _MODEL_ERROR_KINDS = frozenset(
         RuntimeErrorKind.AGENT_LLM_GATEWAY_AUTH_FAILED,
         RuntimeErrorKind.AGENT_LLM_PROVIDER_AUTH_FAILED,
         RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
+        RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED,
         RuntimeErrorKind.AGENT_LLM_RATE_LIMITED,
         RuntimeErrorKind.AGENT_LLM_READ_TIMEOUT,
         RuntimeErrorKind.AGENT_LLM_STREAM_INTERRUPTED,
@@ -564,6 +573,27 @@ async def _cancel_task_with_timeout(
         )
 
 
+def _config_with_catalog_facts(
+    config: SandboxAgentConfig, facts: CatalogModelFacts
+) -> SandboxAgentConfig:
+    config = config.model_copy(
+        update={
+            "max_input_tokens": facts.max_input_tokens,
+            "max_output_tokens": facts.max_output_tokens,
+            "target_model_name": facts.target_model_name,
+        }
+    )
+    reasoning_effort = resolve_reasoning_effort(
+        config.reasoning_effort,
+        facts.reasoning_levels,
+        runtime_supported=claude_code_reasoning_levels(
+            model_provider=config.model_provider,
+            model_name=get_agent_target_model_name(config),
+        ),
+    )
+    return config.model_copy(update={"reasoning_effort": reasoning_effort})
+
+
 @dataclass
 class SandboxedAgentExecutor:
     """Executes an agent turn through the worker-global runtime broker.
@@ -608,14 +638,18 @@ class SandboxedAgentExecutor:
             **extra,
         )
 
-    async def _create_llm_socket_proxy(self, socket_path: Path) -> LLMSocketProxy:
+    async def _create_llm_socket_proxy(
+        self, socket_path: Path, init_payload: RuntimeInitPayload
+    ) -> LLMSocketProxy:
         """Create the host-side LiteLLM transport proxy for this execution."""
 
         def on_error(error: LLMProxyError) -> None:
             self._fatal_error = error
             self._fatal_error_event.set()
 
-        routing_plan = build_llm_routing_plan(self.input.config, self.input.subagents)
+        routing_plan = build_llm_routing_plan(
+            init_payload.config, init_payload.subagents
+        )
         runtime_routing_plan = await materialize_routing_plan(
             routing_plan, self.input.role
         )
@@ -753,6 +787,47 @@ class SandboxedAgentExecutor:
             is_fork=self.input.is_fork,
         )
 
+    async def _with_catalog_model_facts(
+        self, payload: RuntimeInitPayload
+    ) -> RuntimeInitPayload:
+        """Return the payload with each agent's catalog token limits, and its
+        reasoning effort rounded to what its model and runtime accept.
+
+        Logs one structured warning per run if any agent's context window is
+        below the recommended minimum; never blocks execution.
+        """
+        if (org_id := self.input.role.organization_id) is None:
+            return payload
+        root_facts, *subagent_facts = await load_selected_model_facts(
+            org_id, [payload.config, *(s.config for s in payload.subagents)]
+        )
+        log_context_window_warnings(
+            session_id=self.input.session_id,
+            models_with_facts=[
+                (payload.config.model_name, root_facts),
+                *(
+                    (subagent.config.model_name, facts)
+                    for subagent, facts in zip(
+                        payload.subagents, subagent_facts, strict=True
+                    )
+                ),
+            ],
+        )
+        return replace(
+            payload,
+            config=_config_with_catalog_facts(payload.config, root_facts),
+            subagents=[
+                subagent.model_copy(
+                    update={
+                        "config": _config_with_catalog_facts(subagent.config, facts)
+                    }
+                )
+                for subagent, facts in zip(
+                    payload.subagents, subagent_facts, strict=True
+                )
+            ],
+        )
+
     async def run(self) -> AgentExecutorResult:
         """Execute the agent through the brokered runtime.
 
@@ -775,6 +850,7 @@ class SandboxedAgentExecutor:
                 job_dir=str(self._job_dir),
                 socket_dir=str(socket_dir),
             )
+            init_payload = await self._with_catalog_model_facts(init_payload)
 
             # Resolve Agent OTel config inside the activity (org settings + headers
             # decryption stay trusted-side, never cross Temporal payload boundary).
@@ -827,7 +903,9 @@ class SandboxedAgentExecutor:
             handler = LoopbackHandler(input=loopback_input)
 
             llm_socket_path = socket_dir / LLM_SOCKET_NAME
-            self._llm_proxy = await self._create_llm_socket_proxy(llm_socket_path)
+            self._llm_proxy = await self._create_llm_socket_proxy(
+                llm_socket_path, init_payload
+            )
             artifact_working_set = await self._load_artifact_working_set()
 
             await self._run_with_broker(

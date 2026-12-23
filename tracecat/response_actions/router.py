@@ -133,7 +133,7 @@ async def update_response_action(
 ) -> ResponseActionRead:
     """Update a response action's ref, title, description, arguments, icon or revert action.
 
-    Changing the ref fails with 409 while a case type or case task uses it.
+    Changing the ref fails with 409 while a case task uses it.
     """
     service = ResponseActionsService(session, role=role)
     try:

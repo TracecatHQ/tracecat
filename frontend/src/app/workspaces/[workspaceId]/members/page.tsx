@@ -2,6 +2,7 @@
 
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { TablePage } from "@/components/page-toolbar"
 import { WorkspaceMembersTable } from "@/components/workspaces/workspace-members-table"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 
@@ -10,32 +11,23 @@ export default function WorkspaceMembersPage() {
   if (workspaceLoading) {
     return <CenteredSpinner />
   }
-  if (workspaceError) {
+  if (workspaceError || !workspace) {
     return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full flex-col space-y-12 py-8">
-          <AlertNotification
-            level="error"
-            message="Error loading workspace info."
-          />
-        </div>
-      </div>
-    )
-  }
-  if (!workspace) {
-    return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full flex-col space-y-12 py-8">
-          <AlertNotification level="error" message="Workspace not found." />
-        </div>
-      </div>
+      <TablePage className="p-4">
+        <AlertNotification
+          level="error"
+          message={
+            workspaceError
+              ? "Error loading workspace info."
+              : "Workspace not found."
+          }
+        />
+      </TablePage>
     )
   }
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full flex-col space-y-12 py-8">
-        <WorkspaceMembersTable workspace={workspace} />
-      </div>
-    </div>
+    <TablePage>
+      <WorkspaceMembersTable workspace={workspace} />
+    </TablePage>
   )
 }

@@ -6,6 +6,7 @@ import pytest
 from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyAccessTokenDatabase
 
 from tracecat import config
+from tracecat.auth import users as users_mod
 from tracecat.auth.users import SessionMetadataDatabaseStrategy
 from tracecat.contexts import RequestAuditContext, ctx_request_audit
 
@@ -14,6 +15,7 @@ def _strategy() -> tuple[SessionMetadataDatabaseStrategy, MagicMock]:
     database = MagicMock(spec=SQLAlchemyAccessTokenDatabase)
     database.get_by_token = AsyncMock()
     database.update = AsyncMock()
+    database.delete = AsyncMock()
     database.session = MagicMock()
     database.session.execute = AsyncMock()
     database.session.commit = AsyncMock()
@@ -53,6 +55,9 @@ async def test_read_token_touches_last_seen_only_when_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(config, "SESSION_LAST_SEEN_UPDATE_INTERVAL_SECONDS", 300)
+    monkeypatch.setattr(
+        users_mod, "session_exceeds_org_max_age", AsyncMock(return_value=False)
+    )
     strategy, database = _strategy()
     user = MagicMock()
     user_manager = MagicMock()
@@ -90,4 +95,23 @@ async def test_read_token_returns_none_for_unknown_token() -> None:
     strategy, database = _strategy()
     database.get_by_token.return_value = None
     assert await strategy.read_token("tok", MagicMock()) is None
+    database.session.execute.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_read_token_rejects_session_past_org_max_age(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exceeds = AsyncMock(return_value=True)
+    monkeypatch.setattr(users_mod, "session_exceeds_org_max_age", exceeds)
+    strategy, database = _strategy()
+    access_token = MagicMock(user_id=uuid.uuid4(), id=uuid.uuid4())
+    database.get_by_token.return_value = access_token
+    user_manager = MagicMock()
+    user_manager.get = AsyncMock()
+
+    assert await strategy.read_token("tok", user_manager) is None
+    exceeds.assert_awaited_once_with(access_token)
+    database.delete.assert_awaited_once_with(access_token)
+    user_manager.get.assert_not_called()
     database.session.execute.assert_not_called()

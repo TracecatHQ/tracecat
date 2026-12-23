@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import NoResultFound
 
 from tracecat.auth.types import Role
 from tracecat.cases import dependencies as case_dependencies
@@ -147,6 +148,93 @@ async def test_internal_update_case_include_rows_hydrates_rows(
     assert len(data["rows"]) == 1
     assert data["rows"][0]["id"] == str(row.id)
     assert mock_list_rows.await_count == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tag_options", "expected_tags", "create_missing"),
+    [
+        ({}, (), False),
+        ({"tags": []}, (), False),
+        ({"tags": None}, (), False),
+        ({"tags": ["triage"]}, ["triage"], False),
+        ({"tags": ["triage"], "create_missing_tags": True}, ["triage"], True),
+    ],
+)
+async def test_internal_create_case_passes_tags(
+    action_gateway_client: TestClient,
+    test_admin_role: Role,
+    mock_internal_case: Case,
+    tag_options: dict[str, object],
+    expected_tags: list[str] | tuple[()],
+    create_missing: bool,
+) -> None:
+    tag = CaseTag(
+        id=uuid.uuid4(),
+        workspace_id=mock_internal_case.workspace_id,
+        name="Triage",
+        ref="triage",
+    )
+    mock_internal_case.tags = [tag] if expected_tags else []
+    with (
+        patch.object(internal_cases_router, "CasesService") as mock_service_cls,
+        patch.object(
+            internal_cases_router,
+            "_list_case_dropdown_values",
+            new=AsyncMock(return_value=[]),
+        ),
+    ):
+        mock_service = AsyncMock()
+        mock_service.create_case.return_value = mock_internal_case
+        mock_service.fields.read_fields.return_value = []
+        mock_service_cls.return_value = mock_service
+
+        response = action_gateway_client.post(
+            "/internal/cases",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={
+                "summary": "Internal case summary",
+                "description": "Internal case description",
+                "priority": "medium",
+                "severity": "low",
+                "status": "new",
+                **tag_options,
+            },
+        )
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert [item["ref"] for item in response.json()["tags"]] == list(expected_tags)
+    assert mock_service.create_case.await_args is not None
+    assert mock_service.create_case.await_args.kwargs == {
+        "tags": expected_tags,
+        "create_missing_tags": create_missing,
+    }
+
+
+@pytest.mark.anyio
+async def test_internal_create_case_unknown_tag_returns_400(
+    action_gateway_client: TestClient, test_admin_role: Role
+) -> None:
+    with patch.object(internal_cases_router, "CasesService") as mock_service_cls:
+        mock_service = AsyncMock()
+        mock_service.create_case.side_effect = NoResultFound("Unknown tag: missing")
+        mock_service_cls.return_value = mock_service
+
+        response = action_gateway_client.post(
+            "/internal/cases",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={
+                "summary": "Internal case summary",
+                "description": "Internal case description",
+                "priority": "medium",
+                "severity": "low",
+                "status": "new",
+                "tags": ["missing"],
+            },
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["detail"] == "Unknown tag: missing"
 
 
 @pytest.mark.anyio

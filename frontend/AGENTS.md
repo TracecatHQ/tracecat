@@ -88,6 +88,68 @@ pre-commit (`biome-check`) and CI (`lint-frontend.yml`).
   cleanly to align with their parent label instead of adding tree-connector
   borders.
 
+## App shell and page patterns
+
+Every page reuses one of a few known layouts. Before building a page, find the
+closest existing page and copy its pattern; do not invent a page-specific one.
+
+- Navigation: the icon rail (tooltips, no labels) picks a section; the
+  secondary panel lists its sub-pages under small muted group labels. Put
+  sub-pages in the panel, not as tabs in the page header, and nest a related
+  feature under its parent group instead of adding a rail item. Use flat
+  groups under subheaders, not indented trees.
+- One header per page: the top controls header holds the breadcrumbs
+  (`Org > Workspace > Page > Subpage`, chevron separators, small muted text)
+  and page-level actions such as create, sync or backfill on the right. Do not
+  add a second title, description or header bar under it.
+- Align the breadcrumb, search icon, and the first slot in the table header
+  and rows. When rows have checkboxes, put select-all at the same x-offset,
+  before View/Filter in the existing filter toolbar, like Cases. Put counts
+  and bulk actions in existing toolbars; never add a separate band for them.
+- List and table pages use `TablePage`, `PageToolbar` and `PageFilterBar`
+  (`components/page-toolbar.tsx`): search on the left; counts, then
+  pagination, with the page-size limit as the rightmost control; filters in
+  the Cases style (`+` to add, is / is not) in the band below; a text "Reset"
+  button, not "Clear" or an icon. No pagination footer. Leave out limit and
+  pagination when a list is always small, and leave out a filter that does not
+  fit compactly.
+- Members, Roles, Service accounts, platform Users, and MCP access use
+  accordion rows: chevron, icon, and name with badges on the row, counts and
+  last activity on the right, and details in the expanded panel. Place the
+  row menu at the trailing edge where applicable; omit the column header band.
+- Rows that open something are real links (new tab on middle- or Cmd-click).
+  Every actionable row has both a trailing `...` menu and a right-click menu
+  with the same items (`components/ui/row-menu.tsx`). Keep the ellipsis on
+  the same line at the right edge; make it non-shrinking and truncate row
+  content instead of wrapping. Bulk actions go through `BulkActionsPalette`.
+- Non-table settings pages use the flat settings layout below: no nested
+  cards, grid containers, callouts or intro description under the title.
+- Buttons in headers and toolbars are compact (`size="sm"`, usually
+  `variant="outline"`); do not use large primary buttons.
+- Use a dialog for single-item create or edit forms; keep drawers for browsing
+  rich details.
+- Persist user-toggled view state (accordions, panel widths) across navigation
+  to a detail page and back.
+
+## Empty, blocked and feedback states
+
+- Empty lists use `ListEmptyState`; plan-gated pages use
+  `EntitlementRequiredEmptyState`. Both center horizontally and vertically in
+  the full page height. Do not hand-roll another empty or upgrade state.
+- Every empty state has a title and exactly one short sentence of subtext.
+- Product copy never mentions env vars, feature flags, deployment settings or
+  other operator-only configuration. Admin setup belongs in docs.
+- Hide navigation and data a user lacks permission for (settings groups,
+  sensitive member fields such as MFA status) instead of showing them
+  disabled. Gate in the API response too, not only in the UI.
+- A blocked action is blocked before the request is sent; show a toast as the
+  feedback. Never warn and then save anyway, and do not use a permanent
+  callout for it. Do not toast expected states.
+- Each setting lives at exactly one scope (workspace, organization or
+  platform); do not duplicate it at another scope.
+- Show an object's attributes on that object's own page, not as a duplicate
+  list on a related page.
+
 ## Input and focus consistency
 
 - Interactive inputs should use the standard inset focus ring:
@@ -147,28 +209,42 @@ New dialogs follow the flat panel convention in
 
 ## Standard settings/admin layout
 
-Use this layout for settings and admin pages:
+New and migrated settings pages use the components in
+`frontend/src/components/settings/settings-layout.tsx`. The workspace General
+page (`app/workspaces/[workspaceId]/general/page.tsx`) is the reference look.
 
 ```tsx
-<div className="size-full overflow-auto">
-  <div className="container flex h-full max-w-[1000px] flex-col space-y-12">
-    <div className="flex w-full">
-      <div className="items-start space-y-3 text-left">
-        <h2 className="text-2xl font-semibold tracking-tight">Title</h2>
-        <p className="text-base text-muted-foreground">Subtitle</p>
-      </div>
-    </div>
-  </div>
-</div>
+<SettingsPage title="General">
+  <SettingsSection title="Workflows">
+    <SettingsCard>
+      <SettingsRow label="Unlimited timeout" description="What it does.">
+        <Switch checked={unlimitedTimeout} onCheckedChange={saveTimeout} />
+      </SettingsRow>
+    </SettingsCard>
+  </SettingsSection>
+</SettingsPage>
 ```
 
-- Keep the outer `size-full overflow-auto` wrapper.
-- Keep the inner container width at `max-w-[1000px]`.
-- Use `space-y-12` between major sections and `space-y-3` between title and
-  subtitle.
-- Use `h2` for the page title and `text-base text-muted-foreground` for the
-  subtitle.
+- `SettingsPage` owns the `size-full overflow-auto` wrapper and the centered
+  column: 720px by default, `width="wide"` (1000px) when the main content is a
+  table. Do not wrap it in another scroll container.
+- Group related settings in one `SettingsCard` per `SettingsSection`. One row
+  per setting: label and description on the left, control on the right. Do not
+  give each setting its own bordered box.
+- For `react-hook-form` fields, pass `SETTINGS_ROW_CLASS_NAME` to `FormItem`
+  instead of `SettingsRow`, so label and control stay linked.
+- Auto-save changed, valid text, number and URL fields on Enter or blur, not
+  on each keystroke. Escape discards edits. Use `AutoSaveInput` from
+  `components/settings/auto-save-input.tsx` for these fields.
+- Save switches, selects and color pickers on change. Show errors inline or
+  with an error toast and restore the last saved value. Use a quiet success
+  toast or none when the page already reflects the change.
+- Do not add Save or Update settings buttons. Keep buttons for explicit
+  actions such as uploading, connecting or deleting. Outline irreversible
+  actions with `variant="destructive"` on the card.
 - If the page has a back link, place it above the header row.
+- Pages not yet migrated keep the older hand-written wrapper
+  (`container max-w-[1000px] space-y-12`); migrate them when you touch them.
 
 ## Review checklist for settings work
 

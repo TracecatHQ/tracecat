@@ -44,11 +44,18 @@ def usage_from_responses(usage: Mapping[str, Any]) -> LLMUsage:
         input_tokens=max(_count(usage.get("input_tokens")) - cache_read, 0),
         output_tokens=_count(usage.get("output_tokens")),
         cache_read_tokens=cache_read,
+        reasoning_tokens=_count(
+            _details(usage, "output_tokens_details").get("reasoning_tokens")
+        ),
     )
 
 
 def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
-    """Chat Completions usage; ``prompt_tokens`` includes cache reads and writes."""
+    """Chat Completions usage; ``prompt_tokens`` includes cache reads and writes.
+
+    LiteLLM also normalizes Gemini/Vertex ``thoughtsTokenCount`` into
+    ``completion_tokens_details.reasoning_tokens``.
+    """
     details = _details(usage, "prompt_tokens_details")
     cache_read = _count(details.get("cached_tokens")) or _count(
         usage.get("cache_read_input_tokens")
@@ -65,4 +72,7 @@ def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
         output_tokens=_count(usage.get("completion_tokens")),
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,
+        reasoning_tokens=_count(
+            _details(usage, "completion_tokens_details").get("reasoning_tokens")
+        ),
     )

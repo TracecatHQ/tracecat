@@ -10,6 +10,7 @@ import {
   SquarePlusIcon,
   UsersIcon,
 } from "lucide-react"
+import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import type {
   GroupReadWithMembers,
@@ -17,13 +18,19 @@ import type {
   OrgMemberRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  FilterResetButton,
+  ListCount,
+} from "@/components/dashboard/list-controls"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { HeaderActionsPortal } from "@/components/nav/header-actions-slot"
 import { AbbreviatedBadgeList } from "@/components/organization/abbreviated-badge-list"
 import {
   RbacListContainer,
   RbacListEmpty,
-  RbacListHeader,
   RbacListItem,
 } from "@/components/organization/rbac-list-item"
+import { PageFilterBar, PageToolbar } from "@/components/page-toolbar"
 import {
   Accordion,
   AccordionContent,
@@ -54,15 +61,15 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import {
   Select,
   SelectContent,
@@ -120,7 +127,13 @@ function isGroupSection(value: string): value is GroupSection {
 /**
  * Organization groups list with inline member and role management.
  */
-export function OrgRbacGroups() {
+/** Props for {@link OrgRbacGroups}. */
+export interface OrgRbacGroupsProps {
+  /** Control that switches between the tables sharing this page. */
+  viewSwitcher?: ReactNode
+}
+
+export function OrgRbacGroups({ viewSwitcher }: OrgRbacGroupsProps) {
   const [selectedGroup, setSelectedGroup] =
     useState<GroupReadWithMembers | null>(null)
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
@@ -273,30 +286,46 @@ export function OrgRbacGroups() {
           }
         }}
       >
-        <div className="space-y-4">
-          <RbacListHeader
-            left={
-              <div className="relative">
-                <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search groups..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-[250px] pl-8"
-                />
-              </div>
+        <div className="flex flex-col">
+          {canCreateGroup ? (
+            <HeaderActionsPortal>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 bg-background text-xs"
+                onClick={() => setIsCreateOpen(true)}
+              >
+                <PlusIcon className="mr-1 size-3.5" />
+                Create group
+              </Button>
+            </HeaderActionsPortal>
+          ) : null}
+          <PageToolbar
+            actions={
+              <ListCount
+                count={filteredGroups.length}
+                label={filteredGroups.length === 1 ? "group" : "groups"}
+              />
             }
-            right={
-              canCreateGroup ? (
-                <DialogTrigger asChild>
-                  <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                    <PlusIcon className="mr-2 size-4" />
-                    Create group
-                  </Button>
-                </DialogTrigger>
-              ) : null
-            }
-          />
+          >
+            <ListHeaderSearch
+              placeholder="Search groups..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </PageToolbar>
+          {viewSwitcher || searchQuery.trim().length > 0 ? (
+            <PageFilterBar
+              className="flex-nowrap items-start"
+              trailing={
+                searchQuery.trim().length > 0 ? (
+                  <FilterResetButton onReset={() => setSearchQuery("")} />
+                ) : undefined
+              }
+            >
+              {viewSwitcher}
+            </PageFilterBar>
+          ) : null}
 
           <RbacListContainer>{renderGroups()}</RbacListContainer>
         </div>
@@ -400,7 +429,7 @@ function GroupListItem({
       isExpanded={isExpanded}
       onExpandedChange={onExpandedChange}
       actions={
-        <DropdownMenu>
+        <RowMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
@@ -410,30 +439,30 @@ function GroupListItem({
               <DotsHorizontalIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
+          <RowMenuContent align="end">
+            <RowMenuItem
               onClick={() => navigator.clipboard.writeText(group.id)}
             >
               Copy group ID
-            </DropdownMenuItem>
-            {hasGatedItems && <DropdownMenuSeparator />}
+            </RowMenuItem>
+            {hasGatedItems && <RowMenuSeparator />}
             {permissions.canUpdateGroup && (
               <DialogTrigger asChild>
-                <DropdownMenuItem onClick={onEdit}>Edit group</DropdownMenuItem>
+                <RowMenuItem onClick={onEdit}>Edit group</RowMenuItem>
               </DialogTrigger>
             )}
             {permissions.canDeleteGroup && (
               <AlertDialogTrigger asChild>
-                <DropdownMenuItem
+                <RowMenuItem
                   className="text-rose-500 focus:text-rose-600"
                   onClick={onDelete}
                 >
                   Delete
-                </DropdownMenuItem>
+                </RowMenuItem>
               </AlertDialogTrigger>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </RowMenuContent>
+        </RowMenu>
       }
     >
       <GroupExpandedContent

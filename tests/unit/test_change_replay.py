@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests.shared import add_workspace_member
 from tests.unit.change_actors import (
     as_agent,
     create_agent_session,
@@ -400,6 +401,13 @@ async def _case_line_at(session: AsyncSession, case_id: uuid.UUID) -> datetime:
 async def test_case_state_at_a_moment(
     session: AsyncSession, role: Role, alice: User, agent_session: AgentSession
 ) -> None:
+    assert role.organization_id and role.workspace_id
+    await add_workspace_member(
+        session,
+        organization_id=role.organization_id,
+        workspace_id=role.workspace_id,
+        user_id=alice.id,
+    )
     fields = CaseFieldsService(session=session, role=role)
     await fields.create_field(CaseFieldCreate(name="hostname", type=SqlType.TEXT))
     await fields.create_field(CaseFieldCreate(name="hits", type=SqlType.INTEGER))
@@ -537,6 +545,43 @@ async def test_case_state_at_a_moment(
     with pytest.raises(HTTPException) as legacy:
         await _case_state(session, role, old.id, None)
     assert legacy.value.status_code == 409
+
+
+async def test_case_state_preserves_legacy_type_pin(
+    session: AsyncSession, role: Role
+) -> None:
+    cases = CasesService(session=session, role=role)
+    case = await cases.create_case(
+        CaseCreate(
+            summary="Legacy case",
+            description="Historical pin",
+            status=CaseStatus.NEW,
+            priority=CasePriority.LOW,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    case_id = case.id
+    pin = uuid.uuid4()
+
+    snapshots = sa.select(CaseEventChange).where(
+        CaseEventChange.case_id == case_id, CaseEventChange.field_key == "case"
+    )
+    created = (await session.scalars(snapshots)).one()
+    created.new_value = {**created.new_value, "case_type_version_id": str(pin)}
+    await session.commit()
+    live = await _case_state(session, role, case_id, None)
+    assert not live.deleted
+    assert live.case.case_type_version_id == pin
+
+    await cases.delete_case(case)
+    deleted = (
+        await session.scalars(snapshots.where(CaseEventChange.new_value.is_(None)))
+    ).one()
+    deleted.old_value = {**deleted.old_value, "case_type_version_id": str(pin)}
+    await session.commit()
+    gone = await _case_state(session, role, case_id, None)
+    assert gone.deleted
+    assert gone.case.case_type_version_id == pin
 
 
 async def _row_state(

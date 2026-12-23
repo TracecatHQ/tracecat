@@ -23,13 +23,7 @@ from tracecat import config
 from tracecat.auth.dependencies import ExecutorWorkspaceRole
 from tracecat.auth.schemas import UserRead
 from tracecat.authz.controls import require_scope
-from tracecat.case_types.service import (
-    read_case_task,
-    read_case_tasks,
-    record_case_task_run,
-    render_case_task_run_text,
-)
-from tracecat.case_types.store import read_case_type_ref
+from tracecat.authz.service import workspace_membership_exists
 from tracecat.cases.dependencies import (
     ExecutorCaseIDPath,
     PayloadPathsQuery,
@@ -80,6 +74,7 @@ from tracecat.cases.service import (
     CaseTasksService,
 )
 from tracecat.cases.tags.schemas import CaseTagRead
+from tracecat.cases.task_reads import read_case_tasks
 from tracecat.core.schemas import Schema
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.errors import is_data_error
@@ -518,7 +513,6 @@ async def get_case(
 
     return CaseRead(
         id=case.id,
-        case_type=await read_case_type_ref(session, case),
         short_id=case.short_id,
         created_at=case.created_at,
         updated_at=case.updated_at,
@@ -542,18 +536,29 @@ async def get_case(
     )
 
 
+class CaseCreateWithTags(CaseCreate):
+    """Internal case create request with optional tag resolution."""
+
+    tags: list[str] | None = Field(default=None)
+    create_missing_tags: bool = Field(default=False)
+
+
 @router.post("", status_code=HTTP_201_CREATED)
 @require_scope("case:create")
 async def create_case(
     *,
     role: ExecutorWorkspaceRole,
     session: AsyncDBSession,
-    params: CaseCreate,
+    params: CaseCreateWithTags,
 ) -> CaseRead:
     service = CasesService(session, role)
     try:
-        case = await service.create_case(params)
-    except (ValueError, TracecatValidationError) as e:
+        case = await service.create_case(
+            params,
+            tags=params.tags or (),
+            create_missing_tags=params.create_missing_tags,
+        )
+    except (NoResultFound, ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
             detail=str(e),
@@ -570,7 +575,6 @@ async def create_case(
 
     return CaseRead(
         id=case.id,
-        case_type=await read_case_type_ref(session, case),
         short_id=case.short_id,
         created_at=case.created_at,
         updated_at=case.updated_at,
@@ -648,7 +652,6 @@ async def update_case(
 
     return CaseRead(
         id=updated_case.id,
-        case_type=await read_case_type_ref(session, updated_case),
         short_id=updated_case.short_id,
         created_at=updated_case.created_at,
         updated_at=updated_case.updated_at,
@@ -984,7 +987,7 @@ async def list_tasks(
 ) -> list[CaseTaskRead]:
     service = CaseTasksService(session, role)
     tasks = await service.list_tasks(case_id)
-    return await read_case_tasks(session, role, tasks)
+    return read_case_tasks(tasks)
 
 
 @task_router.post("/{case_id}/tasks", status_code=HTTP_201_CREATED)
@@ -999,7 +1002,7 @@ async def create_task(
     service = CaseTasksService(session, role)
     try:
         task = await service.create_task(case_id, params)
-        return await read_case_task(session, role, task)
+        return read_case_tasks([task])[0]
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
@@ -1031,7 +1034,7 @@ async def update_task(
         if existing.case_id != case_id:
             raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
         task = await service.update_task(task_id, params)
-        return await read_case_task(session, role, task)
+        return read_case_tasks([task])[0]
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
@@ -1188,7 +1191,6 @@ async def run_task(
             ) from e
 
     exec_service = await WorkflowExecutionsService.connect(role=role, session=session)
-    run_text = await render_case_task_run_text(session, role, task)
     try:
         execution_id = (
             await prepare_case_response_run(
@@ -1213,7 +1215,6 @@ async def run_task(
         )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     logger.info(
         "Case task workflow run started via internal API",
         task_id=task_id,
@@ -1240,7 +1241,7 @@ async def get_task_by_id(
     service = CaseTasksService(session, role)
     try:
         task = await service.get_task(task_id)
-        return await read_case_task(session, role, task)
+        return read_case_tasks([task])[0]
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
@@ -1261,7 +1262,7 @@ async def update_task_by_id(
     service = CaseTasksService(session, role)
     try:
         task = await service.update_task(task_id, params)
-        return await read_case_task(session, role, task)
+        return read_case_tasks([task])[0]
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
@@ -1309,14 +1310,12 @@ async def delete_task_by_id(
 # =============================================================================
 
 
-class CaseCreateWithTags(CaseCreate):
-    """Extended case create request with tags support for UDFs.
+class CaseCreateSimple(CaseCreateWithTags):
+    """Simple case create request for UDFs.
 
     The inherited UUID-only ``parent_id`` is ignored; use ``parent_case_id``.
     """
 
-    tags: list[str] | None = None
-    create_missing_tags: bool = False
     parent_case_id: str | None = Field(
         default=None,
         description=(
@@ -1365,7 +1364,7 @@ async def create_case_simple(
     *,
     role: ExecutorWorkspaceRole,
     session: AsyncDBSession,
-    params: CaseCreateWithTags,
+    params: CaseCreateSimple,
 ) -> InternalCaseData:
     """Create a case and return a simple dict representation.
 
@@ -1390,7 +1389,6 @@ async def create_case_simple(
                 assignee_id=params.assignee_id,
                 payload=params.payload,
                 parent_id=parent_id,
-                case_type=params.case_type,
             ),
             tags=params.tags or (),
             create_missing_tags=params.create_missing_tags,
@@ -1625,7 +1623,7 @@ async def assign_user_to_case(
         updated_case = await service.update_case(
             case, CaseUpdate(assignee_id=assignee_id)
         )
-    except ValueError as e:
+    except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
             detail=str(e),
@@ -1659,7 +1657,9 @@ async def assign_user_by_email_to_case(
 
     # Look up user by email
     user = await lookup_user_by_email(session=session, email=params.assignee_email)
-    if not user:
+    if user is None or not await workspace_membership_exists(
+        session, user_id=user.id, workspace_id=service.workspace_id
+    ):
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail=f"User with email {params.assignee_email} not found",
@@ -1667,7 +1667,7 @@ async def assign_user_by_email_to_case(
 
     try:
         updated_case = await service.update_case(case, CaseUpdate(assignee_id=user.id))
-    except ValueError as e:
+    except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
             detail=str(e),

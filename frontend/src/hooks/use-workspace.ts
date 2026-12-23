@@ -18,7 +18,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 /* ── SELECTORS ─────────────────────────────────────────────────────────── */
 
-export function useWorkspaceDetails() {
+export function useWorkspaceDetails({ enabled = true } = {}) {
   const workspaceId = useWorkspaceId()
   const {
     data: workspace,
@@ -28,7 +28,7 @@ export function useWorkspaceDetails() {
     queryKey: ["workspace", workspaceId],
     queryFn: () => workspacesGetWorkspace({ workspaceId }),
     select: (d: WorkspaceRead | undefined) => d,
-    enabled: !!workspaceId,
+    enabled: enabled && !!workspaceId,
     retry: retryHandler,
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,

@@ -25,13 +25,14 @@ from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
-from starlette.routing import BaseRoute, compile_path
+from starlette.routing import BaseRoute, compile_path, get_route_path
 from temporalio.service import RPCError
 from tracecat_ee.admin.router import router as admin_router
 from tracecat_ee.agent.approvals.router import router as approvals_router
 from tracecat_ee.agent.session_views.router import (
     router as agent_session_views_router,
 )
+from tracecat_ee.cases.transfer.router import router as case_transfer_router
 from tracecat_ee.cases.views.router import router as case_views_router
 from tracecat_ee.scim.protocol import (
     is_scim_path,
@@ -86,6 +87,18 @@ from tracecat.agent.channels.users.router import (
     link_router as agent_channel_links_router,
 )
 from tracecat.agent.channels.users.router import router as agent_channel_users_router
+from tracecat.agent.exceptions import FederationSigningKeyError
+from tracecat.agent.federation.internal_router import (
+    router as workload_identity_internal_router,
+)
+from tracecat.agent.federation.issuer import (
+    ISSUER_PATH_PREFIX as WORKLOAD_IDENTITY_ISSUER_PREFIX,
+)
+from tracecat.agent.federation.keys import (
+    warm_signing_key_on_startup as warm_workload_identity_signing_key,
+)
+from tracecat.agent.federation.router import router as workload_identity_router
+from tracecat.agent.federation.schemas import FederatedErrorDetail
 from tracecat.agent.folders.router import router as agent_folders_router
 from tracecat.agent.peers.router import router as agent_peer_groups_router
 from tracecat.agent.preset.router import router as agent_preset_router
@@ -165,7 +178,6 @@ from tracecat.authz.seeding import seed_all_system_data
 from tracecat.branding.router import public_router as public_branding_router
 from tracecat.branding.router import router as branding_router
 from tracecat.build_info import AppVersionRead, get_app_version_info
-from tracecat.case_types.router import router as case_types_router
 from tracecat.cases.attachments.router import router as case_attachments_router
 from tracecat.cases.dropdowns.router import definitions_router as case_dropdowns_router
 from tracecat.cases.dropdowns.router import values_router as case_dropdown_values_router
@@ -247,6 +259,14 @@ from tracecat.middleware.disconnect import CancelOnDisconnectMiddleware
 from tracecat.middleware.request import build_request_log_context
 from tracecat.middleware.security import SecurityHeadersMiddleware
 from tracecat.middleware.url_secret_errors import URLSecretErrorMiddleware
+from tracecat.notifications.router import (
+    preferences_router as notification_preferences_router,
+)
+from tracecat.notifications.router import router as notifications_router
+from tracecat.notifications.router import send_router as notification_send_router
+from tracecat.notifications.subscriptions.router import (
+    router as notification_subscriptions_router,
+)
 from tracecat.observability.otel import (
     TRACE_ID_HEADER,
     TRACE_SAMPLED_HEADER,
@@ -347,6 +367,7 @@ async def lifespan(app: FastAPI):
 
     async with get_async_session_bypass_rls_context_manager() as session:
         await setup_rbac_defaults(session)
+    await warm_workload_identity_signing_key()
 
     # All in-process background tasks run under a lifespan-owned supervisor.
     # On SIGTERM, uvicorn drains ASGI requests but not these tasks; the
@@ -718,6 +739,28 @@ def scope_denied_exception_handler(request: Request, exc: Exception) -> Response
                 "missing_scopes": exc.missing_scopes,
             }
         },
+    )
+
+
+def federation_signing_key_exception_handler(
+    request: Request, exc: Exception
+) -> Response:
+    """Handle FederationSigningKeyError with a typed 503 instead of a 500."""
+    logger.warning(
+        "Workload identity signing key unavailable",
+        error=str(exc),
+        path=redact_url_secrets(request.url.path),
+        **build_request_log_context(request),
+    )
+    message = (
+        "Workload identity signing key is unavailable."
+        if get_route_path(request.scope).startswith(WORKLOAD_IDENTITY_ISSUER_PREFIX)
+        else str(exc)
+    )
+    detail = FederatedErrorDetail(kind="signing_key_unavailable", message=message)
+    return ORJSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": detail.model_dump()},
     )
 
 
@@ -1152,7 +1195,6 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workflow_store_router)
     _include_workspace_scoped_router(app, managed_resources_router)
     _include_workspace_scoped_router(app, response_actions_router)
-    _include_workspace_scoped_router(app, case_types_router)
     _include_workspace_scoped_router(app, defend_router)
     _include_workspace_scoped_router(app, sync_operations_router)
     # EE references register first so POST /secrets/aws wins over /secrets/{secret_id}.
@@ -1208,6 +1250,9 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, triggers_router)
     _include_workspace_scoped_router(app, trigger_runs_router)
     app.include_router(forms_intake_router)
+    # Before cases_router: `/cases/{case_id}` would otherwise match its
+    # `/cases/export-jobs` and `/cases/import-jobs` list routes.
+    _include_workspace_scoped_router(app, case_transfer_router)
     _include_workspace_scoped_router(app, cases_router)
     _include_workspace_scoped_router(app, case_versions_router)
     _include_workspace_scoped_router(app, case_rows_router)
@@ -1216,6 +1261,10 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, case_tags_router)
     _include_workspace_scoped_router(app, case_tag_definitions_router)
     _include_workspace_scoped_router(app, case_views_router)
+    _include_workspace_scoped_router(app, notification_subscriptions_router)
+    _include_workspace_scoped_router(app, notification_send_router)
+    app.include_router(notifications_router)
+    app.include_router(notification_preferences_router)
     # Built-in session views register first so `/builtins` is not read as an ID.
     _include_workspace_scoped_router(app, agent_session_builtin_views_router)
     _include_workspace_scoped_router(app, agent_session_views_router)
@@ -1230,6 +1279,8 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, providers_router)
     _include_workspace_scoped_router(app, mcp_router)
     app.include_router(mcp_oidc_router)
+    app.include_router(workload_identity_router)
+    app.include_router(workload_identity_internal_router)
     app.include_router(feature_flags_router)
     app.include_router(vcs_router)
     # RBAC routers - user scopes + role listing + user role assignments are always included (OSS)
@@ -1375,6 +1426,9 @@ def create_app(**kwargs) -> FastAPI:
     app.add_exception_handler(ScopeDeniedError, scope_denied_exception_handler)
     app.add_exception_handler(
         ApproverNotAllowedError, approver_not_allowed_exception_handler
+    )
+    app.add_exception_handler(
+        FederationSigningKeyError, federation_signing_key_exception_handler
     )
     app.add_exception_handler(HTTPException, http_exception_handler)
     # SCIM paths answer with the spec's error envelope, so their handlers wrap

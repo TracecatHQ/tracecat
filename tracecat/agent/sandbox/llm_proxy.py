@@ -37,6 +37,8 @@ from tenacity import (
 )
 
 from tracecat import config as app_config
+from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxValidationError,
@@ -52,6 +54,7 @@ from tracecat.agent.error_policy import (
     agent_executor_timed_out,
     agent_executor_unclassified,
     agent_llm_budget_exceeded,
+    agent_llm_context_window_exceeded,
     agent_llm_gateway_auth_failed,
     agent_llm_gateway_unavailable,
     agent_llm_gateway_unreachable,
@@ -71,9 +74,17 @@ from tracecat.agent.gateway_providers import (
     CUSTOM_MODEL_PROVIDER_SLUG,
     resolve_gateway_provider_config,
 )
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import (
+    get_agent_request_model,
+    get_subagent_request_model,
+    strip_provider_model_prefix,
+)
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
+from tracecat.agent.sandbox.llm_reasoning import (
+    with_gateway_reasoning_level,
+    with_reasoning_level,
+)
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
     prepare_metered_request,
@@ -85,7 +96,6 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
     sanitize_messages_response_body,
 )
 from tracecat.agent.tokens import verify_llm_token
-from tracecat.agent.types import AgentConfig
 from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
@@ -213,14 +223,13 @@ _FIRST_BYTE_EVENT = "tracecat.agent.llm_proxy.first_byte"
 _ANTHROPIC_ONLY_FIELDS = (
     "anthropic_beta",
     "context_management",
-    "output_config",
     "output_format",
 )
 
 
 # Beta headers are opt-ins the model never sees; headerless requests are the
 # vanilla-client default, so the header is dropped for non-Anthropic upstreams.
-# Bodies are forwarded untouched apart from the Anthropic-only top-level fields
+# Bodies keep their other fields apart from the Anthropic-only top-level fields
 # above (tool_search wire artifacts like defer_loading/tool_reference are
 # tolerated by Anthropic-compatible gateways — verified against LiteLLM and
 # Ollama).
@@ -365,16 +374,46 @@ def _safe_error_token(value: str | None) -> str | None:
     return None
 
 
+def _is_first_session_call(request_body: bytes) -> bool:
+    """Return whether a JSON LLM request has no prior assistant turn in its conversation."""
+    if not request_body:
+        return False
+    try:
+        payload = orjson.loads(request_body)
+    except orjson.JSONDecodeError:
+        return False
+    if not isinstance(payload, dict) or payload.get("previous_response_id"):
+        return False
+    turns = payload.get("messages")
+    if not isinstance(turns, list):
+        turns = payload.get("input")
+    if not isinstance(turns, list) or not turns:
+        return False
+    return not any(
+        isinstance(item, dict) and item.get("role") == "assistant" for item in turns
+    )
+
+
 def _http_error_classification(
     status_code: int,
     *,
     route_is_direct: bool,
     body: bytes = b"",
     model: str | None = None,
+    max_input_tokens: int | None = None,
+    first_call: bool = False,
 ) -> RuntimeErrorClassification:
     # Only machine-readable fields participate in classification. Never infer
     # budget or auth origin from provider messages (which can contain secrets).
     error_type, error_code = _error_object_strings(body)
+    if status_code == 400 and (
+        error_type == "tracecat_llm_context_window_exceeded"
+        or error_code == "context_length_exceeded"
+    ):
+        return agent_llm_context_window_exceeded(
+            max_input_tokens=max_input_tokens,
+            first_call=first_call,
+        )
     is_auth_status = status_code in {401, 403}
     if not route_is_direct and is_auth_status:
         if error_type == "tracecat_llm_token_invalid":
@@ -724,6 +763,7 @@ class LLMRoute:
         body: bytes,
         data: dict[str, Any] | None,
         headers: dict[str, str],
+        reasoning: ReasoningLevel | None = None,
     ) -> tuple[bytes, dict[str, str]]:
         """Build outbound body and headers for this route.
 
@@ -737,6 +777,8 @@ class LLMRoute:
             body: Raw inbound request body.
             data: Parsed JSON body, if the request body was a JSON object.
             headers: Current outbound headers.
+            reasoning: Reasoning of the agent sending this Messages request, if
+                known.
 
         Returns:
             Body bytes and headers to forward upstream.
@@ -744,7 +786,7 @@ class LLMRoute:
         if data is None:
             return body, headers
 
-        forward_data = self._forward_data(data)
+        forward_data = self._forward_data(data, reasoning)
         if forward_data is None:
             return body, headers
         return _json_body_and_headers(forward_data, headers)
@@ -754,14 +796,41 @@ class LLMRoute:
         """Whether this route rewrites requests down to the whitelisted surface."""
         return self.local_provider_cleanup and self.model_provider != "anthropic"
 
-    def _forward_data(self, data: dict[str, Any]) -> dict[str, Any] | None:
+    def _target_model_name(self, data: dict[str, Any]) -> str:
+        """Return the unprefixed model name this direct route sends upstream."""
+        if self.upstream_model_name:
+            return self.upstream_model_name
+        raw_model = data.get("model")
+        return (
+            strip_provider_model_prefix(raw_model, self.model_provider)
+            if isinstance(raw_model, str)
+            else ""
+        )
+
+    def _forward_data(
+        self, data: dict[str, Any], reasoning: ReasoningLevel | None
+    ) -> dict[str, Any] | None:
         """Return rewritten request JSON, or None when the original can pass through."""
-        forward_data = dict(data)
+        # Each branch returns a copy.
+        if reasoning is not None:
+            forward_data = (
+                with_reasoning_level(
+                    data,
+                    reasoning,
+                    provider=self.model_provider,
+                    model=self._target_model_name(data),
+                )
+                if self.is_direct
+                else with_gateway_reasoning_level(data, reasoning)
+            )
+        else:
+            forward_data = dict(data)
         if self.upstream_model_name is not None:
             forward_data["model"] = self.upstream_model_name
         if self._applies_provider_cleanup:
             for field_name in _ANTHROPIC_ONLY_FIELDS:
                 forward_data.pop(field_name, None)
+            keep_only_output_config_effort(forward_data)
         return forward_data if forward_data != data else None
 
     def prepare_forward_request(
@@ -771,6 +840,7 @@ class LLMRoute:
         headers: dict[str, str],
         body: bytes,
         data: dict[str, Any] | None,
+        reasoning: ReasoningLevel | None = None,
     ) -> LLMForwardRequest:
         """Prepare a sandbox request for this route's upstream.
 
@@ -782,12 +852,17 @@ class LLMRoute:
             headers: Parsed inbound request headers from the sandbox.
             body: Raw inbound request body.
             data: Parsed JSON body, if the request body was a JSON object.
+            reasoning: Reasoning of the agent sending this Messages request, if
+                known.
 
         Returns:
             Prepared request for the upstream HTTP client.
         """
         body, headers = self.forward_body_and_headers(
-            body=body, data=data, headers=headers
+            body=body,
+            data=data,
+            headers=headers,
+            reasoning=reasoning,
         )
         headers = self.forward_headers(headers)
         if self.is_direct and self.authorization:
@@ -820,6 +895,10 @@ class LLMRoutingPlan:
 
     managed_route: LLMRoute
     direct_routes: dict[str, LLMRoute]
+    max_input_tokens_by_model: dict[str, int] = field(default_factory=dict)
+    """Context window of each agent's model, keyed by exact request model."""
+    reasoning_by_model: dict[str, ReasoningLevel] = field(default_factory=dict)
+    """Reasoning of each agent, keyed by exact request model."""
 
     def __post_init__(self) -> None:
         # Direct routes are stored in catalog-friendly OpenAI-compatible form
@@ -834,6 +913,19 @@ class LLMRoutingPlan:
                 for model_key, route in self.direct_routes.items()
             },
         )
+
+    def _lookup_by_model[T](
+        self, mapping: dict[str, T], request_model: object
+    ) -> T | None:
+        return mapping.get(request_model) if isinstance(request_model, str) else None
+
+    def max_input_tokens_for(self, request_model: object) -> int | None:
+        """Return the context window of the agent that sends ``request_model``."""
+        return self._lookup_by_model(self.max_input_tokens_by_model, request_model)
+
+    def reasoning_for(self, request_model: object) -> ReasoningLevel | None:
+        """Return the reasoning of the agent that sends ``request_model``."""
+        return self._lookup_by_model(self.reasoning_by_model, request_model)
 
     def resolve(self, request_model: object) -> LLMRoute:
         """Return the route for one request model.
@@ -904,7 +996,7 @@ def _normalize_direct_route(route: LLMRoute) -> LLMRoute:
 
 
 def build_llm_routing_plan(
-    config: AgentConfig | SandboxAgentConfig,
+    config: SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig] = (),
 ) -> LLMRoutingPlan:
     """Build the socket proxy routing table from each agent's model config.
@@ -927,6 +1019,9 @@ def build_llm_routing_plan(
     """
     # Keep all root/subagent semantics on the caller side. The proxy only
     # receives model-key routes and does not know which agent emitted them.
+    max_input_tokens_by_model, reasoning_by_model = _per_model_agent_facts(
+        config, subagents
+    )
     return LLMRoutingPlan(
         managed_route=LLMRoute(
             base_url=app_config.TRACECAT__LITELLM_BASE_URL.rstrip("/"),
@@ -937,11 +1032,41 @@ def build_llm_routing_plan(
             local_provider_cleanup=not subagents,
         ),
         direct_routes=_direct_passthrough_routes(config, subagents),
+        max_input_tokens_by_model=max_input_tokens_by_model,
+        reasoning_by_model=reasoning_by_model,
     )
 
 
+def _per_model_agent_facts(
+    config: SandboxAgentConfig,
+    subagents: Sequence[SandboxSubagentConfig],
+) -> tuple[dict[str, int], dict[str, ReasoningLevel]]:
+    """Key each agent's context window and reasoning by the model string its requests send.
+
+    Agents sharing a request model share a route: the window keeps the smallest limit,
+    and conflicting reasoning levels leave thinking fields as the runtime sent them.
+    """
+    agents = [(get_agent_request_model(config), config)] + [
+        (get_subagent_request_model(subagent), subagent.config)
+        for subagent in subagents
+    ]
+    windows: dict[str, int] = {}
+    levels: dict[str, set[ReasoningLevel]] = {}
+    reasoning: dict[str, ReasoningLevel] = {}
+    for request_model, agent_config in agents:
+        if (max_input_tokens := agent_config.max_input_tokens) is not None:
+            windows[request_model] = min(
+                windows.get(request_model, max_input_tokens), max_input_tokens
+            )
+        levels.setdefault(request_model, set()).add(agent_config.reasoning_effort)
+    for request_model, model_levels in levels.items():
+        if len(model_levels) == 1:
+            reasoning[request_model] = next(iter(model_levels))
+    return windows, reasoning
+
+
 def _direct_passthrough_routes(
-    config: AgentConfig | SandboxAgentConfig,
+    config: SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig],
 ) -> dict[str, LLMRoute]:
     """Build direct passthrough routes from each agent's own model config.
@@ -962,8 +1087,7 @@ def _direct_passthrough_routes(
     """
     routes: dict[str, LLMRoute] = {}
     if config.passthrough:
-        # Root routing is keyed by the model string the root agent sends.
-        routes[config.model_name] = _direct_passthrough_route(
+        routes[get_agent_request_model(config)] = _direct_passthrough_route(
             config.base_url,
             model_provider=config.model_provider,
             catalog_id=config.catalog_id,
@@ -975,12 +1099,7 @@ def _direct_passthrough_routes(
             continue
         # Subagents usually send a synthetic scoped model key. If that subagent
         # is passthrough, the scoped key should direct-route to its own gateway.
-        request_model = subagent.model_route or get_litellm_route_model(
-            model_provider=subagent_config.model_provider,
-            model_name=subagent_config.model_name,
-            passthrough=True,
-        )
-        routes[request_model] = _direct_passthrough_route(
+        routes[get_subagent_request_model(subagent)] = _direct_passthrough_route(
             subagent_config.base_url,
             model_provider=subagent_config.model_provider,
             catalog_id=subagent_config.catalog_id,
@@ -1881,9 +2000,14 @@ class LLMSocketProxy:
         if version not in {"HTTP/1.0", "HTTP/1.1"}:
             raise HTTPRequestError("Unsupported HTTP version")
         headers: dict[str, str] = {}
+        seen_authorization = False
         for line in header_lines:
             if line:
                 key, value = line.decode("latin-1").split(":", 1)
+                if key.lower() == "authorization":
+                    if seen_authorization:
+                        raise HTTPRequestError("Duplicate Authorization header")
+                    seen_authorization = True
                 headers[key] = value.strip()
 
         return {
@@ -2038,7 +2162,15 @@ class LLMSocketProxy:
                 data = metered
                 body, headers = _json_body_and_headers(metered, headers)
         upstream_request = route.prepare_forward_request(
-            path=path, headers=headers, body=body, data=data
+            path=path,
+            headers=headers,
+            body=body,
+            data=data,
+            reasoning=(
+                self.routing_plan.reasoning_for(request_model)
+                if route_path == MESSAGES_PATH
+                else None
+            ),
         )
         if not route.is_direct:
             # Lets gateway logs be joined to proxy failures for this request.
@@ -2169,6 +2301,12 @@ class LLMSocketProxy:
                                         and len(request_model) <= 128
                                         else None
                                     ),
+                                    max_input_tokens=self.routing_plan.max_input_tokens_for(
+                                        request_model
+                                    ),
+                                    first_call=_is_first_session_call(
+                                        upstream_request.body
+                                    ),
                                 )
                                 if (
                                     classification.kind
@@ -2220,15 +2358,14 @@ class LLMSocketProxy:
                                         response,
                                         method=method,
                                         route_path=route_path,
+                                        headers=headers,
+                                        request_model=request_model,
                                         target=LLMCallTarget(
                                             model_provider=route.model_provider,
                                             # Direct routes match the exact request model.
                                             model_name=route.upstream_model_name
                                             or str(request_model),
                                             catalog_id=route.catalog_id,
-                                            subagent_preset=recorder.subagent_presets.get(
-                                                str(request_model)
-                                            ),
                                         ),
                                     )
 

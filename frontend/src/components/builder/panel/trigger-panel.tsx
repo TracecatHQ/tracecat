@@ -3,14 +3,12 @@
 import "react18-json-view/src/style.css"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import {
   BanIcon,
   CalendarClockIcon,
   ClipboardListIcon,
   KeyRoundIcon,
   MoreHorizontalIcon,
-  PlusCircleIcon,
   RotateCcwIcon,
   SquarePlay,
   Trash2Icon,
@@ -21,7 +19,6 @@ import { useForm } from "react-hook-form"
 import {
   ApiError,
   type CaseEventType,
-  type SchedulesCreateScheduleData,
   type WebhookMethod,
   type WebhookRead,
   type WorkflowRead,
@@ -43,11 +40,10 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { ReadOnlyFieldset } from "@/components/managed/read-only-fieldset"
 import { AlertNotification } from "@/components/notifications"
 import {
-  ScheduleFormFields,
-  type ScheduleInputs,
-  scheduleInputsToSettings,
-  useScheduleForm,
-} from "@/components/schedules/schedule-form-fields"
+  describeScheduleDetails,
+  describeScheduleTiming,
+  SchedulesDialog,
+} from "@/components/schedules/schedules-dialog"
 import type { Tag } from "@/components/tags-input"
 import {
   AlertDialog,
@@ -58,7 +54,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
@@ -66,17 +61,13 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
@@ -92,14 +83,6 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Tooltip,
@@ -129,7 +112,6 @@ import {
   useUpdateWebhook,
   useUpsertCaseTrigger,
 } from "@/lib/hooks"
-import { durationToHumanReadable } from "@/lib/time"
 import { cn } from "@/lib/utils"
 import { useWorkflowBuilder } from "@/providers/builder"
 import { useWorkflow } from "@/providers/workflow"
@@ -162,17 +144,6 @@ const extractApiErrorMessage = (error: unknown, fallback: string): string => {
     }
   }
   return fallback
-}
-
-const formatScheduleDate = (value?: string | null) => {
-  if (!value) {
-    return "None"
-  }
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) {
-    return "Invalid date"
-  }
-  return parsed.toLocaleString()
 }
 
 export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
@@ -261,9 +232,10 @@ export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
         <div className="flex-1 overflow-auto">
           <TabsContent value={TriggerPanelTabs.webhook} className="pb-8">
             <div className="px-4 my-4 space-y-2">
-              <WebhookControls
+              <WebhookSummary
                 webhook={workflow.webhook}
                 workflowId={workflow.id}
+                workflowTitle={workflow.title}
                 readOnly={isReadOnly}
               />
             </div>
@@ -276,8 +248,9 @@ export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
           {caseAddonsEnabled && (
             <TabsContent value={TriggerPanelTabs.caseTriggers} className="pb-8">
               <div className="px-4 my-4 space-y-2">
-                <CaseTriggerControls
+                <CaseTriggerSummary
                   workflowId={workflow.id}
+                  workflowTitle={workflow.title}
                   readOnly={isReadOnly}
                 />
               </div>
@@ -293,6 +266,167 @@ export function TriggerPanel({ workflow }: { workflow: WorkflowRead }) {
         </div>
       </Tabs>
     </div>
+  )
+}
+
+/** One "label: value" line of a trigger tab's summary. */
+function SummaryRow({
+  label,
+  children,
+}: {
+  label: string
+  children: React.ReactNode
+}) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </>
+  )
+}
+
+function describeWebhookApiKey(webhook: WebhookRead): string {
+  if (!webhook.api_key) {
+    return "None"
+  }
+  const preview = webhook.api_key.preview
+  return webhook.api_key.is_active
+    ? `Active (${preview})`
+    : `Revoked (${preview})`
+}
+
+/**
+ * The Webhook tab: the on/off switch, the URL and a read-only summary. Every
+ * other setting is edited in `WebhookSettingsDialog`.
+ */
+export function WebhookSummary({
+  webhook,
+  workflowId,
+  workflowTitle,
+  readOnly = false,
+}: {
+  webhook: WebhookRead
+  workflowId: string
+  workflowTitle: string
+  /** Lock every webhook setting except the on/off switch. */
+  readOnly?: boolean
+}) {
+  const workspaceId = useWorkspaceId()
+  const { mutateAsync, isPending } = useUpdateWebhook(workspaceId, workflowId)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const online = webhook.status === "online"
+  const methods = [...(webhook.methods ?? ["POST"])].sort().join(", ")
+  const cidrs = webhook.allowlisted_cidrs ?? []
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-1">
+          <Label className="text-xs font-semibold">Enable webhook</Label>
+          <p className="text-xs text-muted-foreground">
+            {online
+              ? "Webhook is currently active and receiving requests"
+              : "Webhook is disabled"}
+          </p>
+        </div>
+        <Switch
+          aria-label="Enable webhook"
+          checked={online}
+          disabled={isPending}
+          onCheckedChange={(checked) =>
+            // useUpdateWebhook reports a failure with a toast.
+            void mutateAsync({ status: checked ? "online" : "offline" }).catch(
+              () => undefined
+            )
+          }
+        />
+      </div>
+      <div className="space-y-2">
+        <Label className="flex items-center gap-2 text-xs font-medium">
+          <span>URL</span>
+          <CopyButton
+            value={webhook.url}
+            toastMessage="Copied URL to clipboard"
+          />
+        </Label>
+        <Input
+          name="url"
+          defaultValue={webhook.url}
+          className="text-xs"
+          readOnly
+          disabled
+        />
+      </div>
+      <dl className="grid grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-xs">
+        <SummaryRow label="Methods">{methods}</SummaryRow>
+        <SummaryRow label="IP allowlist">
+          {cidrs.length > 0 ? (
+            <span className="font-mono">{cidrs.join(", ")}</span>
+          ) : (
+            "Any IP"
+          )}
+        </SummaryRow>
+        <SummaryRow label="Request headers">
+          {webhook.include_headers ? "Included" : "Body only"}
+        </SummaryRow>
+        <SummaryRow label="API key">
+          {describeWebhookApiKey(webhook)}
+        </SummaryRow>
+      </dl>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => setDialogOpen(true)}
+      >
+        {readOnly ? "View settings" : "Edit settings"}
+      </Button>
+      <WebhookSettingsDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        workflowTitle={workflowTitle}
+        workflowId={workflowId}
+        webhook={webhook}
+        readOnly={readOnly}
+      />
+    </div>
+  )
+}
+
+/** A workflow's webhook settings: methods, allowlist, payload and API key. */
+export function WebhookSettingsDialog({
+  open,
+  onOpenChange,
+  workflowTitle,
+  workflowId,
+  webhook,
+  readOnly = false,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  workflowTitle: string
+  workflowId: string
+  webhook: WebhookRead
+  readOnly?: boolean
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Webhook settings</DialogTitle>
+          <DialogDescription>{workflowTitle}</DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {open ? (
+            <WebhookControls
+              webhook={webhook}
+              workflowId={workflowId}
+              readOnly={readOnly}
+            />
+          ) : null}
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -982,6 +1116,120 @@ export function WebhookControls({
   )
 }
 
+/**
+ * The Case triggers tab: the on/off switch and a read-only summary. Events
+ * and tag filters are edited in a dialog holding `CaseTriggerControls`.
+ */
+export function CaseTriggerSummary({
+  workflowId,
+  workflowTitle,
+  readOnly = false,
+}: {
+  workflowId: string
+  workflowTitle: string
+  /** Lock case trigger settings on managed workflows. */
+  readOnly?: boolean
+}) {
+  const workspaceId = useWorkspaceId()
+  const {
+    data: caseTrigger,
+    isLoading,
+    error,
+  } = useCaseTrigger(workspaceId, workflowId)
+  const { mutateAsync: upsertCaseTrigger, isPending } = useUpsertCaseTrigger(
+    workspaceId,
+    workflowId
+  )
+  const [dialogOpen, setDialogOpen] = useState(false)
+
+  if (isLoading) {
+    return <CenteredSpinner />
+  }
+  if (error) {
+    return (
+      <AlertNotification
+        level="error"
+        message="Failed to load case trigger configuration."
+      />
+    )
+  }
+
+  const online = caseTrigger?.status === "online"
+  const eventTypes = caseTrigger?.event_types ?? []
+  const tagFilters = caseTrigger?.tag_filters ?? []
+
+  function setOnline(checked: boolean) {
+    if (checked && eventTypes.length === 0) {
+      toast({
+        title: "Select case events",
+        description: "Choose at least one case event before enabling.",
+        variant: "warning",
+      })
+      setDialogOpen(true)
+      return
+    }
+    // useUpsertCaseTrigger reports a failure with a toast.
+    void upsertCaseTrigger({
+      status: checked ? "online" : "offline",
+      event_types: eventTypes,
+      tag_filters: tagFilters,
+    }).catch(() => undefined)
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-1">
+          <Label className="text-xs font-semibold">Enable case triggers</Label>
+          <p className="text-xs text-muted-foreground">
+            Trigger workflows when selected case events occur.
+          </p>
+        </div>
+        <Switch
+          aria-label="Enable case triggers"
+          checked={online}
+          disabled={isPending || readOnly}
+          onCheckedChange={setOnline}
+        />
+      </div>
+      <dl className="grid grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-xs">
+        <SummaryRow label="Case events">
+          {eventTypes.length > 0
+            ? eventTypes.map((each) => each.replaceAll("_", " ")).join(", ")
+            : "None selected"}
+        </SummaryRow>
+        <SummaryRow label="Tag filters">
+          {tagFilters.length > 0 ? tagFilters.join(", ") : "Any tag"}
+        </SummaryRow>
+      </dl>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => setDialogOpen(true)}
+      >
+        {readOnly ? "View settings" : "Edit settings"}
+      </Button>
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>Case trigger settings</DialogTitle>
+            <DialogDescription>{workflowTitle}</DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            {dialogOpen ? (
+              <CaseTriggerControls
+                workflowId={workflowId}
+                readOnly={readOnly}
+              />
+            ) : null}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
 export function CaseTriggerControls({
   workflowId,
   readOnly = false,
@@ -1151,15 +1399,13 @@ export function CaseTriggerControls({
   )
 }
 
+/** The Schedules tab: a summary of the workflow's schedules and the button that opens the schedules dialog. */
 export function ScheduleControls({ workflowId }: { workflowId: string }) {
-  const {
-    schedules,
-    schedulesIsLoading,
-    schedulesError,
-    updateSchedule,
-    deleteSchedule,
-  } = useSchedules(workflowId)
-  const workspaceId = useWorkspaceId()
+  const { schedules, schedulesIsLoading, schedulesError } =
+    useSchedules(workflowId)
+  const { workflow } = useWorkflow()
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const canCreateSchedule = useScopeCheck("schedule:create") === true
 
   if (schedulesIsLoading) {
     return <CenteredSpinner />
@@ -1170,323 +1416,65 @@ export function ScheduleControls({ workflowId }: { workflowId: string }) {
     )
   }
 
-  return (
-    <div className="rounded-lg border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="pl-3 text-xs font-semibold">ID</TableHead>
-            <TableHead className="text-xs font-semibold">Type</TableHead>
-            <TableHead className="text-xs font-semibold">Schedule</TableHead>
-            <TableHead className="text-xs font-semibold">Status</TableHead>
-            <TableHead className="text-xs font-semibold">Timeout</TableHead>
-            <TableHead className="text-xs font-semibold">Offset</TableHead>
-            <TableHead className="text-xs font-semibold">Starts</TableHead>
-            <TableHead className="text-xs font-semibold">Ends</TableHead>
-            <TableHead className="text-right text-xs font-semibold">
-              Actions
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {schedules.length > 0 ? (
-            schedules.map(
-              ({
-                id,
-                status,
-                every,
-                cron,
-                timeout,
-                offset,
-                start_at,
-                end_at,
-              }) => {
-                const isCron = Boolean(cron)
-                const scheduleLabel = isCron
-                  ? cron
-                  : every
-                    ? durationToHumanReadable(every)
-                    : "—"
-                const offsetLabel =
-                  !isCron && offset
-                    ? (() => {
-                        try {
-                          return durationToHumanReadable(offset)
-                        } catch {
-                          return offset
-                        }
-                      })()
-                    : "None"
-                const startLabel = formatScheduleDate(start_at)
-                const endLabel = formatScheduleDate(end_at)
-
-                return (
-                  <TableRow key={id} className="ext-xs text-muted-foreground">
-                    <TableCell className="items-center pl-3 text-xs">
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              className="font-mono text-xs hover:text-foreground transition-colors cursor-pointer"
-                              onClick={async () => {
-                                await navigator.clipboard.writeText(id!)
-                                toast({
-                                  title: "Copied to clipboard",
-                                  description:
-                                    "Schedule ID copied successfully",
-                                })
-                              }}
-                            >
-                              {id?.slice(0, 8)}...
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            <p className="font-mono text-xs">{id}</p>
-                            <p className="text-xs text-muted-foreground">
-                              Click to copy
-                            </p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    </TableCell>
-                    <TableCell className="items-center text-xs">
-                      {isCron ? "Cron" : "Interval"}
-                    </TableCell>
-                    <TableCell className="items-center text-xs">
-                      {isCron ? (
-                        <code className="rounded bg-muted px-1 py-0.5 text-xs">
-                          {scheduleLabel}
-                        </code>
-                      ) : (
-                        scheduleLabel
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs capitalize">
-                      <div className="flex">
-                        <p>{status}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs capitalize">
-                      <div className="flex">
-                        <p>{timeout ? `${timeout}s` : "None"}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex">
-                        <p>{offsetLabel}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex">
-                        <p>{startLabel}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div className="flex">
-                        <p>{endLabel}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell className="items-center pr-3 text-xs">
-                      <div className="flex justify-end">
-                        <AlertDialog>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button className="p-0 size-6" variant="ghost">
-                                <DotsHorizontalIcon className="size-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent>
-                              <DropdownMenuLabel className="text-xs">
-                                Actions
-                              </DropdownMenuLabel>
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  id && navigator.clipboard.writeText(id)
-                                }
-                                className="text-xs"
-                              >
-                                Copy ID
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                className={cn("text-xs", status === "online")}
-                                onClick={async () => {
-                                  if (!id) return
-                                  await updateSchedule({
-                                    workspaceId,
-                                    scheduleId: id,
-                                    requestBody: {
-                                      status:
-                                        status === "online"
-                                          ? "offline"
-                                          : "online",
-                                    },
-                                  })
-                                }}
-                              >
-                                {status === "online" ? "Pause" : "Unpause"}
-                              </DropdownMenuItem>
-                              <AlertDialogTrigger asChild>
-                                <DropdownMenuItem className="text-xs text-rose-500 focus:text-rose-600">
-                                  Delete
-                                </DropdownMenuItem>
-                              </AlertDialogTrigger>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>
-                                Delete schedule
-                              </AlertDialogTitle>
-                              <AlertDialogDescription>
-                                Are you sure you want to delete this schedule?
-                                This action cannot be undone.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                variant="destructive"
-                                onClick={async () => {
-                                  if (!id) return
-                                  await deleteSchedule({
-                                    workspaceId,
-                                    scheduleId: id,
-                                  })
-                                }}
-                              >
-                                Confirm
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                )
-              }
-            )
-          ) : (
-            <TableRow className="justify-center text-xs text-muted-foreground">
-              <TableCell
-                className="h-8 text-center bg-muted-foreground/5"
-                colSpan={9}
-              >
-                No Schedules
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-      <Separator />
-      <CreateScheduleDialog workflowId={workflowId} />
-    </div>
-  )
-}
-
-export function CreateScheduleDialog({ workflowId }: { workflowId: string }) {
-  const { createSchedule } = useSchedules(workflowId)
-  const workspaceId = useWorkspaceId()
-  const { workflow } = useWorkflow()
-  const hasVersion = !!workflow?.version
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const form = useScheduleForm()
-
-  const onSubmit = async (values: ScheduleInputs) => {
-    if (!hasVersion) {
-      toast({
-        title: "Cannot create schedule",
-        description: "You must commit the workflow before creating a schedule.",
-        variant: "warning",
-      })
-      return
-    }
-
-    try {
-      const payload: SchedulesCreateScheduleData["requestBody"] = {
-        workflow_id: workflowId,
-        ...scheduleInputsToSettings(values),
-      }
-
-      const response = await createSchedule({
-        workspaceId,
-        requestBody: payload,
-      })
-      console.log("Schedule created", response)
-      form.reset()
-      setDialogOpen(false)
-    } catch (error) {
-      if (error instanceof ApiError) {
-        console.error("Failed to create schedule", error.body)
-      } else {
-        console.error("Unexpected error when creating schedule", error)
-      }
-    }
+  let scheduleButtonLabel = "View schedules"
+  if (canCreateSchedule) {
+    scheduleButtonLabel =
+      schedules.length > 0 ? "Manage schedules" : "Add schedule"
   }
 
   return (
-    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-      <TooltipProvider>
-        <Tooltip open={!hasVersion ? undefined : false}>
-          <TooltipTrigger asChild>
-            <span>
-              <DialogTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="flex gap-2 justify-center items-center w-full h-7 text-muted-foreground"
-                  disabled={!hasVersion}
-                >
-                  <PlusCircleIcon className="size-4" />
-                  <span>Create schedule</span>
-                </Button>
-              </DialogTrigger>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>You must save the workflow before creating a schedule.</p>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-      <DialogContent size="lg" className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Create schedule</DialogTitle>
-          <DialogDescription>
-            Configure the schedule for the workflow. The workflow will not run
-            immediately.
-            {!hasVersion && (
-              <p className="mt-2 text-rose-500">
-                Warning: You must commit the workflow before creating a
-                schedule.
-              </p>
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <Form {...form}>
-          <form
-            className="flex min-h-0 flex-1 flex-col"
-            onSubmit={form.handleSubmit(onSubmit, () => {
-              console.error("Form validation failed")
-              toast({
-                title: "Invalid inputs in form",
-                description: "Please check the form for errors.",
-              })
-            })}
-          >
-            <DialogBody>
-              <ScheduleFormFields form={form} />
-            </DialogBody>
-            <DialogFooter>
-              <Button size="sm" type="submit" variant="default">
-                <PlusCircleIcon className="mr-2 size-4" />
-                <span>Create schedule</span>
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+    <div className="space-y-3">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="w-full"
+        onClick={() => setDialogOpen(true)}
+      >
+        <CalendarClockIcon className="mr-2 size-4" />
+        {scheduleButtonLabel}
+      </Button>
+      {schedules.length > 0 ? (
+        <ul className="divide-y rounded-md border">
+          {schedules.map((schedule) => (
+            <li key={schedule.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50"
+                onClick={() => setDialogOpen(true)}
+              >
+                <span className="min-w-0 flex-1">
+                  <span
+                    className={cn(
+                      "block truncate text-xs",
+                      schedule.cron ? "font-mono" : "font-medium"
+                    )}
+                  >
+                    {describeScheduleTiming(schedule)}
+                  </span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {describeScheduleDetails(schedule)}
+                  </span>
+                </span>
+                <span className="text-xs capitalize text-muted-foreground">
+                  {schedule.status}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-center text-xs text-muted-foreground">
+          No schedules yet.
+        </p>
+      )}
+      <SchedulesDialog
+        workflowId={workflowId}
+        expectedInputs={workflow?.expects}
+        canCreate={Boolean(workflow?.version)}
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+      />
+    </div>
   )
 }

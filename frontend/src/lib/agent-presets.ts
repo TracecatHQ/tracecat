@@ -1,7 +1,9 @@
-import type {
-  AgentPresetCreate,
-  AgentPresetRead,
-  AgentPresetUpdate,
+import {
+  $ReasoningLevel,
+  type AgentPresetCreate,
+  type AgentPresetRead,
+  type AgentPresetUpdate,
+  type ReasoningLevel,
 } from "@/client"
 import type { EnabledModelOption } from "@/components/agents/agent-model-combobox"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -59,7 +61,7 @@ export const AGENT_PRESET_PUBLISHING_FIELDS: ReadonlySet<string> = new Set([
   "mcp_integrations",
   "agents",
   "retries",
-  "enable_thinking",
+  "reasoning_effort",
   "enable_internet_access",
 ])
 
@@ -170,7 +172,7 @@ export function buildDuplicateAgentPresetPayload(
     mcp_integrations: preset.mcp_integrations ?? null,
     agents: preset.agents,
     retries: preset.retries,
-    enable_thinking: preset.enable_thinking,
+    reasoning_effort: preset.reasoning_effort,
     enable_internet_access: preset.enable_internet_access,
   }
 }
@@ -211,4 +213,84 @@ export function canSubmitAgentPresetForm({
   }
 
   return hasRequiredFields
+}
+
+/** Reasoning efforts in order, from none to most. */
+export const REASONING_LEVELS = $ReasoningLevel.enum
+
+export const REASONING_LEVEL_LABELS: Record<ReasoningLevel, string> = {
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+}
+
+export const DEFAULT_REASONING_EFFORT: ReasoningLevel = "medium"
+
+/**
+ * Effective level when a preset has no explicit reasoning_effort set:
+ * medium, rounded to the nearest lower (else lowest) supported non-off level,
+ * or off for off-only / non-reasoning models.
+ */
+export function effectiveDefaultReasoningLevel(
+  modelLevels: readonly ReasoningLevel[] | null
+): ReasoningLevel {
+  if (modelLevels === null) return DEFAULT_REASONING_EFFORT
+  if (modelLevels.length > 0 && modelLevels.every((level) => level === "off")) {
+    return "off"
+  }
+  if (modelLevels.includes(DEFAULT_REASONING_EFFORT)) {
+    return DEFAULT_REASONING_EFFORT
+  }
+  const nonOff = REASONING_LEVELS.filter(
+    (level) => level !== "off" && modelLevels.includes(level)
+  )
+  const candidates =
+    nonOff.length > 0
+      ? nonOff
+      : REASONING_LEVELS.filter((level) => modelLevels.includes(level))
+  if (candidates.length === 0) return DEFAULT_REASONING_EFFORT
+  const targetRank = REASONING_LEVELS.indexOf(DEFAULT_REASONING_EFFORT)
+  const lower = candidates.filter(
+    (level) => REASONING_LEVELS.indexOf(level) < targetRank
+  )
+  return lower.length > 0 ? lower[lower.length - 1] : candidates[0]
+}
+
+/** Narrow a string to a ReasoningLevel, or null if it is not a valid level. */
+export function parseReasoningLevel(value: string): ReasoningLevel | null {
+  return REASONING_LEVELS.find((level) => level === value) ?? null
+}
+
+/** Return the reasoning levels supported by the preset's active model (inherited default or explicit). */
+export function getActiveReasoningLevels({
+  inheritDefaultModel,
+  defaultModelOption,
+  selectedModel,
+}: {
+  inheritDefaultModel: boolean
+  defaultModelOption: Pick<EnabledModelOption, "reasoningLevels"> | null
+  selectedModel: Pick<EnabledModelOption, "reasoningLevels"> | null
+}): ReasoningLevel[] | null {
+  if (inheritDefaultModel) {
+    return defaultModelOption?.reasoningLevels ?? null
+  }
+  return selectedModel?.reasoningLevels ?? null
+}
+
+/**
+ * Levels the editor offers: the model's own when known, plus the saved level
+ * so it stays visible. Runs round an unsupported level down.
+ */
+export function selectableReasoningLevels(
+  modelLevels: readonly ReasoningLevel[] | null,
+  current: ReasoningLevel | null
+): ReasoningLevel[] {
+  if (modelLevels === null) return [...REASONING_LEVELS]
+  return REASONING_LEVELS.filter(
+    (level) => level === current || modelLevels.includes(level)
+  )
 }

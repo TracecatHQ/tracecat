@@ -118,8 +118,13 @@ export function AddChannelBotMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" size="sm" disabled={disabled}>
-          <Plus className="mr-2 size-4" />
+        <Button
+          type="button"
+          size="sm"
+          className="h-7 text-xs"
+          disabled={disabled}
+        >
+          <Plus className="mr-1 size-3.5" />
           Add bot
         </Button>
       </DropdownMenuTrigger>
@@ -244,7 +249,7 @@ function ChoiceCard({
   )
 }
 
-/** The side sheet's add-a-bot body: one agent, then on to the install. */
+/** The add-a-bot dialog: one agent, then on to the install. */
 function PickAgentSheet({
   title,
   description,
@@ -280,22 +285,14 @@ function PickAgentSheet({
     : initialAgentId
   return (
     <ChannelsSideSheet
-      label={title}
+      label={description}
       providerId="slack"
       title={title}
+      size="sm"
       onClose={onClose}
       closeDisabled={busy}
       footer={
         <>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onClose}
-            disabled={busy}
-          >
-            Cancel
-          </Button>
           <Button
             type="button"
             size="sm"
@@ -311,9 +308,6 @@ function PickAgentSheet({
       }
     >
       <div className="space-y-5">
-        <p className="text-pretty text-xs text-muted-foreground">
-          {description}
-        </p>
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
             <p className="text-xs font-medium">{label}</p>

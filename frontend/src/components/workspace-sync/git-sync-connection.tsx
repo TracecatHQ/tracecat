@@ -21,6 +21,7 @@ import type {
   WorkspaceRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { ListEmptyState } from "@/components/list-empty-state"
 import {
   VcsProviderIcon,
   VcsProviderLogo,
@@ -36,6 +37,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -136,6 +146,7 @@ export function GitSyncConnectionPanel({
   const showRemoteLine = canUpdateConnection && !isConnected
   const providers = useGitSyncProviders({ enabled: showRemoteLine })
   const canManageOrgSettings = useScopeCheck("org:vcs:update") === true
+  const [connectOpen, setConnectOpen] = useState(false)
 
   let body: ReactNode = null
   if (!showRemoteLine) {
@@ -146,12 +157,46 @@ export function GitSyncConnectionPanel({
     body = <NoProviderState canSetUp={canManageOrgSettings} />
   } else {
     body = (
-      <GitSyncConnect
-        workspace={workspace}
-        providers={providers}
-        canManageOrgSettings={canManageOrgSettings}
-        onSaved={() => onSaved?.()}
-      />
+      <>
+        <Button type="button" size="sm" onClick={() => setConnectOpen(true)}>
+          Connect repository
+        </Button>
+        <Dialog open={connectOpen} onOpenChange={setConnectOpen}>
+          <DialogContent size="md" className="sm:max-w-xl">
+            <DialogHeader>
+              <DialogTitle>Connect a repository</DialogTitle>
+              <DialogDescription>
+                Choose the provider and the repository this workspace syncs
+                with.
+              </DialogDescription>
+            </DialogHeader>
+            {connectOpen ? (
+              <GitSyncConnect
+                workspace={workspace}
+                providers={providers}
+                canManageOrgSettings={canManageOrgSettings}
+                onSaved={() => {
+                  setConnectOpen(false)
+                  onSaved?.()
+                }}
+              />
+            ) : null}
+          </DialogContent>
+        </Dialog>
+      </>
+    )
+  }
+
+  if (
+    showRemoteLine &&
+    !onBack &&
+    providers.kind === "known" &&
+    providers.providers.length === 0
+  ) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+        <NoProviderState canSetUp={canManageOrgSettings} />
+      </div>
     )
   }
 
@@ -206,30 +251,29 @@ function ConnectSkeleton() {
 
 function NoProviderState({ canSetUp }: { canSetUp: boolean }) {
   return (
-    <div className="space-y-3">
-      <h3 className="text-base font-semibold">
-        Your organization hasn&apos;t set up a Git provider
-      </h3>
+    <ListEmptyState
+      icon={GitBranchIcon}
+      title="No Git provider set up"
+      description={
+        canSetUp
+          ? "Set up a Git provider for your organization to connect a repository."
+          : "Ask an organization admin to set up a Git provider."
+      }
+    >
       {canSetUp ? (
-        <>
-          <p className="text-sm text-muted-foreground">
-            Set up GitHub, GitLab or Bitbucket once in Organization › Git
-            providers. Every workspace can then connect a repository.
-          </p>
-          <Button variant="outline" size="sm" className="gap-1.5" asChild>
-            <Link href="/organization/vcs">
-              Set up a Git provider
-              <ArrowUpRight className="size-3.5" />
-            </Link>
-          </Button>
-        </>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          Ask an org admin to set one up in Organization › Git providers. You
-          can connect a repository here once they have.
-        </p>
-      )}
-    </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 bg-background text-xs"
+          asChild
+        >
+          <Link href="/organization/vcs">
+            Set up a Git provider
+            <ArrowUpRight className="ml-1 size-3.5" />
+          </Link>
+        </Button>
+      ) : null}
+    </ListEmptyState>
   )
 }
 
@@ -291,8 +335,8 @@ function GitSyncConnect({
   }
 
   return (
-    <div className="space-y-8">
-      <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+      <DialogBody>
         <div className="space-y-1.5">
           <Label htmlFor="git-sync-provider">Provider</Label>
           <ProviderSelect
@@ -318,45 +362,45 @@ function GitSyncConnect({
             onChange={setInput}
           />
         </div>
-        <div className="flex items-center gap-3">
-          <Button
-            type="submit"
-            className="h-9 shrink-0 px-4"
-            disabled={
-              isUpdating ||
-              !provider ||
-              repository.isCheckingAccess ||
-              repository.parsed.kind === "empty"
-            }
-          >
-            {isUpdating ? "Connecting..." : "Connect"}
-          </Button>
-          {provider && (
-            <span className="text-xs text-muted-foreground">
-              {getAccessLine(provider, repository.appRepositories)}
-            </span>
-          )}
-        </div>
-      </form>
-      {provider === "github" && (
-        <div className="border-t pt-6">
-          <AppRepositoryList
-            repositories={repository.appRepositories}
-            isLoading={repository.repositoriesIsLoading}
-            hasError={repository.repositoriesHasError}
-            filter={
-              repository.parsed.kind === "ok"
-                ? repository.parsed.remote.path
-                : input.trim()
-            }
-            onSelect={(appRepository) => {
-              setInput(getAppRepositoryGitUrl(appRepository))
-              setHasAttempted(false)
-            }}
-          />
-        </div>
-      )}
-    </div>
+        {provider === "github" && (
+          <div className="border-t pt-4">
+            <AppRepositoryList
+              repositories={repository.appRepositories}
+              isLoading={repository.repositoriesIsLoading}
+              hasError={repository.repositoriesHasError}
+              filter={
+                repository.parsed.kind === "ok"
+                  ? repository.parsed.remote.path
+                  : input.trim()
+              }
+              onSelect={(appRepository) => {
+                setInput(getAppRepositoryGitUrl(appRepository))
+                setHasAttempted(false)
+              }}
+            />
+          </div>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        {provider && (
+          <span className="mr-auto min-w-0 truncate text-xs text-muted-foreground">
+            {getAccessLine(provider, repository.appRepositories)}
+          </span>
+        )}
+        <Button
+          type="submit"
+          size="sm"
+          disabled={
+            isUpdating ||
+            !provider ||
+            repository.isCheckingAccess ||
+            repository.parsed.kind === "empty"
+          }
+        >
+          {isUpdating ? "Connecting..." : "Connect"}
+        </Button>
+      </DialogFooter>
+    </form>
   )
 }
 
@@ -805,19 +849,28 @@ function ConnectedRepository({
         workspace={workspace}
         canManageConnection={canUpdateConnection}
         canSync={canSync}
-        repositoryEditor={
-          isEditingRepository ? (
+        onEditRepository={
+          canUpdateConnection ? () => setIsEditingRepository(true) : undefined
+        }
+      />
+      <Dialog open={isEditingRepository} onOpenChange={setIsEditingRepository}>
+        <DialogContent size="sm" className="h-[min(calc(100dvh-2rem),360px)]">
+          <DialogHeader>
+            <DialogTitle>Change repository</DialogTitle>
+            <DialogDescription>
+              The provider stays as connected. Changing the repository clears
+              any preview on this page.
+            </DialogDescription>
+          </DialogHeader>
+          {isEditingRepository ? (
             <RepositoryEditor
               workspace={workspace}
               onDone={() => setIsEditingRepository(false)}
               onSaved={onSaved}
             />
-          ) : undefined
-        }
-        onEditRepository={
-          canUpdateConnection ? () => setIsEditingRepository(true) : undefined
-        }
-      />
+          ) : null}
+        </DialogContent>
+      </Dialog>
       {canDeleteConnection && (
         <div className="flex items-center gap-3">
           <Button
@@ -862,7 +915,7 @@ function ConnectedRepository({
 }
 
 /**
- * Inline editor for the repository row. The provider stays as connected; the
+ * The "Change repository" dialog's form. The provider stays as connected; the
  * field starts on the current repository, selected so a paste replaces it.
  */
 function RepositoryEditor({
@@ -932,41 +985,41 @@ function RepositoryEditor({
     onDone()
   }
 
-  if (providers.kind === "loading") {
-    return <Skeleton className="h-10 w-full rounded-md" />
-  }
-
   return (
-    <form onSubmit={handleSubmit} className="space-y-2.5 whitespace-normal">
-      <RepositoryField
-        id="git-sync-repository"
-        provider={provider}
-        host={repository.target?.host}
-        value={input}
-        parsed={repository.parsed}
-        error={error}
-        autoFocus
-        onChange={setInput}
-      />
-      <p className="text-xs text-muted-foreground">
-        Changing the repository clears any preview on this page.
-      </p>
-      <div className="flex gap-2">
+    <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+      <DialogBody>
+        {providers.kind === "loading" ? (
+          <Skeleton className="h-10 w-full rounded-md" />
+        ) : (
+          <div className="space-y-1.5">
+            <Label htmlFor="git-sync-repository">Repository</Label>
+            <RepositoryField
+              id="git-sync-repository"
+              provider={provider}
+              host={repository.target?.host}
+              value={input}
+              parsed={repository.parsed}
+              error={error}
+              autoFocus
+              onChange={setInput}
+            />
+          </div>
+        )}
+      </DialogBody>
+      <DialogFooter>
         <Button
           type="submit"
           size="sm"
           disabled={
             isUpdating ||
+            providers.kind === "loading" ||
             repository.isCheckingAccess ||
             repository.parsed.kind === "empty"
           }
         >
           {isUpdating ? "Saving..." : "Save"}
         </Button>
-        <Button type="button" variant="outline" size="sm" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
+      </DialogFooter>
     </form>
   )
 }
@@ -975,14 +1028,11 @@ function ConnectionSheet({
   workspace,
   canManageConnection,
   canSync,
-  repositoryEditor,
   onEditRepository,
 }: {
   workspace: WorkspaceRead
   canManageConnection: boolean
   canSync: boolean
-  /** Replaces the repository value while it is being edited. */
-  repositoryEditor?: ReactNode
   /** Shows "Change" on the repository row when set. */
   onEditRepository?: () => void
 }) {
@@ -1048,12 +1098,8 @@ function ConnectionSheet({
       >
         {getProviderSource(provider, host, repositories)}
       </SheetRow>
-      <SheetRow
-        icon={<BookMarkedIcon className="size-4" />}
-        label="Repository"
-        alignTop={Boolean(repositoryEditor)}
-      >
-        {repositoryEditor ?? (
+      <SheetRow icon={<BookMarkedIcon className="size-4" />} label="Repository">
+        {
           <span className="flex items-center gap-3">
             <span className="min-w-0 flex-1 truncate font-mono">
               {repoName ?? gitRepoUrl}
@@ -1068,7 +1114,7 @@ function ConnectionSheet({
               </button>
             )}
           </span>
-        )}
+        }
       </SheetRow>
       <SheetRow icon={<GitBranchIcon className="size-4" />} label="Branch">
         {renderBranch()}

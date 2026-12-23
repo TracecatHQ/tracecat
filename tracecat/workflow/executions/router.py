@@ -21,12 +21,7 @@ from tracecat.auth.dependencies import (
     WorkspaceUserRouteRole,
 )
 from tracecat.auth.types import Role
-from tracecat.authz.controls import has_scope, require_scope
-from tracecat.case_types.service import (
-    read_case_task_run_texts,
-    record_case_task_run,
-    render_case_task_run_text,
-)
+from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import AgentPreset, CaseTask, ResponseAction, Workflow
 from tracecat.dsl.common import (
@@ -66,7 +61,10 @@ from tracecat.storage.object import (
 from tracecat.storage.utils import serialize_object
 from tracecat.validation.service import validate_dsl
 from tracecat.workflow.events.service import WorkflowEventsService
-from tracecat.workflow.executions.correlation import build_case_task_correlation_id
+from tracecat.workflow.executions.correlation import (
+    CASE_TASK_CORRELATION_KIND,
+    build_case_task_correlation_id,
+)
 from tracecat.workflow.executions.dependencies import (
     UnquotedExecutionID,
     resolve_triggered_by_user_id,
@@ -594,6 +592,13 @@ async def search_workflow_executions(
         default=None,
         description="Filter by the case task that started the run.",
     ),
+    from_case_task: bool = Query(
+        default=False,
+        description=(
+            "Only runs started from a case task: response action runs, with "
+            "their reverts and checks."
+        ),
+    ),
 ) -> CursorPaginatedResponse[WorkflowRunReadMinimal]:
     if start_time_from and start_time_to and start_time_from > start_time_to:
         raise HTTPException(
@@ -657,6 +662,7 @@ async def search_workflow_executions(
                 if case_task_id is not None
                 else None
             ),
+            correlation_kind=CASE_TASK_CORRELATION_KIND if from_case_task else None,
         )
     except ValueError as e:
         raise HTTPException(
@@ -739,20 +745,6 @@ async def search_workflow_executions(
                 item.revertible = await revert_run_failed(
                     service, state.reverted_by, state.revert_started_at
                 )
-    if (
-        case_task_id is not None
-        and role.workspace_id is not None
-        and has_scope(role.scopes or frozenset(), "case:read")
-    ):
-        # Runs of a case type task carry the task text they started with,
-        # which holds case field and table values.
-        texts = await read_case_task_run_texts(
-            session, role.workspace_id, [item.id for item in items]
-        )
-        for item in items:
-            if (text := texts.get(item.id)) is not None:
-                item.case_task_title = text.title
-                item.case_task_description = text.description
     return CursorPaginatedResponse(
         items=items,
         next_cursor=page.next_cursor,
@@ -1382,11 +1374,6 @@ async def create_workflow_execution(
             )
         correlation_id = build_case_task_correlation_id(task.id)
     dsl_input = DSLInput(**defn.content)
-    run_text = (
-        await render_case_task_run_text(session, role, task)
-        if task is not None
-        else None
-    )
     try:
         service = await WorkflowExecutionsService.connect(role=role)
         execution_id = None
@@ -1413,8 +1400,6 @@ async def create_workflow_execution(
             ),
         )
         _annotate_execution_trace(role, response)
-        if task is not None:
-            await record_case_task_run(session, task, response["wf_exec_id"], run_text)
         return response
     except TracecatValidationError as e:
         raise HTTPException(

@@ -18,7 +18,6 @@ from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.response_actions.enums import ResponseActionErrorCode
 from tracecat.workspace_sync.adapters.base import SyncMappingService
-from tracecat.workspace_sync.adapters.case_type import _local_response_action_id
 from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapter
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
@@ -122,7 +121,6 @@ async def test_content_pack_source_ids_skip_uuid_row_fallbacks(
     source_id = "content_pack:tc_test_response_action"
 
     assert await ResponseActionAdapter()._row_for_source_id(service, source_id) is None
-    assert await _local_response_action_id(service, source_id) is None
 
 
 async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(

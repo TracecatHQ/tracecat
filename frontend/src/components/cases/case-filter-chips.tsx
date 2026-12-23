@@ -150,6 +150,7 @@ export type CaseFilterProperty =
       options: FilterOption<string>[]
       value: string[]
       onChange: (value: string[]) => void
+      emptyMessage?: string
     }
   | {
       kind: "date"
@@ -876,6 +877,7 @@ export function CaseAddFilterMenu({
           options={property.options}
           value={property.value}
           onChange={property.onChange}
+          emptyMessage={property.emptyMessage}
         />
       </>
     )
@@ -964,7 +966,9 @@ export function CaseAddFilterMenu({
           title="Add filter"
           className={cn(
             "flex h-6 shrink-0 items-center gap-1.5 rounded-md text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-            showLabel ? "px-2" : "w-6 justify-center"
+            showLabel
+              ? "pl-0 pr-2 group-data-[has-selection=true]/filter:pl-0"
+              : "w-6 justify-center"
           )}
         >
           {showLabel ? (

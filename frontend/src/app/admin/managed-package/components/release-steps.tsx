@@ -1,11 +1,15 @@
 "use client"
 
-import { ArrowRightIcon } from "lucide-react"
 import type {
   GitTagInfo,
   ManagedReleaseCandidateRead,
   ManagedTargetRead,
 } from "@/client"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 
 /** Whether a step's data is still loading, failed, or ready to show. */
 export type ReleaseStepDataState = "loading" | "error" | "ready"
@@ -76,18 +80,16 @@ export function ReleaseSteps({
   ]
 
   return (
-    <ol className="grid gap-2 md:grid-cols-[1fr_auto_1fr_auto_1fr] md:items-stretch">
-      {steps.map((step, index) => (
-        <li key={step.title} className="contents">
-          {index > 0 && (
-            <ArrowRightIcon className="hidden size-4 self-center text-muted-foreground md:block" />
-          )}
-          <div className="space-y-1 rounded-md border px-3 py-2">
-            <p className="text-sm font-medium">{step.title}</p>
-            <p className="text-xs text-muted-foreground">{step.detail}</p>
-          </div>
-        </li>
-      ))}
-    </ol>
+    <SettingsSection title="Release progress">
+      <SettingsCard>
+        {steps.map((step) => (
+          <SettingsRow
+            key={step.title}
+            label={step.title}
+            description={step.detail}
+          />
+        ))}
+      </SettingsCard>
+    </SettingsSection>
   )
 }

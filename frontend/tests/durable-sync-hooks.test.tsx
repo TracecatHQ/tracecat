@@ -641,4 +641,131 @@ describe("push mutation feedback", () => {
       expect.objectContaining({ variant: "destructive" })
     )
   })
+
+  it("retains the push preview across delivery metadata edits and forwards overrides on apply", async () => {
+    const pushReady: SyncOperationRead = {
+      ...ready,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      preview: {
+        files: ["workflows/triage.yml"],
+        resource_counts: { workflows: 1 },
+        resource_diffs: [],
+        warnings: [],
+      },
+    }
+    const pushCompleted: SyncOperationRead = {
+      ...pushReady,
+      status: "completed",
+      stage: "finished",
+      result: {
+        commit: {
+          status: "committed",
+          sha: "a".repeat(40),
+          ref: "sync/renamed",
+          base_ref: "main",
+          pr_url: null,
+          message: "Updated message",
+        },
+        files: ["tracecat.json"],
+      },
+    }
+    jest.mocked(workflowsCreateSyncOperation).mockResolvedValue(pushReady)
+    jest.mocked(workflowsGetSyncOperation).mockResolvedValue(pushReady)
+    jest.mocked(workflowsApplySyncOperation).mockResolvedValue(pushCompleted)
+
+    const stableClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    })
+    const stableWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={stableClient}>
+        {children}
+      </QueryClientProvider>
+    )
+
+    const { result, rerender } = renderHook(
+      (props: {
+        message: string
+        branch: string
+        create_pr: boolean
+        compareRef: string
+        isCreatingBranch: boolean
+      }) => ({
+        preview: useWorkspaceSyncExportPreview("workspace-test", {
+          push: {
+            message: props.message,
+            branch: props.branch,
+            create_pr: props.create_pr,
+          },
+          compareRef: props.compareRef,
+          isCreatingBranch: props.isCreatingBranch,
+        }),
+        exporter: useWorkspaceSyncExport("workspace-test"),
+      }),
+      {
+        wrapper: stableWrapper,
+        initialProps: {
+          message: "Initial message",
+          branch: "sync/initial",
+          create_pr: true,
+          compareRef: "main",
+          isCreatingBranch: true,
+        },
+      }
+    )
+
+    act(() => {
+      result.current.preview.refetchPreview()
+    })
+    await waitFor(() =>
+      expect(result.current.preview.previewOperationId).toBe(pushReady.id)
+    )
+
+    // Delivery metadata changes (commit message, new branch name, PR mode) keep the preview.
+    rerender({
+      message: "Updated message",
+      branch: "sync/renamed",
+      create_pr: false,
+      compareRef: "main",
+      isCreatingBranch: true,
+    })
+    expect(result.current.preview.previewOperationId).toBe(pushReady.id)
+    expect(result.current.preview.preview).toBeDefined()
+
+    // Applying forwards the current delivery overrides.
+    jest.mocked(workflowsGetSyncOperation).mockResolvedValue(pushCompleted)
+    await act(async () => {
+      await result.current.exporter.exportWorkspace({
+        operationId: pushReady.id,
+        push: {
+          message: "Updated message",
+          branch: "sync/renamed",
+          create_pr: false,
+        },
+      })
+    })
+    expect(workflowsApplySyncOperation).toHaveBeenCalledWith({
+      workspaceId: "workspace-test",
+      operationId: pushReady.id,
+      requestBody: {
+        command_id: expect.any(String),
+        preview_revision: 1,
+        state_revision: 3,
+        push: {
+          message: "Updated message",
+          branch: "sync/renamed",
+          create_pr: false,
+        },
+      },
+    })
+
+    // Switching to an existing branch invalidates the preview.
+    rerender({
+      message: "Updated message",
+      branch: "release",
+      create_pr: false,
+      compareRef: "release",
+      isCreatingBranch: false,
+    })
+    expect(result.current.preview.previewOperationId).toBeUndefined()
+  })
 })

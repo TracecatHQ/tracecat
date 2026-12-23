@@ -186,7 +186,13 @@ import {
   buildAgentPresetUpdatePayload,
   buildSkillCommandItemValue,
   canOfferWorkspaceDefaultModel,
+  effectiveDefaultReasoningLevel,
+  getActiveReasoningLevels,
   isInheritedDefaultModelReady,
+  parseReasoningLevel,
+  REASONING_LEVEL_LABELS,
+  REASONING_LEVELS,
+  selectableReasoningLevels,
 } from "@/lib/agent-presets"
 import type { ModelInfo } from "@/lib/chat"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -295,7 +301,7 @@ export const agentPresetSchema = z
       .number({ invalid_type_error: "Retries must be a number" })
       .int()
       .min(0, "Retries must be 0 or more"),
-    enableThinking: z.boolean().default(true),
+    reasoningEffort: z.enum(REASONING_LEVELS).nullable().default(null),
     enableInternetAccess: z.boolean().default(false),
   })
   .superRefine((data, ctx) => {
@@ -460,7 +466,7 @@ const DEFAULT_FORM_VALUES: AgentPresetFormValues = {
   toolApprovals: [],
   toolTunnels: {},
   retries: DEFAULT_RETRIES,
-  enableThinking: true,
+  reasoningEffort: null,
   enableInternetAccess: false,
 }
 
@@ -1556,7 +1562,7 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
   toolApprovals: "tool_approvals",
   toolTunnels: "tool_tunnels",
   retries: "retries",
-  enableThinking: "enable_thinking",
+  reasoningEffort: "reasoning_effort",
   enableInternetAccess: "enable_internet_access",
 }
 
@@ -2642,6 +2648,7 @@ function AgentPresetRail({
                     className="flex flex-col gap-6"
                   >
                     <AgentPresetSettingsRows
+                      preset={preset}
                       form={form}
                       isSaving={isSaving}
                       enabledModelOptions={enabledModelOptions}
@@ -2746,6 +2753,7 @@ function AgentPresetRail({
 
 /** Model, thinking, internet, retries, and output as one property list. */
 function AgentPresetSettingsRows({
+  preset,
   form,
   isSaving,
   enabledModelOptions,
@@ -2755,6 +2763,7 @@ function AgentPresetSettingsRows({
   hasStdioMcp,
   onOpenOutput,
 }: {
+  preset?: AgentPresetRead | null
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   enabledModelOptions: EnabledModelOption[]
@@ -2782,7 +2791,36 @@ function AgentPresetSettingsRows({
   })
   const modelName = useWatch({ control: form.control, name: "model_name" })
   const baseUrl = useWatch({ control: form.control, name: "base_url" })
-  const thinking = useWatch({ control: form.control, name: "enableThinking" })
+  const selectedModel = findEnabledModelOption(enabledModelOptions, {
+    catalogId,
+    sourceId,
+    modelProvider,
+    modelName,
+    baseUrl,
+  })
+  const savedPresetModelMatchesForm =
+    preset != null &&
+    !preset.inherit_default_model &&
+    (catalogId || "") === (preset.catalog_id ?? "") &&
+    (modelProvider || "") === (preset.model_provider ?? "") &&
+    (modelName || "") === (preset.model_name ?? "")
+  const activeContextWindowWarning = inheritDefaultModel
+    ? (defaultModelOption?.contextWindowWarning ?? null)
+    : (selectedModel?.contextWindowWarning ??
+      (savedPresetModelMatchesForm
+        ? (preset.context_window_warning ?? null)
+        : null))
+  const activeReasoningLevels = getActiveReasoningLevels({
+    inheritDefaultModel,
+    defaultModelOption,
+    selectedModel,
+  })
+  const reasoningEffort = useWatch({
+    control: form.control,
+    name: "reasoningEffort",
+  })
+  const effectiveReasoningEffort =
+    reasoningEffort ?? effectiveDefaultReasoningLevel(activeReasoningLevels)
   const internet = useWatch({
     control: form.control,
     name: "enableInternetAccess",
@@ -2852,22 +2890,55 @@ function AgentPresetSettingsRows({
           triggerClassName="h-8 w-full justify-start rounded-md border-0 bg-transparent px-0 text-[13px] font-normal shadow-none hover:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
       </div>
-      <button
-        type="button"
-        className={RAIL_ROW}
-        aria-pressed={thinking}
-        disabled={isSaving}
-        onClick={() =>
-          form.setValue("enableThinking", !thinking, { shouldDirty: true })
-        }
-      >
-        <span className="text-muted-foreground">Thinking</span>
-        <span
-          className={thinking ? "text-foreground" : "text-muted-foreground"}
+      {activeContextWindowWarning ? (
+        <Alert variant="warning" className="my-2">
+          <AlertCircle className="size-4" />
+          <AlertTitle>Small context window</AlertTitle>
+          <AlertDescription>
+            {activeContextWindowWarning.message}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className={RAIL_ROW} disabled={isSaving}>
+            <span className="text-muted-foreground">Reasoning</span>
+            <span className="flex min-w-0 items-center gap-1">
+              <span className="truncate">
+                {REASONING_LEVEL_LABELS[effectiveReasoningEffort]}
+              </span>
+              <ChevronDown className="ml-0.5 size-3 shrink-0 text-muted-foreground/70" />
+            </span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          alignOffset={80}
+          className="w-40 text-xs"
         >
-          {thinking ? "On" : "Off"}
-        </span>
-      </button>
+          <DropdownMenuRadioGroup
+            value={effectiveReasoningEffort}
+            onValueChange={(value) =>
+              form.setValue("reasoningEffort", parseReasoningLevel(value), {
+                shouldDirty: true,
+              })
+            }
+          >
+            {selectableReasoningLevels(
+              activeReasoningLevels,
+              effectiveReasoningEffort
+            ).map((level) => (
+              <DropdownMenuRadioItem
+                key={level}
+                value={level}
+                className="text-xs"
+              >
+                {REASONING_LEVEL_LABELS[level]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
       {hasStdioMcp ? (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -4126,7 +4197,7 @@ function presetToFormValues(preset: AgentPresetRead): AgentPresetFormValues {
         })
       ) ?? [],
     retries: preset.retries ?? DEFAULT_RETRIES,
-    enableThinking: preset.enable_thinking ?? true,
+    reasoningEffort: preset.reasoning_effort ?? null,
     enableInternetAccess: preset.enable_internet_access ?? false,
   }
 }
@@ -4184,7 +4255,7 @@ export function formValuesToPayload(
     tool_tunnels:
       Object.keys(values.toolTunnels).length > 0 ? values.toolTunnels : null,
     retries: values.retries,
-    enable_thinking: values.enableThinking,
+    reasoning_effort: values.reasoningEffort,
     enable_internet_access:
       values.enableInternetAccess || options?.forceInternetAccess === true,
   }

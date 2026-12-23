@@ -9,7 +9,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from tracecat_registry import RegistryOAuthSecret
+from tracecat_registry._internal.models import RegistryOAuthSecret
 
 from tracecat.integrations.enums import OAuthGrantType
 from tracecat.integrations.providers import PROVIDER_REGISTRY

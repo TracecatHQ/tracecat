@@ -19,7 +19,6 @@ from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
 from tracecat.db.models import (
-    AgentPreset,
     Base,
     EventOutbox,
     EventSource,
@@ -100,6 +99,18 @@ def _only_touched_tables(
     return type_ != "table" or name in TOUCHED_TABLES
 
 
+# ``trigger_emission_receipt`` indexes added by later revisions (d47282d4c0a0),
+# so revision 3c1877c71824's schema differs from the current models there.
+_LATER_INDEXES = frozenset({"ix_trigger_emission_receipt_created_at"})
+
+
+def _changed_later(diff: Any) -> bool:
+    match diff:
+        case ("add_index", item):
+            return item.name in _LATER_INDEXES
+    return False
+
+
 def _model_drift(engine: Engine) -> list[Any]:
     with engine.connect() as conn:
         context = MigrationContext.configure(
@@ -114,6 +125,7 @@ def _model_drift(engine: Engine) -> list[Any]:
             diff
             for diff in compare_metadata(context, Base.metadata)
             if not (isinstance(diff, tuple) and diff[0] in _POSTGRESQL_ENUM_DIFFS)
+            and not _changed_later(diff)
         ]
 
 
@@ -295,15 +307,16 @@ def test_widened_binding_check_accepts_extension_and_rejects_malformed(
     foreign_trigger = _trigger(other_ws, kind="ext_custom", name="foreign")
     workflow = Workflow(id=uuid.uuid4(), workspace_id=ws, title="w", description="")
     preset_id = uuid.uuid4()
-    preset = AgentPreset(
-        id=preset_id,
-        workspace_id=ws,
-        name="p",
-        slug=f"p-{preset_id.hex}",
-        model_name="m",
-        model_provider="p",
-    )
-    _add(engine, source_trigger, dest_trigger, foreign_trigger, workflow, preset)
+    _add(engine, source_trigger, dest_trigger, foreign_trigger, workflow)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO agent_preset"
+                " (id, workspace_id, name, slug, model_name, model_provider, retries)"
+                " VALUES (:id, :ws, 'p', :slug, 'm', 'p', 3)"
+            ),
+            {"id": preset_id, "ws": ws, "slug": f"p-{preset_id.hex}"},
+        )
 
     def binding(**values: Any) -> TriggerBinding:
         return TriggerBinding(workspace_id=ws, trigger_id=source_trigger.id, **values)
@@ -313,7 +326,7 @@ def test_widened_binding_check_accepts_extension_and_rejects_malformed(
         engine,
         binding(target_type="ext_sink", target_trigger_id=dest_trigger.id),
         binding(target_type="workflow", workflow_id=workflow.id),
-        binding(target_type="agent", agent_preset_id=preset.id, instruction="handle"),
+        binding(target_type="agent", agent_preset_id=preset_id, instruction="handle"),
     )
 
     # Duplicate (trigger_id, target_trigger_id) is refused.
@@ -387,7 +400,7 @@ def test_widened_binding_check_accepts_extension_and_rejects_malformed(
         engine,
         binding(
             target_type="agent",
-            agent_preset_id=preset.id,
+            agent_preset_id=preset_id,
             instruction="handle",
             target_trigger_id=dest_trigger.id,
         ),
@@ -395,7 +408,7 @@ def test_widened_binding_check_accepts_extension_and_rejects_malformed(
     )
     _refused(
         engine,
-        binding(target_type="agent", agent_preset_id=preset.id),
+        binding(target_type="agent", agent_preset_id=preset_id),
         "ck_trigger_binding_target",
     )
 

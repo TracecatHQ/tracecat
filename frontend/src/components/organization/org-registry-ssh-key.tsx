@@ -9,7 +9,13 @@ import {
 import { type ReactNode, useState } from "react"
 import type { SecretCreate, SecretReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { ListEmptyState } from "@/components/list-empty-state"
 import { Spinner } from "@/components/loading/spinner"
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
 import {
   CreateSSHKeyDialog,
   CreateSSHKeyDialogTrigger,
@@ -26,12 +32,13 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  RowMenu,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { toast } from "@/components/ui/use-toast"
 import { getApiErrorDetail } from "@/lib/errors"
 import { useOrgSecrets } from "@/lib/hooks"
@@ -137,101 +144,95 @@ export function OrgRegistrySshKeySection() {
     )
   } else if (sshKeys.length === 0) {
     body = (
-      <div className="flex items-center gap-3 px-3 py-2.5">
-        <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
-        <p className="text-sm text-muted-foreground">No SSH key added</p>
-      </div>
+      <ListEmptyState
+        icon={KeyRoundIcon}
+        className="!min-h-40"
+        title="No SSH key"
+        description="Add an SSH key to clone the repository."
+      />
     )
   } else {
     body = (
-      <ul className="divide-y">
+      <>
         {sshKeys.map((secret) => {
           const isRegistry = isRegistryKey(secret)
           const canReplaceThis = showReplace && isRegistry
           return (
-            <li key={secret.id} className="flex items-center gap-3 px-3 py-2.5">
-              <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate font-mono text-sm">
-                    {secret.name}
-                  </span>
-                  {isRegistry && (
-                    <Badge variant="secondary" className="text-xs">
-                      In use
-                    </Badge>
+            <RowMenuTarget key={secret.id}>
+              <div>
+                <SettingsRow
+                  label={
+                    <span className="flex items-center gap-2">
+                      <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate font-mono">{secret.name}</span>
+                      {isRegistry && <Badge variant="secondary">In use</Badge>}
+                    </span>
+                  }
+                  description={secret.environment}
+                >
+                  {(canDelete || canReplaceThis) && (
+                    <RowMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-7"
+                          aria-label="SSH key actions"
+                        >
+                          <MoreHorizontalIcon className="size-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <RowMenuContent align="end">
+                        {canReplaceThis && (
+                          <RowMenuItem onSelect={() => setReplaceOpen(true)}>
+                            <RefreshCcw className="mr-2 size-4" />
+                            Replace SSH key
+                          </RowMenuItem>
+                        )}
+                        {canDelete && (
+                          <RowMenuItem
+                            onSelect={() => setKeyPendingRemove(secret)}
+                            className="text-destructive focus:text-destructive"
+                          >
+                            <Trash2Icon className="mr-2 size-4" />
+                            Delete
+                          </RowMenuItem>
+                        )}
+                      </RowMenuContent>
+                    </RowMenu>
                   )}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {secret.environment}
-                </p>
+                </SettingsRow>
               </div>
-              {(canDelete || canReplaceThis) && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7"
-                      aria-label="SSH key actions"
-                    >
-                      <MoreHorizontalIcon className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {canReplaceThis && (
-                      <DropdownMenuItem onSelect={() => setReplaceOpen(true)}>
-                        <RefreshCcw className="mr-2 size-4" />
-                        Replace SSH key
-                      </DropdownMenuItem>
-                    )}
-                    {canDelete && (
-                      <DropdownMenuItem
-                        onSelect={() => setKeyPendingRemove(secret)}
-                        className="text-destructive focus:text-destructive"
-                      >
-                        <Trash2Icon className="mr-2 size-4" />
-                        Delete
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </li>
+            </RowMenuTarget>
           )
         })}
-      </ul>
+      </>
     )
   }
 
   return (
-    <div className="space-y-2">
-      <div className="space-y-1">
-        <div className="flex items-center justify-between gap-4">
-          <p className="text-sm font-medium leading-none">SSH key</p>
-          {showAdd && (
-            <CreateSSHKeyDialog
-              handler={handleCreate}
-              title="Add SSH key"
-              description="Paste the private key. Tracecat uses it to clone the custom registry repository."
-              submitLabel="Add SSH key"
-              fieldConfig={sshKeyFieldConfig}
-            >
-              <CreateSSHKeyDialogTrigger asChild>
-                <Button type="button" variant="outline" size="sm">
-                  Add SSH key
-                </Button>
-              </CreateSSHKeyDialogTrigger>
-            </CreateSSHKeyDialog>
-          )}
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Tracecat uses this key to clone the repository. Add the public key to
-          the repository as a read-only deploy key.
-        </p>
-      </div>
-      <div className="rounded-md border">{body}</div>
+    <SettingsSection
+      title="SSH key"
+      action={
+        showAdd && (
+          <CreateSSHKeyDialog
+            handler={handleCreate}
+            title="Add SSH key"
+            description="Paste the private key. Tracecat uses it to clone the custom registry repository."
+            submitLabel="Add SSH key"
+            fieldConfig={sshKeyFieldConfig}
+          >
+            <CreateSSHKeyDialogTrigger asChild>
+              <Button type="button" variant="outline" size="sm">
+                Add SSH key
+              </Button>
+            </CreateSSHKeyDialogTrigger>
+          </CreateSSHKeyDialog>
+        )
+      }
+    >
+      <SettingsCard>{body}</SettingsCard>
 
       {showReplace && (
         <CreateSSHKeyDialog
@@ -275,6 +276,6 @@ export function OrgRegistrySshKeySection() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </SettingsSection>
   )
 }

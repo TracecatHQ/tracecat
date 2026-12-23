@@ -1,0 +1,60 @@
+"""OIDC issuer whose RS256 JWTs model providers exchange for short-lived tokens."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from typing import TypedDict
+
+from tracecat.agent.federation.keys import get_active_signing_key
+from tracecat.config import TRACECAT__PUBLIC_API_URL
+from tracecat.identifiers import OrganizationID
+
+ISSUER_PATH_PREFIX = "/oauth/workload-identity"
+ASSERTION_LIFETIME_SECONDS = 5 * 60
+
+
+class AssertionClaims(TypedDict):
+    iss: str
+    sub: str
+    aud: str
+    iat: int
+    nbf: int
+    exp: int
+    jti: str
+    organization_id: str
+
+
+def get_issuer_url() -> str:
+    """Return the public issuer URL that providers trust."""
+    return f"{TRACECAT__PUBLIC_API_URL.rstrip('/')}{ISSUER_PATH_PREFIX}"
+
+
+def build_subject(organization_id: OrganizationID) -> str:
+    """Return the ``sub`` a provider trust rule matches on.
+
+    Only org credentials federate, so the org is the trust boundary; per
+    workspace access is enforced by Tracecat's model access controls.
+    """
+    return f"organization:{organization_id}"
+
+
+async def mint_assertion(
+    *,
+    organization_id: OrganizationID,
+    audience: str,
+) -> str:
+    """Mint a short-lived organization-scoped RS256 JWT with a fresh ``jti``."""
+    now = int(time.time())
+    claims: AssertionClaims = {
+        "iss": get_issuer_url(),
+        "sub": build_subject(organization_id),
+        "aud": audience,
+        "iat": now,
+        "nbf": now,
+        "exp": now + ASSERTION_LIFETIME_SECONDS,
+        "jti": uuid.uuid4().hex,
+        "organization_id": str(organization_id),
+    }
+    signing_key = await get_active_signing_key()
+    return signing_key.sign(claims)

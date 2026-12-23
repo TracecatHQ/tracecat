@@ -6,6 +6,8 @@ from datetime import timedelta
 
 import uvloop
 from temporalio.worker import Worker
+from tracecat_ee.cases.transfer.activities import CASE_TRANSFER_ACTIVITIES
+from tracecat_ee.cases.transfer.workflows import CaseTransferWorkflow
 
 from tracecat import config
 from tracecat.agent.usage.partitions import agent_usage_event_partitions_lifespan
@@ -32,6 +34,12 @@ from tracecat.managed_resources.workflows import (
     ManagedRolloutWorkflow,
     managed_rollout_fail,
     managed_rollout_run,
+)
+from tracecat.notifications.dispatcher import (
+    NotificationDispatcher,
+    dispatch_notification_outbox_batch,
+    notification_dispatcher_lifespan,
+    wait_for_notification_outbox,
 )
 from tracecat.observability.otel import (
     initialize_platform_metrics,
@@ -62,6 +70,11 @@ from tracecat.triggers.managed_sns.reconciler import (
     reconcile_managed_sns_batch,
     wait_for_managed_sns_work,
 )
+from tracecat.triggers.receipt_retention import (
+    TriggerEmissionReceiptRetentionWorkflow,
+    prune_trigger_emission_receipts_activity,
+    trigger_receipt_retention_schedule_lifespan,
+)
 from tracecat.workflow.schedules.starter import (
     ScheduleTriggerWorkflow,
     start_schedule_targets,
@@ -74,6 +87,7 @@ from tracecat.workspace_sync.operations.activities import (
 from tracecat.workspace_sync.operations.lifecycle import WorkspaceSyncLifecycleWorkflow
 from tracecat.workspace_sync.operations.lifecycle_activities import (
     workspace_sync_apply_lifecycle,
+    workspace_sync_apply_with_overrides_lifecycle,
     workspace_sync_committed_lifecycle,
     workspace_sync_finish_lifecycle,
     workspace_sync_initialize,
@@ -90,9 +104,12 @@ BACKGROUND_WORKFLOWS: tuple[type, ...] = (
     SearchIndexDispatcher,
     CaseTriggerDispatcher,
     TriggerEventDispatcher,
+    NotificationDispatcher,
     ManagedSnsReconciler,
     ScheduleTriggerWorkflow,
     CaseDurationMoveWorkflow,
+    TriggerEmissionReceiptRetentionWorkflow,
+    CaseTransferWorkflow,
 )
 
 
@@ -122,6 +139,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     workspace_sync_initialize,
                     workspace_sync_prepare_lifecycle,
                     workspace_sync_apply_lifecycle,
+                    workspace_sync_apply_with_overrides_lifecycle,
                     workspace_sync_committed_lifecycle,
                     workspace_sync_finish_lifecycle,
                     workspace_sync_project,
@@ -133,12 +151,16 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     dispatch_case_trigger_outbox_batch,
                     wait_for_trigger_events,
                     dispatch_trigger_events,
+                    wait_for_notification_outbox,
+                    dispatch_notification_outbox_batch,
                     wait_for_managed_sns_work,
                     reconcile_managed_sns_batch,
                     start_schedule_targets,
                     case_event_change_backfill_activity,
                     move_case_duration_definitions_activity,
                     case_duration_move_done_activity,
+                    prune_trigger_emission_receipts_activity,
+                    *CASE_TRANSFER_ACTIVITIES,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
                 disable_eager_activity_execution=True,
@@ -148,11 +170,15 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             row_change_partitions_lifespan(),
             case_duration_move_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             agent_usage_event_partitions_lifespan(),
+            trigger_receipt_retention_schedule_lifespan(
+                client, config.TRACECAT__BACKGROUND_QUEUE
+            ),
             response_activity_lifespan(client),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(
                 client, config.TRACECAT__BACKGROUND_QUEUE
             ),
+            notification_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             managed_sns_reconciler_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE)
             if config.TRACECAT__MANAGED_SNS_ENABLED
             else nullcontext(),

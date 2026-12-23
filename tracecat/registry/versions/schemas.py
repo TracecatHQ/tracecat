@@ -10,7 +10,7 @@ from uuid import UUID
 
 import orjson
 from pydantic import BaseModel, Field, ValidationError
-from tracecat_registry import RegistrySecretType
+from tracecat_registry._internal.models import RegistrySecretType
 
 from tracecat.registry.actions.schemas import (
     RegistryActionCreate,

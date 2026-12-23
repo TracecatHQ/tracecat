@@ -1,5 +1,6 @@
 """Durability boundaries for the workspace sync operation lifecycle."""
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -125,6 +126,64 @@ async def test_diff_pages_do_not_download_snapshot_or_other_file_contents(monkey
     assert prepared.preview.resource_diffs
     assert all(diff.diff == "" for diff in prepared.preview.resource_diffs)
     assert prepared.preview.resource_diffs[100].source_id == "item-100"
+
+
+@pytest.mark.anyio
+async def test_load_prepared_strips_legacy_case_type_paths(monkeypatch):
+    prepared = prepared_diff(0).model_dump(mode="json")
+    paths = {
+        "case_type": {"legacy": "case_types/legacy.yml"},
+        "variable": {"kept": "variables/kept.yml"},
+    }
+    kept_target = {
+        "resource_type": "variable",
+        "source_id": "kept",
+        "source_path": "variables/kept.yml",
+        "local_id": str(uuid.uuid4()),
+    }
+    prepared["projection"] = {
+        "manifest": {
+            "resources": {"case_types": "case_types"},
+            "package": {
+                "explicit": [{"resource_type": "case_type", "source_id": "legacy"}]
+            },
+        },
+        "files": {},
+        "spec": {"case_types": {}},
+        "paths": paths,
+        "mapping_targets": [
+            kept_target,
+            {
+                **kept_target,
+                "resource_type": "case_type",
+                "source_id": "legacy",
+                "source_path": "case_types/legacy.yml",
+            },
+        ],
+    }
+    prepared["snapshot"] = {
+        "commit_sha": "a" * 40,
+        "files": {},
+        "spec": {},
+        "paths": paths,
+    }
+    download = AsyncMock(return_value=json.dumps({"prepared": prepared}).encode())
+    monkeypatch.setattr(storage, "_download", download)
+
+    loaded = await storage.load_prepared("old-artifact")
+
+    assert loaded.projection is not None
+    assert loaded.snapshot is not None
+    assert (
+        loaded.projection.paths
+        == loaded.snapshot.paths
+        == {"variable": {"kept": "variables/kept.yml"}}
+    )
+    assert [target.source_id for target in loaded.projection.mapping_targets] == [
+        "kept"
+    ]
+    assert loaded.projection.manifest.package is not None
+    assert not loaded.projection.manifest.package.explicit
 
 
 @pytest.mark.anyio
@@ -609,3 +668,144 @@ async def test_prepared_push_uses_fenced_apply_and_durable_receipt(
         receipt = SyncPushResult.model_validate(result)
         assert receipt.commit.sha == first[0].sha
         assert await transport.list_commits(url=url, branch="sync/test") == history
+
+
+@pytest.mark.anyio
+async def test_push_apply_overrides_update_delivery_metadata_for_new_branch(
+    svc_role: Role, monkeypatch
+):
+    from tracecat.workspace_sync.operations.domain import DurableSyncService
+    from tracecat.workspace_sync.operations.schemas import SyncPushApplyOverrides
+
+    async with SyncOperationService.with_session(svc_role) as service:
+        session = service.session
+        server = FakeVcsServer()
+        url = GitUrl(host="github.com", org="example", repo="sync-override")
+        workspace = await session.scalar(
+            select(Workspace).where(Workspace.id == svc_role.workspace_id)
+        )
+        assert workspace is not None
+        workspace.settings = {
+            "git_repo_url": url.to_url(),
+            "git_provider": VcsProvider.GITHUB,
+        }
+        variable = WorkspaceVariable(
+            workspace_id=svc_role.workspace_id,
+            name="override_var",
+            environment="default",
+            values={"value": "original"},
+        )
+        session.add(variable)
+        await session.commit()
+        monkeypatch.setattr(
+            "tracecat.workspace_sync.service.vcs_transport_for_provider",
+            server.transport_factory,
+        )
+        sync = DurableSyncService(session, svc_role)
+        inputs = push_inputs()
+        fetched = await sync.fetch_remote(inputs)
+        prepared = await sync.prepare(inputs, fetched=fetched)
+
+        overrides = SyncPushApplyOverrides(
+            message="Updated commit message",
+            branch="sync/renamed-branch",
+            create_pr=False,
+        )
+        result = await sync.apply(inputs, prepared, inputs.id, push_overrides=overrides)
+        assert isinstance(result, SyncPushResult)
+        assert result.commit.ref == "sync/renamed-branch"
+        assert result.commit.pr_url is None
+        transport = server.transport_factory(
+            VcsProvider.GITHUB, session=session, role=svc_role
+        )
+        branches = {b.name for b in await transport.list_branches(url=url, limit=100)}
+        assert "sync/renamed-branch" in branches
+        assert "sync/test" not in branches
+        commits = await transport.list_commits(url=url, branch="sync/renamed-branch")
+        assert commits[0].message.startswith("Updated commit message")
+
+
+@pytest.mark.anyio
+async def test_push_apply_overrides_existing_branch_allows_message_but_rejects_branch_change(
+    svc_role: Role, monkeypatch
+):
+    from tracecat.workspace_sync.operations.domain import DurableSyncService
+    from tracecat.workspace_sync.operations.schemas import SyncPushApplyOverrides
+    from tracecat.workspace_sync.operations.types import StaleSyncPreviewError
+
+    async with SyncOperationService.with_session(svc_role) as service:
+        session = service.session
+        server = FakeVcsServer()
+        url = GitUrl(host="github.com", org="example", repo="sync-existing")
+        workspace = await session.scalar(
+            select(Workspace).where(Workspace.id == svc_role.workspace_id)
+        )
+        assert workspace is not None
+        workspace.settings = {
+            "git_repo_url": url.to_url(),
+            "git_provider": VcsProvider.GITHUB,
+        }
+        variable = WorkspaceVariable(
+            workspace_id=svc_role.workspace_id,
+            name="existing_branch_var",
+            environment="default",
+            values={"value": "original"},
+        )
+        session.add(variable)
+        await session.commit()
+        monkeypatch.setattr(
+            "tracecat.workspace_sync.service.vcs_transport_for_provider",
+            server.transport_factory,
+        )
+        transport = server.transport_factory(
+            VcsProvider.GITHUB, session=session, role=svc_role
+        )
+        await transport.write_files(
+            url=url,
+            files={"README.md": "feature branch"},
+            message="Create feature branch",
+            branch="feature/existing",
+            create_pr=False,
+        )
+        sync = DurableSyncService(session, svc_role)
+        inputs = SyncOperationCreate.model_validate(
+            {
+                "id": str(uuid.uuid4()),
+                "direction": "push",
+                "compare_ref": "feature/existing",
+                "push": {
+                    "message": "Initial message",
+                    "branch": "feature/existing",
+                    "create_pr": True,
+                },
+            }
+        )
+        fetched = await sync.fetch_remote(inputs)
+        prepared = await sync.prepare(inputs, fetched=fetched)
+        assert prepared.target_exists is True
+
+        # Changing the branch when target_exists is True must be rejected as stale.
+        with pytest.raises(StaleSyncPreviewError, match="Target branch changed"):
+            await sync.apply(
+                inputs,
+                prepared,
+                inputs.id,
+                push_overrides=SyncPushApplyOverrides(branch="feature/other"),
+            )
+
+        # Updating commit message and create_pr on the same existing branch succeeds.
+        result = await sync.apply(
+            inputs,
+            prepared,
+            inputs.id,
+            push_overrides=SyncPushApplyOverrides(
+                message="Revised existing-branch commit",
+                branch="feature/existing",
+                create_pr=False,
+            ),
+        )
+        assert isinstance(result, SyncPushResult)
+        assert result.commit.ref == "feature/existing"
+        assert result.commit.pr_url is None
+        commits = await transport.list_commits(url=url, branch="feature/existing")
+        assert commits[0].message.startswith("Revised existing-branch commit")

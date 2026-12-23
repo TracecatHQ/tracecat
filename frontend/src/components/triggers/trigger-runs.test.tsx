@@ -206,10 +206,11 @@ describe("TriggerRunsPanel", () => {
       />
     )
     expect(await screen.findByText(/No runs yet/)).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Target" })).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Add filter" }))
+    expect(screen.queryByRole("option", { name: "Target" })).toBeNull()
 
-    await userEvent.click(screen.getByRole("button", { name: "Status" }))
-    await userEvent.click(await screen.findByText("Failed"))
+    await userEvent.click(await screen.findByText("Status"))
+    await userEvent.click(await screen.findByRole("option", { name: "Failed" }))
     await waitFor(() =>
       expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: ["FAILED"] })
@@ -226,18 +227,22 @@ describe("TriggerRunsPanel", () => {
         trigger={{ ...TRIGGER, bindings: [WORKFLOW_BINDING, AGENT_BINDING] }}
       />
     )
-    await userEvent.click(await screen.findByRole("button", { name: "Target" }))
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add filter" })
+    )
+    await userEvent.click(await screen.findByText("Target"))
     // Each workflow by name, every agent as one entry.
     expect(await screen.findByText("Scan file")).toBeInTheDocument()
     expect(screen.queryByText("Triage agent")).toBeNull()
-    await userEvent.click(screen.getByText("Agents"))
+    await userEvent.click(screen.getByRole("option", { name: "Agents" }))
     await waitFor(() =>
       expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({ targetType: "agent", workflowId: undefined })
       )
     )
-    // One target at a time: picking a workflow replaces Agents.
-    await userEvent.click(screen.getByText("Scan file"))
+    // Deselect Agents and select Scan file.
+    await userEvent.click(screen.getByRole("option", { name: "Agents" }))
+    await userEvent.click(screen.getByRole("option", { name: "Scan file" }))
     await waitFor(() =>
       expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -428,5 +433,64 @@ describe("StartedByTrigger", () => {
     )
 
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it("shows a deleted trigger only when the origin is confirmed deleted", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-gone",
+      name: null,
+      kind: null,
+      deleted: true,
+    })
+
+    renderWithClient(
+      <StartedByTrigger
+        workspaceId="workspace-1"
+        target={{ wfExecId: "wf_abc/exec_def" }}
+      />
+    )
+
+    expect(await screen.findByText("a deleted trigger")).toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("does not label an unnamed origin as deleted when deleted is false or omitted", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-ext",
+      name: null,
+      kind: null,
+      deleted: false,
+    })
+
+    renderWithClient(
+      <StartedByTrigger
+        workspaceId="workspace-1"
+        target={{ wfExecId: "wf_abc/exec_def" }}
+      />
+    )
+
+    expect(await screen.findByText("a trigger")).toBeInTheDocument()
+    expect(screen.queryByText("a deleted trigger")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("renders a named extension trigger without a broken trigger-detail link", async () => {
+    jest.mocked(triggersGetTriggerRunOrigin).mockResolvedValue({
+      trigger_id: "trigger-eq",
+      name: "Firewall queue",
+      kind: "event_queue",
+      deleted: false,
+    })
+
+    renderWithClient(
+      <StartedByTrigger
+        workspaceId="workspace-1"
+        target={{ wfExecId: "wf_abc/exec_def" }}
+      />
+    )
+
+    expect(await screen.findByText("Firewall queue")).toBeInTheDocument()
+    expect(screen.queryByText("a deleted trigger")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 })

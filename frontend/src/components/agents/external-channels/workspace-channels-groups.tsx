@@ -35,6 +35,13 @@ import {
 } from "@/components/agents/external-channels/workspace-channels-rows"
 import { ProviderIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
+import {
+  RowMenu,
+  RowMenuButton,
+  RowMenuContent,
+  RowMenuItem,
+  RowMenuTarget,
+} from "@/components/ui/row-menu"
 import { TableCell, TableRow } from "@/components/ui/table"
 import {
   Tooltip,
@@ -98,18 +105,28 @@ function ManageButton({
   const busy = useChannelBotsBusy(context.workspaceId)
   const open = context.managingBotId === botId
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      className={cn("h-7 px-2.5 text-xs", open && "bg-muted font-semibold")}
-      aria-pressed={open}
-      // A switch mid-request would unmount the sheet and drop its redirect.
-      disabled={busy}
-      onClick={() => context.onManage(botId)}
-    >
-      Manage
-    </Button>
+    <div className="flex items-center justify-end gap-1">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className={cn("h-7 px-2.5 text-xs", open && "bg-muted font-semibold")}
+        aria-pressed={open}
+        // A switch mid-request would unmount the sheet and drop its redirect.
+        disabled={busy}
+        onClick={() => context.onManage(botId)}
+      >
+        Manage
+      </Button>
+      <RowMenu>
+        <RowMenuButton />
+        <RowMenuContent>
+          <RowMenuItem disabled={busy} onSelect={() => context.onManage(botId)}>
+            Manage
+          </RowMenuItem>
+        </RowMenuContent>
+      </RowMenu>
+    </div>
   )
 }
 
@@ -200,33 +217,35 @@ export function BotGroup({
   const summary = botSummary(bot, allRows, defaultAgentName)
   return (
     <>
-      <TableRow className="bg-muted/40 hover:bg-muted/40" aria-label={title}>
-        <TableCell className="h-11 py-2">
-          <div className="flex items-center gap-2">
-            <Chevron
-              open={open}
-              label={`Show channels of ${title}`}
-              onToggle={onToggle}
-            />
-            <ProviderIcon providerId={bot.provider} className="size-4 p-0" />
-            <TruncatedText text={title} className="font-semibold">
-              {title}
+      <RowMenuTarget>
+        <TableRow className="bg-muted/40 hover:bg-muted/40" aria-label={title}>
+          <TableCell className="h-11 px-3 py-2">
+            <div className="flex items-center gap-2">
+              <Chevron
+                open={open}
+                label={`Show channels of ${title}`}
+                onToggle={onToggle}
+              />
+              <ProviderIcon providerId={bot.provider} className="size-4 p-0" />
+              <TruncatedText text={title} className="font-semibold">
+                {title}
+              </TruncatedText>
+              {platform ? null : <CustomBadge />}
+            </div>
+          </TableCell>
+          <TableCell className="px-3 py-2 text-muted-foreground">
+            <TruncatedText text={summary} className="block">
+              {summary}
             </TruncatedText>
-            {platform ? null : <CustomBadge />}
-          </div>
-        </TableCell>
-        <TableCell className="py-2 text-muted-foreground">
-          <TruncatedText text={summary} className="block">
-            {summary}
-          </TruncatedText>
-        </TableCell>
-        <TableCell className="py-2">
-          <ChannelBotStatusDot state={state} updateNeeded={updateNeeded} />
-        </TableCell>
-        <TableCell className="py-2 text-right">
-          <ManageButton botId={bot.id} context={context} />
-        </TableCell>
-      </TableRow>
+          </TableCell>
+          <TableCell className="px-3 py-2">
+            <ChannelBotStatusDot state={state} updateNeeded={updateNeeded} />
+          </TableCell>
+          <TableCell className="px-3 py-2 text-right">
+            <ManageButton botId={bot.id} context={context} />
+          </TableCell>
+        </TableRow>
+      </RowMenuTarget>
       {open ? (
         <>
           {rows.map((row) => (
@@ -241,7 +260,7 @@ export function BotGroup({
             <TableRow>
               <TableCell
                 colSpan={span}
-                className="py-2 pl-8 text-muted-foreground"
+                className="py-2 pl-9 pr-3 text-muted-foreground"
               >
                 {note}
               </TableCell>
@@ -249,7 +268,7 @@ export function BotGroup({
           ) : null}
           {platform && context.canUpdate ? (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={span} className="py-1 pl-8">
+              <TableCell colSpan={span} className="py-1 pl-9 pr-3">
                 <Button
                   type="button"
                   size="sm"
@@ -287,7 +306,7 @@ export function AgentGroup({
   return (
     <>
       <TableRow className="bg-muted/40 hover:bg-muted/40">
-        <TableCell colSpan={columnSpan("agent")} className="h-11 py-2">
+        <TableCell colSpan={columnSpan("agent")} className="h-11 px-3 py-2">
           <div className="flex items-center gap-2">
             <Chevron
               open={open}
@@ -349,20 +368,23 @@ export function ChannelRow({
     )
   }
   return (
-    <TableRow>
-      {CHANNELS_LAYOUT[groupBy].map((column) => (
-        <TableCell
-          key={column}
-          className={cn(
-            column === "agent" ? "py-1.5" : "py-2",
-            column === "channel" && groupBy !== "none" && "pl-8"
-          )}
-        >
-          {cells[column]}
-        </TableCell>
-      ))}
-      <TableCell className="py-1.5 text-right">{action}</TableCell>
-    </TableRow>
+    <RowMenuTarget>
+      <TableRow>
+        {CHANNELS_LAYOUT[groupBy].map((column) => (
+          <TableCell
+            key={column}
+            className={cn(
+              "px-3",
+              column === "agent" ? "py-1.5" : "py-2",
+              column === "channel" && groupBy !== "none" && "pl-9"
+            )}
+          >
+            {cells[column]}
+          </TableCell>
+        ))}
+        <TableCell className="px-3 py-1.5 text-right">{action}</TableCell>
+      </TableRow>
+    </RowMenuTarget>
   )
 }
 
@@ -527,17 +549,33 @@ function RemoveRouteButton({
 }) {
   const busy = useChannelBotsBusy(workspaceId)
   const { deleteRoute } = useDeleteChannelBotRoute(workspaceId, bot.provider)
+  const remove = () => deleteRoute({ botId: bot.id, providerChannelId })
   return (
-    <Button
-      type="button"
-      size="icon"
-      variant="ghost"
-      className="size-7"
-      aria-label={`Remove ${label}`}
-      disabled={busy}
-      onClick={() => deleteRoute({ botId: bot.id, providerChannelId })}
-    >
-      <Trash2 className="size-3.5" />
-    </Button>
+    <div className="flex items-center justify-end gap-1">
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className="size-7"
+        aria-label={`Remove ${label}`}
+        disabled={busy}
+        onClick={remove}
+      >
+        <Trash2 className="size-3.5" />
+      </Button>
+      <RowMenu>
+        <RowMenuButton />
+        <RowMenuContent>
+          <RowMenuItem
+            disabled={busy}
+            className="text-destructive"
+            onSelect={remove}
+          >
+            <Trash2 className="mr-2 size-3.5" />
+            Remove {label}
+          </RowMenuItem>
+        </RowMenuContent>
+      </RowMenu>
+    </div>
   )
 }

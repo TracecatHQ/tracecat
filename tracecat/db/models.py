@@ -68,6 +68,7 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.catalog.enums import CatalogMatchSource, ReasoningLevel
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -106,6 +107,11 @@ from tracecat.managed_resources.enums import (
     ManagedRolloutKind,
     ManagedRolloutStatus,
     ManagedTargetStatus,
+)
+from tracecat.notifications.enums import (
+    NotificationResourceType,
+    SubscriptionReason,
+    SubscriptionState,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.tables.enums import RowChangeOperation, TableSchemaEventType
@@ -196,6 +202,30 @@ CASE_VIEW_VISIBILITY_ENUM = Enum(
     name="caseviewvisibility",
     native_enum=False,
     length=32,
+    values_callable=lambda enum: [member.value for member in enum],
+    validate_strings=True,
+)
+NOTIFICATION_RESOURCE_TYPE_ENUM = Enum(
+    NotificationResourceType,
+    name="notificationresourcetype",
+    native_enum=False,
+    length=32,
+    values_callable=lambda enum: [member.value for member in enum],
+    validate_strings=True,
+)
+SUBSCRIPTION_STATE_ENUM = Enum(
+    SubscriptionState,
+    name="subscriptionstate",
+    native_enum=False,
+    length=16,
+    values_callable=lambda enum: [member.value for member in enum],
+    validate_strings=True,
+)
+SUBSCRIPTION_REASON_ENUM = Enum(
+    SubscriptionReason,
+    name="subscriptionreason",
+    native_enum=False,
+    length=16,
     values_callable=lambda enum: [member.value for member in enum],
     validate_strings=True,
 )
@@ -1353,6 +1383,64 @@ class TunnelCA(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     cert_pem: Mapped[str] = mapped_column(Text, nullable=False)
     encrypted_private_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class WorkloadIdentitySigningKey(TimestampMixin, Base):
+    """Platform-wide RS256 signing keys for Tracecat's workload identity OIDC issuer.
+
+    Keys move through ``staged`` -> ``active`` -> ``retiring`` -> ``retired`` so
+    providers can cache a new public JWK before cutover and verify in-flight
+    assertions after it. Private keys are wrapped and published rows are
+    MAC-authenticated under the API-only workload identity keyring, and all key
+    material is cleared on retirement.
+    """
+
+    __tablename__ = "workload_identity_signing_key"
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'retired') = (encrypted_private_key IS NULL)",
+            name="private_key_cleared_on_retire",
+        ),
+        CheckConstraint(
+            "(status = 'retired') = (public_jwk IS NULL)",
+            name="public_jwk_cleared_on_retire",
+        ),
+        CheckConstraint(
+            "(status = 'retired') = (integrity_mac IS NULL)",
+            name="integrity_mac_cleared_on_retire",
+        ),
+        Index(
+            "uq_workload_identity_signing_key_active",
+            "status",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index(
+            "uq_workload_identity_signing_key_staged",
+            "status",
+            unique=True,
+            postgresql_where=text("status = 'staged'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    kid: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    public_jwk: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    encrypted_private_key: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True
+    )
+    integrity_mac: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    activated_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    retired_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
 
 
 class TunnelServerStatus(TimestampMixin, Base):
@@ -2694,6 +2782,10 @@ class TriggerEmissionReceipt(Base):
             "workspace_id",
             "created_at",
         ),
+        Index(
+            "ix_trigger_emission_receipt_created_at",
+            "created_at",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -3649,6 +3741,38 @@ class CaseTag(WorkspaceModel):
     )
 
 
+class CaseTransferJob(WorkspaceModel):
+    """One case export or import run; the bundle itself lives in object storage."""
+
+    __tablename__ = "case_transfer_job"
+    __table_args__ = (
+        Index(
+            "ix_case_transfer_job_workspace_kind_created",
+            "workspace_id",
+            "kind",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    # Pydantic contracts validate these JSON documents at every read/write boundary.
+    actor: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, nullable=False)
+    params: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, nullable=False)
+    progress: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    result: Mapped[dict[str, JsonValue] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    artifact_key: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+
 class CaseView(WorkspaceModel):
     """A saved, named case search with its sort order and visible columns.
 
@@ -3888,6 +4012,195 @@ class WorkflowRunViewPin(WorkspaceModel):
     )
     builtin_view_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class NotificationSubscription(WorkspaceModel):
+    """One user's subscription to, or mute of, one resource.
+
+    ``resource_type`` + ``resource_id`` is a polymorphic reference with no
+    foreign key, so rows outlive a deleted resource until the features that
+    auto-subscribe users also remove them on delete. A ``muted`` row records
+    an opt-out, so auto-join cannot subscribe the user again.
+    """
+
+    __tablename__ = "notification_subscription"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "resource_type",
+            "resource_id",
+            "user_id",
+            name="uq_notification_subscription_resource_user",
+        ),
+        # Fan-out reads a resource's subscribers.
+        Index(
+            "ix_notification_subscription_subscribed",
+            "workspace_id",
+            "resource_type",
+            "resource_id",
+            postgresql_where=text("state = 'subscribed'"),
+        ),
+        # Deleting a user cascades to their rows.
+        Index("ix_notification_subscription_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    resource_type: Mapped[NotificationResourceType] = mapped_column(
+        NOTIFICATION_RESOURCE_TYPE_ENUM, nullable=False
+    )
+    resource_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    state: Mapped[SubscriptionState] = mapped_column(
+        SUBSCRIPTION_STATE_ENUM, nullable=False
+    )
+    reason: Mapped[SubscriptionReason] = mapped_column(
+        SUBSCRIPTION_REASON_ENUM, nullable=False
+    )
+
+
+class NotificationOutbox(Base):
+    """One notification event waiting for fan-out.
+
+    The producer writes the row in the transaction of its own change, so a
+    notification exists exactly when the change committed. The dispatcher
+    claims a row by moving ``next_attempt_at`` ahead (a lease), writes one
+    ``notification`` row per recipient and deletes this row in one
+    transaction. ``next_attempt_at`` NULL means the row stopped retrying and
+    waits for inspection with its ``attempts`` and ``last_error``.
+    """
+
+    __tablename__ = "notification_outbox"
+    __table_args__ = (
+        # Ready rows, oldest first; parked rows (NULL) drop out.
+        Index(
+            "ix_notification_outbox_ready",
+            "next_attempt_at",
+            "id",
+            postgresql_where=text("next_attempt_at IS NOT NULL"),
+        ),
+        # A workspace delete cascades to its rows.
+        Index("ix_notification_outbox_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    type: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="Registered notification type key."
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    actor_type: Mapped[ChangeActorType] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    actor_via: Mapped[ChangeVia | None] = mapped_column(String(16), nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=True
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class Notification(WorkspaceModel):
+    """One inbox item for one user.
+
+    Holds a snapshot of the rendered text, so the inbox never joins another
+    workspace table and reads across workspaces under a user-keyed RLS policy.
+    Every copy of one event shares ``event_id``.
+    """
+
+    __tablename__ = "notification"
+    __table_args__ = (
+        UniqueConstraint("event_id", "user_id", name="uq_notification_event_user"),
+        # The inbox list, newest first.
+        Index(
+            "ix_notification_user_created_at_id",
+            "user_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        # The unread count.
+        Index(
+            "ix_notification_user_unread",
+            "user_id",
+            postgresql_where=text("read_at IS NULL AND archived_at IS NULL"),
+        ),
+        # A workspace delete cascades to its rows.
+        Index("ix_notification_workspace_id", "workspace_id"),
+    )
+
+    # One row per recipient per event and no retention: 32 bits could run out.
+    surrogate_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, nullable=False
+    )
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[NotificationResourceType | None] = mapped_column(
+        NOTIFICATION_RESOURCE_TYPE_ENUM, nullable=True
+    )
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    actor_type: Mapped[ChangeActorType] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    actor_via: Mapped[ChangeVia | None] = mapped_column(String(16), nullable=True)
+    actor_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="The sender's name at fan-out, so the inbox shows who sent it.",
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    link: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+
+
+class NotificationPreference(OrganizationModel):
+    """One user's on/off switch for one notification type.
+
+    A missing row means the type's default. Preferences belong to the
+    organization, so they apply in every workspace.
+    """
+
+    __tablename__ = "notification_preference"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "user_id",
+            "type",
+            name="uq_notification_preference_user_type",
+        ),
+        # Deleting a user cascades to their rows.
+        Index("ix_notification_preference_user_id", "user_id"),
+    )
+
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    type: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="Registered notification type key."
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
 class CaseDropdownDefinition(WorkspaceModel):
@@ -4248,6 +4561,26 @@ class Case(WorkspaceModel):
             initially="DEFERRED",
         ),
         Index("ix_case_cursor_pagination", "workspace_id", "created_at", "id"),
+        Index(
+            "ix_case_workspace_updated_at_id",
+            "workspace_id",
+            desc("updated_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_case_workspace_status_updated_at_id",
+            "workspace_id",
+            "status",
+            desc("updated_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_case_workspace_status_created_at_id",
+            "workspace_id",
+            "status",
+            desc("created_at"),
+            desc("id"),
+        ),
         # Target of the agent resource bindings' same-workspace foreign key.
         UniqueConstraint("id", "workspace_id"),
         # Leads with parent_id so it also serves the ON DELETE SET NULL lookup
@@ -4263,11 +4596,11 @@ class Case(WorkspaceModel):
             "parent_id IS NULL OR parent_id <> id",
             name="parent_not_self",
         ),
-        # Serves the foreign key and the "is this case type in use" check.
+        # Serves undoing an import, which deletes the cases one job created.
         Index(
-            "ix_case_case_type_version_id",
-            "case_type_version_id",
-            postgresql_where=text("case_type_version_id IS NOT NULL"),
+            "ix_case_import_job_id",
+            "import_job_id",
+            postgresql_where=text("import_job_id IS NOT NULL"),
         ),
     )
 
@@ -4337,11 +4670,15 @@ class Case(WorkspaceModel):
         nullable=True,
         doc="Parent case ID when this case is grouped as a sub-case.",
     )
-    case_type_version_id: Mapped[uuid.UUID | None] = mapped_column(
+    import_job_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
-        ForeignKey("case_type_version.id", ondelete="RESTRICT"),
         nullable=True,
-        doc="Case type version the case was created with. Null is the default type.",
+        doc="Import job that created the case. Null for cases created here.",
+    )
+    source_case_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="ID the case had in the instance it was exported from.",
     )
     comments: Mapped[list[CaseComment]] = relationship(
         "CaseComment",
@@ -5154,93 +5491,6 @@ class CaseTriggerOutbox(WorkspaceModel):
     )
 
 
-class CaseType(WorkspaceModel):
-    """A kind of case: its custom fields, always-linked tables and tasks.
-
-    The definition lives on immutable versions; a case keeps the version it was
-    created with. A case with no version is the default type.
-    """
-
-    __tablename__ = "case_type"
-    __table_args__ = (UniqueConstraint("workspace_id", "ref"),)
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        default=uuid.uuid4,
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    ref: Mapped[str] = mapped_column(
-        String(64), nullable=False, doc="Immutable slug that cases are created with."
-    )
-    name: Mapped[str] = mapped_column(String(255), nullable=False, doc="Display name.")
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    icon: Mapped[str | None] = mapped_column(
-        String(255), nullable=True, doc="Custom icon: `lucide:<name>`."
-    )
-    icon_color: Mapped[str | None] = mapped_column(
-        String(7), nullable=True, doc="Hex color of the icon."
-    )
-    latest_version: Mapped[int] = mapped_column(
-        Integer, nullable=False, doc="Number of the version new cases are created with."
-    )
-
-
-class CaseTypeVersion(WorkspaceModel):
-    """An immutable definition of a case type. Rows are never updated."""
-
-    __tablename__ = "case_type_version"
-    __table_args__ = (UniqueConstraint("case_type_id", "version"),)
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        default=uuid.uuid4,
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    case_type_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("case_type.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    version: Mapped[int] = mapped_column(Integer, nullable=False)
-    definition: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
-        nullable=False,
-        doc="Fields, tables, task groups and tasks; see CaseTypeDefinition.",
-    )
-
-
-class CaseTaskRun(WorkspaceModel):
-    """The text of a case type task when one of its runs started.
-
-    A case type task's title and description are rendered from the case's
-    current values, so a run keeps what they read when it was started.
-    """
-
-    __tablename__ = "case_task_run"
-    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        default=uuid.uuid4,
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    task_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("case_task.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    wf_exec_id: Mapped[str] = mapped_column(String, nullable=False)
-    title: Mapped[str] = mapped_column(Text, nullable=False)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-
 class ResponseAction(WorkspaceModel):
     """A workflow or registry action that case tasks and comment commands may run."""
 
@@ -5293,7 +5543,7 @@ class ResponseAction(WorkspaceModel):
         nullable=False,
         # Names a row written by an app version from before refs
         server_default=text("('ra_' || replace(gen_random_uuid()::text, '-', ''))"),
-        doc="Slug that case types and callers name it by.",
+        doc="Slug that callers name it by.",
     )
     workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
@@ -5519,14 +5769,6 @@ class CaseTask(WorkspaceModel):
         nullable=True,
         doc="The default trigger values for the task.",
     )
-    position: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-        doc=(
-            "Index of the task in its case type version's task list. Null for a "
-            "task of a default-type case."
-        ),
-    )
 
     case: Mapped[Case] = relationship("Case", back_populates="tasks")
     assignee: Mapped[User | None] = relationship("User", lazy="selectin")
@@ -5720,6 +5962,15 @@ class AgentCatalog(Base, TimestampMixin):
             "custom_provider_id IS NULL OR organization_id IS NOT NULL",
             name="custom_provider_requires_org",
         ),
+        CheckConstraint(
+            "organization_id IS NOT NULL OR (matched_model_id IS NULL AND match_source IS NULL)",
+            name="platform_no_match",
+        ),
+        CheckConstraint(
+            "(matched_model_id IS NULL AND match_source IS DISTINCT FROM 'auto') "
+            "OR (matched_model_id IS NOT NULL AND length(btrim(matched_model_id)) > 0 AND match_source IS NOT NULL)",
+            name="match_state_valid",
+        ),
         ForeignKeyConstraint(
             ["organization_id", "custom_provider_id"],
             ["agent_custom_provider.organization_id", "agent_custom_provider.id"],
@@ -5753,6 +6004,16 @@ class AgentCatalog(Base, TimestampMixin):
     model_provider: Mapped[str] = mapped_column(String(120), nullable=False)
     model_name: Mapped[str] = mapped_column(String(500), nullable=False)
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    matched_model_id: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Stored bundled models.dev match key (stable provider|base|id or lab/model)",
+    )
+    match_source: Mapped[CatalogMatchSource | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="Provenance of matched_model_id: 'auto', 'user' (NULL matched_model_id = explicit no price), or NULL",
+    )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
@@ -6164,6 +6425,11 @@ class AgentSession(WorkspaceModel):
         String(255),
         nullable=True,
         doc="Native source identity captured at fork creation",
+    )
+    imported_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=True,
+        doc="Set when the session came from a case import. Such a session is read-only.",
     )
 
     # Relationships
@@ -6965,8 +7231,17 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
+        default=lambda: None,
+        server_default=text("'high'"),
+        doc="Reasoning effort agent runs request; NULL defaults to medium (or off for non-reasoning)",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -7128,8 +7403,17 @@ class AgentPresetVersion(WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel | None] = mapped_column(
+        String(16),
+        nullable=True,
+        # Explicit NULL overrides the legacy 'high' server_default on new-pod inserts.
+        default=lambda: None,
+        server_default=text("'high'"),
+        doc="Reasoning effort agent runs request; NULL defaults to medium (or off for non-reasoning)",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

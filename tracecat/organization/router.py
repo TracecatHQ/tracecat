@@ -7,9 +7,10 @@ from sqlalchemy.exc import IntegrityError, NoResultFound
 from tracecat.auth.credentials import AuthenticatedUserOnly
 from tracecat.auth.dependencies import OrgActorRole, OrgUserRole
 from tracecat.auth.enums import CredentialChangeErrorCode
+from tracecat.auth.mfa.policy import users_with_credentials
 from tracecat.auth.schemas import SessionRead, UserUpdate
 from tracecat.auth.users import CredentialChangeError
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import has_scope, require_scope
 from tracecat.db.dependencies import AsyncDBSession, AsyncDBSessionBypass
 from tracecat.db.models import (
     Organization,
@@ -316,6 +317,14 @@ async def list_org_members(
     service = OrgService(session, role=role)
     members = await service.list_members()
     member_access = await service.list_member_access()
+    can_view_mfa = role.is_platform_superuser or has_scope(
+        role.scopes or frozenset(), "org:member:update"
+    )
+    enrolled_user_ids = (
+        await users_with_credentials(session, [user.id for user in members])
+        if can_view_mfa
+        else set()
+    )
     now = datetime.now(UTC)
 
     result: list[OrgMemberRead] = []
@@ -336,6 +345,7 @@ async def list_org_members(
                 first_name=user.first_name,
                 last_name=user.last_name,
                 last_login_at=user.last_login_at,
+                mfa_enabled=user.id in enrolled_user_ids if can_view_mfa else None,
             )
         )
 

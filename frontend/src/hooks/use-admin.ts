@@ -60,6 +60,7 @@ import {
   adminRegistrySyncRepository,
   adminResendOrganizationInvitation,
   adminResetUserMfa,
+  adminRevealAuditCustomPayload,
   adminRevokeOrganizationInvitation,
   adminSlackAppDeleteSlackApp,
   adminSlackAppGetSlackApp,
@@ -1005,6 +1006,23 @@ export function useAdminAuditSettings() {
       },
     })
 
+  const {
+    mutateAsync: revealCustomPayload,
+    isPending: revealCustomPayloadIsPending,
+  } = useMutation({
+    mutationFn: async () => {
+      const result = await adminRevealAuditCustomPayload()
+      return result.audit_webhook_custom_payload ?? null
+    },
+    onError: (error) => {
+      console.error("Failed to reveal platform audit custom payload", error)
+      toast({
+        title: "Failed to reveal custom payload",
+        description: getApiErrorDetail(error) ?? "Please try again.",
+      })
+    },
+  })
+
   return {
     auditSettings,
     auditSettingsIsLoading,
@@ -1012,6 +1030,8 @@ export function useAdminAuditSettings() {
     updateAuditSettings,
     updateAuditSettingsIsPending,
     updateAuditSettingsError,
+    revealCustomPayload,
+    revealCustomPayloadIsPending,
     testAuditWebhook,
     testAuditWebhookIsPending,
   }

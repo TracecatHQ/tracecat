@@ -59,6 +59,12 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     root: "case_dropdowns",
     summary: "Options, order and icons",
   },
+  case_closure_requirements: {
+    label: "Closure requirements",
+    abbr: "CC",
+    root: "case_closure_requirements",
+    summary: "Required built-in properties, custom fields and dropdowns",
+  },
   case_duration: {
     label: "Case durations",
     abbr: "CR",
@@ -70,12 +76,6 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     abbr: "RA",
     root: "response_actions",
     summary: "Target, inputs and icon",
-  },
-  case_type: {
-    label: "Case types",
-    abbr: "CY",
-    root: "case_types",
-    summary: "Fields, tables and tasks",
   },
   trigger: {
     label: "Triggers",

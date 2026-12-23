@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import inspect
 import json
+import operator
 import os
 import re
 import sys
@@ -18,13 +19,15 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    HttpUrl,
     TypeAdapter,
     ValidationError,
     create_model,
 )
 from pydantic_core import to_jsonable_python
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_registry import RegistrySecretType
+from tracecat_registry._internal.annotations import HttpUrlMarker
+from tracecat_registry._internal.models import RegistrySecretType
 from typing_extensions import Doc
 
 from tracecat import config
@@ -201,6 +204,7 @@ class RegisterKwargs(BaseModel):
     include_in_schema: bool = True
     requires_approval: bool = False
     required_entitlements: list[str] | None = None
+    requires_network: bool = Field(default=True)
 
 
 class Repository:
@@ -299,6 +303,7 @@ class Repository:
         include_in_schema: bool,
         requires_approval: bool = False,
         required_entitlements: list[str] | None = None,
+        requires_network: bool = True,
         template_action: TemplateAction | None = None,
         origin: str = DEFAULT_REGISTRY_ORIGIN,
     ):
@@ -323,6 +328,7 @@ class Repository:
             include_in_schema=include_in_schema,
             requires_approval=requires_approval,
             required_entitlements=required_entitlements,
+            requires_network=requires_network,
         )
 
         logger.debug(f"Registering action {reg_action.action=}")
@@ -653,6 +659,7 @@ class Repository:
             include_in_schema=validated_kwargs.include_in_schema,
             requires_approval=validated_kwargs.requires_approval,
             required_entitlements=validated_kwargs.required_entitlements,
+            requires_network=validated_kwargs.requires_network,
             args_cls=args_cls,
             args_docs=args_docs,
             rtype=rtype,
@@ -950,8 +957,16 @@ def generate_model_from_function(
         components = get_components_for_union_type(non_null_field_type)
         manually_set_components: list[Component] = []
 
+        # getattr: Annotated aliases expose __metadata__, while plain annotations do not.
         if metadata := getattr(field_annotation, "__metadata__", None):
+            replaced_meta: list[Any] = []
+            meta_changed = False
             for meta in metadata:
+                if isinstance(meta, HttpUrlMarker):
+                    replaced_meta.append(HttpUrl)
+                    meta_changed = True
+                    continue
+                replaced_meta.append(meta)
                 match meta:
                     case Doc(documentation=doc):
                         field_info_kwargs["description"] = doc
@@ -965,6 +980,10 @@ def generate_model_from_function(
                     # can render specialized editors (code, textarea, etc).
                     case _ if isinstance(getattr(meta, "component_id", None), str):
                         manually_set_components.append(meta)
+            if meta_changed:
+                field_annotation = operator.getitem(
+                    Annotated, (raw_field_type, *replaced_meta)
+                )
 
         final_components = manually_set_components or components
         if final_components:

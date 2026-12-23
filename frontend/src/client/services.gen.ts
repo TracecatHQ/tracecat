@@ -121,6 +121,7 @@ import type {
   AdminResendOrganizationInvitationResponse,
   AdminResetUserMfaData,
   AdminResetUserMfaResponse,
+  AdminRevealAuditCustomPayloadResponse,
   AdminRevokeOrganizationInvitationData,
   AdminRevokeOrganizationInvitationResponse,
   AdminSaveReferenceMatchesData,
@@ -234,6 +235,8 @@ import type {
   AgentGetProviderCredentialConfigData,
   AgentGetProviderCredentialConfigResponse,
   AgentGetProvidersStatusResponse,
+  AgentGetProviderWorkloadIdentitySetupData,
+  AgentGetProviderWorkloadIdentitySetupResponse,
   AgentGetWorkspaceProvidersStatusData,
   AgentGetWorkspaceProvidersStatusResponse,
   AgentListModelsResponse,
@@ -520,6 +523,12 @@ import type {
   CasesCompareCaseVersionData,
   CasesCompareCaseVersionResponse,
   CasesCreateCaseData,
+  CasesCreateCaseExportJobData,
+  CasesCreateCaseExportJobResponse,
+  CasesCreateCaseImportJobData,
+  CasesCreateCaseImportJobResponse,
+  CasesCreateCaseImportUploadData,
+  CasesCreateCaseImportUploadResponse,
   CasesCreateCaseResponse,
   CasesCreateCommentData,
   CasesCreateCommentResponse,
@@ -536,6 +545,12 @@ import type {
   CasesDeleteTaskData,
   CasesDeleteTaskResponse,
   CasesGetCaseData,
+  CasesGetCaseExportDownloadData,
+  CasesGetCaseExportDownloadResponse,
+  CasesGetCaseExportJobData,
+  CasesGetCaseExportJobResponse,
+  CasesGetCaseImportJobData,
+  CasesGetCaseImportJobResponse,
   CasesGetCaseResponse,
   CasesGetCaseStateData,
   CasesGetCaseStateResponse,
@@ -545,8 +560,12 @@ import type {
   CasesLinkCaseRowResponse,
   CasesListCaseDropdownValuesData,
   CasesListCaseDropdownValuesResponse,
+  CasesListCaseExportJobsData,
+  CasesListCaseExportJobsResponse,
   CasesListCaseFilterFieldsData,
   CasesListCaseFilterFieldsResponse,
+  CasesListCaseImportJobsData,
+  CasesListCaseImportJobsResponse,
   CasesListCaseLinkedTablesData,
   CasesListCaseLinkedTablesResponse,
   CasesListCaseRowsData,
@@ -583,6 +602,8 @@ import type {
   CasesSearchCasesResponse,
   CasesSetCaseDropdownValueData,
   CasesSetCaseDropdownValueResponse,
+  CasesUndoCaseImportJobData,
+  CasesUndoCaseImportJobResponse,
   CasesUnlinkCaseRowData,
   CasesUnlinkCaseRowResponse,
   CasesUpdateCaseData,
@@ -591,6 +612,8 @@ import type {
   CasesUpdateCommentResponse,
   CasesUpdateFieldData,
   CasesUpdateFieldResponse,
+  CasesUpdateFieldsOrderData,
+  CasesUpdateFieldsOrderResponse,
   CasesUpdateTaskData,
   CasesUpdateTaskResponse,
   CaseTagsCreateCaseTagData,
@@ -603,18 +626,6 @@ import type {
   CaseTagsListCaseTagsResponse,
   CaseTagsUpdateCaseTagData,
   CaseTagsUpdateCaseTagResponse,
-  CaseTypesCreateCaseTypeData,
-  CaseTypesCreateCaseTypePreviewData,
-  CaseTypesCreateCaseTypePreviewResponse,
-  CaseTypesCreateCaseTypeResponse,
-  CaseTypesDeleteCaseTypeData,
-  CaseTypesDeleteCaseTypeResponse,
-  CaseTypesGetCaseTypeData,
-  CaseTypesGetCaseTypeResponse,
-  CaseTypesListCaseTypesData,
-  CaseTypesListCaseTypesResponse,
-  CaseTypesUpdateCaseTypeData,
-  CaseTypesUpdateCaseTypeResponse,
   CaseViewsCreateCaseViewData,
   CaseViewsCreateCaseViewResponse,
   CaseViewsDeleteCaseViewData,
@@ -631,6 +642,8 @@ import type {
   CaseViewsUnpinCaseViewResponse,
   CaseViewsUpdateCaseViewData,
   CaseViewsUpdateCaseViewResponse,
+  ClearCatalogModelMatchData,
+  ClearCatalogModelMatchResponse,
   ContentPackGetContentPackData,
   ContentPackGetContentPackResponse,
   ContentPackInstallContentPackData,
@@ -708,6 +721,8 @@ import type {
   FormsValidateFormResponse,
   GetCatalogEntryData,
   GetCatalogEntryResponse,
+  GetCatalogModelMatchData,
+  GetCatalogModelMatchResponse,
   GetCustomProviderData,
   GetCustomProviderResponse,
   GetWorkspaceModelAccessData,
@@ -796,6 +811,19 @@ import type {
   McpPersonalAccessTokensListMcpPersonalAccessTokensResponse,
   McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData,
   McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse,
+  NotificationsGetUnreadCountData,
+  NotificationsGetUnreadCountResponse,
+  NotificationsListNotificationPreferencesResponse,
+  NotificationsListNotificationsData,
+  NotificationsListNotificationsResponse,
+  NotificationsMarkAllNotificationsReadData,
+  NotificationsMarkAllNotificationsReadResponse,
+  NotificationsSendMessageData,
+  NotificationsSendMessageResponse,
+  NotificationsSetNotificationPreferenceData,
+  NotificationsSetNotificationPreferenceResponse,
+  NotificationsUpdateNotificationData,
+  NotificationsUpdateNotificationResponse,
   OrganizationChangeOrgMemberEmailData,
   OrganizationChangeOrgMemberEmailResponse,
   OrganizationDeleteOrganizationData,
@@ -1091,6 +1119,8 @@ import type {
   ServiceAccountsUpdateOrganizationServiceAccountResponse,
   ServiceAccountsUpdateWorkspaceServiceAccountData,
   ServiceAccountsUpdateWorkspaceServiceAccountResponse,
+  SetCatalogModelMatchData,
+  SetCatalogModelMatchResponse,
   SettingsCheckIpAllowlistData,
   SettingsCheckIpAllowlistResponse,
   SettingsGetAgentOtelSettingsResponse,
@@ -1102,6 +1132,8 @@ import type {
   SettingsGetMfaPolicyResponse,
   SettingsGetSamlSettingsResponse,
   SettingsGetSecuritySettingsResponse,
+  SettingsGetSessionPolicyResponse,
+  SettingsRevealAuditCustomPayloadResponse,
   SettingsTestAuditWebhookData,
   SettingsTestAuditWebhookResponse,
   SettingsUpdateAgentOtelSettingsData,
@@ -1122,6 +1154,8 @@ import type {
   SettingsUpdateSamlSettingsResponse,
   SettingsUpdateSecuritySettingsData,
   SettingsUpdateSecuritySettingsResponse,
+  SettingsUpdateSessionPolicyData,
+  SettingsUpdateSessionPolicyResponse,
   SkillFoldersCreateFolderData,
   SkillFoldersCreateFolderResponse,
   SkillFoldersDeleteFolderData,
@@ -1146,6 +1180,12 @@ import type {
   SkillTagsListSkillTagsResponse,
   SkillTagsUpdateSkillTagData,
   SkillTagsUpdateSkillTagResponse,
+  SubscriptionsGetMySubscriptionData,
+  SubscriptionsGetMySubscriptionResponse,
+  SubscriptionsListSubscribersData,
+  SubscriptionsListSubscribersResponse,
+  SubscriptionsSetMySubscriptionData,
+  SubscriptionsSetMySubscriptionResponse,
   TableFoldersCreateFolderData,
   TableFoldersCreateFolderResponse,
   TableFoldersDeleteFolderData,
@@ -2565,6 +2605,20 @@ export const adminUpdateAuditSettings = (
 }
 
 /**
+ * Reveal Audit Custom Payload
+ * Explicitly reveal the stored platform audit webhook custom JSON payload.
+ * @returns AuditCustomPayloadReveal Successful Response
+ * @throws ApiError
+ */
+export const adminRevealAuditCustomPayload =
+  (): CancelablePromise<AdminRevealAuditCustomPayloadResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/admin/settings/audit/custom-payload/reveal",
+    })
+  }
+
+/**
  * Test Audit Webhook
  * Probe the submitted platform audit webhook configuration.
  * @param data The data for the request.
@@ -3474,7 +3528,7 @@ export const agentListProviderCredentialConfigs =
  * Get credential field configuration for a specific provider.
  * @param data The data for the request.
  * @param data.provider
- * @returns ProviderCredentialConfig Successful Response
+ * @returns ProviderCredentialConfigRead Successful Response
  * @throws ApiError
  */
 export const agentGetProviderCredentialConfig = (
@@ -3483,6 +3537,29 @@ export const agentGetProviderCredentialConfig = (
   return __request(OpenAPI, {
     method: "GET",
     url: "/agent/providers/{provider}/config",
+    path: {
+      provider: data.provider,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Provider Workload Identity Setup
+ * Get the issuer, subject, audience, and keys a provider must trust.
+ * @param data The data for the request.
+ * @param data.provider
+ * @returns WorkloadIdentitySetupRead Successful Response
+ * @throws ApiError
+ */
+export const agentGetProviderWorkloadIdentitySetup = (
+  data: AgentGetProviderWorkloadIdentitySetupData
+): CancelablePromise<AgentGetProviderWorkloadIdentitySetupResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/agent/providers/{provider}/workload-identity",
     path: {
       provider: data.provider,
     },
@@ -3823,6 +3900,84 @@ export const deleteCatalogEntry = (
   return __request(OpenAPI, {
     method: "DELETE",
     url: "/organization/agent-catalog/{catalog_id}",
+    path: {
+      catalog_id: data.catalogId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Catalog Model Match
+ * Return an org-scoped catalog row's active bundled match and ranked override options.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @param data.query
+ * @param data.limit
+ * @returns CatalogModelMatchRead Successful Response
+ * @throws ApiError
+ */
+export const getCatalogModelMatch = (
+  data: GetCatalogModelMatchData
+): CancelablePromise<GetCatalogModelMatchResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-catalog/{catalog_id}/model-match",
+    path: {
+      catalog_id: data.catalogId,
+    },
+    query: {
+      query: data.query,
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Set Catalog Model Match
+ * Set a persistent bundled model match override on an org-scoped catalog row.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @param data.requestBody
+ * @returns AgentCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const setCatalogModelMatch = (
+  data: SetCatalogModelMatchData
+): CancelablePromise<SetCatalogModelMatchResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/organization/agent-catalog/{catalog_id}/model-match",
+    path: {
+      catalog_id: data.catalogId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Clear Catalog Model Match
+ * Override an org-scoped catalog row to unmatched / no price.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @returns AgentCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const clearCatalogModelMatch = (
+  data: ClearCatalogModelMatchData
+): CancelablePromise<ClearCatalogModelMatchResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/agent-catalog/{catalog_id}/model-match",
     path: {
       catalog_id: data.catalogId,
     },
@@ -8686,178 +8841,6 @@ export const caseTagsDeleteCaseTag = (
 }
 
 /**
- * List Case Types
- * List the workspace's case types. The built-in default type is not listed.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.search
- * @returns Page_CaseTypeReadMinimal_ Successful Response
- * @throws ApiError
- */
-export const caseTypesListCaseTypes = (
-  data: CaseTypesListCaseTypesData
-): CancelablePromise<CaseTypesListCaseTypesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-types",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      search: data.search,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Case Type
- * Create a case type at version 1.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseTypeRead Successful Response
- * @throws ApiError
- */
-export const caseTypesCreateCaseType = (
-  data: CaseTypesCreateCaseTypeData
-): CancelablePromise<CaseTypesCreateCaseTypeResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/case-types",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Case Type Preview
- * Render a saved case type or an unsaved definition. Nothing is stored.
- *
- * With `case_id` the expressions take that case's values; without it each
- * renders as a `{name}` placeholder.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseTypePreviewRead Successful Response
- * @throws ApiError
- */
-export const caseTypesCreateCaseTypePreview = (
-  data: CaseTypesCreateCaseTypePreviewData
-): CancelablePromise<CaseTypesCreateCaseTypePreviewResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/case-types/previews",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Case Type
- * Get a case type version, latest by default, with its eligible fields.
- *
- * `default` returns the built-in default type, which allows every field.
- * @param data The data for the request.
- * @param data.ref
- * @param data.workspaceId
- * @param data.version
- * @returns CaseTypeRead Successful Response
- * @throws ApiError
- */
-export const caseTypesGetCaseType = (
-  data: CaseTypesGetCaseTypeData
-): CancelablePromise<CaseTypesGetCaseTypeResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-types/{ref}",
-    path: {
-      ref: data.ref,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      version: data.version,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Case Type
- * Update a case type. A changed definition is saved as a new version.
- *
- * Cases keep the version they were created with.
- * @param data The data for the request.
- * @param data.ref
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseTypeRead Successful Response
- * @throws ApiError
- */
-export const caseTypesUpdateCaseType = (
-  data: CaseTypesUpdateCaseTypeData
-): CancelablePromise<CaseTypesUpdateCaseTypeResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/case-types/{ref}",
-    path: {
-      ref: data.ref,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Case Type
- * Delete a case type. Fails with 409 while any case has the type.
- * @param data The data for the request.
- * @param data.ref
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseTypesDeleteCaseType = (
-  data: CaseTypesDeleteCaseTypeData
-): CancelablePromise<CaseTypesDeleteCaseTypeResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-types/{ref}",
-    path: {
-      ref: data.ref,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * List Case Views
  * List saved views: shared ones and the requesting user's personal ones.
  * @param data The data for the request.
@@ -9064,6 +9047,269 @@ export const caseViewsUnpinCaseView = (
     },
     errors: {
       422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Export Job
+ * Start exporting cases to a bundle in the background.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseExportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesCreateCaseExportJob = (
+  data: CasesCreateCaseExportJobData
+): CancelablePromise<CasesCreateCaseExportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/export-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * List Case Export Jobs
+ * List the workspace's case export jobs, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_CaseExportJobRead_ Successful Response
+ * @throws ApiError
+ */
+export const casesListCaseExportJobs = (
+  data: CasesListCaseExportJobsData
+): CancelablePromise<CasesListCaseExportJobsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/export-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      400: "Bad Request",
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Export Job
+ * Poll one case export job.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseExportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseExportJob = (
+  data: CasesGetCaseExportJobData
+): CancelablePromise<CasesGetCaseExportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/export-jobs/{job_id}",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Export Download
+ * Get a short-lived link to a finished bundle. Each call is audit-logged.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseExportDownload Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseExportDownload = (
+  data: CasesGetCaseExportDownloadData
+): CancelablePromise<CasesGetCaseExportDownloadResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/export-jobs/{job_id}/download",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Import Upload
+ * Get a short-lived link to upload a bundle straight to object storage.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseImportUploadRead Successful Response
+ * @throws ApiError
+ */
+export const casesCreateCaseImportUpload = (
+  data: CasesCreateCaseImportUploadData
+): CancelablePromise<CasesCreateCaseImportUploadResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/import-uploads",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Import Job
+ * Start a dry run or an import of an uploaded bundle in the background.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseImportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesCreateCaseImportJob = (
+  data: CasesCreateCaseImportJobData
+): CancelablePromise<CasesCreateCaseImportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/import-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * List Case Import Jobs
+ * List the workspace's case import jobs, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_CaseImportJobRead_ Successful Response
+ * @throws ApiError
+ */
+export const casesListCaseImportJobs = (
+  data: CasesListCaseImportJobsData
+): CancelablePromise<CasesListCaseImportJobsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/import-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      400: "Bad Request",
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Import Job
+ * Poll one case import job, including its migration log once finished.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseImportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesGetCaseImportJob = (
+  data: CasesGetCaseImportJobData
+): CancelablePromise<CasesGetCaseImportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/import-jobs/{job_id}",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Undo Case Import Job
+ * Delete every case an import created, in the background.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns CaseImportJobRead Successful Response
+ * @throws ApiError
+ */
+export const casesUndoCaseImportJob = (
+  data: CasesUndoCaseImportJobData
+): CancelablePromise<CasesUndoCaseImportJobResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/cases/import-jobs/{job_id}/cases",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
     },
   })
 }
@@ -10251,6 +10497,32 @@ export const casesCreateField = (
   return __request(OpenAPI, {
     method: "POST",
     url: "/workspaces/{workspace_id}/case-fields",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Fields Order
+ * Set the display order of custom case fields.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseFieldReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const casesUpdateFieldsOrder = (
+  data: CasesUpdateFieldsOrderData
+): CancelablePromise<CasesUpdateFieldsOrderResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/case-fields/order",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -12364,6 +12636,185 @@ export const mcpPersonalAccessTokensRevokeMcpPersonalAccessToken = (
       token_id: data.tokenId,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Send Message
+ * Send a message to named members, or to every member of the workspace.
+ *
+ * Needs ``workspace:read``; sending to the whole workspace also needs
+ * ``notification:broadcast``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns MessageQueued Successful Response
+ * @throws ApiError
+ */
+export const notificationsSendMessage = (
+  data: NotificationsSendMessageData
+): CancelablePromise<NotificationsSendMessageResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/notifications",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Notifications
+ * List the requesting user's notifications across workspaces, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId Only this workspace
+ * @param data.unreadOnly
+ * @param data.archived List archived items instead
+ * @param data.status Which items to list; replaces unread_only and archived
+ * @param data.type Only this notification type
+ * @param data.resourceType Only items about this kind of resource
+ * @param data.resourceId Only items about this resource
+ * @param data.limit
+ * @param data.cursor Continuation cursor
+ * @returns CursorPaginatedResponse_NotificationRead_ Successful Response
+ * @throws ApiError
+ */
+export const notificationsListNotifications = (
+  data: NotificationsListNotificationsData = {}
+): CancelablePromise<NotificationsListNotificationsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/notifications",
+    query: {
+      workspace_id: data.workspaceId,
+      unread_only: data.unreadOnly,
+      archived: data.archived,
+      status: data.status,
+      type: data.type,
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Mark All Notifications Read
+ * Mark every unread notification read, optionally in one workspace.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns NotificationBulkReadResult Successful Response
+ * @throws ApiError
+ */
+export const notificationsMarkAllNotificationsRead = (
+  data: NotificationsMarkAllNotificationsReadData
+): CancelablePromise<NotificationsMarkAllNotificationsReadResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/notifications",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Unread Count
+ * Count the requesting user's unread notifications.
+ * @param data The data for the request.
+ * @param data.workspaceId Only this workspace
+ * @returns UnreadCount Successful Response
+ * @throws ApiError
+ */
+export const notificationsGetUnreadCount = (
+  data: NotificationsGetUnreadCountData = {}
+): CancelablePromise<NotificationsGetUnreadCountResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/notifications/unread-count",
+    query: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Notification
+ * Mark one notification read or unread, or archive or restore it.
+ * @param data The data for the request.
+ * @param data.notificationId
+ * @param data.requestBody
+ * @returns NotificationRead Successful Response
+ * @throws ApiError
+ */
+export const notificationsUpdateNotification = (
+  data: NotificationsUpdateNotificationData
+): CancelablePromise<NotificationsUpdateNotificationResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/notifications/{notification_id}",
+    path: {
+      notification_id: data.notificationId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Notification Preferences
+ * List every notification type and whether the requesting user receives it.
+ * @returns NotificationPreferenceRead Successful Response
+ * @throws ApiError
+ */
+export const notificationsListNotificationPreferences =
+  (): CancelablePromise<NotificationsListNotificationPreferencesResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/notification-preferences",
+    })
+  }
+
+/**
+ * Set Notification Preference
+ * Turn one notification type on or off for the requesting user.
+ * @param data The data for the request.
+ * @param data.typeKey
+ * @param data.requestBody
+ * @returns NotificationPreferenceRead Successful Response
+ * @throws ApiError
+ */
+export const notificationsSetNotificationPreference = (
+  data: NotificationsSetNotificationPreferenceData
+): CancelablePromise<NotificationsSetNotificationPreferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/notification-preferences/{type_key}",
+    path: {
+      type_key: data.typeKey,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },
@@ -14515,7 +14966,7 @@ export const responseActionsCreateResponseAction = (
  * Update Response Action
  * Update a response action's ref, title, description, arguments, icon or revert action.
  *
- * Changing the ref fails with 409 while a case type or case task uses it.
+ * Changing the ref fails with 409 while a case task uses it.
  * @param data The data for the request.
  * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
@@ -15169,7 +15620,7 @@ export const scimGetUser = (
 
 /**
  * Replace User
- * Replace the login, provider identifier, and active state of a user.
+ * Replace the login, profile names, provider identifier, and active state of a user.
  * @param data The data for the request.
  * @param data.resourceId
  * @param data.requestBody
@@ -15195,7 +15646,7 @@ export const scimReplaceUser = (
 
 /**
  * Patch User
- * Apply a PatchOp to the login, the provider identifier, or ``active``.
+ * Apply a PatchOp to the login, profile names, provider identifier, or ``active``.
  * @param data The data for the request.
  * @param data.resourceId
  * @param data.requestBody
@@ -16533,6 +16984,20 @@ export const settingsUpdateAuditSettings = (
 }
 
 /**
+ * Reveal Audit Custom Payload
+ * Explicitly reveal the stored audit webhook custom JSON payload.
+ * @returns AuditCustomPayloadReveal Successful Response
+ * @throws ApiError
+ */
+export const settingsRevealAuditCustomPayload =
+  (): CancelablePromise<SettingsRevealAuditCustomPayloadResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/settings/audit/custom-payload/reveal",
+    })
+  }
+
+/**
  * Get Security Settings
  * @returns SecuritySettingsRead Successful Response
  * @throws ApiError
@@ -16601,6 +17066,45 @@ export const settingsUpdateMfaPolicy = (
   return __request(OpenAPI, {
     method: "PATCH",
     url: "/settings/security/mfa",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Session Policy
+ * How long members of the organization stay signed in.
+ * @returns SessionPolicyRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetSessionPolicy =
+  (): CancelablePromise<SettingsGetSessionPolicyResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/security/session-policy",
+    })
+  }
+
+/**
+ * Update Session Policy
+ * Set or remove the organization's maximum sign-in session length.
+ *
+ * A member of several organizations gets the shortest limit any of them
+ * sets. Sessions already older than the new limit end on their next request.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns SessionPolicyRead Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateSessionPolicy = (
+  data: SettingsUpdateSessionPolicyData
+): CancelablePromise<SettingsUpdateSessionPolicyResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/security/session-policy",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
@@ -17045,6 +17549,96 @@ export const skillTagsDeleteSkillTag = (
       tag_id: data.tagId,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Subscribers
+ * List the users subscribed to a resource.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.limit
+ * @param data.cursor Continuation cursor
+ * @returns CursorPaginatedResponse_SubscriberRead_ Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsListSubscribers = (
+  data: SubscriptionsListSubscribersData
+): CancelablePromise<SubscriptionsListSubscribersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/subscriptions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get My Subscription
+ * Get the requesting user's subscription to a resource.
+ * @param data The data for the request.
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.workspaceId
+ * @returns MySubscriptionRead Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsGetMySubscription = (
+  data: SubscriptionsGetMySubscriptionData
+): CancelablePromise<SubscriptionsGetMySubscriptionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me",
+    path: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Set My Subscription
+ * Subscribe to, or mute, a resource as the requesting user.
+ * @param data The data for the request.
+ * @param data.resourceType
+ * @param data.resourceId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns MySubscriptionRead Successful Response
+ * @throws ApiError
+ */
+export const subscriptionsSetMySubscription = (
+  data: SubscriptionsSetMySubscriptionData
+): CancelablePromise<SubscriptionsSetMySubscriptionResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me",
+    path: {
+      resource_type: data.resourceType,
+      resource_id: data.resourceId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },
@@ -19984,6 +20578,7 @@ export const workflowExecutionsCreateWorkflowExecution = (
  * @param data.searchTerm Filter by workflow title or alias.
  * @param data.relation
  * @param data.caseTaskId Filter by the case task that started the run.
+ * @param data.fromCaseTask Only runs started from a case task: response action runs, with their reverts and checks.
  * @param data.workflowId
  * @param data.limit
  * @param data.cursor
@@ -20014,6 +20609,7 @@ export const workflowExecutionsSearchWorkflowExecutions = (
       search_term: data.searchTerm,
       relation: data.relation,
       case_task_id: data.caseTaskId,
+      from_case_task: data.fromCaseTask,
       workflow_id: data.workflowId,
       limit: data.limit,
       cursor: data.cursor,

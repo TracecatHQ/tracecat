@@ -188,6 +188,23 @@ describe("SessionsTable status", () => {
     expect(screen.getByLabelText("Completed")).toBeInTheDocument()
     expect(screen.queryByRole("button", { expanded: true })).toBeNull()
   })
+
+  it("aligns the title header with the first status cell", () => {
+    mockPreview = false
+    renderRows([sessionItem("aligned", null)])
+
+    const header = screen.getByText("Title")
+    const headerGrid = header.parentElement
+    const status = screen.getByLabelText("Completed")
+    const row = status.closest('[role="button"]')
+
+    expect(headerGrid?.firstElementChild).toBe(header)
+    expect(header).toHaveClass("pl-1.5")
+    expect(headerGrid).toHaveClass("pr-4")
+    expect(row?.firstElementChild).toContainElement(status)
+    expect(row).toHaveClass("pr-4")
+    expect(row?.getAttribute("style")).toBe(headerGrid?.getAttribute("style"))
+  })
 })
 
 describe("SessionsTable source", () => {
@@ -256,6 +273,25 @@ describe("SessionsTable source", () => {
     expect(badge).toBeInTheDocument()
     expect(badge.closest("a")).toBeNull()
     expect(screen.queryByText("Test")).not.toBeInTheDocument()
+  })
+
+  it("renders a named extension trigger as an unlinked badge with its name", () => {
+    mockPreview = false
+    renderRows([
+      {
+        ...sessionItem("eq-trigger", null),
+        entity_type: "agent_preset",
+        trigger: {
+          id: "00000000-0000-4000-8000-000000000088",
+          name: "firewall-queue",
+          kind: "event_queue",
+        },
+      },
+    ])
+
+    const name = screen.getByText("firewall-queue")
+    expect(name).toBeInTheDocument()
+    expect(name.closest("a")).toBeNull()
   })
 
   it("respects saved-view column settings when source is hidden", () => {

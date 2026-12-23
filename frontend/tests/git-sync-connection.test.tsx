@@ -2,7 +2,13 @@
  * @jest-environment jsdom
  */
 
-import { render, screen, waitFor, within } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type {
   GitBranchInfo,
@@ -180,6 +186,16 @@ function providerSelect() {
   return screen.getByRole("combobox", { name: "Provider" })
 }
 
+/** Render the panel and open its "Connect a repository" dialog, if offered. */
+function renderConnect(ui: Parameters<typeof render>[0]) {
+  const view = render(ui)
+  const open = screen.queryByRole("button", { name: "Connect repository" })
+  if (open) {
+    fireEvent.click(open)
+  }
+  return view
+}
+
 beforeEach(() => {
   jest.clearAllMocks()
   mockUpdateWorkspace.mockResolvedValue(undefined)
@@ -189,7 +205,9 @@ describe("GitSyncConnectionPanel remote line", () => {
   it("connects a typed GitHub repository on Enter", async () => {
     const user = userEvent.setup()
     const onSaved = jest.fn()
-    render(<GitSyncConnectionPanel workspace={setup()} onSaved={onSaved} />)
+    renderConnect(
+      <GitSyncConnectionPanel workspace={setup()} onSaved={onSaved} />
+    )
 
     expect(
       screen.getByRole("heading", { name: "Connect a repository" })
@@ -223,7 +241,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("fills the input from the app repository list", async () => {
     const user = userEvent.setup()
-    render(<GitSyncConnectionPanel workspace={setup()} />)
+    renderConnect(<GitSyncConnectionPanel workspace={setup()} />)
 
     expect(screen.getByText("Private")).toBeInTheDocument()
     expect(screen.getByText("Public")).toBeInTheDocument()
@@ -246,7 +264,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("filters the list and reports no match", async () => {
     const user = userEvent.setup()
-    render(<GitSyncConnectionPanel workspace={setup()} />)
+    renderConnect(<GitSyncConnectionPanel workspace={setup()} />)
 
     await user.type(repositoryInput(), "TracecatHQ/play")
     expect(
@@ -267,7 +285,7 @@ describe("GitSyncConnectionPanel remote line", () => {
     ],
   ])("blocks repositories the GitHub App can't reach", async (scopes, hint) => {
     const user = userEvent.setup()
-    render(<GitSyncConnectionPanel workspace={setup({ scopes })} />)
+    renderConnect(<GitSyncConnectionPanel workspace={setup({ scopes })} />)
 
     await user.type(
       repositoryInput(),
@@ -282,7 +300,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("still saves a pasted URL when the list can't load", async () => {
     const user = userEvent.setup()
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({
           repositoryHook: {
@@ -314,7 +332,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("keeps github.com required when the list can't load", async () => {
     const user = userEvent.setup()
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({
           repositoryHook: {
@@ -337,7 +355,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("waits for the app's repository list before connecting", async () => {
     const user = userEvent.setup()
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({
           repositoryHook: {
@@ -358,7 +376,7 @@ describe("GitSyncConnectionPanel remote line", () => {
   })
 
   it("shows skeleton rows while the list loads", () => {
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({
           repositoryHook: {
@@ -373,7 +391,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("uses the organization's GitLab host and rejects other hosts", async () => {
     const user = userEvent.setup()
-    render(
+    renderConnect(
       <GitSyncConnectionPanel workspace={setup({ providers: GITLAB_ONLY })} />
     )
 
@@ -427,7 +445,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("asks where the repository is when several providers are set up", async () => {
     const user = userEvent.setup()
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({
           providers: {
@@ -461,7 +479,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it("lets viewers without provider status pick a provider explicitly", async () => {
     const user = userEvent.setup()
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({ providers: { kind: "unknown" } })}
       />
@@ -494,14 +512,11 @@ describe("GitSyncConnectionPanel remote line", () => {
   it.each([
     [
       ["org:vcs:update"],
-      "Set up GitHub, GitLab or Bitbucket once in Organization › Git providers. Every workspace can then connect a repository.",
+      "Set up a Git provider for your organization to connect a repository.",
     ],
-    [
-      [],
-      "Ask an org admin to set one up in Organization › Git providers. You can connect a repository here once they have.",
-    ],
+    [[], "Ask an organization admin to set up a Git provider."],
   ])("blocks the flow when the org has no provider", (scopes, body) => {
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({
           scopes,
@@ -510,9 +525,7 @@ describe("GitSyncConnectionPanel remote line", () => {
       />
     )
 
-    expect(
-      screen.getByText("Your organization hasn't set up a Git provider")
-    ).toBeInTheDocument()
+    expect(screen.getByText("No Git provider set up")).toBeInTheDocument()
     expect(screen.getByText(body)).toBeInTheDocument()
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
     const link = screen.queryByRole("link", { name: /Set up a Git provider/ })
@@ -524,7 +537,7 @@ describe("GitSyncConnectionPanel remote line", () => {
   })
 
   it("shows no remote line while provider status loads", () => {
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({ providers: { kind: "loading" } })}
       />
@@ -535,7 +548,7 @@ describe("GitSyncConnectionPanel remote line", () => {
   it("prefills the full URL when the stored connection pins a ref", async () => {
     const user = userEvent.setup()
     const url = "git+ssh://git@github.com/TracecatHQ/detections.git@release"
-    render(
+    renderConnect(
       <GitSyncConnectionPanel
         workspace={setup({ gitRepoUrl: url, gitProvider: "github" })}
       />
@@ -580,7 +593,7 @@ describe("GitSyncConnectionPanel connected repository", () => {
     expect(useGitSyncProviders).toHaveBeenLastCalledWith({ enabled: false })
   })
 
-  it("changes the repository in its row and stays on the page", async () => {
+  it("changes the repository in a dialog and stays on the page", async () => {
     const user = userEvent.setup()
     const onSaved = jest.fn()
     render(
@@ -594,9 +607,7 @@ describe("GitSyncConnectionPanel connected repository", () => {
     expect(repositoryInput()).toHaveValue(url)
     expect(repositoryInput()).toHaveFocus()
     expect(
-      screen.getByText(
-        "Changing the repository clears any preview on this page."
-      )
+      screen.getByText(/Changing the repository clears any preview/)
     ).toBeInTheDocument()
 
     // Focus selected the prefill, so typing replaces it.
@@ -624,7 +635,7 @@ describe("GitSyncConnectionPanel connected repository", () => {
     ).toBeInTheDocument()
   })
 
-  it("closes the row editor without saving on cancel or no change", async () => {
+  it("closes the dialog without saving on close or no change", async () => {
     const user = userEvent.setup()
     render(
       <GitSyncConnectionPanel
@@ -640,7 +651,7 @@ describe("GitSyncConnectionPanel connected repository", () => {
 
     await user.click(screen.getByRole("button", { name: "Change" }))
     await user.keyboard("git@github.com:TracecatHQ/playbooks.git")
-    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    await user.click(screen.getByRole("button", { name: "Close" }))
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
     expect(screen.getByText("TracecatHQ/detections")).toBeInTheDocument()
     expect(mockUpdateWorkspace).not.toHaveBeenCalled()
@@ -804,9 +815,7 @@ describe("GitSyncView connection", () => {
     expect(screen.getByText("No repository connected")).toBeInTheDocument()
     expect(screen.getByTestId("sync-operation-status")).toBeInTheDocument()
     expect(
-      screen.getByText(
-        "Ask a workspace admin to connect one. Once it's connected, you can push and pull here."
-      )
+      screen.getByText("Ask a workspace admin to connect one.")
     ).toBeInTheDocument()
     expect(useGitHubAppRepositories).not.toHaveBeenCalled()
   })
@@ -826,7 +835,7 @@ describe("GitSyncView connection", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("renders the remote line inline for admins without a repository", () => {
+  it("offers the connect dialog to admins without a repository", () => {
     render(
       <GitSyncView workspace={setup()} canPush canPull canManageConnection />
     )
@@ -834,7 +843,9 @@ describe("GitSyncView connection", () => {
     expect(
       screen.getByRole("heading", { name: "Connect a repository" })
     ).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Connect" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Connect repository" })
+    ).toBeInTheDocument()
   })
 
   it("opens the connection from the header and goes back to changes", async () => {

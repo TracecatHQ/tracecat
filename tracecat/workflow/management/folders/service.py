@@ -9,8 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from tracecat.authz.controls import has_scope, require_scope
-from tracecat.case_types.references import ensure_workflows_not_referenced
+from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     Workflow,
@@ -555,13 +554,6 @@ class WorkflowFolderService(BaseWorkspaceService):
             )
         )
         workflow_ids = list(result.scalars().all())
-        # Each delete below commits, so check every workflow before the first
-        await ensure_workflows_not_referenced(
-            self.session,
-            self.workspace_id,
-            workflow_ids,
-            show_names=has_scope(self.role.scopes or frozenset(), "case:read"),
-        )
         management = WorkflowsManagementService(self.session, role=self.role)
         for workflow_id in workflow_ids:
             await management.delete_workflow(WorkflowUUID.new(workflow_id))

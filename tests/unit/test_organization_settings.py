@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import orjson
 import pytest
 from fastapi import HTTPException
-from pydantic import HttpUrl
+from pydantic import HttpUrl, SecretStr
 from pydantic_core import to_jsonable_python
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,7 @@ from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.models import OrganizationDomain
 from tracecat.exceptions import TracecatConflictError
+from tracecat.headers import HeaderPatch
 from tracecat.organization.domains import normalize_domain
 from tracecat.settings import service as settings_service_module
 from tracecat.settings.constants import SENSITIVE_SETTINGS_KEYS
@@ -310,6 +311,58 @@ async def test_update_audit_custom_headers_encrypted_at_rest(
     assert setting.is_encrypted is True
     assert service.get_value(setting) == custom_headers
     assert setting.value != orjson.dumps(custom_headers, option=orjson.OPT_SORT_KEYS)
+
+
+@pytest.mark.anyio
+async def test_update_audit_custom_header_patch_merges_and_clears(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Per-header patches merge into stored headers and clear when empty."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_custom_headers={
+                "Authorization": "Bearer old-token",
+                "X-Tracecat-Source": "audit",
+            }
+        )
+    )
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_custom_header_patch=HeaderPatch(
+                set={
+                    "authorization": SecretStr("Bearer new-token"),
+                    "X-Env": SecretStr("prod"),
+                },
+                remove=["x-tracecat-source"],
+            )
+        )
+    )
+    stored, failed = await service.get_stored_audit_webhook_headers()
+    assert failed is False
+    assert stored == {"authorization": "Bearer new-token", "X-Env": "prod"}
+
+    # Updating an unrelated field leaves stored headers untouched.
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_verify_ssl=False)
+    )
+    stored_after_unrelated, _ = await service.get_stored_audit_webhook_headers()
+    assert stored_after_unrelated == {
+        "authorization": "Bearer new-token",
+        "X-Env": "prod",
+    }
+
+    # Removing every header clears the stored mapping to None.
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_custom_header_patch=HeaderPatch(
+                remove=["authorization", "X-Env"]
+            )
+        )
+    )
+    stored_cleared, _ = await service.get_stored_audit_webhook_headers()
+    assert stored_cleared is None
 
 
 @pytest.mark.anyio

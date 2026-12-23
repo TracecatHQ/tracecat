@@ -59,3 +59,25 @@ it("shows an empty-string from value", () => {
   expect(screen.getByText('From ""')).toBeInTheDocument()
   expect(screen.queryByText(/^To /)).not.toBeInTheDocument()
 })
+
+it("shows all durations without pagination controls", () => {
+  render(
+    <TooltipProvider>
+      <CaseDurationsTable
+        durations={Array.from({ length: 11 }, (_, index) => ({
+          ...duration,
+          id: `duration-${index}`,
+          name: `Duration ${index + 1}`,
+        }))}
+        onDeleteDuration={jest.fn()}
+        onUpdateDuration={jest.fn()}
+      />
+    </TooltipProvider>
+  )
+
+  expect(screen.getByText("11 durations")).toBeInTheDocument()
+  expect(screen.getByText("Duration 11")).toBeInTheDocument()
+  expect(screen.queryByText("Limit")).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Previous page" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull()
+})

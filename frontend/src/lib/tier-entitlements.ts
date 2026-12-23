@@ -70,7 +70,7 @@ const ENTITLEMENT_GROUP_SPECS: ReadonlyArray<{
   {
     id: "cases",
     title: "Cases",
-    keys: ["case_addons", "custom_views", "forms"],
+    keys: ["case_addons", "custom_views", "case_import_export", "forms"],
   },
   {
     id: "automation",

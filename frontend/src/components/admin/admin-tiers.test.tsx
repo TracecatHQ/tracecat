@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import {
   adminCreateTier,
+  adminDeleteTier,
   adminGetOrganization,
   adminGetOrgTier,
   adminGetTier,
@@ -16,11 +17,11 @@ import {
 } from "@/client"
 import { AdminOrgTierDialog } from "@/components/admin/admin-org-tier-dialog"
 import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
-import { AdminTierOrganizationsPanel } from "@/components/admin/admin-tier-organizations-panel"
 import { AdminTiersTable } from "@/components/admin/admin-tiers-table"
 import { CreateTierDialog } from "@/components/admin/create-tier-dialog"
+import { PAGE_TABLE_ACTION_CELL_GUTTER_CLASS } from "@/components/page-toolbar"
+import { toast } from "@/components/ui/use-toast"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
-import { resolveOrgTierAssignments } from "@/lib/tier-limits"
 
 jest.mock("@/client", () => {
   const actual = jest.requireActual("@/client")
@@ -38,11 +39,24 @@ jest.mock("@/client", () => {
   }
 })
 
+let mockMultiTenant = true
+
+jest.mock("@/lib/hooks", () => ({
+  ...jest.requireActual("@/lib/hooks"),
+  useAppInfo: () => ({ appInfo: { ee_multi_tenant: mockMultiTenant } }),
+}))
+
+jest.mock("@/components/ui/use-toast", () => ({
+  ...jest.requireActual("@/components/ui/use-toast"),
+  toast: jest.fn(),
+}))
+
 const api = {
   listTiers: jest.mocked(adminListTiers),
   getTier: jest.mocked(adminGetTier),
   createTier: jest.mocked(adminCreateTier),
   updateTier: jest.mocked(adminUpdateTier),
+  deleteTier: jest.mocked(adminDeleteTier),
   getOrg: jest.mocked(adminGetOrganization),
   getOrgTier: jest.mocked(adminGetOrgTier),
   updateOrgTier: jest.mocked(adminUpdateOrgTier),
@@ -100,15 +114,6 @@ const ORG_ALPHA: OrgRead = {
   updated_at: "2026-01-01T00:00:00Z",
 }
 
-const ORG_BETA: OrgRead = {
-  id: "org-beta",
-  name: "Fabrikam IR",
-  slug: "fabrikam-ir",
-  is_active: true,
-  created_at: "2026-01-01T00:00:00Z",
-  updated_at: "2026-01-01T00:00:00Z",
-}
-
 const ORG_ALPHA_TIER: OrganizationTierRead = {
   id: "ot-alpha",
   organization_id: ORG_ALPHA.id,
@@ -141,6 +146,7 @@ function renderWithQuery(ui: ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockMultiTenant = true
 })
 
 describe("AdminTiersTable", () => {
@@ -148,7 +154,6 @@ describe("AdminTiersTable", () => {
     api.listTiers.mockResolvedValue([ENTERPRISE_TIER, STARTER_TIER])
     api.getFeatureFlags.mockResolvedValue({ enabled_features: [] })
 
-    const onSelectTierOrgs = jest.fn()
     renderWithQuery(
       <AdminTiersTable
         orgCountByTierId={
@@ -158,16 +163,13 @@ describe("AdminTiersTable", () => {
           ])
         }
         overrideOrgCountByTierId={new Map([[STARTER_TIER.id, 2]])}
-        onSelectTierOrgs={onSelectTierOrgs}
       />
     )
 
     expect(
-      await screen.findByText("Concurrency limits are off for this deployment")
-    ).toBeInTheDocument()
-    expect(screen.getByText("workflow-concurrency-limits")).toBeInTheDocument()
-    expect(
-      screen.getByText(/API rate limits remain enforced/i)
+      await screen.findByText(
+        "Concurrency limits are off. API rate limits remain enforced."
+      )
     ).toBeInTheDocument()
 
     const enterpriseRow = screen.getByText("Enterprise").closest("tr")
@@ -178,19 +180,20 @@ describe("AdminTiersTable", () => {
 
     await userEvent.click(
       within(enterpriseRow as HTMLElement).getByRole("button", {
-        name: /3 of 21 features enabled on Enterprise/,
+        name: /3 of 22 features enabled on Enterprise/,
       })
     )
     expect(await screen.findByText("Enterprise features")).toBeInTheDocument()
     expect(screen.getByText("Agent Addons")).toBeInTheDocument()
 
     const starterRow = screen.getByText("Starter").closest("tr")
-    await userEvent.click(
-      within(starterRow as HTMLElement).getByRole("button", {
-        name: /12.*2 overrides/,
-      })
-    )
-    expect(onSelectTierOrgs).toHaveBeenCalledWith(STARTER_TIER.id)
+    expect(starterRow).toHaveTextContent(/12.*2 overrides/)
+    const starterMenu = within(starterRow as HTMLElement).getByRole("button", {
+      name: "Open menu for Starter",
+    })
+    expect(
+      starterMenu.closest("td")?.querySelector(".flex.justify-end")
+    ).toHaveClass(PAGE_TABLE_ACTION_CELL_GUTTER_CLASS)
   })
 
   it("hides the concurrency banner when workflow-concurrency-limits is enabled", async () => {
@@ -203,7 +206,9 @@ describe("AdminTiersTable", () => {
 
     await screen.findByText("Enterprise")
     expect(
-      screen.queryByText("Concurrency limits are off for this deployment")
+      screen.queryByText(
+        "Concurrency limits are off. API rate limits remain enforced."
+      )
     ).not.toBeInTheDocument()
   })
 
@@ -233,7 +238,7 @@ describe("AdminTiersTable", () => {
       "aria-sort",
       "ascending"
     )
-    const rowsAsc = screen.getAllByRole("row").slice(2)
+    const rowsAsc = screen.getAllByRole("row").slice(1)
     expect(within(rowsAsc[0]).getByText("Starter")).toBeInTheDocument()
     expect(within(rowsAsc[1]).getByText("Enterprise")).toBeInTheDocument()
 
@@ -246,7 +251,7 @@ describe("AdminTiersTable", () => {
       "aria-sort",
       "descending"
     )
-    const rowsDesc = screen.getAllByRole("row").slice(2)
+    const rowsDesc = screen.getAllByRole("row").slice(1)
     expect(within(rowsDesc[0]).getByText("Enterprise")).toBeInTheDocument()
     expect(within(rowsDesc[1]).getByText("Starter")).toBeInTheDocument()
   })
@@ -429,6 +434,15 @@ describe("AdminOrgTierDialog", () => {
     const actionsRow = screen.getByText("Concurrent actions").closest("tr")
     await userEvent.click(
       within(actionsRow as HTMLElement).getByRole("button", {
+        name: "Open menu",
+      })
+    )
+    expect(
+      screen.getByRole("menuitem", { name: "Reset to tier" })
+    ).toBeVisible()
+    await userEvent.keyboard("{Escape}")
+    await userEvent.click(
+      within(actionsRow as HTMLElement).getByRole("button", {
         name: "Reset to tier",
       })
     )
@@ -523,74 +537,90 @@ describe("AdminOrgTierDialog", () => {
   })
 })
 
-describe("AdminTierOrganizationsPanel", () => {
-  it("lists organizations by tier and searches across all tiers", async () => {
-    const { orgSummaries, orgCountByTierId } = resolveOrgTierAssignments(
-      [ORG_ALPHA, ORG_BETA],
-      [
-        ORG_ALPHA_TIER,
-        {
-          ...ORG_ALPHA_TIER,
-          id: "ot-beta",
-          organization_id: ORG_BETA.id,
-          tier_id: ENTERPRISE_TIER.id,
-          max_concurrent_actions: null,
-          api_rate_limit: null,
-          tier: ENTERPRISE_TIER,
-        },
-      ],
-      [ENTERPRISE_TIER, STARTER_TIER]
-    )
-
-    const onSelectTier = jest.fn()
-    renderWithQuery(
-      <AdminTierOrganizationsPanel
-        tiers={[ENTERPRISE_TIER, STARTER_TIER]}
-        orgSummaries={orgSummaries}
-        orgCountByTierId={orgCountByTierId}
-        selectedTierId={ENTERPRISE_TIER.id}
-        onSelectTier={onSelectTier}
-      />
-    )
-
-    expect(screen.getByText("Organizations on Enterprise")).toBeInTheDocument()
-    expect(screen.getByText("Fabrikam IR")).toBeInTheDocument()
-    expect(screen.queryByText("Northwind SOC")).not.toBeInTheDocument()
-
-    // Search ignores selected tier and finds Northwind SOC on Starter
-    const search = screen.getByLabelText("Search organizations")
-    await userEvent.type(search, "northwind")
-    expect(screen.getByText("Search results in all tiers")).toBeInTheDocument()
-    expect(screen.getByText("Northwind SOC")).toBeInTheDocument()
-    expect(screen.getByText("2 overrides")).toBeInTheDocument()
-    expect(screen.queryByText("Fabrikam IR")).not.toBeInTheDocument()
-
-    // No match state
-    await userEvent.clear(search)
-    await userEvent.type(search, "no-such-org")
-    expect(
-      screen.getByText(
-        "No organization matches. Check the spelling, or clear the search to browse by tier."
-      )
-    ).toBeInTheDocument()
+describe("tier changes without multi-tenancy", () => {
+  beforeEach(() => {
+    mockMultiTenant = false
   })
 
-  it("surfaces organization query errors instead of rendering an empty list", () => {
-    renderWithQuery(
-      <AdminTierOrganizationsPanel
-        tiers={[ENTERPRISE_TIER]}
-        orgSummaries={[]}
-        selectedTierId={ENTERPRISE_TIER.id}
-        onSelectTier={jest.fn()}
-        error={new Error("Request failed")}
-      />
+  function expectLicenseToast() {
+    expect(toast).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Enterprise license required" })
+    )
+  }
+
+  it("does not create a tier", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER])
+
+    renderWithQuery(<CreateTierDialog />)
+
+    await userEvent.click(screen.getByRole("button", { name: "Create tier" }))
+    await userEvent.type(
+      await screen.findByPlaceholderText("Enterprise"),
+      "Pro"
+    )
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Create tier",
+      })
     )
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Failed to load organizations."
+    await waitFor(expectLicenseToast)
+    expect(api.createTier).not.toHaveBeenCalled()
+  })
+
+  it("does not update a tier", async () => {
+    api.getTier.mockResolvedValue(ENTERPRISE_TIER)
+
+    renderWithQuery(
+      <AdminTierEditDialog tierId={ENTERPRISE_TIER.id} orgCount={4} open />
     )
-    expect(
-      screen.queryByText("No organizations on this tier.")
-    ).not.toBeInTheDocument()
+
+    const toolCallsInput = await screen.findByLabelText("Concurrent tool calls")
+    await userEvent.clear(toolCallsInput)
+    await userEvent.type(toolCallsInput, "75")
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(expectLicenseToast)
+    expect(api.updateTier).not.toHaveBeenCalled()
+  })
+
+  it("does not delete a tier", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER, STARTER_TIER])
+    api.getFeatureFlags.mockResolvedValue({ enabled_features: [] })
+
+    renderWithQuery(<AdminTiersTable />)
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Open menu for Enterprise" })
+    )
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Delete" })
+    )
+    await userEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      })
+    )
+
+    await waitFor(expectLicenseToast)
+    expect(api.deleteTier).not.toHaveBeenCalled()
+  })
+
+  it("does not update an organization's tier or overrides", async () => {
+    api.getOrg.mockResolvedValue(ORG_ALPHA)
+    api.getOrgTier.mockResolvedValue(ORG_ALPHA_TIER)
+    api.listTiers.mockResolvedValue([STARTER_TIER])
+
+    renderWithQuery(<AdminOrgTierDialog orgId={ORG_ALPHA.id} open />)
+
+    await screen.findByText("2 overrides on this organization.")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reset all to tier" })
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(expectLicenseToast)
+    expect(api.updateOrgTier).not.toHaveBeenCalled()
   })
 })

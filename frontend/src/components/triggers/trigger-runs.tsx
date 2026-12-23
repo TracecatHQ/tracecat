@@ -14,12 +14,21 @@ import type {
   TriggerStoppedEventRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import { getExecutionStatusIcon } from "@/components/executions/nav"
 import {
-  FilterMultiSelect,
-  type FilterOption,
-} from "@/components/filters/filter-multi-select"
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import { getExecutionStatusIcon } from "@/components/executions/nav"
+import type { FilterOption } from "@/components/filters/filter-multi-select"
+import {
+  createEmptyMultiFilter,
+  isMultiFilterActive,
+  type MultiFilterState,
+  matchesMultiFilter,
+} from "@/components/filters/multi-filter"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
+import { getTriggerOriginHref } from "@/components/triggers/trigger-kind-icons"
 import { Button } from "@/components/ui/button"
 import {
   type TriggerPagedList,
@@ -114,17 +123,74 @@ export function TriggerRunsPanel({
   workspaceId: string
   trigger: TriggerRead
 }) {
-  const [statuses, setStatuses] = useState<TriggerRunStatus[]>([])
-  const [targets, setTargets] = useState<string[]>([])
-  const target = targets.at(0)
-  let filters: TriggerRunFilters = { statuses }
-  if (target === AGENTS_TARGET) {
+  const [statusFilter, setStatusFilter] = useState<
+    MultiFilterState<TriggerRunStatus>
+  >(createEmptyMultiFilter)
+  const [targetFilter, setTargetFilter] = useState<MultiFilterState<string>>(
+    createEmptyMultiFilter
+  )
+  const serverStatuses =
+    statusFilter.mode === "include" ? statusFilter.values : []
+  const singleTarget =
+    targetFilter.mode === "include" && targetFilter.values.length === 1
+      ? targetFilter.values[0]
+      : undefined
+  let filters: TriggerRunFilters = { statuses: serverStatuses }
+  if (singleTarget === AGENTS_TARGET) {
     filters = { ...filters, targetType: "agent" }
-  } else if (target) {
-    filters = { ...filters, workflowId: target }
+  } else if (singleTarget) {
+    filters = { ...filters, workflowId: singleTarget }
   }
   const runs = useTriggerRuns(workspaceId, trigger.id, { filters })
-  const filtered = statuses.length > 0 || target !== undefined
+  const targetOptions = runTargetOptions(trigger)
+  const hasMultipleTargets = trigger.bindings.length > 1
+  const hasFilterChips =
+    isMultiFilterActive(statusFilter) ||
+    (hasMultipleTargets && isMultiFilterActive(targetFilter))
+  const filteredRuns = {
+    ...runs,
+    items: runs.items.filter((run) => {
+      const runTarget =
+        run.target_type === "agent" ? AGENTS_TARGET : (run.workflow_id ?? "")
+      return (
+        matchesMultiFilter(run.status, statusFilter) &&
+        (!hasMultipleTargets || matchesMultiFilter(runTarget, targetFilter))
+      )
+    }),
+  }
+
+  const runFilterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "status",
+      label: "Status",
+      icon: <CircleDotIcon className="size-3.5 text-muted-foreground" />,
+      options: RUN_STATUS_FILTER_OPTIONS,
+      value: statusFilter.values,
+      onChange: (values) =>
+        setStatusFilter((prev) => ({
+          ...prev,
+          values: values.filter((v): v is TriggerRunStatus =>
+            RUN_STATUS_FILTER_OPTIONS.some((option) => option.value === v)
+          ),
+        })),
+    },
+    ...(hasMultipleTargets
+      ? [
+          {
+            kind: "multi" as const,
+            key: "target",
+            label: "Target",
+            icon: <WorkflowIcon className="size-3.5 text-muted-foreground" />,
+            options: targetOptions,
+            value: targetFilter.values,
+            onChange: (values: string[]) =>
+              setTargetFilter((prev) => ({ ...prev, values })),
+          },
+        ]
+      : []),
+  ]
+
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -132,39 +198,58 @@ export function TriggerRunsPanel({
           Workflow runs and agent sessions this trigger started, running ones
           first.
         </p>
-        <div className="ml-auto flex items-center gap-2">
-          <FilterMultiSelect
-            placeholder="Status"
-            icon={CircleDotIcon}
-            value={statuses}
-            options={RUN_STATUS_FILTER_OPTIONS}
-            onChange={setStatuses}
-            mode="include"
-            onModeChange={() => {}}
-            allowExclude={false}
-          />
-          {trigger.bindings.length > 1 ? (
-            <FilterMultiSelect
-              placeholder="Target"
-              icon={WorkflowIcon}
-              value={targets}
-              options={runTargetOptions(trigger)}
-              // One target at a time: the last pick replaces the first.
-              onChange={(values) => {
-                const last = values.at(-1)
-                setTargets(last ? [last] : [])
-              }}
-              mode="include"
-              onModeChange={() => {}}
-              allowExclude={false}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {isMultiFilterActive(statusFilter) ? (
+            <CaseMultiFilterChip
+              label="Status"
+              noun="status"
+              icon={
+                <CircleDotIcon className="size-3.5 text-muted-foreground" />
+              }
+              options={RUN_STATUS_FILTER_OPTIONS}
+              value={statusFilter.values}
+              onChange={(values) =>
+                setStatusFilter((prev) => ({
+                  ...prev,
+                  values: values.filter((v): v is TriggerRunStatus =>
+                    RUN_STATUS_FILTER_OPTIONS.some(
+                      (option) => option.value === v
+                    )
+                  ),
+                }))
+              }
+              mode={statusFilter.mode}
+              onModeChange={(mode) =>
+                setStatusFilter((prev) => ({ ...prev, mode }))
+              }
             />
           ) : null}
+          {hasMultipleTargets && isMultiFilterActive(targetFilter) ? (
+            <CaseMultiFilterChip
+              label="Target"
+              noun="target"
+              icon={<WorkflowIcon className="size-3.5 text-muted-foreground" />}
+              options={targetOptions}
+              value={targetFilter.values}
+              onChange={(values) =>
+                setTargetFilter((prev) => ({ ...prev, values }))
+              }
+              mode={targetFilter.mode}
+              onModeChange={(mode) =>
+                setTargetFilter((prev) => ({ ...prev, mode }))
+              }
+            />
+          ) : null}
+          <CaseAddFilterMenu
+            properties={runFilterProperties}
+            showLabel={!hasFilterChips}
+          />
         </div>
       </div>
       <PagedList
-        list={runs}
+        list={filteredRuns}
         empty={
-          filtered
+          hasFilterChips
             ? "No runs match these filters."
             : "No runs yet. Runs appear here once the trigger starts one."
         }
@@ -348,7 +433,17 @@ export function StartedByTrigger({
   if (canReadTriggers !== true || !origin) {
     return null
   }
-  const label = origin.name ?? "a deleted trigger"
+  let label: string
+  if (origin.name) {
+    label = origin.name
+  } else if (origin.deleted === true) {
+    label = "a deleted trigger"
+  } else {
+    label = "a trigger"
+  }
+  const href = origin.name
+    ? getTriggerOriginHref(workspaceId, origin.trigger_id, origin.kind)
+    : null
   return (
     <span
       className={cn(
@@ -358,15 +453,22 @@ export function StartedByTrigger({
     >
       <ZapIcon className="size-3 shrink-0" />
       <span className="shrink-0">Started by</span>
-      {origin.name ? (
+      {href ? (
         <Link
-          href={`/workspaces/${workspaceId}/triggers/${origin.trigger_id}`}
+          href={href}
           className="truncate font-medium text-foreground hover:underline"
         >
           {label}
         </Link>
       ) : (
-        <span className="truncate">{label}</span>
+        <span
+          className={cn(
+            "truncate",
+            origin.name && "font-medium text-foreground"
+          )}
+        >
+          {label}
+        </span>
       )}
     </span>
   )

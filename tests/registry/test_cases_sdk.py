@@ -104,6 +104,31 @@ async def test_relationship_sort_uses_gateway_query(
 
 
 @pytest.mark.anyio
+async def test_create_case_serializes_tags(
+    cases_client: CasesClient, mock_tracecat_client: MagicMock
+) -> None:
+    await cases_client.create_case(
+        summary="Case summary",
+        description="Case description",
+        tags=["triage"],
+        create_missing_tags=True,
+    )
+
+    mock_tracecat_client.post.assert_awaited_once_with(
+        "/cases",
+        json={
+            "summary": "Case summary",
+            "description": "Case description",
+            "status": "new",
+            "priority": "medium",
+            "severity": "medium",
+            "tags": ["triage"],
+            "create_missing_tags": True,
+        },
+    )
+
+
+@pytest.mark.anyio
 async def test_create_case_serializes_dropdown_uuid_values(
     cases_client: CasesClient, mock_tracecat_client: MagicMock
 ) -> None:
@@ -585,24 +610,3 @@ async def test_case_view_helpers_use_exact_gateway_paths(
         ("GET", f"/internal/case-views/{view_id}"),
         ("POST", "/internal/cases/search"),
     ]
-
-
-@pytest.mark.anyio
-async def test_case_type_calls_use_client_internal_prefix_once(
-    cases_client: CasesClient, mock_tracecat_client: MagicMock
-) -> None:
-    await cases_client.list_case_types(search="ph", limit=5)
-    mock_tracecat_client.get.assert_awaited_with(
-        "/case-types", params={"limit": 5, "search": "ph"}
-    )
-
-    await cases_client.get_case_type("phishing", version=2)
-    mock_tracecat_client.get.assert_awaited_with(
-        "/case-types/phishing", params={"version": 2}
-    )
-
-    case_id = str(uuid4())
-    await cases_client.preview_case_type(ref="phishing", case_id=case_id)
-    mock_tracecat_client.post.assert_awaited_with(
-        "/case-types/previews", json={"ref": "phishing", "case_id": case_id}
-    )

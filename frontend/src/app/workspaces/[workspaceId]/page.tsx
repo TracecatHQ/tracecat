@@ -98,7 +98,7 @@ export default function WorkspacePage() {
       return `${basePath}/variables`
     }
     if (canViewSecrets === true) {
-      return `${basePath}/credentials`
+      return `${basePath}/secrets`
     }
     if (canViewIntegrations === true) {
       return `${basePath}/integrations`

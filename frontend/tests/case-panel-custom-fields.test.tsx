@@ -324,3 +324,97 @@ describe("MULTI_SELECT toggling", () => {
     expect(updateCase).toHaveBeenCalledWith({ fields: { tactics: null } })
   })
 })
+
+describe("LONG_TEXT hover card preview", () => {
+  it("renders a markdown preview on hover and closes it when opening the dialog", async () => {
+    const user = userEvent.setup()
+    renderField(
+      makeField({
+        id: "closing_notes",
+        display_name: "Closing notes",
+        type: "TEXT",
+        kind: "LONG_TEXT",
+        value: "**Root cause:** False positive alert.",
+      })
+    )
+
+    const trigger = screen.getByRole("button", { name: "Expand" })
+    await user.hover(trigger)
+
+    expect(
+      await screen.findByText("**Root cause:** False positive alert.")
+    ).toBeInTheDocument()
+
+    await user.click(trigger)
+    expect(await screen.findByRole("dialog")).toBeInTheDocument()
+    expect(
+      screen.queryByText("**Root cause:** False positive alert.")
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows a truncation notice when the value exceeds the preview cap", async () => {
+    const user = userEvent.setup()
+    const longValue = `${"Investigation findings ".repeat(35)}end`
+    renderField(
+      makeField({
+        id: "closing_notes",
+        display_name: "Closing notes",
+        type: "TEXT",
+        kind: "LONG_TEXT",
+        value: longValue,
+      })
+    )
+
+    await user.hover(screen.getByRole("button", { name: "Expand" }))
+
+    expect(
+      await screen.findByText(/Click to view full text/i)
+    ).toBeInTheDocument()
+  })
+
+  it("renders Add... with no hover card when empty or whitespace", async () => {
+    const user = userEvent.setup()
+    renderField(
+      makeField({
+        id: "closing_notes",
+        display_name: "Closing notes",
+        type: "TEXT",
+        kind: "LONG_TEXT",
+        value: "   ",
+      })
+    )
+
+    const trigger = screen.getByRole("button", { name: "Add..." })
+    await user.hover(trigger)
+    expect(
+      screen.queryByText(/Click to view full text/i)
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe("TEXT custom field inline editing", () => {
+  it("preserves line breaks when editing and blurring a multiline TEXT value", async () => {
+    const user = userEvent.setup()
+    const updateCase = renderField(
+      makeField({
+        id: "close_notes",
+        display_name: "Close notes",
+        type: "TEXT",
+        value: "Line 1\nLine 2",
+      })
+    )
+
+    const textbox = screen.getByRole("textbox")
+    expect(textbox.tagName).toBe("TEXTAREA")
+    expect(textbox).toHaveValue("Line 1\nLine 2")
+
+    await user.type(textbox, "\nLine 3")
+    await user.tab()
+
+    await waitFor(() => {
+      expect(updateCase).toHaveBeenCalledWith({
+        fields: { close_notes: "Line 1\nLine 2\nLine 3" },
+      })
+    })
+  })
+})

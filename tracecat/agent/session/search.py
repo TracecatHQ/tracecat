@@ -52,7 +52,9 @@ from tracecat.pagination import BaseCursorPaginator, CursorPaginatedResponse
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind
+from tracecat.triggers.extensions import extension_kind_read_access
 from tracecat.triggers.handlers import get_handler
+from tracecat.triggers.handlers.base import KNOWN_TRIGGER_KINDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -998,36 +1000,43 @@ class AgentSessionSearchService(BaseCursorPaginator):
             trigger_id: (name, raw_kind) for trigger_id, name, raw_kind in rows
         }
 
-        readable_kinds: dict[str, TriggerKind | None] = {}
+        readable_kinds: dict[str, TriggerKind | str | None] = {}
         entitlement_cache: dict[Entitlement, bool] = {}
         for _, raw_kind in found.values():
             if raw_kind in readable_kinds:
                 continue
-            try:
-                kind = TriggerKind(raw_kind)
-            except ValueError:
+            read_scope: str | None
+            entitlement: Entitlement | None
+            resolved_kind: TriggerKind | str
+            if raw_kind in KNOWN_TRIGGER_KINDS:
+                resolved_kind = TriggerKind(raw_kind)
+                handler = get_handler(resolved_kind)
+                read_scope = handler.read_scope
+                entitlement = handler.entitlement
+            elif (ext_access := extension_kind_read_access(raw_kind)) is not None:
+                resolved_kind = ext_access.kind
+                read_scope = ext_access.read_scope
+                entitlement = ext_access.entitlement
+            else:
                 readable_kinds[raw_kind] = None
                 continue
-            handler = get_handler(kind)
-            if handler.read_scope is not None and not has_scope(
-                scopes, handler.read_scope
-            ):
+            if read_scope is not None and not has_scope(scopes, read_scope):
                 readable_kinds[raw_kind] = None
                 continue
-            if handler.entitlement is not None:
+            if entitlement is not None:
                 if self.role.organization_id is None:
                     readable_kinds[raw_kind] = None
                     continue
-                entitled = entitlement_cache.get(handler.entitlement)
+                entitled = entitlement_cache.get(entitlement)
                 if entitled is None:
                     entitled = await is_org_entitled(
-                        self.session, self.role.organization_id, handler.entitlement
+                        self.session, self.role.organization_id, entitlement
                     )
-                    entitlement_cache[handler.entitlement] = entitled
+                    entitlement_cache[entitlement] = entitled
                 if not entitled:
                     readable_kinds[raw_kind] = None
                     continue
-            readable_kinds[raw_kind] = kind
+            readable_kinds[raw_kind] = resolved_kind
 
         summaries: dict[uuid.UUID, TriggerSummary] = {}
         for session_id, trigger_id in trigger_id_by_session.items():

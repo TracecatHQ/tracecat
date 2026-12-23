@@ -37,6 +37,16 @@ FIRST_TOKEN_EVENT_TYPES: Final = frozenset(
 
 type LLMRoute = Literal["managed", "direct"]
 
+
+class UsageAttributionFallbackReason(StrEnum):
+    """Why a direct LLM call fell back to the root session for usage."""
+
+    MISSING = "missing"
+    UNSUPPORTED_SCHEME = "unsupported_scheme"
+    INVALID_OR_EXPIRED = "invalid_or_expired"
+    TENANT_MISMATCH = "tenant_mismatch"
+
+
 # The SDK's default buckets stop at 10 s; agent turns routinely run for minutes.
 _FIRST_TOKEN_BUCKETS_MS: Final = (
     50,
@@ -117,6 +127,7 @@ class _Instruments:
     turn_outcomes: Counter
     turn_tokens: Counter
     usage_record_failures: Counter
+    usage_attribution_fallbacks: Counter
 
     @classmethod
     def create(cls, meter: Meter) -> _Instruments:
@@ -154,6 +165,12 @@ class _Instruments:
             usage_record_failures=meter.create_counter(
                 "agent.usage.record_failures",
                 description="LLM calls whose usage could not be recorded, by recording service.",
+            ),
+            usage_attribution_fallbacks=meter.create_counter(
+                "agent.usage.attribution_fallbacks",
+                description=(
+                    "Direct LLM calls whose usage fell back to the root session, by reason."
+                ),
             ),
         )
 
@@ -240,3 +257,10 @@ def record_turn(
 def record_usage_record_failure(*, service_id: str) -> None:
     """Count one LLM call whose usage ledger row could not be written."""
     _instruments.usage_record_failures.add(1, {"service_id": service_id})
+
+
+def record_usage_attribution_fallback(
+    *, reason: UsageAttributionFallbackReason
+) -> None:
+    """Count one direct LLM call that fell back to root usage attribution."""
+    _instruments.usage_attribution_fallbacks.add(1, {"reason": reason})

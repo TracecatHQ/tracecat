@@ -467,10 +467,32 @@ export type AgentCatalogRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_model_id?: string | null
+  match_source?: CatalogMatchSource | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).
+   */
+  readonly default_reasoning_level: ReasoningLevel
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Effective active bundled match (user override or stored auto match) for an org row.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
+   */
+  readonly match_state: CatalogMatchState
 }
 
 /**
@@ -758,6 +780,7 @@ export type AgentFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_agents: number
 }
 
 export type AgentFolderMove = {
@@ -1077,7 +1100,7 @@ export type AgentPresetCreate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   description?: string | null
   use_in_chat?: boolean
@@ -1136,7 +1159,7 @@ export type AgentPresetRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1153,8 +1176,17 @@ export type AgentPresetRead = {
    * Tables and cases the attached skills declare; read-only.
    */
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
+  /**
+   * Advisory warning when the selected model's context window is below the recommended minimum for agents.
+   */
+  context_window_warning?: ModelContextWindowWarning | null
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -1362,10 +1394,14 @@ export type AgentPresetUpdate = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Input | null
   retries?: number | null
-  enable_thinking?: boolean | null
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean | null
   skills?: Array<AgentPresetSkillBindingBase> | null
   resource_bindings?: Array<ResourceBinding> | null
+  /**
+   * Deprecated: use reasoning_effort. True turns a preset at off on.
+   */
+  enable_thinking?: true | null
 }
 
 /**
@@ -1437,7 +1473,7 @@ export type AgentPresetVersionRead = {
   mcp_integrations?: Array<string> | null
   agents?: AgentSubagentsConfig_Output
   retries?: number
-  enable_thinking?: boolean
+  reasoning_effort?: ReasoningLevel | null
   enable_internet_access?: boolean
   tool_policy?: AgentPresetToolPolicyRead
   id: string
@@ -1453,8 +1489,17 @@ export type AgentPresetVersionRead = {
    * Tables and cases the attached skills declare; read-only.
    */
   skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
+  /**
+   * Advisory warning when the selected model's context window is below the recommended minimum for agents.
+   */
+  context_window_warning?: ModelContextWindowWarning | null
   created_at: string
   updated_at: string
+  /**
+   * Deprecated: API readers written before ``reasoning_effort`` read this.
+   * @deprecated
+   */
+  readonly enable_thinking: boolean
 }
 
 /**
@@ -2407,16 +2452,27 @@ export type AttachmentDeletedEventRead = {
 }
 
 /**
+ * Explicitly revealed custom JSON payload for an audit webhook.
+ */
+export type AuditCustomPayloadReveal = {
+  audit_webhook_custom_payload?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
  * Settings for audit logging.
  */
 export type AuditSettingsRead = {
   audit_webhook_url: string | null
-  audit_webhook_custom_headers?: {
-    [key: string]: string
-  } | null
-  audit_webhook_custom_payload?: {
-    [key: string]: unknown
-  } | null
+  /**
+   * Names of the stored custom HTTP headers (values are not exposed).
+   */
+  audit_webhook_custom_header_names?: Array<string>
+  /**
+   * Top-level keys of the stored custom JSON payload (values are not exposed).
+   */
+  audit_webhook_custom_payload_keys?: Array<string>
   audit_webhook_payload_attribute?: string | null
   audit_webhook_verify_ssl?: boolean
   /**
@@ -2439,6 +2495,10 @@ export type AuditSettingsUpdate = {
   audit_webhook_custom_headers?: {
     [key: string]: string
   } | null
+  /**
+   * Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.
+   */
+  audit_webhook_custom_header_patch?: HeaderPatch | null
   /**
    * Custom JSON fields merged into streamed audit event payloads. Canonical audit event fields take precedence; conflicting custom keys are ignored.
    */
@@ -2935,6 +2995,8 @@ export type BuildEdition = "oss" | "ee"
 
 export type BuiltinCaseViewId = "assigned_to_me"
 
+export type BundleFormat = "parquet" | "csv"
+
 /**
  * Lifecycle state for the durable backfill operation.
  */
@@ -3065,6 +3127,11 @@ export type CaseBatchUpdate = {
   case_ids: Array<string>
   update: CaseUpdate
 }
+
+/**
+ * Built-in case properties that can be required on closure.
+ */
+export type CaseClosureProperty = "verdict"
 
 /**
  * Read model for agent attribution on a generated comment reply.
@@ -3210,10 +3277,6 @@ export type CaseCreate = {
    * Create the case as a sub-case of this top-level case.
    */
   parent_id?: string | null
-  /**
-   * Ref of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.
-   */
-  case_type?: string | null
 }
 
 /**
@@ -3969,6 +4032,101 @@ export type CaseEventsWithUsers = {
 }
 
 /**
+ * A short-lived link to an export bundle.
+ */
+export type CaseExportDownload = {
+  url: string
+  file_name: string
+  /**
+   * Seconds until the link stops working.
+   */
+  expires_in: number
+}
+
+/**
+ * Which cases to export and what to put in the bundle.
+ */
+export type CaseExportJobCreate = {
+  /**
+   * Only cases created at or after this time.
+   */
+  created_after?: string | null
+  /**
+   * Only cases created before this time.
+   */
+  created_before?: string | null
+  /**
+   * Parquet bundles can be imported. CSV bundles are export-only.
+   */
+  format?: BundleFormat
+  /**
+   * Include agent chat sessions of the cases. Tool output in a session can hold sensitive data.
+   */
+  include_sessions?: boolean
+  /**
+   * Include attachment contents, not only their names and hashes.
+   */
+  include_attachment_bytes?: boolean
+  /**
+   * Days the finished bundle stays downloadable.
+   */
+  retention_days?: number
+}
+
+/**
+ * An export job.
+ */
+export type CaseExportJobRead = {
+  id: string
+  status: TransferStatus
+  params: CaseExportJobCreate
+  progress: CaseExportProgress
+  result?: CaseExportResult | null
+  error?: string | null
+  created_by: string
+  created_at: string
+  started_at?: string | null
+  finished_at?: string | null
+  /**
+   * When the bundle is deleted.
+   */
+  expires_at?: string | null
+  can_download?: boolean
+}
+
+/**
+ * How far an export has got.
+ */
+export type CaseExportProgress = {
+  total_cases?: number
+  exported_cases?: number
+}
+
+/**
+ * What a finished export bundle holds.
+ */
+export type CaseExportResult = {
+  cases?: number
+  rows?: {
+    [key: string]: number
+  }
+  attachment_files?: number
+  attachment_bytes?: number
+  /**
+   * Attachments whose contents were not in storage.
+   */
+  missing_attachments?: number
+  /**
+   * Bundle size in bytes.
+   */
+  size?: number
+  /**
+   * SHA-256 of the bundle.
+   */
+  sha256?: string | null
+}
+
+/**
  * Create a new case field.
  */
 export type CaseFieldCreate = {
@@ -3990,6 +4148,10 @@ export type CaseFieldCreate = {
   display_name?: string | null
   kind?: CaseFieldKind | null
   required_on_closure?: boolean
+  /**
+   * Optional display order position (lower values appear first). Omit to append after positioned fields in table order.
+   */
+  position?: number | null
 }
 
 /**
@@ -4021,6 +4183,10 @@ export type CaseFieldRead = {
   options?: Array<string> | null
   kind?: CaseFieldKind | null
   required_on_closure?: boolean
+  /**
+   * Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.
+   */
+  position?: number | null
   value: unknown
 }
 
@@ -4045,6 +4211,10 @@ export type CaseFieldReadMinimal = {
   options?: Array<string> | null
   kind?: CaseFieldKind | null
   required_on_closure?: boolean
+  /**
+   * Optional display order position (lower values appear first). Fields without a position follow positioned fields in table order.
+   */
+  position?: number | null
 }
 
 /**
@@ -4089,6 +4259,20 @@ export type CaseFieldUpdate = {
   options?: Array<string> | null
   display_name?: string | null
   required_on_closure?: boolean | null
+  /**
+   * Optional display order position (lower values appear first). Omit to keep current position; pass null to clear.
+   */
+  position?: number | null
+}
+
+/**
+ * Set the display order of custom case fields.
+ */
+export type CaseFieldsOrderUpdate = {
+  /**
+   * Ordered list of custom field names. Listed fields are assigned contiguous positions starting at 0; unlisted custom fields follow in their existing order.
+   */
+  field_ids: Array<string>
 }
 
 /**
@@ -4117,7 +4301,168 @@ export type CaseFilterMetadata = {
 }
 
 /**
- * One table linked to a case, or always shown by the case type with no rows.
+ * One line of the migration log: something that was not carried over as is.
+ */
+export type CaseImportIssue = {
+  code:
+    | "user_unmatched"
+    | "case_number_conflict"
+    | "case_exists"
+    | "field_created"
+    | "dropdown_created"
+    | "parent_unresolved"
+    | "mention_dropped"
+    | "tag_created"
+    | "dropdown_unmatched"
+    | "field_unmatched"
+    | "field_value_rejected"
+    | "workflow_unlinked"
+    | "response_action_unlinked"
+    | "linked_row_unresolved"
+    | "attachment_bytes_missing"
+    | "attachment_rejected"
+    | "agent_preset_unlinked"
+  message: string
+  count?: number
+  examples?: Array<string>
+}
+
+export type code =
+  | "user_unmatched"
+  | "case_number_conflict"
+  | "case_exists"
+  | "field_created"
+  | "dropdown_created"
+  | "parent_unresolved"
+  | "mention_dropped"
+  | "tag_created"
+  | "dropdown_unmatched"
+  | "field_unmatched"
+  | "field_value_rejected"
+  | "workflow_unlinked"
+  | "response_action_unlinked"
+  | "linked_row_unresolved"
+  | "attachment_bytes_missing"
+  | "attachment_rejected"
+  | "agent_preset_unlinked"
+
+/**
+ * Start a dry run or an import of an uploaded bundle.
+ */
+export type CaseImportJobCreate = {
+  /**
+   * ID returned by the bundle upload.
+   */
+  upload_id: string
+  /**
+   * Validate the bundle and report what would happen; write nothing.
+   */
+  dry_run?: boolean
+  /**
+   * When a case number is already used in this workspace: `fail` the job before writing, or `renumber` the imported case.
+   */
+  on_case_number_conflict?: CaseNumberConflict
+  file_name?: string | null
+}
+
+/**
+ * An import job.
+ */
+export type CaseImportJobRead = {
+  id: string
+  status: TransferStatus
+  dry_run: boolean
+  on_case_number_conflict: CaseNumberConflict
+  file_name?: string | null
+  progress: CaseImportProgress
+  report?: CaseImportReport | null
+  error?: string | null
+  created_by: string
+  created_at: string
+  started_at?: string | null
+  finished_at?: string | null
+  can_undo?: boolean
+}
+
+/**
+ * How far an import has got.
+ */
+export type CaseImportProgress = {
+  stage?: string
+  total_cases?: number
+  imported_cases?: number
+}
+
+/**
+ * Result of a dry run or an import.
+ */
+export type CaseImportReport = {
+  dry_run: boolean
+  source_workspace_id: string
+  source_exported_at: string
+  cases_in_bundle?: number
+  cases_imported?: number
+  /**
+   * Cases already imported from the same source.
+   */
+  cases_skipped?: number
+  cases_renumbered?: number
+  /**
+   * Rows per bundle table.
+   */
+  rows?: {
+    [key: string]: number
+  }
+  users_matched?: number
+  users_unmatched?: number
+  sessions_imported?: number
+  /**
+   * True when the import cannot run as configured.
+   */
+  blocking?: boolean
+  issues?: Array<CaseImportIssue>
+}
+
+/**
+ * Reserve an upload for a bundle of a known size.
+ */
+export type CaseImportUploadCreate = {
+  /**
+   * Exact size of the bundle in bytes. Storage refuses any other.
+   */
+  size: number
+}
+
+/**
+ * Where to send a bundle so it can be imported.
+ *
+ * The bundle goes straight to object storage, not through the API.
+ */
+export type CaseImportUploadRead = {
+  upload_id: string
+  /**
+   * Short-lived link to send the bundle to.
+   */
+  upload_url: string
+  method?: "PUT"
+  /**
+   * Headers the upload request must carry.
+   */
+  headers: {
+    [key: string]: string
+  }
+  /**
+   * Seconds until the link stops working.
+   */
+  expires_in: number
+  /**
+   * Largest bundle an import accepts.
+   */
+  max_bytes: number
+}
+
+/**
+ * One table linked to a case.
  *
  * ``row_count`` counts links, including links whose source row was deleted.
  *
@@ -4137,6 +4482,8 @@ export type CaseLinkedTableRead = {
  * How the cases page lays out the case list.
  */
 export type CaseListLayout = "minimal" | "columns"
+
+export type CaseNumberConflict = "fail" | "renumber"
 
 /**
  * Summary of a sub-case's parent case.
@@ -4279,10 +4626,6 @@ export type CaseRead = {
   rows?: Array<CaseTableRowRead>
   parent?: CaseParentRead | null
   num_sub_cases: number
-  /**
-   * The case's type, pinned to the version it was created with.
-   */
-  case_type?: CaseTypeRef
 }
 
 export type CaseReadMinimal = {
@@ -4727,20 +5070,6 @@ export type CaseTaskCreate = {
   } | null
 }
 
-/**
- * The case type task group a task belongs to.
- */
-export type CaseTaskGroupRead = {
-  /**
-   * Position of the group in the case type.
-   */
-  index: number
-  /**
-   * Group title with expressions rendered.
-   */
-  title: string
-}
-
 export type CaseTaskRead = {
   id: string
   created_at: string
@@ -4760,14 +5089,6 @@ export type CaseTaskRead = {
   default_trigger_values?: {
     [key: string]: unknown
   } | null
-  /**
-   * Order of a task that comes from the case's type. Null for a task of a default-type case.
-   */
-  position?: number | null
-  /**
-   * Case type task group the task belongs to.
-   */
-  group?: CaseTaskGroupRead | null
 }
 
 /**
@@ -4810,6 +5131,13 @@ export type CaseTaskUpdate = {
   } | null
 }
 
+/**
+ * Error body of the case export and import endpoints.
+ */
+export type CaseTransferError = {
+  detail: string
+}
+
 export type CaseTriggerConfig = {
   status?: "online" | "offline"
   event_types?: Array<CaseEventType>
@@ -4836,269 +5164,6 @@ export type CaseTriggerUpdate = {
   status?: "online" | "offline" | null
   event_types?: Array<CaseEventType> | null
   tag_filters?: Array<string> | null
-}
-
-export type CaseTypeCreate = {
-  /**
-   * Immutable slug used to create cases of this type.
-   */
-  ref: string
-  /**
-   * Display name.
-   */
-  name: string
-  description?: string | null
-  /**
-   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.
-   */
-  icon?: string | null
-  /**
-   * Hex color of the icon, such as `#ef4444`.
-   */
-  icon_color?: string | null
-  definition?: CaseTypeDefinition_Input
-}
-
-/**
- * What one version of a case type defines.
- */
-export type CaseTypeDefinition_Input = {
-  /**
-   * IDs of the custom fields a case of this type has.
-   */
-  fields?: Array<string>
-  /**
-   * Names of the tables always shown on the case, even with no rows.
-   */
-  tables?: Array<string>
-  task_groups?: Array<CaseTypeTaskGroup_Input>
-  /**
-   * Tasks outside any group, after the groups.
-   */
-  tasks?: Array<CaseTypeTask>
-}
-
-/**
- * What one version of a case type defines.
- */
-export type CaseTypeDefinition_Output = {
-  /**
-   * IDs of the custom fields a case of this type has.
-   */
-  fields?: Array<string>
-  /**
-   * Names of the tables always shown on the case, even with no rows.
-   */
-  tables?: Array<string>
-  task_groups?: Array<CaseTypeTaskGroup_Output>
-  /**
-   * Tasks outside any group, after the groups.
-   */
-  tasks?: Array<CaseTypeTask>
-}
-
-/**
- * Render a saved case type or an unsaved definition.
- *
- * Give exactly one of ``ref`` or ``definition``.
- */
-export type CaseTypePreviewCreate = {
-  /**
-   * A saved case type to render.
-   */
-  ref?: string | null
-  /**
-   * Version of the saved type. Defaults to the latest.
-   */
-  version?: number | null
-  /**
-   * An unsaved definition to render.
-   */
-  definition?: CaseTypeDefinition_Input | null
-  /**
-   * Render with this case's field and linked table values. Without it, each expression renders as a {name} placeholder.
-   */
-  case_id?: string | null
-}
-
-export type CaseTypePreviewRead = {
-  case_id?: string | null
-  fields: Array<string>
-  tables: Array<string>
-  task_groups: Array<CaseTypeTaskGroupPreview>
-  tasks: Array<CaseTypeTaskPreview>
-  /**
-   * References that do not exist in the workspace: unknown fields, tables or response actions. Empty when the type can be saved.
-   */
-  problems: Array<CaseTypeProblem>
-}
-
-/**
- * A reference in a definition that does not exist in the workspace.
- */
-export type CaseTypeProblem = {
-  message: string
-  /**
-   * Where it is in the definition, e.g. ['tasks', 0, 'response_action'].
-   */
-  path: Array<string | number>
-}
-
-/**
- * One version of a case type with the field definitions it allows.
- */
-export type CaseTypeRead = {
-  /**
-   * Null for the default type.
-   */
-  id: string | null
-  ref: string
-  name: string
-  description?: string | null
-  icon?: string | null
-  icon_color?: string | null
-  /**
-   * The version this definition belongs to.
-   */
-  version: number
-  /**
-   * Cases of this type, across its versions.
-   */
-  case_count?: number | null
-  created_at?: string | null
-  updated_at?: string | null
-  latest_version: number
-  definition: CaseTypeDefinition_Output
-  /**
-   * Definitions of the custom fields a case of this type can set. The default type allows every field.
-   */
-  eligible_fields: Array<CaseFieldReadMinimal>
-}
-
-export type CaseTypeReadMinimal = {
-  /**
-   * Null for the default type.
-   */
-  id: string | null
-  ref: string
-  name: string
-  description?: string | null
-  icon?: string | null
-  icon_color?: string | null
-  /**
-   * Latest version; new cases are created with it.
-   */
-  version: number
-  /**
-   * Cases of this type, across its versions.
-   */
-  case_count?: number | null
-  created_at?: string | null
-  updated_at?: string | null
-}
-
-/**
- * The type of a case.
- */
-export type CaseTypeRef = {
-  /**
-   * `default` for a case with no case type.
-   */
-  ref: string
-  name: string
-  version: number
-  /**
-   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.
-   */
-  icon?: string | null
-  /**
-   * Hex color of the icon, such as `#ef4444`.
-   */
-  icon_color?: string | null
-}
-
-/**
- * A task every case of the type is created with.
- */
-export type CaseTypeTask = {
-  /**
-   * May hold ${{ case.fields.<field> }} expressions.
-   */
-  title: string
-  /**
-   * Markdown. May hold ${{ case.fields.<field> }} and ${{ case.tables.<table> }} expressions.
-   */
-  description?: string | null
-  priority?: CasePriority
-  /**
-   * Ref or ID of the response action the task runs. A saved definition reads back with the ref.
-   */
-  response_action?: string | null
-  /**
-   * Static inputs for the response action. Expressions are not rendered here.
-   */
-  args?: {
-    [key: string]: unknown
-  } | null
-}
-
-/**
- * A titled, ordered group of tasks.
- */
-export type CaseTypeTaskGroup_Input = {
-  /**
-   * May hold ${{ case.fields.<field> }} expressions.
-   */
-  title: string
-  tasks?: Array<CaseTypeTask>
-}
-
-/**
- * A titled, ordered group of tasks.
- */
-export type CaseTypeTaskGroup_Output = {
-  /**
-   * May hold ${{ case.fields.<field> }} expressions.
-   */
-  title: string
-  tasks?: Array<CaseTypeTask>
-}
-
-export type CaseTypeTaskGroupPreview = {
-  title: PreviewText
-  tasks: Array<CaseTypeTaskPreview>
-}
-
-export type CaseTypeTaskPreview = {
-  position: number
-  title: PreviewText
-  description?: PreviewText | null
-  priority: CasePriority
-  /**
-   * Ref of the response action the task runs.
-   */
-  response_action?: string | null
-  /**
-   * ID of that response action. Null when it does not exist.
-   */
-  response_action_id?: string | null
-}
-
-export type CaseTypeUpdate = {
-  name?: string | null
-  description?: string | null
-  /**
-   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`. Null clears it.
-   */
-  icon?: string | null
-  /**
-   * Hex color of the icon, such as `#ef4444`. Null clears it.
-   */
-  icon_color?: string | null
-  /**
-   * A definition that differs from the latest version creates a new version. Existing cases keep the version they were created with.
-   */
-  definition?: CaseTypeDefinition_Input | null
 }
 
 export type CaseUpdate = {
@@ -5429,6 +5494,41 @@ export type CatalogMappingRequirementReason = "ambiguous" | "invalid_selection"
 export type CatalogMappingSelection = {
   source_catalog_id: string
   target_catalog_id: string
+}
+
+/**
+ * Stored provenance of an org-scoped catalog row's bundled model match.
+ */
+export type CatalogMatchSource = "auto" | "user"
+
+/**
+ * Derived API/display state of an org-scoped catalog row's bundled match.
+ */
+export type CatalogMatchState =
+  | "auto"
+  | "user"
+  | "cleared"
+  | "unavailable"
+  | "unmatched"
+
+/**
+ * Active bundled match (override or automatic) and ranked override options for one org row.
+ */
+export type CatalogModelMatchRead = {
+  catalog_id: string
+  model_provider: string
+  model_name: string
+  matched_model_id?: string | null
+  match_state?: CatalogMatchState
+  matched_entry?: ModelMatchCandidateRead | null
+  suggestions?: Array<ModelMatchCandidateRead>
+}
+
+/**
+ * Set a persistent bundled model match override on an org-scoped catalog row.
+ */
+export type CatalogModelMatchUpdate = {
+  match_id: string
 }
 
 export type CategoryRead = {
@@ -7035,6 +7135,30 @@ export type CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_NotificationRead_ = {
+  items: Array<NotificationRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 export type CursorPaginatedResponse_ServiceAccountApiKeyRead_ = {
   items: Array<ServiceAccountApiKeyRead>
   /**
@@ -7157,6 +7281,30 @@ export type CursorPaginatedResponse_SkillTagRead_ = {
 
 export type CursorPaginatedResponse_SkillVersionReadMinimal_ = {
   items: Array<SkillVersionReadMinimal>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
+export type CursorPaginatedResponse_SubscriberRead_ = {
+  items: Array<SubscriberRead>
   /**
    * Cursor for next page
    */
@@ -7416,6 +7564,8 @@ export type DSLEnvironment = {
   }
   environment?: string
   workspace_id?: string
+  app_url?: string
+  workspace_url?: string
   variables?: {
     [key: string]: unknown
   }
@@ -7948,6 +8098,10 @@ export type EffectiveEntitlements = {
    * Whether users may save custom views of workflow runs and agent sessions
    */
   custom_views?: boolean
+  /**
+   * Whether workspace admins may export cases to a bundle and import a bundle into a workspace
+   */
+  case_import_export?: boolean
 }
 
 /**
@@ -8044,6 +8198,7 @@ export type Entitlement =
   | "table_triggers"
   | "custom_branding"
   | "custom_views"
+  | "case_import_export"
 
 /**
  * TypedDict for tier entitlements stored in JSONB.
@@ -8135,6 +8290,10 @@ export type EntitlementsDict = {
    * Whether users may save custom views of workflow runs and agent sessions
    */
   custom_views?: boolean
+  /**
+   * Whether workspace admins may export cases to a bundle and import a bundle into a workspace
+   */
+  case_import_export?: boolean
 }
 
 export type ErrorModel = {
@@ -8301,8 +8460,6 @@ export type ExprValidationResult = {
   expression?: string | null
   expression_type: ExprType
 }
-
-export type ExpressionKind = "fields" | "tables"
 
 export type ExpressionValidationRequest = {
   expression: string
@@ -9491,6 +9648,26 @@ export type HTTPValidationError = {
   detail?: Array<ValidationError>
 }
 
+/**
+ * Per-header changes merged into stored HTTP headers server-side.
+ *
+ * Stored header values are write-only, so an editor cannot round-trip them.
+ * Headers omitted from the patch keep their stored values. Header names match
+ * case-insensitively.
+ */
+export type HeaderPatch = {
+  /**
+   * Headers to add or replace, as header name to new value
+   */
+  set?: {
+    [key: string]: string
+  }
+  /**
+   * Names of stored headers to delete
+   */
+  remove?: Array<string>
+}
+
 export type HealthResponse = {
   status: string
 }
@@ -9844,6 +10021,8 @@ export type JsonPatchValue =
 
 export type JsonValue = unknown
 
+export type JwksPasteFormat = "document" | "keys_array"
+
 export type LayoutActionPosition = {
   ref: string
   x?: number | null
@@ -10068,6 +10247,22 @@ export type MCPHTTPOAuth2ConnectionSpec = {
 }
 
 /**
+ * Per-header changes to the stored MCP custom headers.
+ */
+export type MCPHeaderPatch = {
+  /**
+   * Headers to add or replace, as header name to new value
+   */
+  set?: {
+    [key: string]: string
+  }
+  /**
+   * Names of stored headers to delete
+   */
+  remove?: Array<string>
+}
+
+/**
  * Request model for creating an HTTP MCP integration.
  */
 export type MCPHttpIntegrationCreate = {
@@ -10129,6 +10324,10 @@ export type MCPHttpIntegrationTestConnectionRequest = {
    * JSON object of custom headers; falls back to stored headers when omitted
    */
   custom_credentials?: string | null
+  /**
+   * Unsaved per-header changes, merged into the stored headers of mcp_integration_id. Mutually exclusive with custom_credentials.
+   */
+  custom_header_patch?: MCPHeaderPatch | null
 }
 
 /**
@@ -10195,6 +10394,7 @@ export type MCPIntegrationRead = {
   stdio_command: string | null
   stdio_args: Array<string> | null
   has_stdio_env?: boolean
+  custom_header_names?: Array<string>
   timeout: number | null
   tools?: Array<MCPToolSummary> | null
   created_at: string
@@ -10244,6 +10444,10 @@ export type MCPIntegrationUpdate = {
    * Custom credentials as JSON headers. Required for custom auth type; optional additional headers for OAuth2 auth type.
    */
   custom_credentials?: string | null
+  /**
+   * Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with custom_credentials.
+   */
+  custom_header_patch?: MCPHeaderPatch | null
   /**
    * Stdio command to run for stdio-type servers (e.g., 'npx')
    */
@@ -10837,6 +11041,25 @@ export type MessageAuthor = {
 }
 
 /**
+ * Send a message to named users, or to every member of the workspace.
+ *
+ * Sending to the whole workspace needs the ``notification:broadcast`` scope.
+ */
+export type MessageCreate = {
+  title: string
+  body?: string | null
+  /**
+   * A Tracecat page path under /workspaces/ or /organization/, such as /workspaces/{id}/cases/{id}.
+   */
+  link?: string | null
+  user_ids?: Array<string>
+  /**
+   * Send to every member of the workspace.
+   */
+  to_workspace?: boolean
+}
+
+/**
  * The type/kind of message stored in the chat.
  */
 export type MessageKind =
@@ -10880,6 +11103,13 @@ export type kind4 =
   | "observer-activity"
 
 export type subkind = "scheduled-trigger" | "peer-send-message"
+
+/**
+ * The message is queued; recipients receive it shortly.
+ */
+export type MessageQueued = {
+  status?: "queued"
+}
 
 export type MfaPolicyRead = {
   mfa_required: boolean
@@ -10931,6 +11161,15 @@ export type ModelConfig = {
 }
 
 /**
+ * Advisory warning when a model's context window is below the recommended minimum.
+ */
+export type ModelContextWindowWarning = {
+  max_input_tokens: number
+  recommended_min_tokens: number
+  message: string
+}
+
+/**
  * Model for creating model credentials.
  */
 export type ModelCredentialCreate = {
@@ -10941,6 +11180,10 @@ export type ModelCredentialCreate = {
   credentials: {
     [key: string]: string
   }
+  /**
+   * Authentication method to save; defaults to the stored method, or api_key when none is stored
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -10953,6 +11196,10 @@ export type ModelCredentialUpdate = {
   credentials: {
     [key: string]: string
   }
+  /**
+   * Authentication method to save; defaults to the stored method
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -10969,6 +11216,26 @@ export type ModelLifecycleRead = {
 }
 
 export type ModelLifecycleStatus = "deprecated" | "retired"
+
+/**
+ * One bundled model entry (confirmed match or ranked suggestion) for a custom row.
+ */
+export type ModelMatchCandidateRead = {
+  match_id: string
+  base_model?: string | null
+  provider_slug?: string | null
+  provider_name?: string | null
+  provider_model_id?: string | null
+  name?: string | null
+  score?: number | null
+  input_cost_per_token?: number | null
+  output_cost_per_token?: number | null
+  output_cost_per_reasoning_token?: number | null
+  has_long_context_pricing?: boolean
+  max_input_tokens?: number | null
+  max_output_tokens?: number | null
+  reasoning_levels?: Array<ReasoningLevel> | null
+}
 
 export type ModelSecretConfig = {
   required?: Array<string>
@@ -11010,6 +11277,29 @@ export type ModelUsage = {
   maxOutputTokens: number
   canonicalModel?: string
   provider?: string
+}
+
+/**
+ * The requesting user's subscription to one resource.
+ */
+export type MySubscriptionRead = {
+  resource_type: NotificationResourceType
+  resource_id: string
+  /**
+   * Null when the user has neither subscribed nor muted.
+   */
+  state?: SubscriptionState | null
+  /**
+   * Why the subscription exists, when it does.
+   */
+  reason?: SubscriptionReason | null
+}
+
+/**
+ * Subscribe to, or mute, a resource.
+ */
+export type MySubscriptionUpdate = {
+  state: SubscriptionState
 }
 
 /**
@@ -11072,6 +11362,84 @@ export type NotClause_Input = {
  */
 export type NotClause_Output = {
   not: Filter_Output
+}
+
+/**
+ * Mark every unread item read, optionally in one workspace only.
+ */
+export type NotificationBulkRead = {
+  read?: true
+  workspace_id?: string | null
+}
+
+/**
+ * How many items changed.
+ */
+export type NotificationBulkReadResult = {
+  updated: number
+}
+
+/**
+ * Whether the requesting user receives one notification type.
+ */
+export type NotificationPreferenceRead = {
+  type: string
+  enabled: boolean
+  default_enabled: boolean
+}
+
+/**
+ * Turn one notification type on or off.
+ */
+export type NotificationPreferenceUpdate = {
+  enabled: boolean
+}
+
+/**
+ * One item in the requesting user's inbox.
+ */
+export type NotificationRead = {
+  id: string
+  workspace_id: string
+  type: string
+  resource_type?: NotificationResourceType | null
+  resource_id?: string | null
+  actor_type: ChangeActorType
+  actor_id?: string | null
+  actor_via?: ChangeVia | null
+  /**
+   * The sender's name when it was sent.
+   */
+  actor_name?: string | null
+  title: string
+  body?: string | null
+  link?: string | null
+  read_at?: string | null
+  archived_at?: string | null
+  created_at: string
+}
+
+/**
+ * A kind of resource that users can subscribe to.
+ */
+export type NotificationResourceType = "case" | "workflow" | "agent_preset"
+
+/**
+ * Which of a user's notifications to list.
+ */
+export type NotificationStatus =
+  | "inbox"
+  | "unread"
+  | "read"
+  | "archived"
+  | "all"
+
+/**
+ * Mark items read or unread, or archive or restore them.
+ */
+export type NotificationUpdate = {
+  read?: boolean | null
+  archived?: boolean | null
 }
 
 export type OAuth2AuthorizeResponse = {
@@ -11214,6 +11582,10 @@ export type OrgMemberRead = {
   first_name?: string | null
   last_name?: string | null
   last_login_at?: string | null
+  /**
+   * Whether the member has a security key enrolled. Null for invitations and for callers who cannot manage members.
+   */
+  mfa_enabled?: boolean | null
   expires_at?: string | null
   created_at?: string | null
 }
@@ -11562,8 +11934,20 @@ export type Page_AgentPeerGroupRead_ = {
   prev_cursor?: string | null
 }
 
-export type Page_CaseTypeReadMinimal_ = {
-  items: Array<CaseTypeReadMinimal>
+export type Page_CaseExportJobRead_ = {
+  items: Array<CaseExportJobRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_CaseImportJobRead_ = {
+  items: Array<CaseImportJobRead>
   /**
    * Next-page cursor
    */
@@ -11841,12 +12225,14 @@ export type PersistedApprovalDecision =
  */
 export type PlatformAuditSettingsRead = {
   audit_webhook_url: string | null
-  audit_webhook_custom_headers?: {
-    [key: string]: string
-  } | null
-  audit_webhook_custom_payload?: {
-    [key: string]: unknown
-  } | null
+  /**
+   * Names of the stored custom HTTP headers (values are not exposed).
+   */
+  audit_webhook_custom_header_names?: Array<string>
+  /**
+   * Top-level keys of the stored custom JSON payload (values are not exposed).
+   */
+  audit_webhook_custom_payload_keys?: Array<string>
   audit_webhook_payload_attribute?: string | null
   audit_webhook_verify_ssl?: boolean
   /**
@@ -11869,6 +12255,10 @@ export type PlatformAuditSettingsUpdate = {
   audit_webhook_custom_headers?: {
     [key: string]: string
   } | null
+  /**
+   * Per-header changes merged into the stored headers; unnamed headers keep their stored values. Mutually exclusive with audit_webhook_custom_headers.
+   */
+  audit_webhook_custom_header_patch?: HeaderPatch | null
   /**
    * Custom JSON fields merged into streamed audit event payloads. Canonical audit event fields take precedence; conflicting custom keys are ignored.
    */
@@ -11991,25 +12381,6 @@ export type PresetToolSourceRead = {
   skill_name?: string | null
 }
 
-export type PreviewExpression = {
-  /**
-   * For example case.fields.sender_domain.
-   */
-  expression: string
-  kind: ExpressionKind
-  name: string
-  /**
-   * False when no case was given or the case has no value for it.
-   */
-  resolved: boolean
-}
-
-export type PreviewText = {
-  raw: string
-  rendered: string
-  expressions: Array<PreviewExpression>
-}
-
 /**
  * Event for when a case priority is changed.
  */
@@ -12043,6 +12414,8 @@ export type PriorityChangedEventRead = {
   is_override?: boolean
 }
 
+export type ProviderAuthMethod = "api_key" | "workload_identity"
+
 /**
  * Model for provider credential configuration.
  */
@@ -12059,6 +12432,32 @@ export type ProviderCredentialConfig = {
    * Required credential fields
    */
   fields: Array<ProviderCredentialField>
+}
+
+/**
+ * Provider credential configuration with the organization's stored method.
+ */
+export type ProviderCredentialConfigRead = {
+  /**
+   * The provider name
+   */
+  provider: string
+  /**
+   * Human-readable label for the provider
+   */
+  label: string
+  /**
+   * Required credential fields
+   */
+  fields: Array<ProviderCredentialField>
+  /**
+   * Whether the provider accepts workload identity federation
+   */
+  supports_workload_identity?: boolean
+  /**
+   * Stored authentication method; None when not configured
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -12089,6 +12488,10 @@ export type ProviderCredentialField = {
    * Default value pre-filled when no credential is stored yet
    */
   default?: string | null
+  /**
+   * Authentication method this field belongs to; None for both
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -12305,6 +12708,18 @@ export type RateLimitInfo = {
 export type status8 = "allowed" | "allowed_warning" | "rejected"
 
 /**
+ * Reasoning effort a model accepts; member order (none to most) ranks levels.
+ */
+export type ReasoningLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max"
+
+/**
  * A reasoning part of a message.
  */
 export type ReasoningUIPart = {
@@ -12353,6 +12768,7 @@ export type RegistryActionOptions = {
   include_in_schema?: boolean
   requires_approval?: boolean
   required_entitlements?: Array<string> | null
+  requires_network?: boolean
 }
 
 /**
@@ -12927,7 +13343,7 @@ export type ResponseActionCreate = {
     [key: string]: unknown
   } | null
   /**
-   * Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Defaults to one built from the workflow's alias or the title.
+   * Slug that case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Defaults to one built from the workflow's alias or the title.
    */
   ref?: string | null
   /**
@@ -12971,7 +13387,7 @@ export type ResponseActionKind = "workflow" | "action" | "agent"
 export type ResponseActionRead = {
   id: string
   /**
-   * Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace.
+   * Slug that case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace.
    */
   ref: string
   kind: ResponseActionKind
@@ -13077,7 +13493,7 @@ export type ResponseActionStatusRead = {
  */
 export type ResponseActionUpdate = {
   /**
-   * Slug that case types, case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Changing it fails with 409 while a case type or case task uses the response action.
+   * Slug that case tasks and API calls name the response action by, for example `isolate_host`. Unique in the workspace. Changing it fails with 409 while a case task uses the response action.
    */
   ref?: string | null
   /**
@@ -13733,6 +14149,7 @@ export type RuntimeErrorKind =
   | "agent.llm.gateway_auth_failed"
   | "agent.llm.provider_auth_failed"
   | "agent.llm.budget_exceeded"
+  | "agent.llm.context_window_exceeded"
   | "agent.llm.rate_limited"
   | "agent.llm.read_timeout"
   | "agent.llm.stream_interrupted"
@@ -14167,9 +14584,9 @@ export type ScimReviewRequest = {
 /**
  * An inbound User resource on POST or PUT.
  *
- * ``userName`` is the only attribute Tracecat stores as identity; the display
- * and name attributes are accepted so providers do not see a validation
- * failure, but nothing here maps onto a Tracecat column.
+ * ``userName`` maps to ``User.email``. ``name.givenName`` and
+ * ``name.familyName`` (falling back to ``name.formatted`` or ``displayName``)
+ * map to ``User.first_name`` and ``User.last_name``.
  */
 export type ScimUserRequest = {
   schemas?: Array<string>
@@ -14872,6 +15289,21 @@ export type SessionMfaState =
   | "challenge_required"
   | "enrollment_required"
 
+/**
+ * How long members of the organization stay signed in.
+ */
+export type SessionPolicyRead = {
+  session_max_age_seconds: number | null
+  platform_max_age_seconds: number
+}
+
+export type SessionPolicyUpdate = {
+  /**
+   * Sign members out this many seconds after they sign in. Cannot exceed the platform limit. Null removes the organization limit.
+   */
+  session_max_age_seconds: number | null
+}
+
 export type SessionRead = {
   id: string
   created_at: string
@@ -15067,6 +15499,7 @@ export type SkillFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_skills: number
 }
 
 export type SkillFolderMove = {
@@ -15603,6 +16036,30 @@ export type SubCasesRemovedEventRead = {
 }
 
 /**
+ * A user subscribed to a resource.
+ */
+export type SubscriberRead = {
+  user_id: string
+  reason: SubscriptionReason
+  created_at: string
+}
+
+/**
+ * Why a subscription row exists.
+ */
+export type SubscriptionReason =
+  | "creator"
+  | "assignee"
+  | "commenter"
+  | "owner"
+  | "manual"
+
+/**
+ * Whether a user follows a resource or has muted it.
+ */
+export type SubscriptionState = "subscribed" | "muted"
+
+/**
  * State of the provider subscription that feeds an event source.
  */
 export type SubscriptionStatus = "pending" | "confirmed"
@@ -15624,6 +16081,10 @@ export type SyncOperationCommand = {
   command_id: string
   preview_revision: number
   state_revision: number
+  /**
+   * Optional push delivery overrides (commit message, new branch name, PR mode).
+   */
+  push?: SyncPushApplyOverrides | null
 }
 
 /**
@@ -15685,6 +16146,24 @@ export type SyncPreviewResource = {
 }
 
 /**
+ * Push delivery options that may change after preview without altering its diff.
+ */
+export type SyncPushApplyOverrides = {
+  /**
+   * Updated commit message for the push.
+   */
+  message?: string | null
+  /**
+   * Updated target branch name when creating a new branch from the previewed base.
+   */
+  branch?: string | null
+  /**
+   * Updated pull/merge request preference for the push.
+   */
+  create_pr?: boolean | null
+}
+
+/**
  * Compact durable push receipt; file details stay in paginated artifacts.
  */
 export type SyncPushResult = {
@@ -15705,11 +16184,11 @@ export type SyncResourceType =
   | "case_tag"
   | "case_field"
   | "case_dropdown"
+  | "case_closure_requirements"
   | "case_duration"
   | "variable"
   | "secret_metadata"
   | "response_action"
-  | "case_type"
   | "trigger"
   | "event_source"
 
@@ -15864,6 +16343,7 @@ export type TableFolderDirectoryItem = {
   updated_at: string
   type: "folder"
   num_items: number
+  num_tables: number
 }
 
 export type TableFolderMove = {
@@ -15919,6 +16399,7 @@ export type TableReadMinimal = {
   id: string
   name: string
   folder_id?: string | null
+  column_count?: number
   created_at: string
   updated_at: string
 }
@@ -17130,6 +17611,15 @@ export type ToolUseBlock = {
   }
 }
 
+export type TransferStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "undoing"
+  | "undone"
+  | "expired"
+
 export type Trigger = {
   type: "schedule" | "webhook"
   ref: string
@@ -17272,10 +17762,14 @@ export type TriggerRead = {
 export type TriggerRunOrigin = {
   trigger_id: string
   /**
-   * Null if the trigger was deleted since
+   * Null if the trigger was deleted or its kind is not installed
    */
   name?: string | null
-  kind?: TriggerKind | null
+  kind?: TriggerKind | string | null
+  /**
+   * True only when no trigger row exists for this ID in the workspace
+   */
+  deleted?: boolean
 }
 
 /**
@@ -17418,7 +17912,7 @@ export type TriggerSummary = {
   /**
    * Trigger kind, or None if the trigger cannot be read in this workspace
    */
-  kind?: TriggerKind | null
+  kind?: TriggerKind | string | null
 }
 
 /**
@@ -17635,6 +18129,13 @@ export type UIMessage = {
 }
 
 export type role = "system" | "user" | "assistant"
+
+/**
+ * Unread, unarchived items in the requesting user's inbox.
+ */
+export type UnreadCount = {
+  count: number
+}
 
 /**
  * Structured placeholder for Temporal payloads that cannot be decoded.
@@ -19330,14 +19831,6 @@ export type WorkflowRunReadMinimal = {
    */
   workflow_alias?: string | null
   /**
-   * Title of the case type task as it read when this run started. Set when filtering by `case_task_id` on a task that comes from a case type.
-   */
-  case_task_title?: string | null
-  /**
-   * Description of the case type task as it read when this run started.
-   */
-  case_task_description?: string | null
-  /**
    * Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a check.
    */
   revertible?: boolean
@@ -19635,6 +20128,29 @@ export type WorkflowUpdatedActivity = {
 }
 
 /**
+ * Values a provider needs to trust Tracecat-issued assertions.
+ */
+export type WorkloadIdentitySetupRead = {
+  issuer_url: string
+  subject: string
+  audience: string
+  /**
+   * Public signing keys, without the JWKS wrapper
+   */
+  jwks_keys: Array<{
+    [key: string]: string
+  }>
+  /**
+   * Whether inline JWKS paste expects a JWKS document or bare keys array
+   */
+  jwks_paste_format: JwksPasteFormat
+  /**
+   * Provider-specific console instructions for registering this issuer
+   */
+  registration_hint: string
+}
+
+/**
  * A workspace's model subset and the organization models it can pick from.
  */
 export type WorkspaceAgentModelAccessRead = {
@@ -19672,11 +20188,33 @@ export type WorkspaceAgentModelCandidate = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_model_id?: string | null
+  match_source?: CatalogMatchSource | null
   custom_provider_name?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).
+   */
+  readonly default_reasoning_level: ReasoningLevel
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Effective active bundled match (user override or stored auto match) for an org row.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
+   */
+  readonly match_state: CatalogMatchState
 }
 
 /**
@@ -19710,12 +20248,34 @@ export type WorkspaceAgentModelRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_model_id?: string | null
+  match_source?: CatalogMatchSource | null
   custom_provider_name?: string | null
   custom_provider_base_url?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+  /**
+   * Reasoning efforts the model accepts; ``None`` when unknown.
+   */
+  readonly reasoning_levels: Array<ReasoningLevel> | null
+  /**
+   * Default reasoning effort when a preset leaves it unset (medium, rounded to supported; off for non-reasoning).
+   */
+  readonly default_reasoning_level: ReasoningLevel
+  /**
+   * Advisory warning when the model's context window is below the recommended minimum.
+   */
+  readonly context_window_warning: ModelContextWindowWarning | null
+  /**
+   * Effective active bundled match (user override or stored auto match) for an org row.
+   */
+  readonly matched_entry: ModelMatchCandidateRead | null
+  /**
+   * Derived match state (``auto``, ``user``, ``cleared``, ``unavailable``, ``unmatched``).
+   */
+  readonly match_state: CatalogMatchState
 }
 
 export type WorkspaceCreate = {
@@ -19731,6 +20291,10 @@ export type WorkspaceMember = {
   email: string
   role_name: string
   via_group: boolean
+  /**
+   * Whether the workspace member has a security key enrolled. Null for callers who cannot manage workspace members.
+   */
+  mfa_enabled?: boolean | null
 }
 
 export type WorkspaceMembershipCreate = {
@@ -19866,7 +20430,11 @@ export type WorkspaceSettingsRead = {
   validate_attachment_magic_number?: boolean | null
   close_sub_cases_with_parent?: boolean | null
   default_case_layout?: CaseListLayout | null
+  default_case_view_id?: string | null
+  default_run_view_id?: string | null
+  default_session_view_id?: string | null
   case_comment_tabs?: Array<CaseCommentTab> | null
+  case_closure_required_properties?: Array<CaseClosureProperty> | null
   /**
    * Returns workspace-specific extensions if set, otherwise system defaults.
    */
@@ -19901,7 +20469,7 @@ export type WorkspaceSettingsUpdate = {
    */
   validate_attachment_magic_number?: boolean | null
   /**
-   * Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.
+   * Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure properties, fields, and dropdowns from the parent. Defaults to true.
    */
   close_sub_cases_with_parent?: boolean | null
   /**
@@ -19909,9 +20477,25 @@ export type WorkspaceSettingsUpdate = {
    */
   default_case_layout?: CaseListLayout | null
   /**
+   * Built-in or workspace-shared case view ID opened by default when members visit Cases without a ?view= parameter. Null uses All cases.
+   */
+  default_case_view_id?: string | null
+  /**
+   * Workspace-shared workflow run view ID opened by default when members visit Runs without a ?view= parameter. Null uses All runs.
+   */
+  default_run_view_id?: string | null
+  /**
+   * Built-in or workspace-shared agent session view ID opened by default when members visit Sessions without a ?view= parameter. Null uses All sessions.
+   */
+  default_session_view_id?: string | null
+  /**
    * Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.
    */
   case_comment_tabs?: Array<CaseCommentTab> | null
+  /**
+   * Built-in case properties that must have a value before closing or resolving a case. Defaults to none.
+   */
+  case_closure_required_properties?: Array<CaseClosureProperty> | null
 }
 
 /**
@@ -20521,6 +21105,8 @@ export type AdminUpdateAuditSettingsData = {
 
 export type AdminUpdateAuditSettingsResponse = PlatformAuditSettingsRead
 
+export type AdminRevealAuditCustomPayloadResponse = AuditCustomPayloadReveal
+
 export type AdminTestAuditWebhookData = {
   requestBody: PlatformAuditSettingsUpdate
 }
@@ -20767,7 +21353,15 @@ export type AgentGetProviderCredentialConfigData = {
   provider: string
 }
 
-export type AgentGetProviderCredentialConfigResponse = ProviderCredentialConfig
+export type AgentGetProviderCredentialConfigResponse =
+  ProviderCredentialConfigRead
+
+export type AgentGetProviderWorkloadIdentitySetupData = {
+  provider: string
+}
+
+export type AgentGetProviderWorkloadIdentitySetupResponse =
+  WorkloadIdentitySetupRead
 
 export type AgentCreateProviderCredentialsData = {
   requestBody: ModelCredentialCreate
@@ -20873,6 +21467,27 @@ export type DeleteCatalogEntryData = {
 }
 
 export type DeleteCatalogEntryResponse = void
+
+export type GetCatalogModelMatchData = {
+  catalogId: string
+  limit?: number
+  query?: string | null
+}
+
+export type GetCatalogModelMatchResponse = CatalogModelMatchRead
+
+export type SetCatalogModelMatchData = {
+  catalogId: string
+  requestBody: CatalogModelMatchUpdate
+}
+
+export type SetCatalogModelMatchResponse = AgentCatalogRead
+
+export type ClearCatalogModelMatchData = {
+  catalogId: string
+}
+
+export type ClearCatalogModelMatchResponse = AgentCatalogRead
 
 export type AgentChannelBotsListBotsData = {
   agentPresetId?: string | null
@@ -22368,52 +22983,6 @@ export type CaseTagsDeleteCaseTagData = {
 
 export type CaseTagsDeleteCaseTagResponse = void
 
-export type CaseTypesListCaseTypesData = {
-  cursor?: string | null
-  limit?: number
-  search?: string | null
-  workspaceId: string
-}
-
-export type CaseTypesListCaseTypesResponse = Page_CaseTypeReadMinimal_
-
-export type CaseTypesCreateCaseTypeData = {
-  requestBody: CaseTypeCreate
-  workspaceId: string
-}
-
-export type CaseTypesCreateCaseTypeResponse = CaseTypeRead
-
-export type CaseTypesCreateCaseTypePreviewData = {
-  requestBody: CaseTypePreviewCreate
-  workspaceId: string
-}
-
-export type CaseTypesCreateCaseTypePreviewResponse = CaseTypePreviewRead
-
-export type CaseTypesGetCaseTypeData = {
-  ref: string
-  version?: number | null
-  workspaceId: string
-}
-
-export type CaseTypesGetCaseTypeResponse = CaseTypeRead
-
-export type CaseTypesUpdateCaseTypeData = {
-  ref: string
-  requestBody: CaseTypeUpdate
-  workspaceId: string
-}
-
-export type CaseTypesUpdateCaseTypeResponse = CaseTypeRead
-
-export type CaseTypesDeleteCaseTypeData = {
-  ref: string
-  workspaceId: string
-}
-
-export type CaseTypesDeleteCaseTypeResponse = void
-
 export type CaseViewsListCaseViewsData = {
   /**
    * Continuation cursor
@@ -22479,6 +23048,71 @@ export type CaseViewsUnpinCaseViewData = {
 }
 
 export type CaseViewsUnpinCaseViewResponse = void
+
+export type CasesCreateCaseExportJobData = {
+  requestBody: CaseExportJobCreate
+  workspaceId: string
+}
+
+export type CasesCreateCaseExportJobResponse = CaseExportJobRead
+
+export type CasesListCaseExportJobsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type CasesListCaseExportJobsResponse = Page_CaseExportJobRead_
+
+export type CasesGetCaseExportJobData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseExportJobResponse = CaseExportJobRead
+
+export type CasesGetCaseExportDownloadData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseExportDownloadResponse = CaseExportDownload
+
+export type CasesCreateCaseImportUploadData = {
+  requestBody: CaseImportUploadCreate
+  workspaceId: string
+}
+
+export type CasesCreateCaseImportUploadResponse = CaseImportUploadRead
+
+export type CasesCreateCaseImportJobData = {
+  requestBody: CaseImportJobCreate
+  workspaceId: string
+}
+
+export type CasesCreateCaseImportJobResponse = CaseImportJobRead
+
+export type CasesListCaseImportJobsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type CasesListCaseImportJobsResponse = Page_CaseImportJobRead_
+
+export type CasesGetCaseImportJobData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesGetCaseImportJobResponse = CaseImportJobRead
+
+export type CasesUndoCaseImportJobData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type CasesUndoCaseImportJobResponse = CaseImportJobRead
 
 export type CasesListCasesData = {
   /**
@@ -23080,6 +23714,13 @@ export type CasesCreateFieldData = {
 }
 
 export type CasesCreateFieldResponse = CaseFieldReadMinimal
+
+export type CasesUpdateFieldsOrderData = {
+  requestBody: CaseFieldsOrderUpdate
+  workspaceId: string
+}
+
+export type CasesUpdateFieldsOrderResponse = Array<CaseFieldReadMinimal>
 
 export type CasesUpdateFieldData = {
   fieldId: string
@@ -23703,6 +24344,83 @@ export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData = {
 }
 
 export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse = void
+
+export type NotificationsSendMessageData = {
+  requestBody: MessageCreate
+  workspaceId: string
+}
+
+export type NotificationsSendMessageResponse = MessageQueued
+
+export type NotificationsListNotificationsData = {
+  /**
+   * List archived items instead
+   */
+  archived?: boolean
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  /**
+   * Only items about this resource
+   */
+  resourceId?: string | null
+  /**
+   * Only items about this kind of resource
+   */
+  resourceType?: NotificationResourceType | null
+  /**
+   * Which items to list; replaces unread_only and archived
+   */
+  status?: NotificationStatus | null
+  /**
+   * Only this notification type
+   */
+  type?: string | null
+  unreadOnly?: boolean
+  /**
+   * Only this workspace
+   */
+  workspaceId?: string | null
+}
+
+export type NotificationsListNotificationsResponse =
+  CursorPaginatedResponse_NotificationRead_
+
+export type NotificationsMarkAllNotificationsReadData = {
+  requestBody: NotificationBulkRead
+}
+
+export type NotificationsMarkAllNotificationsReadResponse =
+  NotificationBulkReadResult
+
+export type NotificationsGetUnreadCountData = {
+  /**
+   * Only this workspace
+   */
+  workspaceId?: string | null
+}
+
+export type NotificationsGetUnreadCountResponse = UnreadCount
+
+export type NotificationsUpdateNotificationData = {
+  notificationId: string
+  requestBody: NotificationUpdate
+}
+
+export type NotificationsUpdateNotificationResponse = NotificationRead
+
+export type NotificationsListNotificationPreferencesResponse =
+  Array<NotificationPreferenceRead>
+
+export type NotificationsSetNotificationPreferenceData = {
+  requestBody: NotificationPreferenceUpdate
+  typeKey: string
+}
+
+export type NotificationsSetNotificationPreferenceResponse =
+  NotificationPreferenceRead
 
 export type OrganizationGetOrganizationResponse =
   tracecat__organization__schemas__OrgRead
@@ -24916,6 +25634,8 @@ export type SettingsUpdateAuditSettingsData = {
 
 export type SettingsUpdateAuditSettingsResponse = void
 
+export type SettingsRevealAuditCustomPayloadResponse = AuditCustomPayloadReveal
+
 export type SettingsGetSecuritySettingsResponse = SecuritySettingsRead
 
 export type SettingsUpdateSecuritySettingsData = {
@@ -24931,6 +25651,14 @@ export type SettingsUpdateMfaPolicyData = {
 }
 
 export type SettingsUpdateMfaPolicyResponse = MfaPolicyRead
+
+export type SettingsGetSessionPolicyResponse = SessionPolicyRead
+
+export type SettingsUpdateSessionPolicyData = {
+  requestBody: SessionPolicyUpdate
+}
+
+export type SettingsUpdateSessionPolicyResponse = SessionPolicyRead
 
 export type SettingsCheckIpAllowlistData = {
   requestBody: IPAllowlistCheckRequest
@@ -25062,6 +25790,37 @@ export type SkillTagsDeleteSkillTagData = {
 }
 
 export type SkillTagsDeleteSkillTagResponse = void
+
+export type SubscriptionsListSubscribersData = {
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsListSubscribersResponse =
+  CursorPaginatedResponse_SubscriberRead_
+
+export type SubscriptionsGetMySubscriptionData = {
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsGetMySubscriptionResponse = MySubscriptionRead
+
+export type SubscriptionsSetMySubscriptionData = {
+  requestBody: MySubscriptionUpdate
+  resourceId: string
+  resourceType: NotificationResourceType
+  workspaceId: string
+}
+
+export type SubscriptionsSetMySubscriptionResponse = MySubscriptionRead
 
 export type TableFoldersGetDirectoryData = {
   /**
@@ -25927,6 +26686,10 @@ export type WorkflowExecutionsSearchWorkflowExecutionsData = {
   cursor?: string | null
   durationGteSeconds?: number | null
   durationLteSeconds?: number | null
+  /**
+   * Only runs started from a case task: response action runs, with their reverts and checks.
+   */
+  fromCaseTask?: boolean
   limit?: number
   relation?: WorkflowExecutionRelationFilter
   reverse?: boolean
@@ -27087,6 +27850,16 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/admin/settings/audit/custom-payload/reveal": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AuditCustomPayloadReveal
+      }
+    }
+  }
   "/admin/settings/audit/test": {
     post: {
       req: AdminTestAuditWebhookData
@@ -27666,7 +28439,22 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: ProviderCredentialConfig
+        200: ProviderCredentialConfigRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/providers/{provider}/workload-identity": {
+    get: {
+      req: AgentGetProviderWorkloadIdentitySetupData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkloadIdentitySetupRead
         /**
          * Validation Error
          */
@@ -27880,6 +28668,47 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-catalog/{catalog_id}/model-match": {
+    get: {
+      req: GetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CatalogModelMatchRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: SetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: ClearCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
         /**
          * Validation Error
          */
@@ -30640,90 +31469,6 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/case-types": {
-    get: {
-      req: CaseTypesListCaseTypesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Page_CaseTypeReadMinimal_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: CaseTypesCreateCaseTypeData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseTypeRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-types/previews": {
-    post: {
-      req: CaseTypesCreateCaseTypePreviewData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseTypePreviewRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-types/{ref}": {
-    get: {
-      req: CaseTypesGetCaseTypeData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseTypeRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseTypesUpdateCaseTypeData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseTypeRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseTypesDeleteCaseTypeData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
   "/workspaces/{workspace_id}/case-views": {
     get: {
       req: CaseViewsListCaseViewsData
@@ -30833,6 +31578,245 @@ export type $OpenApiTs = {
          * Validation Error
          */
         422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/export-jobs": {
+    post: {
+      req: CasesCreateCaseExportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: CaseExportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: CaseTransferError
+      }
+    }
+    get: {
+      req: CasesListCaseExportJobsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_CaseExportJobRead_
+        /**
+         * Bad Request
+         */
+        400: CaseTransferError
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/export-jobs/{job_id}": {
+    get: {
+      req: CasesGetCaseExportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseExportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/export-jobs/{job_id}/download": {
+    get: {
+      req: CasesGetCaseExportDownloadData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseExportDownload
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-uploads": {
+    post: {
+      req: CasesCreateCaseImportUploadData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseImportUploadRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-jobs": {
+    post: {
+      req: CasesCreateCaseImportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: CaseImportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: CaseTransferError
+      }
+    }
+    get: {
+      req: CasesListCaseImportJobsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_CaseImportJobRead_
+        /**
+         * Bad Request
+         */
+        400: CaseTransferError
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-jobs/{job_id}": {
+    get: {
+      req: CasesGetCaseImportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseImportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/import-jobs/{job_id}/cases": {
+    delete: {
+      req: CasesUndoCaseImportJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: CaseImportJobRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | CaseTransferError
+        /**
+         * Not Found
+         */
+        404: CaseTransferError
+        /**
+         * Conflict
+         */
+        409: CaseTransferError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: CaseTransferError
       }
     }
   }
@@ -31401,6 +32385,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: CaseFieldReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-fields/order": {
+    put: {
+      req: CasesUpdateFieldsOrderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<CaseFieldReadMinimal>
         /**
          * Validation Error
          */
@@ -32576,6 +33575,104 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/notifications": {
+    post: {
+      req: NotificationsSendMessageData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: MessageQueued
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications": {
+    get: {
+      req: NotificationsListNotificationsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_NotificationRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: NotificationsMarkAllNotificationsReadData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationBulkReadResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications/unread-count": {
+    get: {
+      req: NotificationsGetUnreadCountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UnreadCount
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications/{notification_id}": {
+    patch: {
+      req: NotificationsUpdateNotificationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notification-preferences": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<NotificationPreferenceRead>
+      }
+    }
+  }
+  "/notification-preferences/{type_key}": {
+    put: {
+      req: NotificationsSetNotificationPreferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationPreferenceRead
         /**
          * Validation Error
          */
@@ -34996,6 +36093,16 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/settings/audit/custom-payload/reveal": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AuditCustomPayloadReveal
+      }
+    }
+  }
   "/settings/security": {
     get: {
       res: {
@@ -35035,6 +36142,29 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: MfaPolicyRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/security/session-policy": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SessionPolicyRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateSessionPolicyData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SessionPolicyRead
         /**
          * Validation Error
          */
@@ -35279,6 +36409,49 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/subscriptions": {
+    get: {
+      req: SubscriptionsListSubscribersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SubscriberRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/subscriptions/{resource_type}/{resource_id}/me": {
+    get: {
+      req: SubscriptionsGetMySubscriptionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MySubscriptionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: SubscriptionsSetMySubscriptionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MySubscriptionRead
         /**
          * Validation Error
          */

@@ -8,6 +8,7 @@ import {
   type PullResult,
   type SecretStoreMappingSelection,
   type SyncOperationRead,
+  type SyncPushApplyOverrides,
   type SyncPushResult,
   type VcsProvider,
   type WorkflowSyncPullRequest,
@@ -174,8 +175,10 @@ export function useWorkspaceSyncExport(workspaceId: string) {
   } = useMutation({
     mutationFn: async ({
       operationId,
+      push,
     }: {
       operationId: string
+      push?: SyncPushApplyOverrides
     }): Promise<SyncPushResult> => {
       const prepared = queryClient.getQueryData<SyncOperationRead>([
         "sync-operation",
@@ -187,7 +190,8 @@ export function useWorkspaceSyncExport(workspaceId: string) {
       const started = await sendSyncOperationCommand(
         workspaceId,
         prepared,
-        "apply"
+        "apply",
+        push ? { push } : undefined
       )
       queryClient.invalidateQueries({
         queryKey: ["sync-operations", workspaceId],
@@ -208,6 +212,7 @@ interface ExportPreviewOptions {
   push?: WorkspaceSyncExportRequest
   compareRef?: string
   provider?: VcsProvider
+  isCreatingBranch?: boolean
 }
 
 /**
@@ -218,10 +223,25 @@ interface ExportPreviewOptions {
  */
 export function useWorkspaceSyncExportPreview(
   workspaceId: string,
-  { push, compareRef, provider = "github" }: ExportPreviewOptions
+  {
+    push,
+    compareRef,
+    provider = "github",
+    isCreatingBranch = false,
+  }: ExportPreviewOptions
 ) {
   const queryClient = useQueryClient()
-  const key = JSON.stringify([workspaceId, push, compareRef, provider])
+  // Key the prepared preview by content-affecting inputs only. Delivery-time
+  // fields (commit message, PR mode, and new branch names) are sent on apply.
+  const previewScope = push
+    ? {
+        targetBranch: isCreatingBranch ? null : push.branch,
+        resources: push.resources,
+        include_schedules: push.include_schedules,
+        package_include: push.package_include,
+      }
+    : undefined
+  const key = JSON.stringify([workspaceId, previewScope, compareRef, provider])
   const pendingRequest = useRef<{ key: string; id: string } | null>(null)
   const [accepted, setAccepted] = useState<{ key: string; id: string }>()
   const creation = useMutation({

@@ -38,20 +38,18 @@ import { CasePanelSwitcher } from "@/components/cases/case-panel-switcher"
 import { CasePanelTasksGroup } from "@/components/cases/case-panel-tasks-group"
 import {
   CASE_PANELS,
-  type CasePanelKey,
+  CASE_PROPERTIES_PANEL_KEY,
+  type CaseActivePanelKey,
   casePanelPanelId,
   casePanelTabId,
   DEFAULT_CASE_PANEL,
   panelShowsComments,
+  parseCaseEmbeddedPanelKey,
   parseCasePanelKey,
 } from "@/components/cases/case-panels"
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
-import {
-  CaseTypeIcon,
-  DEFAULT_CASE_TYPE_REF,
-} from "@/components/cases/case-type-badge"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
@@ -114,13 +112,15 @@ const CASE_DETAILS_RAIL_WIDTH_CLASS = "w-[24rem]"
 interface CasePanelViewProps {
   caseId: string
   embedded?: boolean
+  /** Bind digit tab shortcuts (`0`–`9` when embedded, `1`–`9` on routes). Defaults to `!embedded`. */
+  enableShortcuts?: boolean
   /** Show version history in this panel's switcher bar instead of a route header. */
   showPanelVersionHistory?: boolean
   initialTab?: string | null
   onTabChange?: (tab: string) => void
 }
 
-/** Required-on-closure fields the case has; a case with a case type has only its type's fields. */
+/** Required-on-closure fields the case has. */
 function requiredClosureFields(
   definitions: CaseFieldReadMinimal[] | undefined,
   caseData: CaseRead
@@ -136,6 +136,7 @@ function requiredClosureFields(
 export function CasePanelView({
   caseId,
   embedded = false,
+  enableShortcuts,
   showPanelVersionHistory = false,
   initialTab,
   onTabChange,
@@ -147,6 +148,8 @@ export function CasePanelView({
   const searchParams = useSearchParams()
   const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
+  const requiredProperties =
+    workspace?.settings?.case_closure_required_properties ?? []
 
   const {
     caseData,
@@ -183,15 +186,17 @@ export function CasePanelView({
   const { caseFields: caseFieldDefinitions } = useCaseFields(workspaceId)
   const [closureDialog, setClosureDialog] = useState<{
     open: boolean
-    targetStatus: CaseStatus
+    targetStatus: "closed" | "resolved"
   } | null>(null)
   const customFields = useMemo(
     () => (caseData?.fields ?? []).filter((field) => !field.reserved),
     [caseData?.fields]
   )
   const [showAllCustomFields, setShowAllCustomFields] = useState(false)
-  const [embeddedPanel, setEmbeddedPanel] = useState<CasePanelKey>(
-    () => parseCasePanelKey(initialTab) ?? DEFAULT_CASE_PANEL
+  const showPropertiesTab = embedded
+  const shortcutsEnabled = enableShortcuts ?? !embedded
+  const [embeddedPanel, setEmbeddedPanel] = useState<CaseActivePanelKey>(
+    () => parseCaseEmbeddedPanelKey(initialTab) ?? DEFAULT_CASE_PANEL
   )
   const visibleCustomFields = useMemo(
     () => orderCustomFieldsForDisplay(customFields, showAllCustomFields),
@@ -201,7 +206,7 @@ export function CasePanelView({
   // to the description.
   const routePanel =
     parseCasePanelKey(searchParams?.get("tab")) ?? DEFAULT_CASE_PANEL
-  const activePanel = embedded ? embeddedPanel : routePanel
+  const activePanel: CaseActivePanelKey = embedded ? embeddedPanel : routePanel
   const panelIdPrefix = useId()
 
   // The ring's query lives in the view, not the Tasks panel: the switcher
@@ -234,8 +239,10 @@ export function CasePanelView({
   const descriptionOutline = useCaseDescriptionOutline(
     embedded ? null : descriptionEditor
   )
+  const isPropertiesPanel = activePanel === CASE_PROPERTIES_PANEL_KEY
   const isSessionsPanel = activePanel === "agent-sessions"
   const showInlineComments =
+    !isPropertiesPanel &&
     activePanel !== "comments" &&
     panelShowsComments(activePanel, workspace?.settings?.case_comment_tabs)
   const showDockedDetails = !embedded && canDock && !isSessionsPanel
@@ -257,14 +264,19 @@ export function CasePanelView({
     embeddedPanelSource.initialTab !== initialTab
   ) {
     setEmbeddedPanelSource({ caseId, initialTab })
-    setEmbeddedPanel(parseCasePanelKey(initialTab) ?? DEFAULT_CASE_PANEL)
+    setEmbeddedPanel(
+      parseCaseEmbeddedPanelKey(initialTab) ?? DEFAULT_CASE_PANEL
+    )
   }
 
   const handlePanelChange = useCallback(
-    (panel: CasePanelKey) => {
+    (panel: CaseActivePanelKey) => {
       if (embedded) {
         setEmbeddedPanel(panel)
         onTabChange?.(panel)
+        return
+      }
+      if (panel === CASE_PROPERTIES_PANEL_KEY) {
         return
       }
       // `replace`, not `push`, so Back leaves the page instead of walking
@@ -282,6 +294,10 @@ export function CasePanelView({
 
   const handleDigitShortcut = useCallback(
     (digit: number) => {
+      if (digit === 0 && showPropertiesTab) {
+        handlePanelChange(CASE_PROPERTIES_PANEL_KEY)
+        return
+      }
       const definition = CASE_PANELS.find((panel) => panel.shortcut === digit)
       if (!definition) {
         return
@@ -290,16 +306,18 @@ export function CasePanelView({
       // like pressing its tab — `handlePanelChange` opens the dialog.
       handlePanelChange(definition.key)
     },
-    [handlePanelChange]
+    [handlePanelChange, showPropertiesTab]
   )
 
-  // Route-level instance only: a case route and a case artifact in the chat
-  // panel can be mounted at once, and two window listeners would switch both
-  // panels on one keypress.
+  // Enabled on the case route by default and opted-in by the cases overview
+  // side panel (`CaseSidePanel`). Chat artifacts keep it off so a case route
+  // and a chat artifact mounted together never switch both on one keypress.
   useDigitShortcuts({
     count: CASE_PANELS.length,
+    includeZero: showPropertiesTab,
     onDigit: handleDigitShortcut,
-    enabled: !embedded,
+    enabled: shortcutsEnabled,
+    hostElement: rootNode,
   })
 
   if (caseDataIsLoading) {
@@ -334,6 +352,7 @@ export function CasePanelView({
   }
 
   const handleStatusChange = async (newStatus: CaseStatus) => {
+    if (newStatus === caseData.status) return
     if (
       caseAddonsEnabled &&
       (newStatus === "closed" || newStatus === "resolved")
@@ -342,23 +361,22 @@ export function CasePanelView({
       const reqDropdowns =
         dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
 
-      if (reqFields.length > 0 || reqDropdowns.length > 0) {
-        // Check if any required field/dropdown is empty on the current case
-        const hasEmptyField = reqFields.some((f) => {
-          const field = caseData.fields.find((cf) => cf.id === f.id)
-          return isCustomFieldValueEmpty(field?.value)
-        })
-        const hasEmptyDropdown = reqDropdowns.some((d) => {
-          const dv = caseData.dropdown_values.find(
-            (v) => v.definition_id === d.id
-          )
-          return !dv?.option_id
-        })
+      const hasEmptyVerdict =
+        requiredProperties.includes("verdict") && caseData.verdict == null
+      const hasEmptyField = reqFields.some((f) => {
+        const field = caseData.fields.find((cf) => cf.id === f.id)
+        return isCustomFieldValueEmpty(field?.value)
+      })
+      const hasEmptyDropdown = reqDropdowns.some((d) => {
+        const dv = caseData.dropdown_values.find(
+          (v) => v.definition_id === d.id
+        )
+        return !dv?.option_id
+      })
 
-        if (hasEmptyField || hasEmptyDropdown) {
-          setClosureDialog({ open: true, targetStatus: newStatus })
-          return
-        }
+      if (hasEmptyVerdict || hasEmptyField || hasEmptyDropdown) {
+        setClosureDialog({ open: true, targetStatus: newStatus })
+        return
       }
     }
     await updateCase({ status: newStatus })
@@ -451,10 +469,6 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
-  const caseType =
-    caseData.case_type && caseData.case_type.ref !== DEFAULT_CASE_TYPE_REF
-      ? caseData.case_type
-      : null
   const caseDetailsContent = (
     <>
       <SidebarGroup className="mb-4 pb-0">
@@ -577,20 +591,6 @@ export function CasePanelView({
                 />
               </div>
             </div>
-            {caseType && (
-              <div className={panelFieldRowClassName}>
-                <span className={cn(panelLabelClassName, "shrink-0")}>
-                  Case type
-                </span>
-                <span
-                  title={caseType.name}
-                  className="ml-auto flex min-w-0 items-center gap-1.5 px-2 text-sm"
-                >
-                  <CaseTypeIcon caseType={caseType} />
-                  <span className="truncate">{caseType.name}</span>
-                </span>
-              </div>
-            )}
             {caseAddonsEnabled &&
               dropdownDefinitions?.map((def: CaseDropdownDefinitionRead) => {
                 const currentValue = caseData.dropdown_values?.find(
@@ -653,6 +653,7 @@ export function CasePanelView({
             "[@container(max-width:360px)]:px-0 [@container(max-width:360px)]:text-left"
         )}
         onRowClick={handlePanelFieldRowClick}
+        hoverSide={canDock ? "left" : "bottom"}
       />
     </>
   )
@@ -707,6 +708,8 @@ export function CasePanelView({
             taskProgress={taskProgress}
             tasks={caseTasks}
             compact
+            showPropertiesTab={showPropertiesTab}
+            showShortcuts={shortcutsEnabled}
           />
           <CaseVersionHistory
             workspaceId={workspaceId}
@@ -790,19 +793,12 @@ export function CasePanelView({
               >
                 {caseHeader}
 
-                {/* When the row is too narrow to dock the rail — or the view is
-                  embedded in the chat artifact panel — stack the details
-                  between the tags and the description so the primary metadata
-                  stays reachable rather than sitting below the editor.
-                  The pt-12 balances the whitespace above "Properties" against
-                  the perceived gap below the bottom border, which includes the
-                  description editor's visually empty sticky-toolbar band.
-                  The px-0 overrides strip the sidebar primitives' horizontal
-                  insets (SidebarGroup p-2, label/content px-2) so the
-                  "Properties" label and row text share the title/description
-                  left edge; row hover backgrounds still bleed past it via
-                  their -mx-2. The docked rail keeps the paddings. */}
-                {(showInlineDetails || embedded) && !isSessionsPanel && (
+                {/* When the full-page route is too narrow to dock the rail,
+                  stack the details between the tags and the description so the
+                  primary metadata stays reachable rather than sitting below
+                  the editor. Embedded/preview views put these details in their
+                  own Properties (`0`) tab instead. */}
+                {showInlineDetails && !isSessionsPanel && (
                   <div className="mb-4 border-b pt-12 pb-2 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
                     {caseDetailsContent}
                   </div>
@@ -820,33 +816,45 @@ export function CasePanelView({
                     role="tabpanel"
                     id={casePanelPanelId(panelIdPrefix, activePanel)}
                     aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
-                    className={cn(activePanel !== "description" && "mt-16")}
+                    className={cn(
+                      !isPropertiesPanel &&
+                        activePanel !== "description" &&
+                        "mt-16",
+                      isPropertiesPanel &&
+                        "mt-6 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0"
+                    )}
                   >
-                    <CasePanelContent
-                      panel={activePanel}
-                      caseId={caseId}
-                      workspaceId={workspaceId}
-                      caseData={caseData}
-                      updateCase={updateCase}
-                      embedded={embedded}
-                      onDescriptionEditorReady={
-                        embedded ? undefined : setDescriptionEditor
-                      }
-                    />
-                    {showInlineComments && (
-                      <section
-                        aria-label="Comments"
-                        className="mt-12 space-y-4 border-t pt-8"
-                      >
-                        <h3 className="text-sm font-medium text-muted-foreground">
-                          Comments
-                        </h3>
-                        <CommentSection
-                          key={caseId}
+                    {isPropertiesPanel ? (
+                      caseDetailsContent
+                    ) : (
+                      <>
+                        <CasePanelContent
+                          panel={activePanel}
                           caseId={caseId}
                           workspaceId={workspaceId}
+                          caseData={caseData}
+                          updateCase={updateCase}
+                          embedded={embedded}
+                          onDescriptionEditorReady={
+                            embedded ? undefined : setDescriptionEditor
+                          }
                         />
-                      </section>
+                        {showInlineComments && (
+                          <section
+                            aria-label="Comments"
+                            className="mt-12 space-y-4 border-t pt-8"
+                          >
+                            <h3 className="text-sm font-medium text-muted-foreground">
+                              Comments
+                            </h3>
+                            <CommentSection
+                              key={caseId}
+                              caseId={caseId}
+                              workspaceId={workspaceId}
+                            />
+                          </section>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -896,7 +904,8 @@ export function CasePanelView({
           onOpenChange={(open) => {
             if (!open) setClosureDialog(null)
           }}
-          targetStatus={closureDialog.targetStatus as "closed" | "resolved"}
+          targetStatus={closureDialog.targetStatus}
+          requiredProperties={requiredProperties}
           requiredFields={requiredClosureFields(caseFieldDefinitions, caseData)}
           requiredDropdowns={
             dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
@@ -907,14 +916,11 @@ export function CasePanelView({
               .map((f) => [f.id, f.value])
           )}
           currentDropdownValues={caseData.dropdown_values}
+          currentVerdict={caseData.verdict}
           onSubmit={async (data) => {
             await updateCase({
+              ...data,
               status: closureDialog.targetStatus,
-              fields: data.fields,
-              dropdown_values: data.dropdown_values.map((dv) => ({
-                definition_id: dv.definition_id,
-                option_id: dv.option_id,
-              })),
             })
           }}
         />

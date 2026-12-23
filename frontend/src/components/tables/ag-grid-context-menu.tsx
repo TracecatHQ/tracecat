@@ -3,10 +3,10 @@
 import type { GridApi } from "ag-grid-community"
 import { CopyIcon, HistoryIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { useParams } from "next/navigation"
-import type React from "react"
-import { useCallback, useState } from "react"
+import { type MouseEvent, type ReactNode, useState } from "react"
 import type { TableColumnRead, TableRowRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { GridRowMenuProvider } from "@/components/tables/ag-grid-row-actions"
 import { TableInsertRowDialog } from "@/components/tables/table-insert-row-dialog"
 import { TableRowHistorySheet } from "@/components/tables/table-row-history-sheet"
 import {
@@ -22,16 +22,19 @@ import {
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
+import {
+  RowMenuContextItems,
+  RowMenuItem,
+  RowMenuSeparator,
+} from "@/components/ui/row-menu"
 import { useDeleteRow } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface AgGridContextMenuProps {
-  children: React.ReactNode
-  gridApi: GridApi | null
+  children: ReactNode
+  gridApi: GridApi<TableRowRead> | null
   columns: TableColumnRead[]
 }
 
@@ -50,50 +53,92 @@ export function AgGridContextMenu({
   )
   const [insertDialogOpen, setInsertDialogOpen] = useState(false)
   const [historyRowId, setHistoryRowId] = useState<string | null>(null)
+  const [menuTarget, setMenuTarget] = useState<{
+    row: TableRowRead
+    column: string | null
+  } | null>(null)
 
-  const getFocusedRowData = useCallback((): TableRowRead | null => {
-    if (!gridApi) return null
-    const focusedCell = gridApi.getFocusedCell()
-    if (!focusedCell) return null
-    const rowNode = gridApi.getDisplayedRowAtIndex(focusedCell.rowIndex)
-    return (rowNode?.data as TableRowRead) ?? null
-  }, [gridApi])
-
-  const getFocusedCellValue = useCallback((): string => {
-    if (!gridApi) return ""
-    const focusedCell = gridApi.getFocusedCell()
-    if (!focusedCell) return ""
-    const rowNode = gridApi.getDisplayedRowAtIndex(focusedCell.rowIndex)
-    if (!rowNode?.data) return ""
-    const colId = focusedCell.column.getColId()
-    const value = rowNode.data[colId]
+  function clipboardValue(value: unknown) {
     if (value === null || value === undefined) return ""
     if (typeof value === "object") return JSON.stringify(value)
     return String(value)
-  }, [gridApi])
+  }
 
-  const handleCopyCellValue = useCallback(() => {
-    const value = getFocusedCellValue()
-    navigator.clipboard.writeText(value)
-  }, [getFocusedCellValue])
-
-  const handleCopyRowAsTsv = useCallback(() => {
-    const row = getFocusedRowData()
-    if (!row) return
-    const values = columns.map((col) => {
-      const val = row[col.name as keyof TableRowRead]
-      if (val === null || val === undefined) return ""
-      if (typeof val === "object") return JSON.stringify(val)
-      return String(val)
+  function handleContextMenu(event: MouseEvent) {
+    const target = event.target
+    if (
+      !(target instanceof Element) ||
+      !event.currentTarget.contains(target) ||
+      target.closest(".ag-cell-inline-editing, .ag-popup-editor")
+    ) {
+      event.preventDefault()
+      return
+    }
+    const rowId = target.closest(".ag-row")?.getAttribute("row-id")
+    const row = rowId ? gridApi?.getRowNode(rowId)?.data : undefined
+    if (!row) {
+      event.preventDefault()
+      return
+    }
+    const column = target.closest(".ag-cell")?.getAttribute("col-id") ?? null
+    setMenuTarget({
+      row,
+      column: columns.some(({ name }) => name === column) ? column : null,
     })
-    navigator.clipboard.writeText(values.join("\t"))
-  }, [getFocusedRowData, columns])
+  }
 
-  const handleCopyRowId = useCallback(() => {
-    const row = getFocusedRowData()
-    if (!row) return
-    navigator.clipboard.writeText(row.id)
-  }, [getFocusedRowData])
+  function renderRowItems(row: TableRowRead, column?: string | null) {
+    return (
+      <>
+        {column && (
+          <RowMenuItem
+            onSelect={() =>
+              navigator.clipboard.writeText(clipboardValue(row[column]))
+            }
+          >
+            <CopyIcon className="mr-2 size-3" />
+            Copy cell value
+          </RowMenuItem>
+        )}
+        <RowMenuItem
+          onSelect={() =>
+            navigator.clipboard.writeText(
+              columns.map(({ name }) => clipboardValue(row[name])).join("\t")
+            )
+          }
+        >
+          <CopyIcon className="mr-2 size-3" />
+          Copy row as TSV
+        </RowMenuItem>
+        <RowMenuItem onSelect={() => navigator.clipboard.writeText(row.id)}>
+          <CopyIcon className="mr-2 size-3" />
+          Copy row ID
+        </RowMenuItem>
+        {tableId && (
+          <RowMenuItem onSelect={() => setHistoryRowId(row.id)}>
+            <HistoryIcon className="mr-2 size-3" />
+            View history
+          </RowMenuItem>
+        )}
+        {canModifyTable && (
+          <>
+            <RowMenuSeparator />
+            <RowMenuItem onSelect={() => setInsertDialogOpen(true)}>
+              <PlusIcon className="mr-2 size-3" />
+              Insert row
+            </RowMenuItem>
+            <RowMenuItem
+              className="text-destructive"
+              onSelect={() => setDeleteDialogRow(row)}
+            >
+              <Trash2Icon className="mr-2 size-3" />
+              Delete row
+            </RowMenuItem>
+          </>
+        )}
+      </>
+    )
+  }
 
   const handleDeleteRow = async () => {
     if (!deleteDialogRow || !tableId || !workspaceId) return
@@ -111,57 +156,20 @@ export function AgGridContextMenu({
 
   return (
     <>
-      <ContextMenu>
-        <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-        <ContextMenuContent className="w-52">
-          <ContextMenuItem className="text-xs" onClick={handleCopyCellValue}>
-            <CopyIcon className="mr-2 size-3" />
-            Copy cell value
-          </ContextMenuItem>
-          <ContextMenuItem className="text-xs" onClick={handleCopyRowAsTsv}>
-            <CopyIcon className="mr-2 size-3" />
-            Copy row as TSV
-          </ContextMenuItem>
-          <ContextMenuItem className="text-xs" onClick={handleCopyRowId}>
-            <CopyIcon className="mr-2 size-3" />
-            Copy row ID
-          </ContextMenuItem>
-          {tableId && (
-            <ContextMenuItem
-              className="text-xs"
-              onClick={() => {
-                const row = getFocusedRowData()
-                if (row) setHistoryRowId(row.id)
-              }}
-            >
-              <HistoryIcon className="mr-2 size-3" />
-              View history
-            </ContextMenuItem>
+      <GridRowMenuProvider value={renderRowItems}>
+        <ContextMenu modal={false}>
+          <ContextMenuTrigger asChild onContextMenu={handleContextMenu}>
+            {children}
+          </ContextMenuTrigger>
+          {menuTarget && (
+            <ContextMenuContent className="w-52">
+              <RowMenuContextItems>
+                {renderRowItems(menuTarget.row, menuTarget.column)}
+              </RowMenuContextItems>
+            </ContextMenuContent>
           )}
-          {canModifyTable && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuItem
-                className="text-xs"
-                onClick={() => setInsertDialogOpen(true)}
-              >
-                <PlusIcon className="mr-2 size-3" />
-                Insert row
-              </ContextMenuItem>
-              <ContextMenuItem
-                className="text-xs text-destructive"
-                onClick={() => {
-                  const row = getFocusedRowData()
-                  if (row) setDeleteDialogRow(row)
-                }}
-              >
-                <Trash2Icon className="mr-2 size-3" />
-                Delete row
-              </ContextMenuItem>
-            </>
-          )}
-        </ContextMenuContent>
-      </ContextMenu>
+        </ContextMenu>
+      </GridRowMenuProvider>
 
       <AlertDialog
         open={!!deleteDialogRow}

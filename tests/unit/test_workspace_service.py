@@ -6,6 +6,11 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_ee.agent.session_views.service import AgentSessionViewsService
+from tracecat_ee.cases.views.schemas import CaseViewUpdate, CaseViewVisibility
+from tracecat_ee.cases.views.service import CaseViewsService
+from tracecat_ee.views.schemas import ViewUpdate
+from tracecat_ee.workflow_run_views.service import WorkflowRunViewsService
 
 from tests.support.membership import (
     grant_workspace_membership,
@@ -17,9 +22,12 @@ from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases.enums import CaseCommentTab
 from tracecat.db.models import (
     AgentPreset,
+    AgentSessionView,
+    CaseView,
     Membership,
     Organization,
     User,
+    WorkflowRunView,
     Workspace,
 )
 from tracecat.exceptions import (
@@ -27,6 +35,8 @@ from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatValidationError,
 )
+from tracecat.service import BaseOrgService
+from tracecat.views.schemas import ViewVisibility
 from tracecat.workspace_sync.enums import VcsProvider
 from tracecat.workspaces.schemas import (
     WorkspaceRead,
@@ -623,6 +633,227 @@ class TestWorkspaceService:
         )
 
         assert updated.settings == {}
+
+    async def test_update_workspace_default_views_accepts_builtins_and_shared_views(
+        self,
+        session: AsyncSession,
+        service: WorkspaceService,
+        svc_workspace: Workspace,
+    ) -> None:
+        """Built-in and workspace-shared views can be configured as workspace defaults."""
+        owner = User(
+            email=f"views-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x"
+        )
+        session.add(owner)
+        await session.flush()
+
+        shared_case_view = CaseView(
+            workspace_id=svc_workspace.id,
+            owner_id=owner.id,
+            name="Shared triage",
+            visibility=ViewVisibility.WORKSPACE,
+            query={},
+        )
+        shared_run_view = WorkflowRunView(
+            workspace_id=svc_workspace.id,
+            owner_id=owner.id,
+            name="Failed runs",
+            visibility=ViewVisibility.WORKSPACE,
+            query={},
+        )
+        shared_session_view = AgentSessionView(
+            workspace_id=svc_workspace.id,
+            owner_id=owner.id,
+            name="Active sessions",
+            visibility=ViewVisibility.WORKSPACE,
+            query={},
+        )
+        session.add_all([shared_case_view, shared_run_view, shared_session_view])
+        await session.commit()
+
+        # Built-in defaults
+        updated = await service.update_workspace(
+            svc_workspace,
+            WorkspaceUpdate(
+                settings=WorkspaceSettingsUpdate(
+                    default_case_view_id="assigned_to_me",
+                    default_session_view_id="approval_required",
+                )
+            ),
+        )
+        assert updated.settings["default_case_view_id"] == "assigned_to_me"
+        assert updated.settings["default_session_view_id"] == "approval_required"
+
+        # Workspace-shared saved view defaults (uppercase UUID is normalized)
+        updated = await service.update_workspace(
+            updated,
+            WorkspaceUpdate(
+                settings=WorkspaceSettingsUpdate(
+                    default_case_view_id=str(shared_case_view.id).upper(),
+                    default_run_view_id=str(shared_run_view.id),
+                    default_session_view_id=str(shared_session_view.id),
+                )
+            ),
+        )
+        assert updated.settings["default_case_view_id"] == str(shared_case_view.id)
+        assert updated.settings["default_run_view_id"] == str(shared_run_view.id)
+        assert updated.settings["default_session_view_id"] == str(
+            shared_session_view.id
+        )
+
+        # Clearing back to None
+        updated = await service.update_workspace(
+            updated,
+            WorkspaceUpdate(
+                settings=WorkspaceSettingsUpdate(
+                    default_case_view_id=None,
+                    default_run_view_id=None,
+                    default_session_view_id=None,
+                )
+            ),
+        )
+        assert updated.settings["default_case_view_id"] is None
+        assert updated.settings["default_run_view_id"] is None
+        assert updated.settings["default_session_view_id"] is None
+
+    async def test_update_workspace_default_views_rejects_personal_and_unknown_views(
+        self,
+        session: AsyncSession,
+        service: WorkspaceService,
+        svc_workspace: Workspace,
+    ) -> None:
+        """Personal views and nonexistent/malformed IDs cannot be workspace defaults."""
+        owner = User(
+            email=f"views-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x"
+        )
+        session.add(owner)
+        await session.flush()
+
+        personal_case_view = CaseView(
+            workspace_id=svc_workspace.id,
+            owner_id=owner.id,
+            name="My private view",
+            visibility=ViewVisibility.PERSONAL,
+            query={},
+        )
+        session.add(personal_case_view)
+        await session.commit()
+
+        with pytest.raises(
+            TracecatValidationError,
+            match="must be a built-in or workspace-shared",
+        ):
+            await service.update_workspace(
+                svc_workspace,
+                WorkspaceUpdate(
+                    settings=WorkspaceSettingsUpdate(
+                        default_case_view_id=str(personal_case_view.id)
+                    )
+                ),
+            )
+
+        with pytest.raises(
+            TracecatValidationError,
+            match="must be a built-in or workspace-shared",
+        ):
+            await service.update_workspace(
+                svc_workspace,
+                WorkspaceUpdate(
+                    settings=WorkspaceSettingsUpdate(default_run_view_id="not-a-uuid")
+                ),
+            )
+
+        with pytest.raises(
+            TracecatValidationError,
+            match="must be a built-in or workspace-shared",
+        ):
+            await service.update_workspace(
+                svc_workspace,
+                WorkspaceUpdate(
+                    settings=WorkspaceSettingsUpdate(
+                        default_session_view_id=str(uuid.uuid4())
+                    )
+                ),
+            )
+
+    async def test_deleting_or_privatizing_default_view_clears_workspace_setting(
+        self,
+        session: AsyncSession,
+        service: WorkspaceService,
+        svc_workspace: Workspace,
+        svc_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Deleting or making a default view personal clears the workspace setting."""
+
+        async def _always_entitled(self: object, entitlement: object) -> bool:
+            return True
+
+        monkeypatch.setattr(BaseOrgService, "has_entitlement", _always_entitled)
+
+        owner = User(
+            email=f"views-{uuid.uuid4().hex[:8]}@example.com", hashed_password="x"
+        )
+        session.add(owner)
+        await session.flush()
+        owner_role = svc_role.model_copy(update={"user_id": owner.id})
+
+        case_view = CaseView(
+            workspace_id=svc_workspace.id,
+            owner_id=owner.id,
+            name="Default cases",
+            visibility=ViewVisibility.WORKSPACE,
+            query={},
+        )
+        run_view = WorkflowRunView(
+            workspace_id=svc_workspace.id,
+            owner_id=owner.id,
+            name="Default runs",
+            visibility=ViewVisibility.WORKSPACE,
+            query={},
+        )
+        session_view = AgentSessionView(
+            workspace_id=svc_workspace.id,
+            owner_id=owner.id,
+            name="Default sessions",
+            visibility=ViewVisibility.WORKSPACE,
+            query={},
+        )
+        session.add_all([case_view, run_view, session_view])
+        await session.commit()
+
+        await service.update_workspace(
+            svc_workspace,
+            WorkspaceUpdate(
+                settings=WorkspaceSettingsUpdate(
+                    default_case_view_id=str(case_view.id),
+                    default_run_view_id=str(run_view.id),
+                    default_session_view_id=str(session_view.id),
+                )
+            ),
+        )
+
+        # Privatizing case view clears default_case_view_id
+        case_views_svc = CaseViewsService(session=session, role=owner_role)
+        await case_views_svc.update_view(
+            case_view.id, CaseViewUpdate(visibility=CaseViewVisibility.PERSONAL)
+        )
+
+        # Deleting run view clears default_run_view_id
+        run_views_svc = WorkflowRunViewsService(session=session, role=owner_role)
+        await run_views_svc.delete_view(run_view.id)
+
+        # Privatizing session view clears default_session_view_id
+        session_views_svc = AgentSessionViewsService(session=session, role=owner_role)
+        await session_views_svc.update_view(
+            session_view.id,
+            ViewUpdate(visibility=ViewVisibility.PERSONAL),
+        )
+
+        await session.refresh(svc_workspace)
+        assert svc_workspace.settings["default_case_view_id"] is None
+        assert svc_workspace.settings["default_run_view_id"] is None
+        assert svc_workspace.settings["default_session_view_id"] is None
 
 
 def test_workspace_settings_update_validates_git_url() -> None:

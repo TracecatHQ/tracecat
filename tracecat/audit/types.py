@@ -81,6 +81,8 @@ AuditResourceType = Literal[
     "organization_secret_store",
     "case",
     "case_comment",
+    "case_export_job",
+    "case_import_job",
     "agent_catalog",
     "agent_custom_provider",
     "agent_model_access",

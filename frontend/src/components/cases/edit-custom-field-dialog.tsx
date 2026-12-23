@@ -97,6 +97,13 @@ const caseFieldFormSchema = z
     default: z.string().nullable().optional(),
     defaultMulti: z.array(z.string()).optional(),
     options: z.array(z.string().min(1, "Option cannot be empty")).optional(),
+    position: z
+      .string()
+      .optional()
+      .refine((value) => {
+        if (!value || value.trim() === "") return true
+        return /^-?\d+$/.test(value.trim())
+      }, "Display order must be a whole number"),
   })
   .superRefine((data, ctx) => {
     if (isSelectableColumnType(data.type)) {
@@ -152,11 +159,16 @@ const emptyDefaults: CaseFieldFormValues = {
   default: null,
   defaultMulti: [],
   options: [],
+  position: "",
 }
 
 function getFormDefaults(field: CaseFieldReadMinimal): CaseFieldFormValues {
   const safeType = isSqlTypeCreatable(field.type) ? field.type : "TEXT"
   const sanitizedOptions = sanitizeColumnOptions(field.options ?? [])
+  const positionStr =
+    field.position !== null && field.position !== undefined
+      ? String(field.position)
+      : ""
 
   if (safeType === "MULTI_SELECT") {
     return {
@@ -167,6 +179,7 @@ function getFormDefaults(field: CaseFieldReadMinimal): CaseFieldFormValues {
       default: "",
       defaultMulti: parseMultiSelectDefault(field.default),
       options: sanitizedOptions,
+      position: positionStr,
     }
   }
 
@@ -178,6 +191,7 @@ function getFormDefaults(field: CaseFieldReadMinimal): CaseFieldFormValues {
     default: field.default ?? "",
     defaultMulti: [],
     options: sanitizedOptions,
+    position: positionStr,
   }
 }
 
@@ -316,6 +330,10 @@ export function EditCustomFieldDialog({
         }
       }
 
+      const trimmedPosition = data.position?.trim() ?? ""
+      const parsedPosition =
+        trimmedPosition.length > 0 ? Number.parseInt(trimmedPosition, 10) : null
+
       await casesUpdateField({
         workspaceId,
         fieldId: field.id,
@@ -327,6 +345,7 @@ export function EditCustomFieldDialog({
           options: isSelectableColumnType(data.type)
             ? sanitizeColumnOptions(data.options)
             : null,
+          position: parsedPosition,
         },
       })
 
@@ -527,6 +546,30 @@ export function EditCustomFieldDialog({
                   )}
                 />
               )}
+
+              <FormField
+                control={form.control}
+                name="position"
+                render={({ field: fieldInput }) => (
+                  <FormItem>
+                    <FormLabel>Display order (optional)</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Default"
+                        {...fieldInput}
+                        value={fieldInput.value ?? ""}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      Lower numbers appear first in cases. Leave blank for
+                      default order.
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             </DialogBody>
             <DialogFooter>
               <Button size="sm" type="submit" disabled={isSubmitting}>

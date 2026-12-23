@@ -65,11 +65,11 @@ type WorkspaceSpecField = Literal[
     "case_tags",
     "case_fields",
     "case_dropdowns",
+    "case_closure_requirements",
     "case_durations",
     "variables",
     "secret_metadata",
     "response_actions",
-    "case_types",
     "triggers",
     "event_sources",
 ]

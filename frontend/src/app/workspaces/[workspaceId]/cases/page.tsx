@@ -18,6 +18,7 @@ import {
   CaseViewMenu,
   useCaseViewEditor,
 } from "@/components/cases/case-view-switcher"
+import { useExpandedCaseStatusGroups } from "@/components/cases/cases-accordion"
 import type { CasesViewBar } from "@/components/cases/cases-header"
 import { CasesLayout } from "@/components/cases/cases-layout"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -116,26 +117,34 @@ export default function CasesPage() {
     visibleColumnIds: personalColumnIds,
     toggleColumn: togglePersonalColumn,
   } = useCaseColumnVisibility(workspaceId, knownColumnIds)
-  const { workspace } = useWorkspaceDetails()
+  const { workspace, workspaceLoading } = useWorkspaceDetails()
   const personalLayout = usePersonalCaseListLayout(
     workspaceId,
     workspace?.settings?.default_case_layout
   )
   // Case views are an enterprise feature (case add-ons).
   const viewsEnabled = caseAddonsEnabled
-  const activeView = useActiveCaseView(workspaceId, viewsEnabled)
+  const defaultCaseViewId = workspace?.settings?.default_case_view_id ?? null
+  const activeView = useActiveCaseView(
+    workspaceId,
+    viewsEnabled,
+    defaultCaseViewId
+  )
   const searchParams = useSearchParams()
   const hasViewParam = Boolean(searchParams?.get(VIEW_PARAM))
 
-  // A ?view= link waits for its view before mounting the list, so the list
-  // starts from the view's filters and never shows another search first.
-  // Until entitlements load, it is not yet known whether the link applies.
-  // If they fail to load, views count as unavailable and the page falls back
-  // to the user's own list rather than waiting forever.
-  if (hasViewParam && entitlementsLoading) {
+  // A ?view= link (or a configured workspace default view) waits for its view
+  // before mounting the list, so the list starts from the view's filters and
+  // never shows another search first. Until workspace settings and entitlements
+  // load, it is not yet known whether a view applies.
+  if (
+    (!hasViewParam && workspaceLoading) ||
+    ((hasViewParam || defaultCaseViewId !== null) && entitlementsLoading)
+  ) {
     return <CenteredSpinner />
   }
-  if (activeView.viewId !== null && !activeView.mapped) {
+  const defaultFailedOpen = activeView.isUsingDefault && activeView.isError
+  if (activeView.viewId !== null && !activeView.mapped && !defaultFailedOpen) {
     return (
       <div className="flex size-full items-center justify-center">
         {activeView.isError ? (
@@ -156,14 +165,23 @@ export default function CasesPage() {
     )
   }
 
+  const effectiveActiveView: ActiveCaseView = defaultFailedOpen
+    ? {
+        ...activeView,
+        viewId: null,
+        view: null,
+        mapped: null,
+      }
+    : activeView
+
   return (
     <CasesPageBody
       // One list per view: switching views starts fresh from that view's
       // filters, and closing a view starts again from the user's own.
-      key={activeView.viewId ?? "personal"}
+      key={effectiveActiveView.viewId ?? "personal"}
       workspaceId={workspaceId}
       viewsEnabled={viewsEnabled}
-      activeView={activeView}
+      activeView={effectiveActiveView}
       caseAddonsEnabled={caseAddonsEnabled}
       members={members}
       caseTags={caseTags}
@@ -255,10 +273,15 @@ function CasesPageBody({
       )
   }, [caseAddonsEnabled, caseDurationDefinitions, visibleColumnIds])
 
+  const [expandedStatusGroups, setExpandedStatusGroups] =
+    useExpandedCaseStatusGroups(workspaceId)
+
   const casesResult = useCases({
     fieldIds: selectedFieldIds,
     durationDefinitionIds,
     view: activeView.mapped ?? undefined,
+    groupByStatus: viewLayout.effectiveLayout === "minimal",
+    expandedStatusGroups,
   })
   const viewControls = useCaseViewControls({
     workspaceId,
@@ -311,6 +334,7 @@ function CasesPageBody({
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
+    statusGroupQueries,
   } = casesResult
 
   const viewBar: CasesViewBar = {
@@ -403,6 +427,9 @@ function CasesPageBody({
         hasNextPage={hasNextPage}
         isFetchingNextPage={isFetchingNextPage}
         onLoadMore={fetchNextPage}
+        statusGroupQueries={statusGroupQueries}
+        expandedStatusGroups={expandedStatusGroups}
+        onExpandedStatusGroupsChange={setExpandedStatusGroups}
         viewBar={viewsEnabled ? viewBar : undefined}
       />
     </div>

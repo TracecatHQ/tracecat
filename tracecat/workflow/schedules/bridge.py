@@ -376,11 +376,10 @@ async def update_schedule(schedule_id: AnyScheduleID, params: ScheduleUpdate) ->
         # including one the fairness backfill set after this read.
         action.priority = org_priority(role.organization_id, action.priority)
         # The starter reads inputs and timeout from the schedule row when it
-        # fires, and its own run carries no search attributes.
+        # fires, and its own run carries no search attributes. Direct workflow
+        # runs also read inputs from the schedule row at start time.
         if not is_starter_action(action):
             action.typed_search_attributes = build_schedule_search_attributes(role)
-            if "inputs" in set_fields:
-                action.args[0].dsl.trigger_inputs = set_fields["inputs"]  # type: ignore
             if "timeout" in set_fields:
                 timeout = set_fields["timeout"]
                 action.execution_timeout = (

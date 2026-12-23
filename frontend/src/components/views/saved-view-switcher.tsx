@@ -2,19 +2,12 @@
 
 import {
   AlertTriangleIcon,
-  CheckIcon,
   CopyPlusIcon,
-  FunnelXIcon,
   LayersIcon,
   LayersPlusIcon,
-  LinkIcon,
   LockIcon,
-  PencilIcon,
-  PinIcon,
-  PinOffIcon,
   RotateCcwIcon,
   SaveIcon,
-  Trash2Icon,
   UsersIcon,
 } from "lucide-react"
 import { usePathname } from "next/navigation"
@@ -26,6 +19,7 @@ import {
   useState,
 } from "react"
 import type { ViewVisibility } from "@/client"
+import { FilterResetButton } from "@/components/dashboard/list-controls"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -47,13 +41,6 @@ import {
   CommandSeparator,
 } from "@/components/ui/command"
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -65,6 +52,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
+import {
+  AllViewsMenuItemRow,
+  ViewMenuItemRow,
+} from "@/components/views/view-menu-item-row"
 import { useAuth } from "@/hooks/use-auth"
 import {
   type SavedViewControls,
@@ -72,6 +63,8 @@ import {
   type SavedViewResource,
   useSavedViewMutations,
 } from "@/hooks/use-saved-views"
+import { useWorkspaceDetails } from "@/hooks/use-workspace"
+import { useWorkspaceSettings } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 import { useHasScope } from "@/providers/scopes"
 
@@ -146,6 +139,14 @@ export function SavedViewMenu({
   const { active, lists: views } = controls
   const copy = RESOURCE_COPY[resource]
   const locked = !views.savedViewsEnabled
+  const canUpdateWorkspace = useHasScope("workspace:update") === true
+  const { workspace } = useWorkspaceDetails()
+  const defaultViewId =
+    resource === "sessions"
+      ? (workspace?.settings?.default_session_view_id ?? null)
+      : (workspace?.settings?.default_run_view_id ?? null)
+  const { updateWorkspace, isUpdating: isUpdatingDefault } =
+    useWorkspaceSettings(workspaceId, undefined, { quiet: true })
   const { deleteView, pinView, unpinView } = useSavedViewMutations(
     resource,
     workspaceId
@@ -165,6 +166,8 @@ export function SavedViewMenu({
     editor.close()
     if (viewId !== active.viewId) {
       active.selectView(viewId)
+    } else {
+      controls.reset()
     }
   }
 
@@ -216,101 +219,49 @@ export function SavedViewMenu({
     )
   }
 
+  async function updateDefaultView(nextViewId: string | null) {
+    const settings =
+      resource === "sessions"
+        ? { default_session_view_id: nextViewId }
+        : { default_run_view_id: nextViewId }
+    try {
+      await updateWorkspace({ settings })
+      toast({
+        title: nextViewId ? "Default view updated" : "Default view cleared",
+      })
+    } catch {
+      // useWorkspaceSettings surfaces the error toast.
+    }
+  }
+
   function renderItem(item: SavedViewRead) {
     const isActive = active.viewId === item.id
-    const row = (
-      <CommandItem
-        key={item.id}
-        value={`${item.name} ${item.id}`}
-        onSelect={() => select(item.id)}
-        data-view-actions={item.kind === "custom" ? "" : undefined}
-        className="group flex items-center gap-2 text-xs"
-      >
-        <CheckIcon
-          className={cn("size-3.5 shrink-0", !isActive && "invisible")}
-        />
-        <span className="truncate">{item.name}</span>
-        <button
-          type="button"
-          aria-label={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          title={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          className={cn(
-            "ml-auto rounded p-0.5 text-muted-foreground hover:text-foreground",
-            !item.pinned && "opacity-0 group-hover:opacity-100"
-          )}
-          onClick={(event) => {
-            event.stopPropagation()
-            togglePin(item)
-          }}
-        >
-          <PinIcon className={cn("size-3", item.pinned && "fill-current")} />
-        </button>
-      </CommandItem>
-    )
-    if (item.kind !== "custom") return row
     // Duplicating saves the current filters, so it needs the view to be open.
     const duplicateBlockedReason = isActive
       ? null
       : "Open this view to duplicate it."
     return (
-      <ContextMenu key={item.id}>
-        <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
-        <ContextMenuContent className="w-48">
-          {item.can_edit && (
-            <ContextMenuItem
-              onSelect={() => openEditor({ kind: "edit", view: item })}
-              className="gap-2 text-xs"
-            >
-              <PencilIcon className="size-3.5" />
-              Edit...
-            </ContextMenuItem>
-          )}
-          <ContextMenuItem
-            disabled={duplicateBlockedReason !== null}
-            title={duplicateBlockedReason ?? undefined}
-            onSelect={() => openEditor({ kind: "duplicate", view: item })}
-            className="gap-2 text-xs"
-          >
-            <LayersPlusIcon className="size-3.5" />
-            Duplicate...
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            onSelect={() => togglePin(item)}
-            className="gap-2 text-xs"
-          >
-            {item.pinned ? (
-              <PinOffIcon className="size-3.5" />
-            ) : (
-              <PinIcon className="size-3.5" />
-            )}
-            {item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          </ContextMenuItem>
-          <ContextMenuItem
-            onSelect={() => void copyLink(item)}
-            className="gap-2 text-xs"
-          >
-            <LinkIcon className="size-3.5" />
-            Copy link
-          </ContextMenuItem>
-          {item.can_edit && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuItem
-                onSelect={() => {
-                  setOpen(false)
-                  setDeleteTarget(item)
-                  setDeleteOpen(true)
-                }}
-                className="gap-2 text-xs text-destructive focus:text-destructive"
-              >
-                <Trash2Icon className="size-3.5" />
-                Delete
-              </ContextMenuItem>
-            </>
-          )}
-        </ContextMenuContent>
-      </ContextMenu>
+      <ViewMenuItemRow
+        key={item.id}
+        item={item}
+        isActive={isActive}
+        isDefault={defaultViewId === item.id}
+        canUpdateWorkspace={canUpdateWorkspace}
+        isUpdatingDefault={isUpdatingDefault}
+        duplicateBlockedReason={duplicateBlockedReason}
+        onSelect={() => select(item.id)}
+        onEdit={() => openEditor({ kind: "edit", view: item })}
+        onDuplicate={() => openEditor({ kind: "duplicate", view: item })}
+        onTogglePin={() => togglePin(item)}
+        onCopyLink={() => void copyLink(item)}
+        onSetDefault={() => void updateDefaultView(item.id)}
+        onRemoveDefault={() => void updateDefaultView(null)}
+        onDelete={() => {
+          setOpen(false)
+          setDeleteTarget(item)
+          setDeleteOpen(true)
+        }}
+      />
     )
   }
 
@@ -353,19 +304,16 @@ export function SavedViewMenu({
                 No matching views.
               </CommandEmpty>
               <CommandGroup heading="Built-in">
-                <CommandItem
+                <AllViewsMenuItemRow
+                  label={copy.allLabel}
                   value={copy.allLabel}
+                  isActive={active.viewId === null}
+                  hasCustomDefault={defaultViewId !== null}
+                  canUpdateWorkspace={canUpdateWorkspace}
+                  isUpdatingDefault={isUpdatingDefault}
                   onSelect={() => select(null)}
-                  className="flex items-center gap-2 text-xs"
-                >
-                  <CheckIcon
-                    className={cn(
-                      "size-3.5 shrink-0",
-                      active.viewId !== null && "invisible"
-                    )}
-                  />
-                  {copy.allLabel}
-                </CommandItem>
+                  onSetAsDefault={() => void updateDefaultView(null)}
+                />
                 {views.builtins.map(renderItem)}
               </CommandGroup>
               {locked && (
@@ -713,15 +661,9 @@ export function SavedViewActions({
   )
 }
 
-/** Icon button that clears the applied filters. */
+/** Text button that resets the applied filters. */
 export function ClearFiltersButton({ onClick }: { onClick: () => void }) {
-  return (
-    <ViewActionIconButton
-      label="Clear filters"
-      icon={<FunnelXIcon className="size-3.5" />}
-      onClick={onClick}
-    />
-  )
+  return <FilterResetButton onReset={onClick} />
 }
 
 function ViewActionIconButton({

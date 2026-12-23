@@ -88,6 +88,7 @@ class MCPTokenIdentity(BaseModel):
 
     client_id: str
     email: str | None = None
+    user_id: uuid.UUID | None = Field(default=None)
     organization_ids: frozenset[uuid.UUID] = Field(default_factory=frozenset)
     workspace_ids: frozenset[uuid.UUID] = Field(default_factory=frozenset)
 
@@ -449,6 +450,7 @@ def get_token_identity() -> MCPTokenIdentity:
     return MCPTokenIdentity(
         client_id=client_id,
         email=email,
+        user_id=_coerce_uuid(claims.get("sub")),
         organization_ids=frozenset(organization_ids),
         workspace_ids=frozenset(workspace_ids),
     )
@@ -1069,13 +1071,13 @@ def create_mcp_auth() -> AuthProvider:
     return MultiAuth(server=_create_oidc_auth(), verifiers=[MCPPATTokenVerifier()])
 
 
-async def resolve_user_by_email(email: str) -> User:
-    """Look up a user by email, raising if not found."""
+async def resolve_user_by_id(user_id: UserID) -> User:
+    """Look up a user by ID, raising if not found."""
     async with get_async_session_bypass_rls_context_manager() as session:
-        result = await session.execute(select(User).filter_by(email=email))
+        result = await session.execute(select(User).filter_by(id=user_id))
         user = result.scalars().first()
         if user is None:
-            raise ValueError(f"No user found for email: {email}")
+            raise ValueError(f"No user found for id: {user_id}")
         return user
 
 
@@ -1153,15 +1155,15 @@ async def resolve_workspace_membership(
         return WorkspaceRole.EDITOR
 
 
-async def resolve_role(email: str, workspace_id: WorkspaceID) -> Role:
-    """Resolve a user's Role for a given workspace from their OAuth email.
+async def resolve_role(user_id: UserID, workspace_id: WorkspaceID) -> Role:
+    """Resolve a user's Role for a workspace from their ID.
 
-    Pipeline: email -> User -> Workspace.organization_id -> scopes/membership -> Role
+    Pipeline: user ID -> User -> workspace organization -> scopes and membership.
 
-    Org admins/owners (users with ``org:workspace:read`` scope) bypass the
+    Org admins/owners (users with ``org:workspace:read`` scope) do not need the
     workspace-level membership check, matching the behaviour of the main API.
     """
-    user = await resolve_user_by_email(email)
+    user = await resolve_user_by_id(user_id)
 
     org_id = await resolve_workspace_org(workspace_id)
 
@@ -1188,16 +1190,16 @@ async def resolve_role(email: str, workspace_id: WorkspaceID) -> Role:
 
 
 async def list_user_workspaces(
-    email: str,
+    user_id: UserID,
     organization_ids: frozenset[OrganizationID] | None = None,
 ) -> list[WorkspaceListItem]:
-    """List workspaces accessible to the user.
+    """List workspaces accessible to the given user ID.
 
     Users with ``org:workspace:read`` scope (org admins/owners) see every
     workspace in their organization(s). Other users see only workspaces where
     they have an explicit Membership row.
     """
-    user = await resolve_user_by_email(email)
+    user = await resolve_user_by_id(user_id)
 
     async with get_async_session_bypass_rls_context_manager() as session:
 
@@ -1363,15 +1365,16 @@ async def list_user_workspaces(
 async def resolve_role_for_request(workspace_id: WorkspaceID) -> Role:
     """Resolve caller role for a workspace."""
     identity = get_token_identity()
-    if identity.email is None:
-        raise ValueError("Token does not contain an email claim")
+    user_id = identity.user_id
+    if user_id is None:
+        raise ValueError("Token does not contain a user subject")
     if identity.workspace_ids and workspace_id not in identity.workspace_ids:
         raise ValueError("Token is not scoped to the requested workspace")
     if identity.organization_ids:
         workspace_org_id = await resolve_workspace_org(workspace_id)
         if workspace_org_id not in identity.organization_ids:
             raise ValueError("Token is not scoped to the requested organization")
-    return await resolve_role(identity.email, workspace_id)
+    return await resolve_role(user_id, workspace_id)
 
 
 async def resolve_org_role_for_request(
@@ -1390,14 +1393,15 @@ async def resolve_org_role_for_request(
     belongs to multiple orgs overall.
     """
     identity = get_token_identity()
-    if identity.email is None:
-        raise ValueError("Token does not contain an email claim")
+    user_id = identity.user_id
+    if user_id is None:
+        raise ValueError("Token does not contain a user subject")
     if identity.workspace_ids:
         raise ValueError(
             "Workspace-scoped tokens cannot access organization-level tools"
         )
 
-    user = await resolve_user_by_email(identity.email)
+    user = await resolve_user_by_id(user_id)
 
     async with get_async_session_bypass_rls_context_manager() as session:
         result = await session.execute(
@@ -1425,14 +1429,14 @@ async def resolve_org_role_for_request(
     if not org_ids:
         if organization_id is not None:
             raise ValueError(
-                f"User {identity.email} has no membership in organization {organization_id}"
+                f"User {user_id} has no membership in organization {organization_id}"
             )
         if identity.organization_ids:
             raise ValueError(
-                f"User {identity.email} has no organization memberships "
+                f"User {user_id} has no organization memberships "
                 "matching the token's org scope"
             )
-        raise ValueError(f"User {identity.email} has no organization memberships")
+        raise ValueError(f"User {user_id} has no organization memberships")
     if len(org_ids) > 1:
         raise ValueError(
             "This connection covers multiple organizations; pass org_id "
@@ -1455,11 +1459,12 @@ async def resolve_org_role_for_request(
 
 
 async def _filter_ip_allowed_workspaces(
-    email: str, workspaces: list[WorkspaceListItem]
+    user_id: UserID, workspaces: list[WorkspaceListItem]
 ) -> list[WorkspaceListItem]:
     """Drop workspaces whose organization IP allowlist excludes the caller.
 
-    Platform superusers bypass organization allowlists, matching the REST API.
+    Resolve superuser status with the caller's user ID. Platform superusers
+    are not limited by organization allowlists, matching the REST API.
     """
     client_ip = current_client_ip()
     denied_org_ids: set[str] = set()
@@ -1468,7 +1473,7 @@ async def _filter_ip_allowed_workspaces(
             denied_org_ids.add(org_id)
     if not denied_org_ids:
         return workspaces
-    user = await resolve_user_by_email(email)
+    user = await resolve_user_by_id(user_id)
     if user.is_superuser:
         return workspaces
     return [
@@ -1481,14 +1486,15 @@ async def _filter_ip_allowed_workspaces(
 async def list_workspaces_for_request() -> list[WorkspaceListItem]:
     """List workspaces accessible to the current MCP caller."""
     identity = get_token_identity()
-    if identity.email is None:
-        raise ValueError("Token does not contain an email claim")
+    user_id = identity.user_id
+    if user_id is None:
+        raise ValueError("Token does not contain a user subject")
     scoped_org_ids = identity.organization_ids or None
     workspaces = await list_user_workspaces(
-        identity.email,
+        user_id,
         organization_ids=scoped_org_ids,
     )
-    workspaces = await _filter_ip_allowed_workspaces(identity.email, workspaces)
+    workspaces = await _filter_ip_allowed_workspaces(user_id, workspaces)
     if not identity.workspace_ids:
         return workspaces
     return [

@@ -113,6 +113,9 @@ ADMIN_SCOPES: frozenset[str] = EDITOR_SCOPES | frozenset(
         "form:submission:delete",
         "workflow:delete",
         "case:delete",
+        # Import can write history, so it is not implied by case:create.
+        "case:export",
+        "case:import",
         "table:delete",
         "schedule:delete",
         "secret:delete",
@@ -126,6 +129,8 @@ ADMIN_SCOPES: frozenset[str] = EDITOR_SCOPES | frozenset(
         "workspace:update",
         "workspace:delete",
         "workspace:member:remove",
+        # Send a notification to every workspace member
+        "notification:broadcast",
         # Workspace RBAC visibility
         "workspace:rbac:read",
         # Workspace service account management
@@ -196,6 +201,8 @@ ORG_OWNER_SCOPES: frozenset[str] = frozenset(
         "workspace:delete",
         "workspace:member:read",
         "workspace:member:remove",
+        # Send a notification to every workspace member
+        "notification:broadcast",
         # Workspace RBAC visibility
         "workspace:rbac:read",
         "workspace:service_account:read",
@@ -229,6 +236,9 @@ ORG_OWNER_SCOPES: frozenset[str] = frozenset(
         "case:create",
         "case:update",
         "case:delete",
+        # Import can write history, so it is not implied by case:create.
+        "case:export",
+        "case:import",
         "table:read",
         "table:create",
         "table:update",
@@ -318,6 +328,8 @@ ORG_ADMIN_SCOPES: frozenset[str] = frozenset(
         "workspace:delete",
         "workspace:member:read",
         "workspace:member:remove",
+        # Send a notification to every workspace member
+        "notification:broadcast",
         # Workspace RBAC visibility
         "workspace:rbac:read",
         "workspace:service_account:read",
@@ -351,6 +363,9 @@ ORG_ADMIN_SCOPES: frozenset[str] = frozenset(
         "case:create",
         "case:update",
         "case:delete",
+        # Import can write history, so it is not implied by case:create.
+        "case:export",
+        "case:import",
         "table:read",
         "table:create",
         "table:update",

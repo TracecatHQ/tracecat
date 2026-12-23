@@ -304,7 +304,7 @@ async def test_get_directory_items_returns_real_direct_item_counts(
     parent = await folder_service.create_folder(name="parent", parent_path="/")
     await folder_service.create_folder(name="child-a", parent_path="/parent/")
     await folder_service.create_folder(name="child-b", parent_path="/parent/")
-    await folder_service.create_folder(
+    grandchild = await folder_service.create_folder(
         name="grandchild", parent_path="/parent/child-a/"
     )
 
@@ -329,6 +329,12 @@ async def test_get_directory_items_returns_real_direct_item_counts(
                 folder_id=parent.id,
                 deleted_at=datetime.now(UTC),
             ),
+            Skill(
+                workspace_id=folder_service.workspace_id,
+                name="nested",
+                slug="nested",
+                folder_id=grandchild.id,
+            ),
         ]
     )
     await folder_service.session.commit()
@@ -341,6 +347,8 @@ async def test_get_directory_items_returns_real_direct_item_counts(
     )
 
     assert parent_item.num_items == 4
+    # Skills at any depth, without folders or soft-deleted skills.
+    assert parent_item.num_skills == 3
 
 
 @pytest.mark.anyio

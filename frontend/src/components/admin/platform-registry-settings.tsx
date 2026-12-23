@@ -1,76 +1,39 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useEffect } from "react"
-import { useForm } from "react-hook-form"
 import { z } from "zod"
-import { Button } from "@/components/ui/button"
+import type { PlatformRegistrySettingsUpdate } from "@/client"
+import { CenteredSpinner } from "@/components/loading/spinner"
+import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings/settings-layout"
+import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminRegistrySettings } from "@/hooks/use-admin"
 import { validateGitSshUrl } from "@/lib/git"
+import { useQueryClient } from "@/lib/query"
 
-const formSchema = z.object({
-  git_repo_url: z
-    .string()
-    .superRefine((val, ctx) => validateGitSshUrl(val || null, ctx))
-    .optional()
-    .nullable()
-    .or(z.literal("")),
-  git_repo_package_name: z.string().optional().nullable().or(z.literal("")),
-  git_allowed_domains: z.string().optional().nullable().or(z.literal("")),
-})
+const repositoryUrl = z
+  .string()
+  .superRefine((value, ctx) => validateGitSshUrl(value || null, ctx))
 
-type FormValues = z.infer<typeof formSchema>
-
+/** Default repository and Git domains for the platform registry. */
 export function PlatformRegistrySettings() {
   const { settings, isLoading, updateSettings, updatePending } =
     useAdminRegistrySettings()
+  const queryClient = useQueryClient()
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      git_repo_url: "",
-      git_repo_package_name: "",
-      git_allowed_domains: "",
-    },
-  })
-
-  useEffect(() => {
-    if (settings) {
-      form.reset({
-        git_repo_url: settings.git_repo_url ?? "",
-        git_repo_package_name: settings.git_repo_package_name ?? "",
-        git_allowed_domains: settings.git_allowed_domains?.join(", ") ?? "",
-      })
-    }
-  }, [settings, form])
-
-  const onSubmit = async (values: FormValues) => {
+  async function save(patch: PlatformRegistrySettingsUpdate) {
     try {
-      await updateSettings({
-        git_repo_url: values.git_repo_url || null,
-        git_repo_package_name: values.git_repo_package_name || null,
-        git_allowed_domains: values.git_allowed_domains
-          ? values.git_allowed_domains
-              .split(",")
-              .map((d) => d.trim())
-              .filter((d) => d.length > 0)
-          : null,
-      })
+      const updated = await updateSettings(patch)
+      queryClient.setQueryData(["admin", "registry", "settings"], updated)
       toast({
         title: "Settings updated",
         description: "Registry settings have been saved.",
       })
+      return updated
     } catch (error) {
       console.error("Failed to update settings", error)
       toast({
@@ -78,80 +41,73 @@ export function PlatformRegistrySettings() {
         description: "Please try again.",
         variant: "destructive",
       })
+      throw error
     }
   }
 
-  if (isLoading) {
-    return <div className="text-muted-foreground">Loading...</div>
-  }
+  if (isLoading) return <CenteredSpinner />
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-        <FormField
-          control={form.control}
-          name="git_repo_url"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Git repository URL</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder="git+ssh://someuser@git.example.com/org/repo.git"
-                  {...field}
-                  value={field.value ?? ""}
-                />
-              </FormControl>
-              <FormDescription>
-                Default git repository URL for the registry.
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={form.control}
-          name="git_repo_package_name"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Package name</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder="my-registry"
-                  {...field}
-                  value={field.value ?? ""}
-                />
-              </FormControl>
-              <FormDescription>
-                Package name within the git repository.
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={form.control}
-          name="git_allowed_domains"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Allowed domains</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder="github.com, gitlab.com"
-                  {...field}
-                  value={field.value ?? ""}
-                />
-              </FormControl>
-              <FormDescription>
-                Comma-separated list of allowed git domains.
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <Button type="submit" disabled={updatePending}>
-          {updatePending ? "Saving..." : "Save settings"}
-        </Button>
-      </form>
-    </Form>
+    <SettingsSection title="Repository">
+      <SettingsCard>
+        <SettingsRow
+          label={<Label htmlFor="platform-git-url">Git repository URL</Label>}
+          description="Default Git repository for the registry."
+        >
+          <AutoSaveInput
+            id="platform-git-url"
+            placeholder="git+ssh://git@git.example.com/org/repo.git"
+            value={settings?.git_repo_url ?? ""}
+            validate={(value) =>
+              repositoryUrl.safeParse(value).error?.issues[0]?.message
+            }
+            onSave={async (value) =>
+              (await save({ git_repo_url: value || null })).git_repo_url ?? ""
+            }
+            disabled={updatePending}
+            className="h-8 w-72"
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={<Label htmlFor="platform-git-package">Package name</Label>}
+          description="Package to load from the repository."
+        >
+          <AutoSaveInput
+            id="platform-git-package"
+            placeholder="my-registry"
+            value={settings?.git_repo_package_name ?? ""}
+            onSave={async (value) =>
+              (await save({ git_repo_package_name: value || null }))
+                .git_repo_package_name ?? ""
+            }
+            disabled={updatePending}
+            className="h-8 w-72"
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={<Label htmlFor="platform-git-domains">Allowed domains</Label>}
+          description="Separate allowed Git domains with commas."
+        >
+          <AutoSaveInput
+            id="platform-git-domains"
+            placeholder="github.com, gitlab.com"
+            value={settings?.git_allowed_domains?.join(", ") ?? ""}
+            onSave={async (value) => {
+              const updated = await save({
+                git_allowed_domains: value
+                  ? value
+                      .split(",")
+                      .map((domain) => domain.trim())
+                      .filter(Boolean)
+                  : null,
+              })
+              return updated.git_allowed_domains?.join(", ") ?? ""
+            }}
+            disabled={updatePending}
+            className="h-8 w-72"
+          />
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
   )
 }

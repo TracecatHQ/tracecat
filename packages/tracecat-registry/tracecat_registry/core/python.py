@@ -33,8 +33,12 @@ async def run_python(
     dependencies: Annotated[
         list[str] | None,
         Doc(
-            "Optional list of Python package dependencies to install via pip. "
-            "Packages are cached between executions for performance."
+            "Optional list of Python package dependencies to install via pip "
+            "(PEP 508 specifiers, with optional requirements.txt `--hash=<algo>:<hex>` "
+            "options using sha256, sha384, or sha512). When any entry includes "
+            "`--hash`, hash-checking mode (`--require-hashes`) is enforced for all "
+            "direct and transitive packages. Packages are cached between executions "
+            "for performance."
         ),
     ] = None,
     timeout_seconds: Annotated[

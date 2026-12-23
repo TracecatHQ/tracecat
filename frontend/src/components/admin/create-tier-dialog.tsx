@@ -35,6 +35,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminTiers } from "@/hooks/use-admin"
+import { useTierLicenseGate } from "@/hooks/use-tier-license-gate"
 import { getApiErrorDetail } from "@/lib/errors"
 import { withDefaultTierEntitlements } from "@/lib/tier-entitlements"
 
@@ -67,7 +68,12 @@ export function CreateTierDialog() {
     }
   }
 
+  const isTierChangeBlocked = useTierLicenseGate()
+
   async function onSubmit(values: CreateTierFormValues) {
+    if (isTierChangeBlocked()) {
+      return
+    }
     try {
       const limits = serializeTierLimitsFormValue(values.limits)
       await createTier({
@@ -102,8 +108,12 @@ export function CreateTierDialog() {
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button size="sm">
-          <PlusIcon className="mr-2 size-4" />
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 bg-background text-xs"
+        >
+          <PlusIcon className="mr-1 size-3.5" />
           Create tier
         </Button>
       </DialogTrigger>

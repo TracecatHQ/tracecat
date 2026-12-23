@@ -922,9 +922,7 @@ export function CreateCredentialDialog({
       <DialogContent size="xl" className={className}>
         <DialogHeader>
           <DialogTitle>
-            {selectedTool
-              ? `Configure ${selectedTool.name}`
-              : "Create credential"}
+            {selectedTool ? `Configure ${selectedTool.name}` : "Create secret"}
           </DialogTitle>
         </DialogHeader>
 
@@ -1628,7 +1626,7 @@ export function CreateCredentialDialog({
               <DialogFooter>
                 <Button size="sm" type="submit">
                   <KeyRoundIcon className="mr-2 size-4" />
-                  Create credential
+                  {selectedTool ? "Create credential" : "Create secret"}
                 </Button>
               </DialogFooter>
             </form>

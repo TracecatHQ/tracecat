@@ -638,6 +638,27 @@ describe("Sessions case filtering", () => {
     unmount()
   })
 
+  it("centers the empty state when the case has no agent sessions", async () => {
+    ;(agentSessionsSearchSessions as jest.Mock).mockResolvedValueOnce({
+      items: [],
+    } as never)
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <CaseAgentSessionsPanel caseId={CASE_ID} workspaceId="workspace-test" />,
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    const status = await screen.findByRole("status")
+    expect(status).toHaveTextContent("No agent sessions yet")
+    expect(status).toHaveTextContent(
+      "Agent sessions linked to this case appear here."
+    )
+    expect(status.querySelector("[data-fill-page]")).toBeInTheDocument()
+    expect(status.querySelector('[data-slot="empty"]')).toBeInTheDocument()
+  })
+
   it("lists the case's sessions without case add-ons", async () => {
     mockCaseAddonsEnabled = false
     render(

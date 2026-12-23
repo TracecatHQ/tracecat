@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import {
   type AgentSessionsGetSessionVercelResponse,
   triggersGetTriggerRunOrigin,
 } from "@/client"
 import { ChatInterface } from "@/components/chat/chat-interface"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
+import { WORKSPACE_CHAT_NEW_EVENT } from "@/lib/workspace-chat-location"
 
 let mockChat: AgentSessionsGetSessionVercelResponse | undefined
 
@@ -193,5 +194,31 @@ describe("ChatInterface StartedByTrigger", () => {
       expect(screen.queryByText("Started by")).not.toBeInTheDocument()
     })
     expect(triggersGetTriggerRunOrigin).not.toHaveBeenCalled()
+  })
+})
+
+describe("ChatInterface workspace chat URL", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockChat = undefined
+    window.history.replaceState(null, "", "/workspaces/workspace-1/chat")
+  })
+
+  it("returns to a draft when the sidebar asks for a new chat", async () => {
+    mockChat = makeAgentSession({ created_by: "user-1" })
+    renderChat("session-1")
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(
+        "/workspaces/workspace-1/chat/session-1"
+      )
+    )
+
+    act(() => {
+      window.dispatchEvent(new Event(WORKSPACE_CHAT_NEW_EVENT))
+    })
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/workspaces/workspace-1/chat")
+    )
   })
 })

@@ -83,7 +83,7 @@ locals {
   # botocore emits the legacy global host for us-east-1 unless
   # AWS_S3_US_EAST_1_REGIONAL_ENDPOINT=regional is set.
   presigned_browser_origins = distinct(flatten([
-    for bucket in [aws_s3_bucket.skills.bucket, aws_s3_bucket.attachments.bucket] : compact([
+    for bucket in [aws_s3_bucket.skills.bucket, aws_s3_bucket.attachments.bucket, aws_s3_bucket.workflow.bucket] : compact([
       "https://${bucket}.s3.${var.aws_region}.amazonaws.com",
       var.aws_region == "us-east-1" ? "https://${bucket}.s3.amazonaws.com" : "",
     ])
@@ -297,6 +297,7 @@ locals {
       {
         TRACECAT__DB_ENDPOINT         = local.core_db_hostname
         TRACECAT__SERVICE_NAME        = "litellm"
+        TRACECAT__API_URL             = local.internal_api_url
         TRACECAT__LITELLM_PORT        = "4000"
         TRACECAT__LITELLM_NUM_WORKERS = var.litellm_num_workers
         # Drain budget D: gateway drain logs flag requests still open after it.

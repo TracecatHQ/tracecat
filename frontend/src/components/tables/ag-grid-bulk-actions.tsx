@@ -48,19 +48,6 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 const SYSTEM_COLUMNS = new Set(["id", "created_at", "updated_at"])
 
-/** Number of selected rows, shown in the table controls header. */
-export function TableSelectionCount() {
-  const { selectedCount } = useTableSelection()
-  if (!selectedCount) {
-    return null
-  }
-  return (
-    <span className="text-xs text-muted-foreground tabular-nums">
-      {selectedCount} selected
-    </span>
-  )
-}
-
 /** Which bulk row actions are available for the current selection. */
 export function useSelectedRowActions() {
   const { selectedCount, columns } = useTableSelection()

@@ -1793,6 +1793,16 @@ export function createEnvCompletion() {
           detail: "Trigger type",
           info: "Type of trigger that initiated this workflow ('manual', 'scheduled', 'webhook', 'case' or 'form')",
         },
+        {
+          label: "url",
+          detail: "Workflow URL",
+          info: "Public URL of the workflow in the Tracecat web app",
+        },
+        {
+          label: "execution_url",
+          detail: "Execution URL",
+          info: "Public URL of this workflow execution in the Tracecat web app",
+        },
       ]
 
       const text = context.state.doc.sliceString(
@@ -1835,7 +1845,7 @@ export function createEnvCompletion() {
       {
         label: "workflow",
         detail: "Workflow metadata",
-        info: "Contains workflow execution metadata (start_time, dispatch_type, execution_id, run_id, trigger_type)",
+        info: "Contains workflow execution metadata (start_time, dispatch_type, execution_id, run_id, trigger_type, url, execution_url)",
         hasChildren: true,
       },
       {
@@ -1848,6 +1858,18 @@ export function createEnvCompletion() {
         label: "workspace_id",
         detail: "Workspace ID",
         info: "ID of the workspace the workflow runs in",
+        hasChildren: false,
+      },
+      {
+        label: "app_url",
+        detail: "App URL",
+        info: "Public base URL of the Tracecat web app (no trailing slash)",
+        hasChildren: false,
+      },
+      {
+        label: "workspace_url",
+        detail: "Workspace URL",
+        info: "Public URL of the workspace the workflow runs in",
         hasChildren: false,
       },
       {

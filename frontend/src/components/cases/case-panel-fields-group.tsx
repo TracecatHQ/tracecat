@@ -8,6 +8,7 @@ import {
   SidebarGroupContent,
   SidebarGroupLabel,
 } from "@/components/ui/sidebar"
+import { cn } from "@/lib/utils"
 
 interface CasePanelFieldsGroupProps {
   customFields: CaseFieldRead[]
@@ -20,6 +21,7 @@ interface CasePanelFieldsGroupProps {
   controlClassName: string
   inputClassName?: string
   onRowClick: (event: React.MouseEvent<HTMLDivElement>) => void
+  hoverSide?: "left" | "bottom"
 }
 
 /**
@@ -38,6 +40,7 @@ export function CasePanelFieldsGroup({
   controlClassName,
   inputClassName,
   onRowClick,
+  hoverSide = "left",
 }: CasePanelFieldsGroupProps) {
   return (
     // mt-4 opens the section gap after Properties in both the docked rail and
@@ -56,19 +59,32 @@ export function CasePanelFieldsGroup({
         <div className="flex flex-col gap-1">
           {visibleCustomFields.map((field) => {
             const label = field.display_name
+            const isPlainText =
+              field.type === "TEXT" && field.kind !== "LONG_TEXT"
             return (
-              <div key={field.id} className={rowClassName} onClick={onRowClick}>
-                <span className={labelClassName} title={label}>
+              <div
+                key={field.id}
+                className={cn(
+                  rowClassName,
+                  isPlainText && "h-auto min-h-7 items-start"
+                )}
+                onClick={onRowClick}
+              >
+                <span
+                  className={cn(labelClassName, isPlainText && "leading-7")}
+                  title={label}
+                >
                   {label}
                 </span>
                 <div className={controlClassName}>
-                  <div className="flex h-7 w-full items-center gap-2">
+                  <div className="flex min-h-7 w-full items-center gap-2">
                     <div className="min-w-0 flex-1">
                       <CustomField
                         customField={field}
                         updateCase={updateCase}
                         formClassName="w-full min-w-0 max-w-full"
                         inputClassName={inputClassName}
+                        hoverSide={hoverSide}
                       />
                     </div>
                   </div>

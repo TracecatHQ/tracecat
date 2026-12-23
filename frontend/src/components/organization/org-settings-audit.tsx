@@ -4,16 +4,26 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
+  EyeIcon,
+  EyeOffIcon,
   LogsIcon,
-  PlusIcon,
+  RotateCcwIcon,
   SendIcon,
   Trash2Icon,
   UnlinkIcon,
 } from "lucide-react"
 import { useState } from "react"
-import { useFieldArray, useForm } from "react-hook-form"
+import { useForm } from "react-hook-form"
 import { z } from "zod"
+import type { HeaderPatch } from "@/client/types.gen"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
+import {
+  buildMcpHeaderPatch,
+  EMPTY_MCP_HEADER_DRAFT,
+  type McpHeaderDraft,
+  validateMcpHeaderDraft,
+} from "@/components/integrations/mcp-header-draft"
+import { McpHeadersEditor } from "@/components/integrations/mcp-headers-editor"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -39,11 +49,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useOrgAuditSettings } from "@/lib/hooks"
-
-const headerFormSchema = z.object({
-  key: z.string(),
-  value: z.string(),
-})
+import { parseJson } from "@/lib/json"
 
 const AUDIT_WEBHOOK_FORM_ID = "audit-webhook-form"
 
@@ -55,7 +61,6 @@ const auditDialogFormSchema = z
       .url({ message: "Enter a valid URL (https://...)" })
       .max(2048)
       .or(z.literal("")),
-    headers: z.array(headerFormSchema),
     audit_webhook_payload_attribute: z
       .string()
       .trim()
@@ -65,45 +70,6 @@ const auditDialogFormSchema = z
     audit_webhook_verify_ssl: z.boolean(),
   })
   .superRefine((values, ctx) => {
-    const seenHeaders = new Map<string, number>()
-
-    values.headers.forEach((header, index) => {
-      const headerKey = header.key.trim()
-      const headerValue = header.value
-
-      if (headerKey === "" && headerValue.trim() === "") {
-        return
-      }
-      if (headerKey === "") {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Header name is required",
-          path: ["headers", index, "key"],
-        })
-        return
-      }
-      if (headerValue.trim() === "") {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Header value is required",
-          path: ["headers", index, "value"],
-        })
-        return
-      }
-
-      const normalizedHeaderKey = headerKey.toLowerCase()
-      const existingHeaderIndex = seenHeaders.get(normalizedHeaderKey)
-      if (existingHeaderIndex !== undefined) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Duplicate header name",
-          path: ["headers", index, "key"],
-        })
-        return
-      }
-      seenHeaders.set(normalizedHeaderKey, index)
-    })
-
     const trimmedPayload = values.custom_payload_json.trim()
     if (trimmedPayload === "") {
       return
@@ -129,11 +95,10 @@ const auditDialogFormSchema = z
   })
 
 type AuditDialogFormValues = z.infer<typeof auditDialogFormSchema>
-type HeaderEntry = AuditDialogFormValues["headers"][number]
 type AuditSettingsValues = {
   audit_webhook_url: string | null
-  audit_webhook_custom_headers?: Record<string, string> | null
-  audit_webhook_custom_payload?: Record<string, unknown> | null
+  audit_webhook_custom_header_names?: string[]
+  audit_webhook_custom_payload_keys?: string[]
   audit_webhook_payload_attribute?: string | null
   audit_webhook_verify_ssl?: boolean
   decryption_failed_keys?: string[]
@@ -141,10 +106,13 @@ type AuditSettingsValues = {
 type AuditSettingsUpdateBody = {
   audit_webhook_url?: string | null
   audit_webhook_custom_headers?: Record<string, string> | null
+  audit_webhook_custom_header_patch?: HeaderPatch | null
   audit_webhook_custom_payload?: Record<string, unknown> | null
   audit_webhook_payload_attribute?: string | null
   audit_webhook_verify_ssl?: boolean
 }
+
+type StoredPayloadMode = "keep" | "replace" | "remove"
 
 interface AuditSettingsFormProps {
   auditSettings: AuditSettingsValues | undefined
@@ -154,42 +122,14 @@ interface AuditSettingsFormProps {
     requestBody: AuditSettingsUpdateBody
   }) => Promise<unknown>
   updateAuditSettingsIsPending: boolean
+  revealCustomPayload: () => Promise<Record<string, unknown> | null>
+  revealCustomPayloadIsPending: boolean
   testAuditWebhook: (params: { requestBody: AuditSettingsUpdateBody }) => void
   testAuditWebhookIsPending: boolean
   decryptFailureTitle?: string
 }
 
-function toHeaderEntries(
-  headers: Record<string, string> | null | undefined
-): HeaderEntry[] {
-  if (!headers) {
-    return []
-  }
-  return Object.entries(headers).map(([key, value]) => ({ key, value }))
-}
-
-function normalizeCustomHeaders(
-  headers: Record<string, string> | null | undefined
-): Record<string, string> {
-  if (!headers) {
-    return {}
-  }
-
-  const entries = Object.entries(headers)
-  if (entries.length !== 1) {
-    return headers
-  }
-
-  const [headerKey, headerValue] = entries[0]
-  if (
-    headerKey.trim().toLowerCase() === "hello" &&
-    headerValue.trim().toLowerCase() === "world"
-  ) {
-    return {}
-  }
-
-  return headers
-}
+const jsonObjectSchema = z.record(z.string(), z.unknown())
 
 function parseCustomPayload(
   customPayloadJson: string
@@ -199,15 +139,12 @@ function parseCustomPayload(
     return null
   }
 
-  const parsedPayload: unknown = JSON.parse(trimmedPayload)
-  if (
-    typeof parsedPayload !== "object" ||
-    parsedPayload === null ||
-    Array.isArray(parsedPayload)
-  ) {
+  const parsedPayload = parseJson(trimmedPayload)
+  const result = jsonObjectSchema.safeParse(parsedPayload)
+  if (!result.success) {
     throw new Error("Custom payload must be a JSON object")
   }
-  return parsedPayload as Record<string, unknown>
+  return result.data
 }
 
 function formatCustomPayload(
@@ -251,29 +188,57 @@ export function AuditSettingsForm({
   auditSettingsError,
   updateAuditSettings,
   updateAuditSettingsIsPending,
+  revealCustomPayload,
+  revealCustomPayloadIsPending,
   testAuditWebhook,
   testAuditWebhookIsPending,
   decryptFailureTitle = "Unable to decrypt organization settings",
 }: AuditSettingsFormProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
+  // Stored header values never reach the browser; per-header changes are
+  // recorded here and merged server-side on save or test.
+  const [headerDraft, setHeaderDraft] = useState<McpHeaderDraft>(
+    EMPTY_MCP_HEADER_DRAFT
+  )
+  const [headerDraftError, setHeaderDraftError] = useState<string | null>(null)
+  const [payloadMode, setPayloadMode] = useState<StoredPayloadMode>("keep")
+  const [revealedPayload, setRevealedPayload] = useState<Record<
+    string,
+    unknown
+  > | null>(null)
+
+  const storedHeaderNames =
+    auditSettings?.audit_webhook_custom_header_names ?? []
+  const storedPayloadKeys =
+    auditSettings?.audit_webhook_custom_payload_keys ?? []
+  const hasStoredPayload = storedPayloadKeys.length > 0
+
+  function handleHeaderDraftChange(draft: McpHeaderDraft) {
+    setHeaderDraft(draft)
+    setHeaderDraftError(null)
+  }
+
+  async function handleToggleRevealPayload() {
+    if (revealedPayload !== null) {
+      setRevealedPayload(null)
+      return
+    }
+    try {
+      const payload = await revealCustomPayload()
+      setRevealedPayload(payload ?? {})
+    } catch {
+      // Error toast is handled by the mutation hook.
+    }
+  }
 
   const form = useForm<AuditDialogFormValues>({
     resolver: zodResolver(auditDialogFormSchema),
     defaultValues: {
       audit_webhook_url: "",
-      headers: [],
       audit_webhook_payload_attribute: "",
       custom_payload_json: "",
       audit_webhook_verify_ssl: true,
     },
-  })
-  const {
-    fields: headerFields,
-    append: appendHeader,
-    remove: removeHeader,
-  } = useFieldArray({
-    control: form.control,
-    name: "headers",
   })
   const formUrlIsEmpty = form.watch("audit_webhook_url").trim() === ""
 
@@ -292,37 +257,52 @@ export function AuditSettingsForm({
         audit_webhook_verify_ssl: true,
       }
     }
-    const nextHeaders = data.headers.reduce<Record<string, string>>(
-      (headers, header) => {
-        const headerKey = header.key.trim()
-        if (headerKey !== "" && header.value.trim() !== "") {
-          headers[headerKey] = header.value
-        }
-        return headers
-      },
-      {}
-    )
-
-    let customPayload: Record<string, unknown> | null
-    try {
-      customPayload = parseCustomPayload(data.custom_payload_json)
-    } catch {
-      form.setError("custom_payload_json", {
-        message:
-          'Custom payload must be a JSON object, e.g. { "event": "audit" }',
-      })
+    const headerError = validateMcpHeaderDraft(headerDraft, storedHeaderNames, {
+      required: false,
+    })
+    if (headerError) {
+      setHeaderDraftError(headerError)
       return null
+    }
+    const headerPatch = buildMcpHeaderPatch(headerDraft, storedHeaderNames)
+
+    const payloadUpdate: Pick<
+      AuditSettingsUpdateBody,
+      "audit_webhook_custom_payload"
+    > = {}
+    if (!hasStoredPayload || payloadMode === "replace") {
+      if (hasStoredPayload && data.custom_payload_json.trim() === "") {
+        form.setError("custom_payload_json", {
+          message:
+            "Enter replacement JSON, or click Remove to delete the saved payload.",
+        })
+        return null
+      }
+      try {
+        payloadUpdate.audit_webhook_custom_payload = parseCustomPayload(
+          data.custom_payload_json
+        )
+      } catch {
+        form.setError("custom_payload_json", {
+          message:
+            'Custom payload must be a JSON object, e.g. { "event": "audit" }',
+        })
+        return null
+      }
+    } else if (payloadMode === "remove") {
+      payloadUpdate.audit_webhook_custom_payload = null
     }
 
     return {
       audit_webhook_url: nextUrl,
-      audit_webhook_custom_headers:
-        Object.keys(nextHeaders).length > 0 ? nextHeaders : null,
+      ...(headerPatch
+        ? { audit_webhook_custom_header_patch: headerPatch }
+        : {}),
       audit_webhook_payload_attribute:
         data.audit_webhook_payload_attribute.trim() === ""
           ? null
           : data.audit_webhook_payload_attribute.trim(),
-      audit_webhook_custom_payload: customPayload,
+      ...payloadUpdate,
       audit_webhook_verify_ssl: data.audit_webhook_verify_ssl,
     }
   }
@@ -379,19 +359,12 @@ export function AuditSettingsForm({
 
   const failedKeys = auditSettings.decryption_failed_keys ?? []
   const currentWebhookUrl = auditSettings.audit_webhook_url?.trim() ?? ""
-  const currentHeaders = normalizeCustomHeaders(
-    auditSettings.audit_webhook_custom_headers
-  )
-  const currentCustomPayload =
-    auditSettings.audit_webhook_custom_payload ?? null
   const currentPayloadAttribute = normalizePayloadAttribute(
     auditSettings.audit_webhook_payload_attribute
   )
   const currentVerifySsl = auditSettings.audit_webhook_verify_ssl ?? true
-  const customHeaderCount = Object.keys(currentHeaders).length
-  const hasCustomPayload =
-    currentCustomPayload !== null &&
-    Object.keys(currentCustomPayload).length > 0
+  const customHeaderCount = storedHeaderNames.length
+  const hasCustomPayload = hasStoredPayload
   const isConnected = currentWebhookUrl !== ""
 
   const connectionDescription = (() => {
@@ -420,11 +393,16 @@ export function AuditSettingsForm({
     if (open) {
       form.reset({
         audit_webhook_url: currentWebhookUrl,
-        headers: toHeaderEntries(currentHeaders),
-        custom_payload_json: formatCustomPayload(currentCustomPayload),
+        custom_payload_json: "",
         audit_webhook_payload_attribute: currentPayloadAttribute,
         audit_webhook_verify_ssl: currentVerifySsl,
       })
+      setHeaderDraft(EMPTY_MCP_HEADER_DRAFT)
+      setHeaderDraftError(null)
+      setPayloadMode(hasStoredPayload ? "keep" : "replace")
+      setRevealedPayload(null)
+    } else {
+      setRevealedPayload(null)
     }
     setDialogOpen(open)
   }
@@ -460,7 +438,11 @@ export function AuditSettingsForm({
         </div>
         {isConnected ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => handleDialogOpenChange(true)}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleDialogOpenChange(true)}
+            >
               Update
             </Button>
             <Button
@@ -475,7 +457,11 @@ export function AuditSettingsForm({
             </Button>
           </div>
         ) : (
-          <Button size="sm" onClick={() => handleDialogOpenChange(true)}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => handleDialogOpenChange(true)}
+          >
             Connect
           </Button>
         )}
@@ -521,81 +507,24 @@ export function AuditSettingsForm({
                     )}
                   />
 
-                  <div className="space-y-3">
-                    <div className="space-y-1.5">
+                  <div className="space-y-2">
+                    <div className="space-y-1">
                       <p className="text-sm font-medium">Custom headers</p>
                       <p className="text-xs text-muted-foreground">
-                        POST request headers.
+                        POST request headers. Saved values stay hidden and are
+                        kept unless you replace or remove them.
                       </p>
                     </div>
-
-                    {headerFields.length === 0 && (
-                      <p className="text-xs text-muted-foreground">
-                        No custom headers configured.
+                    <McpHeadersEditor
+                      storedNames={storedHeaderNames}
+                      draft={headerDraft}
+                      onChange={handleHeaderDraftChange}
+                    />
+                    {headerDraftError ? (
+                      <p className="text-xs font-medium text-destructive">
+                        {headerDraftError}
                       </p>
-                    )}
-
-                    {headerFields.map((field, index) => (
-                      <div
-                        key={field.id}
-                        className="grid grid-cols-[1fr_1fr_auto] gap-2"
-                      >
-                        <FormField
-                          control={form.control}
-                          name={`headers.${index}.key` as const}
-                          render={({ field: headerField }) => (
-                            <FormItem>
-                              <FormControl>
-                                <Input
-                                  {...headerField}
-                                  placeholder="X-Custom-Header"
-                                  autoComplete="off"
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`headers.${index}.value` as const}
-                          render={({ field: valueField }) => (
-                            <FormItem>
-                              <FormControl>
-                                <Input
-                                  {...valueField}
-                                  type="password"
-                                  placeholder="Header value"
-                                  autoComplete="off"
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => removeHeader(index)}
-                          className="mt-0.5"
-                        >
-                          <Trash2Icon className="size-4" />
-                          <span className="sr-only">Remove header</span>
-                        </Button>
-                      </div>
-                    ))}
-
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => appendHeader({ key: "", value: "" })}
-                      className="gap-2"
-                    >
-                      <PlusIcon className="size-4" />
-                      Add header
-                    </Button>
+                    ) : null}
                   </div>
 
                   <FormField
@@ -604,19 +533,151 @@ export function AuditSettingsForm({
                     render={({ field }) => (
                       <FormItem className="space-y-2">
                         <FormLabel>Custom payload (optional)</FormLabel>
-                        <FormDescription>
+                        <FormDescription className="text-xs">
                           JSON object merged into the default audit event
-                          payload.
+                          payload. Saved values stay hidden until revealed and
+                          are kept unless you replace or remove them.
                         </FormDescription>
-                        <FormControl>
-                          <CodeEditor
-                            value={field.value}
-                            onChange={field.onChange}
-                            language="json"
-                            wrapLongLines
-                            className="font-mono text-xs [&_.cm-content]:text-xs [&_.cm-editor]:min-h-[120px]"
-                          />
-                        </FormControl>
+                        {hasStoredPayload && payloadMode !== "replace" ? (
+                          <div className="rounded-md border px-3">
+                            <div className="flex h-14 items-center gap-3">
+                              {payloadMode === "keep" ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="-ml-1.5 size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                                  onClick={handleToggleRevealPayload}
+                                  disabled={revealCustomPayloadIsPending}
+                                  aria-label={
+                                    revealedPayload !== null
+                                      ? "Hide custom payload"
+                                      : "Show custom payload"
+                                  }
+                                  title={
+                                    revealedPayload !== null
+                                      ? "Hide custom payload"
+                                      : "Show custom payload"
+                                  }
+                                >
+                                  {revealedPayload !== null ? (
+                                    <EyeOffIcon className="size-3.5" />
+                                  ) : (
+                                    <EyeIcon className="size-3.5" />
+                                  )}
+                                </Button>
+                              ) : null}
+                              <span
+                                className={`min-w-0 flex-1 truncate font-mono text-xs ${
+                                  payloadMode === "remove"
+                                    ? "text-muted-foreground line-through"
+                                    : "text-foreground"
+                                }`}
+                                title={storedPayloadKeys.join(", ")}
+                              >
+                                {storedPayloadKeys.join(", ")}
+                              </span>
+                              {payloadMode === "remove" ? (
+                                <>
+                                  <span className="shrink-0 text-xs text-muted-foreground">
+                                    Removed on save
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 shrink-0 px-2 text-xs"
+                                    onClick={() => setPayloadMode("keep")}
+                                  >
+                                    <RotateCcwIcon className="mr-1 size-3" />
+                                    Undo
+                                  </Button>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="shrink-0 text-xs text-muted-foreground">
+                                    <span
+                                      aria-hidden="true"
+                                      className="mr-2 select-none tracking-widest"
+                                    >
+                                      ••••••••
+                                    </span>
+                                    Saved
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 shrink-0 px-2 text-xs"
+                                    onClick={() => {
+                                      setPayloadMode("replace")
+                                      setRevealedPayload(null)
+                                      form.setValue("custom_payload_json", "")
+                                      form.clearErrors("custom_payload_json")
+                                    }}
+                                  >
+                                    Replace
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                                    onClick={() => {
+                                      setPayloadMode("remove")
+                                      setRevealedPayload(null)
+                                    }}
+                                    aria-label="Remove custom payload"
+                                  >
+                                    <Trash2Icon className="size-3.5" />
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                            {revealedPayload !== null &&
+                            payloadMode === "keep" ? (
+                              <pre className="mb-3 max-h-48 overflow-auto rounded bg-muted/50 p-2 font-mono text-xs text-foreground">
+                                {formatCustomPayload(revealedPayload)}
+                              </pre>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {hasStoredPayload ? (
+                              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>
+                                  Enter replacement JSON (saved keys:{" "}
+                                  <span className="font-mono">
+                                    {storedPayloadKeys.join(", ")}
+                                  </span>
+                                  )
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() => {
+                                    setPayloadMode("keep")
+                                    form.setValue("custom_payload_json", "")
+                                    form.clearErrors("custom_payload_json")
+                                  }}
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            ) : null}
+                            <FormControl>
+                              <CodeEditor
+                                value={field.value}
+                                onChange={field.onChange}
+                                language="json"
+                                wrapLongLines
+                                className="font-mono text-xs [&_.cm-content]:text-xs [&_.cm-editor]:min-h-[120px]"
+                              />
+                            </FormControl>
+                          </div>
+                        )}
                         <FormMessage />
                       </FormItem>
                     )}
@@ -702,6 +763,8 @@ export function OrgSettingsAuditForm() {
     auditSettingsError,
     updateAuditSettings,
     updateAuditSettingsIsPending,
+    revealCustomPayload,
+    revealCustomPayloadIsPending,
     testAuditWebhook,
     testAuditWebhookIsPending,
   } = useOrgAuditSettings()
@@ -713,6 +776,8 @@ export function OrgSettingsAuditForm() {
       auditSettingsError={auditSettingsError}
       updateAuditSettings={updateAuditSettings}
       updateAuditSettingsIsPending={updateAuditSettingsIsPending}
+      revealCustomPayload={revealCustomPayload}
+      revealCustomPayloadIsPending={revealCustomPayloadIsPending}
       testAuditWebhook={testAuditWebhook}
       testAuditWebhookIsPending={testAuditWebhookIsPending}
     />

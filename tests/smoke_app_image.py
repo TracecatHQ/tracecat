@@ -84,7 +84,7 @@ def main():
             '/usr/local/bin/yr', 'scan', '-C',
             '/usr/local/share/yara-forge/yara-rules-core.yarc', str(probe),
         ],
-        ['/usr/local/bin/betterleaks', 'dir', '--no-banner', str(probe)],
+        ['/usr/local/bin/betterleaks', 'fs', '--no-banner', str(probe)],
     ):
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     return {'uid': os.getuid(), 'result': 42}

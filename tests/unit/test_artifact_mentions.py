@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests._forms_utils import create_organization_with_workspace
+from tests.shared import add_workspace_member
 from tracecat import config
 from tracecat.agent.references.uri import (
     ReferenceKind,
@@ -108,6 +109,14 @@ async def test_detail_adds_description_assignee_and_tags(
         is_verified=True,
     )
     session.add(assignee)
+    await session.flush()
+    assert svc_role.organization_id and svc_role.workspace_id
+    await add_workspace_member(
+        session,
+        organization_id=svc_role.organization_id,
+        workspace_id=svc_role.workspace_id,
+        user_id=assignee.id,
+    )
     await session.commit()
     case = await CasesService(session, svc_role).create_case(
         CaseCreate(

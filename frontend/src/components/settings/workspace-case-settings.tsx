@@ -1,15 +1,16 @@
 "use client"
 
-import { zodResolver } from "@hookform/resolvers/zod"
 import { ChevronDown } from "lucide-react"
-import { useForm } from "react-hook-form"
-import { z } from "zod"
-import type { WorkspaceRead } from "@/client"
+import type { WorkspaceRead, WorkspaceSettingsUpdate } from "@/client"
 import {
   CASE_COMMENT_TAB_KEYS,
   CASE_PANELS,
   type CaseCommentTabKey,
 } from "@/components/cases/case-panels"
+import {
+  SettingsCard,
+  SettingsRow,
+} from "@/components/settings/settings-layout"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -17,14 +18,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-} from "@/components/ui/form"
+import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -38,14 +32,6 @@ import {
   isCaseListLayout,
 } from "@/hooks/use-case-list-layout"
 import { useWorkspaceSettings } from "@/lib/hooks"
-
-const caseSettingsSchema = z.object({
-  close_sub_cases_with_parent: z.boolean(),
-  default_case_layout: z.enum(["minimal", "columns"]),
-  case_comment_tabs: z.array(z.enum(CASE_COMMENT_TAB_KEYS)),
-})
-
-type CaseSettingsForm = z.infer<typeof caseSettingsSchema>
 
 const CASE_PANEL_LABELS = new Map(
   CASE_PANELS.map((panel) => [panel.key, panel.label])
@@ -75,152 +61,109 @@ interface WorkspaceCaseSettingsProps {
 export function WorkspaceCaseSettings({
   workspace,
 }: WorkspaceCaseSettingsProps) {
-  const { updateWorkspace, isUpdating } = useWorkspaceSettings(workspace.id)
+  const { updateWorkspace, isUpdating } = useWorkspaceSettings(
+    workspace.id,
+    undefined,
+    { quiet: true }
+  )
+  const closeSubCases = workspace.settings?.close_sub_cases_with_parent ?? true
+  const storedLayout = workspace.settings?.default_case_layout
+  const layout = isCaseListLayout(storedLayout)
+    ? storedLayout
+    : DEFAULT_CASE_LIST_LAYOUT
+  const commentTabs = toCommentTabs(workspace.settings?.case_comment_tabs)
 
-  const form = useForm<CaseSettingsForm>({
-    resolver: zodResolver(caseSettingsSchema),
-    defaultValues: {
-      close_sub_cases_with_parent:
-        workspace.settings?.close_sub_cases_with_parent ?? true,
-      default_case_layout: isCaseListLayout(
-        workspace.settings?.default_case_layout
-      )
-        ? workspace.settings.default_case_layout
-        : DEFAULT_CASE_LIST_LAYOUT,
-      case_comment_tabs: toCommentTabs(workspace.settings?.case_comment_tabs),
-    },
-  })
-
-  async function onSubmit(values: CaseSettingsForm) {
-    // Send only changed settings so a stale form never overwrites another edit.
-    const { dirtyFields } = form.formState
-    const settings: Partial<CaseSettingsForm> = {}
-    if (dirtyFields.close_sub_cases_with_parent) {
-      settings.close_sub_cases_with_parent = values.close_sub_cases_with_parent
-    }
-    if (dirtyFields.default_case_layout) {
-      settings.default_case_layout = values.default_case_layout
-    }
-    if (dirtyFields.case_comment_tabs) {
-      settings.case_comment_tabs = values.case_comment_tabs
-    }
-    await updateWorkspace({ settings })
-    form.reset(values)
+  function save(settings: WorkspaceSettingsUpdate) {
+    void updateWorkspace({ settings }).catch(() => undefined)
   }
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        <FormField
-          control={form.control}
-          name="close_sub_cases_with_parent"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Close sub-cases with parent</FormLabel>
-                <FormDescription>
-                  When a parent case is closed or resolved, close its open
-                  sub-cases with the same status and fill their empty
-                  required-on-closure fields from the parent.
-                </FormDescription>
-              </div>
-              <FormControl>
-                <Switch
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                />
-              </FormControl>
-            </FormItem>
-          )}
+    <SettingsCard>
+      <SettingsRow
+        label={
+          <Label htmlFor="close-sub-cases">Close sub-cases with parent</Label>
+        }
+        description="Close open sub-cases with their parent’s status and copy any missing closure fields."
+      >
+        <Switch
+          id="close-sub-cases"
+          checked={closeSubCases}
+          disabled={isUpdating}
+          onCheckedChange={(checked) => {
+            if (checked !== closeSubCases) {
+              save({ close_sub_cases_with_parent: checked })
+            }
+          }}
         />
-
-        <FormField
-          control={form.control}
-          name="default_case_layout"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Default case layout</FormLabel>
-                <FormDescription>
-                  The cases list layout members see until they pick their own in
-                  Display.
-                </FormDescription>
-              </div>
-              <Select value={field.value} onValueChange={field.onChange}>
-                <FormControl>
-                  <SelectTrigger className="w-40">
-                    <SelectValue />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  <SelectItem value="minimal">Minimal</SelectItem>
-                  <SelectItem value="columns">Columns</SelectItem>
-                </SelectContent>
-              </Select>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="case_comment_tabs"
-          render={({ field }) => (
-            <FormItem className="flex flex-row items-center justify-between gap-4 rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <FormLabel>Show comments in tabs</FormLabel>
-                <FormDescription>
-                  Case tabs that show comments below their content. The Comments
-                  tab always shows them.
-                </FormDescription>
-              </div>
-              <DropdownMenu>
-                <FormControl>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-56 shrink-0 justify-between font-normal"
-                    >
-                      <span className="truncate">
-                        {commentTabsLabel(field.value)}
-                      </span>
-                      <ChevronDown className="size-4 shrink-0 opacity-50" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </FormControl>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuCheckboxItem checked disabled>
-                    Comments
-                  </DropdownMenuCheckboxItem>
-                  {CASE_COMMENT_TAB_KEYS.map((key) => (
-                    <DropdownMenuCheckboxItem
-                      key={key}
-                      checked={field.value.includes(key)}
-                      onSelect={(event) => event.preventDefault()}
-                      onCheckedChange={(checked) => {
-                        const next = new Set(field.value)
-                        if (checked) {
-                          next.add(key)
-                        } else {
-                          next.delete(key)
-                        }
-                        field.onChange(toCommentTabs([...next]))
-                      }}
-                    >
-                      {CASE_PANEL_LABELS.get(key)}
-                    </DropdownMenuCheckboxItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </FormItem>
-          )}
-        />
-
-        <Button type="submit" disabled={isUpdating} size="sm">
-          {isUpdating ? "Saving..." : "Save"}
-        </Button>
-      </form>
-    </Form>
+      </SettingsRow>
+      <SettingsRow
+        label={<Label htmlFor="case-layout">Default case layout</Label>}
+        description="The layout members see until they choose their own."
+      >
+        <Select
+          value={layout}
+          disabled={isUpdating}
+          onValueChange={(value) => {
+            if (isCaseListLayout(value) && value !== layout) {
+              save({ default_case_layout: value })
+            }
+          }}
+        >
+          <SelectTrigger id="case-layout" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="minimal">Minimal</SelectItem>
+            <SelectItem value="columns">Columns</SelectItem>
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      <SettingsRow
+        label={<span id="case-comment-tabs">Show comments in tabs</span>}
+        description="Show comments below selected tabs as well as in Comments."
+      >
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-labelledby="case-comment-tabs case-comment-tabs-value"
+              className="w-56 justify-between font-normal"
+            >
+              <span id="case-comment-tabs-value" className="truncate">
+                {commentTabsLabel(commentTabs)}
+              </span>
+              <ChevronDown className="size-4 shrink-0 opacity-50" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuCheckboxItem checked disabled>
+              Comments
+            </DropdownMenuCheckboxItem>
+            {CASE_COMMENT_TAB_KEYS.map((key) => (
+              <DropdownMenuCheckboxItem
+                key={key}
+                checked={commentTabs.includes(key)}
+                disabled={isUpdating}
+                onSelect={(event) => event.preventDefault()}
+                onCheckedChange={(checked) => {
+                  if (checked !== commentTabs.includes(key)) {
+                    save({
+                      case_comment_tabs: toCommentTabs(
+                        checked
+                          ? [...commentTabs, key]
+                          : commentTabs.filter((tab) => tab !== key)
+                      ),
+                    })
+                  }
+                }}
+              >
+                {CASE_PANEL_LABELS.get(key)}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SettingsRow>
+    </SettingsCard>
   )
 }

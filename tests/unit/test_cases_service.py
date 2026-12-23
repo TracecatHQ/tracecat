@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
+from tests.shared import add_workspace_member
 from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
@@ -34,6 +35,7 @@ from tracecat.cases.dropdowns.service import (
 )
 from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.enums import (
+    CaseClosureProperty,
     CaseEventType,
     CasePriority,
     CaseSeverity,
@@ -48,6 +50,7 @@ from tracecat.cases.schemas import (
     CaseFieldCreate,
     CaseReadMinimal,
     CaseUpdate,
+    ClosureRequirementsDetail,
 )
 from tracecat.tags.schemas import TagCreate
 from tracecat.cases.service import (
@@ -75,6 +78,12 @@ from tracecat.exceptions import (
 from tracecat.pagination import CursorPaginationParams
 from tracecat.query.filters import Condition, FilterOp
 from tracecat.tables.enums import SqlType
+from tracecat.workspaces.schemas import (
+    WorkspaceSettingsRead,
+    WorkspaceSettingsUpdate,
+    WorkspaceUpdate,
+)
+from tracecat.workspaces.service import WorkspaceService
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -1380,6 +1389,112 @@ class TestCasesService:
         assert events[0].data["old"] == CaseStatus.NEW.value
         assert events[0].data["new"] == CaseStatus.CLOSED.value
 
+    @pytest.mark.parametrize("status", [CaseStatus.CLOSED, CaseStatus.RESOLVED])
+    @pytest.mark.parametrize(
+        ("initial_verdict", "update"),
+        [
+            (CaseVerdict.TRUE_POSITIVE, CaseUpdate()),
+            (None, CaseUpdate(verdict=CaseVerdict.BENIGN)),
+            (None, CaseUpdate(verdict=CaseVerdict.UNKNOWN)),
+        ],
+    )
+    async def test_close_case_with_required_verdict(
+        self,
+        cases_service: CasesService,
+        case_create_params: CaseCreate,
+        svc_workspace: Workspace,
+        status: CaseStatus,
+        initial_verdict: CaseVerdict | None,
+        update: CaseUpdate,
+    ) -> None:
+        workspace = await WorkspaceService(
+            cases_service.session, role=cases_service.role
+        ).update_workspace(
+            svc_workspace,
+            WorkspaceUpdate(
+                settings=WorkspaceSettingsUpdate(
+                    case_closure_required_properties=[CaseClosureProperty.VERDICT]
+                )
+            ),
+        )
+        settings = WorkspaceSettingsRead.model_validate(workspace.settings)
+        assert settings.case_closure_required_properties == [
+            CaseClosureProperty.VERDICT
+        ]
+        case = await cases_service.create_case(
+            case_create_params.model_copy(update={"verdict": initial_verdict})
+        )
+
+        await cases_service.update_case(
+            case, update.model_copy(update={"status": status})
+        )
+
+        assert case.status == status
+        assert case.verdict == (update.verdict or initial_verdict)
+
+    @pytest.mark.parametrize(
+        ("initial_verdict", "update"),
+        [
+            (None, CaseUpdate(status=CaseStatus.CLOSED)),
+            (
+                CaseVerdict.TRUE_POSITIVE,
+                CaseUpdate(status=CaseStatus.RESOLVED, verdict=None),
+            ),
+        ],
+    )
+    async def test_close_case_rejects_missing_or_cleared_required_verdict(
+        self,
+        cases_service: CasesService,
+        case_create_params: CaseCreate,
+        svc_workspace: Workspace,
+        initial_verdict: CaseVerdict | None,
+        update: CaseUpdate,
+    ) -> None:
+        svc_workspace.settings = {
+            **svc_workspace.settings,
+            "case_closure_required_properties": [CaseClosureProperty.VERDICT],
+        }
+        case = await cases_service.create_case(
+            case_create_params.model_copy(update={"verdict": initial_verdict})
+        )
+        original_status = case.status
+
+        with pytest.raises(TracecatValidationError, match="verdict") as exc_info:
+            await cases_service.update_case(case, update)
+
+        detail = ClosureRequirementsDetail.model_validate_json(str(exc_info.value))
+        assert detail.model_dump(mode="json")["missing_properties"] == ["verdict"]
+        await cases_service.session.refresh(case)
+        assert case.status == original_status
+        assert case.verdict == initial_verdict
+
+    @pytest.mark.parametrize(
+        ("required_properties", "entitled"),
+        [(None, True), ([], True), ([CaseClosureProperty.VERDICT], False)],
+    )
+    async def test_close_case_without_verdict_when_not_required(
+        self,
+        cases_service: CasesService,
+        case_create_params: CaseCreate,
+        svc_workspace: Workspace,
+        required_properties: list[CaseClosureProperty] | None,
+        entitled: bool,
+    ) -> None:
+        if required_properties is not None:
+            svc_workspace.settings = {
+                **svc_workspace.settings,
+                "case_closure_required_properties": required_properties,
+            }
+        case = await cases_service.create_case(case_create_params)
+
+        with patch.object(
+            cases_service, "has_entitlement", new=AsyncMock(return_value=entitled)
+        ):
+            await cases_service.update_case(case, CaseUpdate(status=CaseStatus.CLOSED))
+
+        assert case.status == CaseStatus.CLOSED
+        assert case.verdict is None
+
     async def test_case_verdict_defaults_to_null_and_records_changes(
         self,
         cases_service: CasesService,
@@ -2581,8 +2696,8 @@ class TestCasesService:
 @pytest.mark.anyio
 class TestCaseAssigneeIntegration:
     @pytest.fixture
-    async def test_user(self, session: AsyncSession) -> User:
-        """Create a test user for assignment."""
+    async def test_user(self, session: AsyncSession, svc_role: Role) -> User:
+        """Create a workspace member for assignment."""
         # Create an actual user in the database for testing assignee relationship
         user = User(
             email="test-assignee@example.com",
@@ -2593,6 +2708,14 @@ class TestCaseAssigneeIntegration:
             last_login_at=None,
         )
         session.add(user)
+        await session.flush()
+        assert svc_role.organization_id and svc_role.workspace_id
+        await add_workspace_member(
+            session,
+            organization_id=svc_role.organization_id,
+            workspace_id=svc_role.workspace_id,
+            user_id=user.id,
+        )
         await session.commit()
         await session.refresh(user)
         return user

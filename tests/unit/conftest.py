@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -29,6 +30,9 @@ from tracecat.db.models import PlatformSetting, ServiceAccount, User, Workspace
 from tracecat.dsl._converter import get_data_converter
 from tracecat.storage import blob
 from tracecat.workflow.executions.service import WorkflowExecutionsService
+
+if TYPE_CHECKING:
+    from litellm.router import Router
 
 
 @pytest.fixture
@@ -174,3 +178,23 @@ async def case_duration_move_done(session: AsyncSession):
         delete(PlatformSetting).where(PlatformSetting.key == MOVE_DONE_SETTING_KEY)
     )
     await session.commit()
+
+
+# ----- Reasoning delivery -----
+
+
+@pytest.fixture(scope="module")
+def litellm_router() -> Router:
+    from tests.unit._reasoning_delivery_harness import build_litellm_router
+
+    return build_litellm_router()
+
+
+@pytest.fixture
+async def upstream_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[list[dict[str, Any]]]:
+    from tests.unit._reasoning_delivery_harness import capture_upstream_requests
+
+    async with capture_upstream_requests(monkeypatch) as sent:
+        yield sent

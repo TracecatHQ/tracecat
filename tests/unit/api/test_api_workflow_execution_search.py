@@ -176,6 +176,32 @@ async def test_search_workflow_executions_maps_service_value_error_to_400(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("query", "expected_kind"),
+    [("", None), ("?from_case_task=true", "case-task")],
+)
+async def test_search_workflow_executions_filters_runs_from_case_tasks(
+    client: TestClient,
+    test_admin_role: Role,
+    query: str,
+    expected_kind: str | None,
+) -> None:
+    mock_service = AsyncMock()
+    mock_service.list_executions_paginated = AsyncMock(side_effect=ValueError("stop"))
+
+    with patch.object(
+        executions_router.WorkflowExecutionsService,
+        "connect",
+        AsyncMock(return_value=mock_service),
+    ):
+        client.get(f"/workflow-executions/search{query}")
+
+    call = mock_service.list_executions_paginated.await_args
+    assert call is not None
+    assert call.kwargs["correlation_kind"] == expected_kind
+
+
+@pytest.mark.anyio
 async def test_search_workflow_executions_short_circuits_when_search_has_no_matches(
     client: TestClient,
     test_admin_role: Role,

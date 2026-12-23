@@ -11,7 +11,6 @@ import { TableRow } from "@tiptap/extension-table-row"
 import { TextAlign } from "@tiptap/extension-text-align"
 import { Typography } from "@tiptap/extension-typography"
 import { Selection } from "@tiptap/extensions"
-import { Markdown } from "@tiptap/markdown"
 import type { Transaction } from "@tiptap/pm/state"
 import type { EditorView } from "@tiptap/pm/view"
 import {
@@ -33,6 +32,10 @@ import {
   canMoveTableColumnRight,
   TracecatTable,
 } from "@/components/tiptap-node/table-node/table-node-extension"
+import {
+  createEditorMarkdown,
+  getAutomaticLinkOptions,
+} from "@/components/tiptap-templates/simple/editor-linking"
 // --- UI Primitives ---
 import { Button, ButtonGroup } from "@/components/tiptap-ui-primitive/button"
 import { Spacer } from "@/components/tiptap-ui-primitive/spacer"
@@ -613,6 +616,8 @@ export interface SimpleEditorProps {
   onEditorReady?: (editor: Editor | null) => void
   /** Allow the internal URI schemes used by case comment mentions. */
   allowCommentMentionUris?: boolean
+  /** Keep bare URLs as text without disabling explicit Markdown links. */
+  disableAutoLink?: boolean
 }
 
 export function SimpleEditor({
@@ -636,6 +641,7 @@ export function SimpleEditor({
   onImageUpload,
   onEditorReady,
   allowCommentMentionUris = false,
+  disableAutoLink = false,
 }: SimpleEditorProps) {
   const isMobile = useIsMobile()
   const { height } = useWindowSize()
@@ -659,9 +665,11 @@ export function SimpleEditor({
         hardBreak: false,
         horizontalRule: false,
         codeBlock: false,
+        trailingNode: false,
         link: {
           openOnClick: false,
           enableClickSelection: true,
+          ...getAutomaticLinkOptions(disableAutoLink),
           isAllowedUri: (url, { defaultValidate }) =>
             (allowCommentMentionUris &&
               (url.startsWith(AGENT_MENTION_URI_SCHEME) ||
@@ -706,14 +714,11 @@ export function SimpleEditor({
             }),
           ]
         : []),
-      Markdown.configure({
-        markedOptions: {
-          gfm: true,
-        },
-      }),
+      createEditorMarkdown(disableAutoLink),
     ],
     [
       allowCommentMentionUris,
+      disableAutoLink,
       renderMermaidWhenBlurred,
       enableImages,
       imageWorkspaceId,

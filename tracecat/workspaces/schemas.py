@@ -6,7 +6,7 @@ from typing import NotRequired, Self, TypedDict
 from pydantic import EmailStr, Field, computed_field, field_validator, model_validator
 
 from tracecat import config
-from tracecat.cases.enums import CaseCommentTab, CaseListLayout
+from tracecat.cases.enums import CaseClosureProperty, CaseCommentTab, CaseListLayout
 from tracecat.core.schemas import Schema
 from tracecat.git.constants import GIT_SSH_URL_REGEX
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
@@ -26,7 +26,11 @@ class WorkspaceSettings(TypedDict):
     validate_attachment_magic_number: NotRequired[bool | None]
     close_sub_cases_with_parent: NotRequired[bool | None]
     default_case_layout: NotRequired[CaseListLayout | None]
+    default_case_view_id: NotRequired[str | None]
+    default_run_view_id: NotRequired[str | None]
+    default_session_view_id: NotRequired[str | None]
     case_comment_tabs: NotRequired[list[CaseCommentTab] | None]
+    case_closure_required_properties: NotRequired[list[CaseClosureProperty] | None]
 
 
 # Schema
@@ -40,7 +44,13 @@ class WorkspaceSettingsRead(Schema):
     validate_attachment_magic_number: bool | None = None
     close_sub_cases_with_parent: bool | None = None
     default_case_layout: CaseListLayout | None = None
+    default_case_view_id: str | None = Field(default=None)
+    default_run_view_id: str | None = Field(default=None)
+    default_session_view_id: str | None = Field(default=None)
     case_comment_tabs: list[CaseCommentTab] | None = None
+    case_closure_required_properties: list[CaseClosureProperty] | None = Field(
+        default=None
+    )
 
     @computed_field
     @property
@@ -85,15 +95,31 @@ class WorkspaceSettingsUpdate(Schema):
     )
     close_sub_cases_with_parent: bool | None = Field(
         default=None,
-        description="Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.",
+        description="Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure properties, fields, and dropdowns from the parent. Defaults to true.",
     )
     default_case_layout: CaseListLayout | None = Field(
         default=None,
         description="Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
     )
+    default_case_view_id: str | None = Field(
+        default=None,
+        description="Built-in or workspace-shared case view ID opened by default when members visit Cases without a ?view= parameter. Null uses All cases.",
+    )
+    default_run_view_id: str | None = Field(
+        default=None,
+        description="Workspace-shared workflow run view ID opened by default when members visit Runs without a ?view= parameter. Null uses All runs.",
+    )
+    default_session_view_id: str | None = Field(
+        default=None,
+        description="Built-in or workspace-shared agent session view ID opened by default when members visit Sessions without a ?view= parameter. Null uses All sessions.",
+    )
     case_comment_tabs: list[CaseCommentTab] | None = Field(
         default=None,
         description="Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.",
+    )
+    case_closure_required_properties: list[CaseClosureProperty] | None = Field(
+        default=None,
+        description="Built-in case properties that must have a value before closing or resolving a case. Defaults to none.",
     )
 
     @model_validator(mode="after")
@@ -168,6 +194,13 @@ class WorkspaceMember(Schema):
     role_name: str
     # Group-derived roles are managed in org settings, not here.
     via_group: bool
+    mfa_enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the workspace member has a security key enrolled. Null for "
+            "callers who cannot manage workspace members."
+        ),
+    )
 
 
 class WorkspaceRead(Schema):

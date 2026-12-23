@@ -8,11 +8,13 @@ from typing import Any
 from tracecat.workspace_sync.adapters.agent_preset import AgentPresetAdapter
 from tracecat.workspace_sync.adapters.base import ResourceAdapter
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
+from tracecat.workspace_sync.adapters.case_closure_requirements import (
+    CaseClosureRequirementsAdapter,
+)
 from tracecat.workspace_sync.adapters.case_dropdown import CaseDropdownAdapter
 from tracecat.workspace_sync.adapters.case_duration import CaseDurationAdapter
 from tracecat.workspace_sync.adapters.case_field import CaseFieldAdapter
 from tracecat.workspace_sync.adapters.case_tag import CaseTagAdapter
-from tracecat.workspace_sync.adapters.case_type import CaseTypeAdapter
 from tracecat.workspace_sync.adapters.event_source import EventSourceAdapter
 from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapter
 from tracecat.workspace_sync.adapters.secret_metadata import SecretMetadataAdapter
@@ -34,11 +36,13 @@ TABLE_RESOURCE_ADAPTER = TableAdapter()
 CASE_TAG_RESOURCE_ADAPTER = CaseTagAdapter()
 CASE_FIELD_RESOURCE_ADAPTER = CaseFieldAdapter()
 CASE_DROPDOWN_RESOURCE_ADAPTER = CaseDropdownAdapter()
+CASE_CLOSURE_REQUIREMENTS_RESOURCE_ADAPTER = CaseClosureRequirementsAdapter(
+    CASE_FIELD_RESOURCE_ADAPTER, CASE_DROPDOWN_RESOURCE_ADAPTER
+)
 CASE_DURATION_RESOURCE_ADAPTER = CaseDurationAdapter()
 VARIABLE_RESOURCE_ADAPTER = VariableAdapter()
 SECRET_METADATA_RESOURCE_ADAPTER = SecretMetadataAdapter()
 RESPONSE_ACTION_RESOURCE_ADAPTER = ResponseActionAdapter()
-CASE_TYPE_RESOURCE_ADAPTER = CaseTypeAdapter()
 TRIGGER_RESOURCE_ADAPTER = TriggerAdapter()
 EVENT_SOURCE_RESOURCE_ADAPTER = EventSourceAdapter()
 
@@ -50,11 +54,11 @@ NON_WORKFLOW_RESOURCE_ADAPTERS: tuple[ResourceAdapter, ...] = (
     CASE_TAG_RESOURCE_ADAPTER,
     CASE_FIELD_RESOURCE_ADAPTER,
     CASE_DROPDOWN_RESOURCE_ADAPTER,
+    CASE_CLOSURE_REQUIREMENTS_RESOURCE_ADAPTER,
     CASE_DURATION_RESOURCE_ADAPTER,
     VARIABLE_RESOURCE_ADAPTER,
     SECRET_METADATA_RESOURCE_ADAPTER,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
-    CASE_TYPE_RESOURCE_ADAPTER,
     TRIGGER_RESOURCE_ADAPTER,
     EVENT_SOURCE_RESOURCE_ADAPTER,
 )
@@ -75,10 +79,10 @@ NON_WORKFLOW_IMPORT_ADAPTERS: tuple[ResourceAdapter, ...] = (
 )
 
 # Imported after workflows, in this order: response actions reference
-# workflows, and case types reference response actions.
+# workflows.
 POST_WORKFLOW_IMPORT_ADAPTERS: tuple[ResourceAdapter, ...] = (
+    CASE_CLOSURE_REQUIREMENTS_RESOURCE_ADAPTER,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
-    CASE_TYPE_RESOURCE_ADAPTER,
     TRIGGER_RESOURCE_ADAPTER,
 )
 

@@ -8,8 +8,7 @@ import type {
 } from "@/client"
 import { OrgSettingsScim } from "@/components/organization/org-settings-scim"
 import { OrgSettingsScimConnection } from "@/components/organization/org-settings-scim-connection"
-import { OrganizationSidebar } from "@/components/sidebar/organization-sidebar"
-import { SidebarProvider } from "@/components/ui/sidebar"
+import { useOrganizationSettingsNav } from "@/components/sidebar/settings-nav"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { TracecatApiError } from "@/lib/errors"
 
@@ -536,35 +535,54 @@ test("unknown plan access shows an error instead of an upgrade denial", () => {
     "Unable to check plan access"
   )
   expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled()
-  expect(screen.queryByText("Not available on your plan")).toBeNull()
+  expect(
+    screen.queryByText("SCIM provisioning is unavailable on your current plan.")
+  ).toBeNull()
   expect(readConnection).not.toHaveBeenCalled()
   hasEntitlementData = true
   rerender(<ScimSettingsPage />)
-  expect(screen.getByText("Not available on your plan")).toBeInTheDocument()
+  expect(
+    screen.getByText("SCIM provisioning is unavailable on your current plan.")
+  ).toBeInTheDocument()
   entitled = true
   rerender(<ScimSettingsPage />)
   expect(screen.getByText("Pending")).toBeInTheDocument()
 })
 
-test("a SCIM-only custom role can navigate to SCIM settings", () => {
-  const { rerender } = render(
-    <SidebarProvider>
-      <OrganizationSidebar />
-    </SidebarProvider>
+function OrganizationNavLinks() {
+  const items = useOrganizationSettingsNav().filter((item) => item.visible)
+  return (
+    <nav>
+      {items.map((item) => (
+        <a key={item.url} href={item.url}>
+          {item.title}
+        </a>
+      ))}
+    </nav>
   )
+}
+
+test("a SCIM-only custom role can navigate to SCIM settings", () => {
+  const { rerender } = render(<OrganizationNavLinks />)
   expect(screen.getByRole("link", { name: "SCIM" })).toHaveAttribute(
     "href",
     "/organization/settings/scim"
   )
   expect(screen.queryByRole("link", { name: "Application" })).toBeNull()
   allowedScopes = []
-  rerender(
-    <SidebarProvider>
-      <OrganizationSidebar />
-    </SidebarProvider>
-  )
+  rerender(<OrganizationNavLinks />)
   expect(screen.queryByRole("link", { name: "SCIM" })).toBeNull()
   expect(screen.queryByText("Settings")).toBeNull()
+})
+
+test("an unconfigured directory only shows the token setup state", () => {
+  connection = null
+  renderScim()
+
+  expect(screen.getByText("SCIM is not configured")).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Generate token" })).toBeEnabled()
+  expect(screen.queryByText("Group mappings")).not.toBeInTheDocument()
+  expect(screen.queryByText("Connect SCIM first")).not.toBeInTheDocument()
 })
 
 test("a new token is shown once alongside the base URL", async () => {

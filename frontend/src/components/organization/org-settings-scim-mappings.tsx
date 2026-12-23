@@ -79,7 +79,6 @@ function ErrorAlert({ title, children }: { title: string; children?: string }) {
  * activation; active ones apply them together after one review.
  */
 export function OrgSettingsScimMappings({
-  connected,
   status,
   revoked,
   drafts,
@@ -90,8 +89,7 @@ export function OrgSettingsScimMappings({
   onDiscardDrafts,
   onReviewChanges,
 }: {
-  connected: boolean
-  status?: ScimConnectionStatus
+  status: ScimConnectionStatus
   revoked: boolean
   drafts: ScimMappingDraft[]
   removals: ExternalGroupMappingRead[]
@@ -137,7 +135,7 @@ export function OrgSettingsScimMappings({
   const header = (
     <div className="flex items-end gap-4">
       <div className="flex-1 space-y-1">
-        <h3 className="text-lg font-medium">Group mappings</h3>
+        <h3 className="text-sm font-medium">Group mappings</h3>
         <p className="text-sm text-muted-foreground">
           Unmapped groups grant no access.
         </p>
@@ -157,26 +155,6 @@ export function OrgSettingsScimMappings({
       ) : null}
     </div>
   )
-
-  if (!connected) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <Empty className="gap-4 rounded-lg border py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <UsersIcon className="size-6" />
-            </EmptyMedia>
-            <EmptyTitle>Connect SCIM first</EmptyTitle>
-            <EmptyDescription>
-              Generate a connection token above, then configure Tracecat in your
-              identity provider. Groups you push appear here and can be mapped.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      </div>
-    )
-  }
 
   // A pending connection edits drafts only, so live mappings cannot block it.
   if (
@@ -248,15 +226,14 @@ export function OrgSettingsScimMappings({
       )}
 
       {allGroups.length === 0 ? (
-        <Empty className="gap-4 rounded-lg border py-12">
+        <Empty className="gap-4 py-12">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <UsersIcon className="size-6" />
             </EmptyMedia>
             <EmptyTitle>No synced groups yet</EmptyTitle>
             <EmptyDescription>
-              Assign groups to the Tracecat application in your identity
-              provider. They appear here once it pushes them.
+              Groups pushed by your identity provider appear here.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

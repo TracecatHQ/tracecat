@@ -608,53 +608,108 @@ describe("CommentSection", () => {
     })
   })
 
-  it("renders grouped threads, replies, and a tombstone row", () => {
+  it("renders root comments with Slack-style reply previews and opens full thread on click", () => {
     renderCommentSection()
 
     expect(screen.getByText("Top level")).toBeInTheDocument()
-    expect(screen.getByText("Reply one")).toBeInTheDocument()
+    expect(screen.queryByText("Reply one")).not.toBeInTheDocument()
     expect(screen.getByText("Comment deleted")).toBeInTheDocument()
+
+    const repliesButton = screen.getByRole("button", { name: "1 reply" })
+    expect(repliesButton).toBeInTheDocument()
+    fireEvent.click(repliesButton)
+
+    const panel = screen.getByLabelText("Comment thread")
+    expect(within(panel).getByText("Top level")).toBeInTheDocument()
+    expect(within(panel).getByText("Reply one")).toBeInTheDocument()
+    expect(
+      within(panel).getByPlaceholderText("Reply to thread...")
+    ).toBeInTheDocument()
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close thread" }))
+    expect(screen.queryByLabelText("Comment thread")).not.toBeInTheDocument()
   })
 
-  it("shows inline reply composer only for active top-level comments and hides controls on tombstones", () => {
+  it("aligns current user replies right and other users left in the thread panel", () => {
+    const [firstThread] = createThreadFixtures()
+    const replyFromOther = firstThread!.replies![0]!
+    mockUseCaseCommentThreads.mockReturnValue({
+      caseCommentThreads: [
+        {
+          ...firstThread!,
+          reply_count: 2,
+          replies: [
+            replyFromOther,
+            {
+              ...replyFromOther,
+              id: "comment-reply-self",
+              content: "My own reply",
+              user: {
+                id: "user-1",
+                email: "owner@example.com",
+                first_name: "Owner",
+                last_name: "User",
+                is_active: true,
+                is_superuser: false,
+                is_verified: true,
+                role: "admin",
+                settings: {},
+              },
+            },
+          ],
+        },
+      ],
+      caseCommentThreadsIsLoading: false,
+      caseCommentThreadsError: null,
+    })
+
+    renderCommentSection()
+    fireEvent.click(screen.getByRole("button", { name: "2 replies" }))
+
+    const panel = screen.getByLabelText("Comment thread")
+    const otherReplyEl = within(panel)
+      .getByText("Reply one")
+      .closest("[data-comment-align]")
+    const selfReplyEl = within(panel)
+      .getByText("My own reply")
+      .closest("[data-comment-align]")
+
+    expect(otherReplyEl).toHaveAttribute("data-comment-align", "chat-start")
+    expect(selfReplyEl).toHaveAttribute("data-comment-align", "chat-end")
+  })
+
+  it("shows reply action only for active top-level comments and hides controls on tombstones", () => {
     mockUseScopeCheck.mockImplementation((scope) => scope !== "case:delete")
     renderCommentSection()
 
-    expect(screen.getByPlaceholderText("Leave a reply...")).toBeInTheDocument()
-    expect(screen.queryAllByPlaceholderText("Leave a reply...")).toHaveLength(1)
-    expect(screen.getByPlaceholderText("Leave a reply...")).toHaveClass(
-      "resize-none"
-    )
+    expect(
+      screen.queryByPlaceholderText("Reply to thread...")
+    ).not.toBeInTheDocument()
     expect(screen.getByPlaceholderText("Leave a comment...")).toHaveClass(
       "resize-none"
     )
-    expect(screen.queryByText("Reply")).not.toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "More options" })
-    ).toBeInTheDocument()
-    expect(
-      screen.queryAllByRole("button", { name: "More options" })
+      screen.getAllByRole("button", { name: "Reply in thread" })
     ).toHaveLength(1)
     expect(
-      screen.getByRole("button", { name: "Hide replies" })
-    ).toBeInTheDocument()
+      screen.getAllByRole("button", { name: "More options" })
+    ).toHaveLength(1)
+    expect(screen.getByRole("button", { name: "1 reply" })).toBeInTheDocument()
   })
 
-  it("toggles replies visibility for a parent thread", () => {
+  it("opens the thread panel when clicking Reply in thread on a parent comment", () => {
     renderCommentSection()
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide replies" }))
+    fireEvent.click(screen.getByRole("button", { name: "Reply in thread" }))
 
-    expect(screen.queryByText("Reply one")).not.toBeInTheDocument()
+    const panel = screen.getByLabelText("Comment thread")
+    expect(within(panel).getByText("Reply one")).toBeInTheDocument()
     expect(
-      screen.queryByPlaceholderText("Leave a reply...")
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Show replies" })
+      within(panel).getByPlaceholderText("Reply to thread...")
     ).toBeInTheDocument()
   })
 
-  it("shows the replies toggle for non-owners", () => {
+  it("shows the replies preview button for non-owners", () => {
     mockUseAuth.mockReturnValue({
       user: { id: "someone-else" },
       userIsLoading: false,
@@ -664,9 +719,7 @@ describe("CommentSection", () => {
 
     renderCommentSection()
 
-    expect(
-      screen.getByRole("button", { name: "Hide replies" })
-    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "1 reply" })).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "More options" })
     ).not.toBeInTheDocument()
@@ -683,7 +736,7 @@ describe("CommentSection", () => {
     renderCommentSection()
 
     const menus = screen.getAllByRole("button", { name: "More options" })
-    expect(menus).toHaveLength(2)
+    expect(menus).toHaveLength(1)
     await userEvent.setup().click(menus[0]!)
 
     expect(
@@ -711,7 +764,7 @@ describe("CommentSection", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("keeps deleted parent threads collapsible when replies exist", () => {
+  it("keeps deleted parent threads openable when replies exist without a reply composer", () => {
     mockUseCaseCommentThreads.mockReturnValue({
       caseCommentThreads: [
         {
@@ -766,24 +819,26 @@ describe("CommentSection", () => {
     renderCommentSection()
 
     expect(
-      screen.getByRole("button", { name: "Hide replies" })
+      screen.queryByText("Reply on deleted thread")
+    ).not.toBeInTheDocument()
+    const repliesButton = screen.getByRole("button", { name: "1 reply" })
+    fireEvent.click(repliesButton)
+
+    const panel = screen.getByLabelText("Comment thread")
+    expect(
+      within(panel).getByText("Reply on deleted thread")
     ).toBeInTheDocument()
     expect(
-      screen.queryByPlaceholderText("Leave a reply...")
+      within(panel).queryByPlaceholderText("Reply to thread...")
     ).not.toBeInTheDocument()
-    expect(screen.getByText("Reply on deleted thread")).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide replies" }))
-
+    fireEvent.click(within(panel).getByRole("button", { name: "Close thread" }))
     expect(
       screen.queryByText("Reply on deleted thread")
     ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Show replies" })
-    ).toBeInTheDocument()
   })
 
-  it("submits parent_id through the inline reply composer", async () => {
+  it("submits parent_id through the thread panel reply composer", async () => {
     const createComment = jest.fn().mockResolvedValue(undefined)
     mockUseCreateCaseComment.mockReturnValue({
       createComment,
@@ -793,7 +848,8 @@ describe("CommentSection", () => {
 
     renderCommentSection()
 
-    const replyInput = screen.getByPlaceholderText("Leave a reply...")
+    fireEvent.click(screen.getByRole("button", { name: "1 reply" }))
+    const replyInput = screen.getByPlaceholderText("Reply to thread...")
     fireEvent.change(replyInput, {
       target: { value: "New reply" },
     })
@@ -811,7 +867,7 @@ describe("CommentSection", () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText("Leave a reply...")).toHaveValue("")
+      expect(screen.getByPlaceholderText("Reply to thread...")).toHaveValue("")
     })
   })
 
@@ -1563,18 +1619,23 @@ describe("CommentSection", () => {
       screen.queryByRole("button", { name: /retry/i })
     ).not.toBeInTheDocument()
 
-    expect(screen.getByText("Snapshot reply agent")).toBeInTheDocument()
-    expect(screen.getByText("Historical reply agent")).toBeInTheDocument()
-    expect(screen.getAllByText("Agent")).toHaveLength(2)
+    expect(screen.getByText("Automated workflow")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "3 replies" }))
+    const panel = screen.getByLabelText("Comment thread")
+
+    expect(within(panel).getByText("Snapshot reply agent")).toBeInTheDocument()
     expect(
-      screen.getByRole("img", {
+      within(panel).getByText("Historical reply agent")
+    ).toBeInTheDocument()
+    expect(within(panel).getAllByText("Agent")).toHaveLength(2)
+    expect(
+      within(panel).getByRole("img", {
         name: "Agent avatar for Snapshot reply agent",
       })
     ).toBeInTheDocument()
-    expect(screen.getByText("Tracecat")).toBeInTheDocument()
-    expect(screen.getByText("Automated workflow")).toBeInTheDocument()
+    expect(within(panel).getByText("Tracecat")).toBeInTheDocument()
     expect(
-      screen.queryByRole("button", {
+      within(panel).queryByRole("button", {
         name: "View Historical reply agent session",
       })
     ).not.toBeInTheDocument()
@@ -1586,19 +1647,25 @@ describe("CommentSection", () => {
     ).not.toBeInTheDocument()
 
     fireEvent.click(
-      screen.getByRole("button", { name: "View Thinking agent session" })
+      within(panel).getByRole("button", {
+        name: "View Thinking agent session",
+      })
     )
     fireEvent.click(
-      screen.getByRole("button", { name: "View Failed agent session" })
+      within(panel).getByRole("button", {
+        name: "View Failed agent session",
+      })
     )
     fireEvent.click(
-      screen.getByRole("button", { name: "View Snapshot reply agent session" })
+      within(panel).getByRole("button", {
+        name: "View Snapshot reply agent session",
+      })
     )
     expect(mockOpenChatSession).toHaveBeenNthCalledWith(1, "thinking-session")
     expect(mockOpenChatSession).toHaveBeenNthCalledWith(2, "failed-session")
     expect(mockOpenChatSession).toHaveBeenNthCalledWith(3, "reply-session")
     expect(
-      screen.getAllByRole("button", { name: "More options" })
+      within(panel).getAllByRole("button", { name: "More options" })
     ).toHaveLength(1)
   })
 
@@ -1843,9 +1910,10 @@ describe("CommentSection", () => {
       expect(screen.queryByText("triage-agent")).not.toBeInTheDocument()
     })
 
-    it("selects with the mouse from the inline reply composer", async () => {
+    it("selects with the mouse from the thread panel reply composer", async () => {
       renderCommentSection()
-      const reply = screen.getByPlaceholderText("Leave a reply...")
+      fireEvent.click(screen.getByRole("button", { name: "1 reply" }))
+      const reply = screen.getByPlaceholderText("Reply to thread...")
 
       typeInto(reply, "@tri")
       fireEvent.click(screen.getByRole("button", { name: /Triage agent/ }))

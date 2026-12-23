@@ -38,6 +38,9 @@ class TableFolderDelete(BaseModel):
 class TableFolderDirectoryItem(TableFolderRead):
     type: Literal["folder"]
     num_items: int
+    """Direct children: subfolders plus tables."""
+    num_tables: int
+    """Tables anywhere under the folder, at any depth."""
 
 
 class TableDirectoryItem(BaseModel):

@@ -9,7 +9,6 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     AfterValidator,
     Field,
-    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -24,6 +23,7 @@ from tracecat.cases.dropdowns.schemas import (
 )
 from tracecat.cases.durations.schemas import CaseDurationRead
 from tracecat.cases.enums import (
+    CaseClosureProperty,
     CaseCommentAgentInvocationStatus,
     CaseErrorCode,
     CaseFieldKind,
@@ -207,39 +207,6 @@ class CaseSearchAggregateRead(Schema):
         return self
 
 
-CASE_TYPE_NAME_MAX_LENGTH = 64
-CaseTypeIcon = Annotated[
-    str, StringConstraints(max_length=255, pattern=r"^lucide:[a-z0-9-]+$")
-]
-CaseTypeIconColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
-CASE_TYPE_ICON_DOC = (
-    "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`."
-)
-CASE_TYPE_ICON_COLOR_DOC = "Hex color of the icon, such as `#ef4444`."
-
-
-class CaseTypeRef(Schema):
-    """The type of a case."""
-
-    ref: str = Field(description="`default` for a case with no case type.")
-    name: str
-    version: int
-    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
-    icon_color: CaseTypeIconColor | None = Field(
-        default=None, description=CASE_TYPE_ICON_COLOR_DOC
-    )
-
-
-DEFAULT_CASE_TYPE = CaseTypeRef(ref="default", name="Default", version=1)
-
-
-class CaseTaskGroupRead(Schema):
-    """The case type task group a task belongs to."""
-
-    index: int = Field(description="Position of the group in the case type.")
-    title: str = Field(description="Group title with expressions rendered.")
-
-
 class CaseRead(Schema):
     id: uuid.UUID
     short_id: str
@@ -259,10 +226,6 @@ class CaseRead(Schema):
     rows: list[CaseTableRowRead] = Field(default_factory=list)
     parent: CaseParentRead | None = None
     num_sub_cases: int
-    case_type: CaseTypeRef = Field(
-        default=DEFAULT_CASE_TYPE,
-        description="The case's type, pinned to the version it was created with.",
-    )
 
 
 class CaseCreate(Schema):
@@ -281,14 +244,6 @@ class CaseCreate(Schema):
     parent_id: uuid.UUID | None = Field(
         default=None,
         description="Create the case as a sub-case of this top-level case.",
-    )
-    case_type: str | None = Field(
-        default=None,
-        description=(
-            "Ref of the case type to create the case with. The case gets the "
-            "type's latest version and keeps it. Omit or `default` for the "
-            "default type."
-        ),
     )
 
 
@@ -403,6 +358,13 @@ class CaseFieldReadMinimal(Schema):
     options: list[str] | None = None
     kind: CaseFieldKind | None = Field(default=None)
     required_on_closure: bool = Field(default=False)
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Optional display order position (lower values appear first). "
+            "Fields without a position follow positioned fields in table order."
+        ),
+    )
 
     @classmethod
     def from_column(
@@ -423,6 +385,7 @@ class CaseFieldReadMinimal(Schema):
         kind: CaseFieldKind | None = None
         required_on_closure = False
         options: list[str] | None = None
+        position: int | None = None
         display_name = column["name"]
         if field_schema and (meta := field_schema.get(column["name"])):
             read_type = CaseFieldReadType(meta["type"])
@@ -432,6 +395,9 @@ class CaseFieldReadMinimal(Schema):
                 kind = CaseFieldKind(kind_str)
             if meta.get("required_on_closure"):
                 required_on_closure = True
+            raw_position = meta.get("position")
+            if isinstance(raw_position, int) and not isinstance(raw_position, bool):
+                position = raw_position
         else:
             read_type = _normalize_case_field_read_type(column["type"])
         return cls.model_validate(
@@ -447,6 +413,7 @@ class CaseFieldReadMinimal(Schema):
                 "options": options,
                 "kind": kind,
                 "required_on_closure": required_on_closure,
+                "position": position,
             }
         )
 
@@ -457,6 +424,13 @@ class CaseFieldCreate(CustomFieldCreate):
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     kind: CaseFieldKind | None = Field(default=None)
     required_on_closure: bool = Field(default=False)
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Optional display order position (lower values appear first). "
+            "Omit to append after positioned fields in table order."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_kind_type_pair(self) -> CaseFieldCreate:
@@ -476,6 +450,13 @@ class CaseFieldUpdate(CustomFieldUpdate):
 
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     required_on_closure: bool | None = Field(default=None)
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Optional display order position (lower values appear first). "
+            "Omit to keep current position; pass null to clear."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -484,6 +465,20 @@ class CaseFieldUpdate(CustomFieldUpdate):
         if isinstance(data, dict) and "kind" in data:
             raise ValueError("Case field kind can only be set when creating a field")
         return data
+
+
+class CaseFieldsOrderUpdate(Schema):
+    """Set the display order of custom case fields."""
+
+    field_ids: list[str] = Field(
+        ...,
+        min_length=1,
+        description=(
+            "Ordered list of custom field names. Listed fields are assigned "
+            "contiguous positions starting at 0; unlisted custom fields follow "
+            "in their existing order."
+        ),
+    )
 
 
 class CaseFieldRead(CaseFieldReadMinimal):
@@ -640,16 +635,6 @@ class CaseTaskRead(Schema):
         description="Registry action the task runs, when its response action is an action.",
     )
     default_trigger_values: dict[str, Any] | None = None
-    position: int | None = Field(
-        default=None,
-        description=(
-            "Order of a task that comes from the case's type. Null for a task "
-            "of a default-type case."
-        ),
-    )
-    group: CaseTaskGroupRead | None = Field(
-        default=None, description="Case type task group the task belongs to."
-    )
 
     @field_validator("workflow_id", mode="before")
     @classmethod
@@ -754,17 +739,18 @@ class InternalCaseCommentData(Schema):
 
 
 class ClosureRequirementsDetail(Schema):
-    """Structured detail when a case lacks fields or dropdowns required on closure."""
+    """Structured detail when a case lacks values required on closure."""
 
     code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
         default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
     )
     missing_fields: list[str] = Field(default_factory=list)
     missing_dropdowns: list[str] = Field(default_factory=list)
+    missing_properties: list[CaseClosureProperty] = Field(default_factory=list)
 
 
 class SubCaseClosureRequirementsDetail(Schema):
-    """Structured detail when a sub-case lacks fields required to close with its parent."""
+    """Structured detail when a sub-case lacks values required to close with its parent."""
 
     code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
         default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
@@ -773,3 +759,4 @@ class SubCaseClosureRequirementsDetail(Schema):
     case_short_id: str
     missing_fields: list[str] = Field(default_factory=list)
     missing_dropdowns: list[str] = Field(default_factory=list)
+    missing_properties: list[CaseClosureProperty] = Field(default_factory=list)

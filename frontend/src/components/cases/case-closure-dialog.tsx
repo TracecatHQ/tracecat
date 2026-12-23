@@ -11,11 +11,14 @@ import { AlertTriangle } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
+  CaseClosureProperty,
   CaseDropdownDefinitionRead,
   CaseDropdownValueRead,
   CaseFieldReadMinimal,
+  CaseVerdict,
 } from "@/client"
 import { CaseDescriptionEditor } from "@/components/cases/case-description-editor"
+import { VerdictSelect } from "@/components/cases/case-panel-selectors"
 import { tracecatSyntaxHighlighting } from "@/components/editor/codemirror/syntax-highlight"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -53,24 +56,36 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
 import {
   isValidSqlIntegerInput,
   isValidSqlNumericInput,
 } from "@/lib/sql-value-validation"
 
+/**
+ * Text inputs grow with their content and can be dragged taller, from one
+ * input row up to the 400px cap the chat composer uses, so long values such
+ * as closing notes stay visible without scrolling sideways.
+ */
+const CLOSURE_TEXT_FIELD_CLASS =
+  "max-h-[400px] min-h-9 resize-y [field-sizing:content]"
+
 interface CaseClosureDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   targetStatus: "closed" | "resolved"
+  requiredProperties?: CaseClosureProperty[]
   requiredFields: CaseFieldReadMinimal[]
   requiredDropdowns: CaseDropdownDefinitionRead[]
   /** Pre-fill values from a single case. Omit for bulk mode. */
   currentFieldValues?: Record<string, unknown>
   currentDropdownValues?: CaseDropdownValueRead[]
+  currentVerdict?: CaseVerdict | null
   /** Bulk mode: shows override warning, no pre-fill. */
   isBulk?: boolean
   selectedCount?: number
   onSubmit: (data: {
+    verdict?: CaseVerdict
     fields: Record<string, unknown>
     dropdown_values: Array<{ definition_id: string; option_id: string }>
   }) => Promise<void>
@@ -78,20 +93,24 @@ interface CaseClosureDialogProps {
 
 /**
  * Dialog shown when a case (or cases) are being closed/resolved and
- * required-on-closure fields or dropdowns are not yet filled in.
+ * required-on-closure values are not yet filled in.
  */
 export function CaseClosureDialog({
   open,
   onOpenChange,
   targetStatus,
+  requiredProperties,
   requiredFields,
   requiredDropdowns,
   currentFieldValues,
   currentDropdownValues,
+  currentVerdict,
   isBulk = false,
   selectedCount,
   onSubmit,
 }: CaseClosureDialogProps) {
+  const requiresVerdict = requiredProperties?.includes("verdict") ?? false
+  const [verdict, setVerdict] = useState<CaseVerdict | null>(null)
   const [fieldValues, setFieldValues] = useState<Record<string, unknown>>({})
   const [fieldErrors, setFieldErrors] = useState<Set<string>>(new Set())
   const [dropdownValues, setDropdownValues] = useState<
@@ -109,6 +128,7 @@ export function CaseClosureDialog({
     prevOpen.current = open
 
     setFieldErrors(new Set())
+    setVerdict(isBulk ? null : (currentVerdict ?? null))
 
     if (isBulk) {
       setFieldValues({})
@@ -139,9 +159,11 @@ export function CaseClosureDialog({
     requiredDropdowns,
     currentFieldValues,
     currentDropdownValues,
+    currentVerdict,
   ])
 
   const isValid = useMemo(() => {
+    if (requiresVerdict && verdict === null) return false
     if (fieldErrors.size > 0) return false
     for (const field of requiredFields) {
       if (isFieldValueEmpty(fieldValues[field.id])) return false
@@ -151,6 +173,8 @@ export function CaseClosureDialog({
     }
     return true
   }, [
+    requiresVerdict,
+    verdict,
     fieldValues,
     fieldErrors,
     dropdownValues,
@@ -170,6 +194,7 @@ export function CaseClosureDialog({
         }))
 
       await onSubmit({
+        ...(requiresVerdict && verdict !== null ? { verdict } : {}),
         fields: fieldValues,
         dropdown_values: ddVals,
       })
@@ -177,7 +202,15 @@ export function CaseClosureDialog({
     } finally {
       setIsSubmitting(false)
     }
-  }, [isValid, fieldValues, dropdownValues, onSubmit, onOpenChange])
+  }, [
+    isValid,
+    requiresVerdict,
+    verdict,
+    fieldValues,
+    dropdownValues,
+    onSubmit,
+    onOpenChange,
+  ])
 
   const statusLabel = targetStatus === "closed" ? "Close" : "Resolve"
 
@@ -191,7 +224,7 @@ export function CaseClosureDialog({
         <DialogHeader>
           <DialogTitle>{statusLabel} case</DialogTitle>
           <DialogDescription>
-            Fill in the required fields before{" "}
+            Fill in the required values before{" "}
             {targetStatus === "closed" ? "closing" : "resolving"}{" "}
             {isBulk ? `${selectedCount} cases` : "this case"}.
           </DialogDescription>
@@ -201,14 +234,21 @@ export function CaseClosureDialog({
             <Alert>
               <AlertTriangle className="size-4" />
               <AlertDescription>
-                These values will override existing field and dropdown values
-                for all {selectedCount} selected{" "}
+                These values will replace existing values for all{" "}
+                {selectedCount} selected{" "}
                 {selectedCount === 1 ? "case" : "cases"}.
               </AlertDescription>
             </Alert>
           )}
 
           <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1">
+            {requiresVerdict && (
+              <VerdictSelect
+                verdict={verdict}
+                onValueChange={setVerdict}
+                triggerClassName="w-full"
+              />
+            )}
             {requiredFields.map((field) => (
               <ClosureFieldInput
                 key={field.id}
@@ -313,10 +353,12 @@ function ClosureFieldInput({
       return (
         <div className="space-y-1.5">
           <Label className="text-sm">{field.display_name}</Label>
-          <Input
+          <Textarea
+            rows={1}
             value={typeof value === "string" ? value : ""}
             onChange={(e) => onChange(e.target.value)}
             placeholder={`Enter ${field.display_name}...`}
+            className={CLOSURE_TEXT_FIELD_CLASS}
           />
         </div>
       )
@@ -434,10 +476,12 @@ function ClosureFieldInput({
       return (
         <div className="space-y-1.5">
           <Label className="text-sm">{field.display_name}</Label>
-          <Input
+          <Textarea
+            rows={1}
             value={typeof value === "string" ? value : ""}
             onChange={(e) => onChange(e.target.value)}
             placeholder={`Enter ${field.display_name}...`}
+            className={CLOSURE_TEXT_FIELD_CLASS}
           />
         </div>
       )

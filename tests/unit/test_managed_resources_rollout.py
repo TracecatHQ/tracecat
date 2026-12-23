@@ -77,6 +77,7 @@ from tracecat.managed_resources.rollout import (
     _delete_resource,
     _incoming_changes,
     _unused_match_keys,
+    _without_customer_owned_resources,
     target_role,
 )
 from tracecat.managed_resources.source import ManagedSource, require_managed_source
@@ -94,6 +95,7 @@ from tracecat.workflow.management.schemas import WorkflowCreate, WorkflowUpdate
 from tracecat.workspace_sync.adapters.base import MANAGED_MAPPING_NAMESPACE
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.schemas import (
+    CaseClosureRequirementsResourceSpec,
     CaseDropdownResourceSpec,
     CaseFieldResourceSpec,
     PackageRegistryRequirement,
@@ -104,6 +106,26 @@ from tracecat.workspace_sync.schemas import (
 from tracecat.workspace_sync.service import WorkspaceSyncService
 
 pytestmark = pytest.mark.usefixtures("db")
+
+
+def test_managed_rollout_excludes_workspace_closure_requirements() -> None:
+    resource_type = SyncResourceType.CASE_CLOSURE_REQUIREMENTS
+    path = "case_closure_requirements/_all.yml"
+    snapshot = WorkspaceRemoteSnapshot(
+        commit_sha="a" * 40,
+        spec=WorkspaceSpec(
+            case_closure_requirements={"_all": CaseClosureRequirementsResourceSpec()},
+        ),
+        files={path: "properties: []", "tracecat.json": "{}"},
+        paths={resource_type: {"_all": path}},
+    )
+
+    filtered = _without_customer_owned_resources(snapshot)
+
+    assert filtered.spec.case_closure_requirements == {}
+    assert filtered.files == {"tracecat.json": "{}"}
+    assert resource_type not in filtered.paths
+
 
 V1 = [
     "workflows/qa-child/**",
@@ -490,10 +512,24 @@ async def test_unassign_deletes_only_managed_resources(harness: Harness) -> None
     management = WorkflowsManagementService(harness.session, role=target_role(customer))
     own = await management.create_workflow(WorkflowCreate(title="Customer own"))
 
+    harness.session.add(
+        ManagedResource(
+            workspace_id=customer.id,
+            resource_type="case_type",
+            local_id=uuid.uuid4(),
+            source_id="legacy",
+            source_path="case_types/legacy.yml",
+            deployed_tag="v1.0.0",
+            deployed_commit_sha="0" * 40,
+        )
+    )
+    await harness.session.commit()
+
     unassign = await harness.admin.unassign_target(target_id)
     assert unassign.status == ManagedRolloutStatus.READY
     assert unassign.preview is not None
     assert {c.change for c in unassign.preview.changes} == {"deleted"}
+    assert all(c.source_id != "legacy" for c in unassign.preview.changes)
     [applied] = await harness.admin.apply_rollouts(
         ManagedRolloutApplyRequest(rollout_ids=[unassign.id])
     )

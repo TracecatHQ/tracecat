@@ -21,6 +21,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests.shared import add_workspace_member
 from tracecat.auth.types import Role
 from tracecat.cases.agent_invocations.completion import (
     CaseCommentAgentInvocationCompletionService,
@@ -648,6 +649,13 @@ async def test_deletes_elsewhere_record_what_they_clear_on_cases(
         is_active=True,
     )
     session.add(user)
+    await session.flush()
+    await add_workspace_member(
+        session,
+        organization_id=svc_workspace.organization_id,
+        workspace_id=svc_workspace.id,
+        user_id=user.id,
+    )
     await session.commit()
     user_id = user.id
     await cases.update_case(case, CaseUpdate(assignee_id=user_id))
@@ -1115,6 +1123,7 @@ def test_closure_requirements_detail_wire_json_shape() -> None:
         "code": CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET.value,
         "missing_fields": ["root_cause"],
         "missing_dropdowns": ["resolution"],
+        "missing_properties": [],
     }
 
     sub_json = SubCaseClosureRequirementsDetail(
@@ -1130,6 +1139,7 @@ def test_closure_requirements_detail_wire_json_shape() -> None:
             "case_short_id": "CASE-42",
             "missing_fields": ["remediation"],
             "missing_dropdowns": [],
+            "missing_properties": [],
         }
     ).decode()
     assert sub_json == expected_sub_json

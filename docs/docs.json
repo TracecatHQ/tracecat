@@ -124,7 +124,6 @@
             "group": "Automated cases",
             "icon": "bot",
             "pages": [
-              "automations/cases/case-types",
               "automations/cases/agent-mentions",
               "automations/cases/workflow-triggers"
             ]
@@ -139,7 +138,8 @@
             "icon": "shield-check",
             "pages": [
               "response-actions/overview",
-              "response-actions/prebuilt-and-custom",
+              "response-actions/prebuilt",
+              "response-actions/custom",
               "response-actions/create-response-action"
             ]
           }
@@ -220,6 +220,14 @@
             "expanded": true,
             "pages": [
               "automations/core-actions/form-actions/forms"
+            ]
+          },
+          {
+            "group": "Notification",
+            "icon": "bell",
+            "expanded": true,
+            "pages": [
+              "automations/core-actions/notification-actions/notifications"
             ]
           }
         ]
@@ -567,6 +575,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/response-actions/prebuilt-and-custom",
+      "destination": "/response-actions/prebuilt"
+    },
     {
       "source": "/automations/cases/response-actions",
       "destination": "/response-actions/create-response-action"

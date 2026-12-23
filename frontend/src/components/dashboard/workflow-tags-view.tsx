@@ -5,6 +5,7 @@ import type { TagUpdate } from "@/client"
 import { WorkflowTagsTable } from "@/components/dashboard/workflow-tags-table"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { TablePage } from "@/components/page-toolbar"
 import {
   Empty,
   EmptyDescription,
@@ -16,6 +17,7 @@ import { useWorkspaceDetails } from "@/hooks/use-workspace"
 import { useWorkflowTags } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
+/** The workflow tags page: a full-width tag table under its toolbar. */
 export function WorkflowTagsView() {
   const workspaceId = useWorkspaceId()
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
@@ -68,33 +70,33 @@ export function WorkflowTagsView() {
     )
   }
 
+  if (!tags || tags.length === 0) {
+    return (
+      <TablePage>
+        <Empty className="flex-1">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <TagIcon className="size-6" />
+            </EmptyMedia>
+            <EmptyTitle>No tags defined yet</EmptyTitle>
+            <EmptyDescription>
+              Create a tag to group and filter workflows.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </TablePage>
+    )
+  }
+
   return (
-    <div className="size-full overflow-auto">
-      <div className="container flex h-full max-w-[1000px] flex-col space-y-8 py-8">
-        {!tags || tags.length === 0 ? (
-          <Empty className="h-full">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <TagIcon className="size-6" />
-              </EmptyMedia>
-              <EmptyTitle>No tags defined yet</EmptyTitle>
-              <EmptyDescription>
-                Add your first tag using the button in the header
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <div className="space-y-4">
-            <WorkflowTagsTable
-              tags={tags}
-              onDeleteTag={handleDeleteTag}
-              onUpdateTag={handleUpdateTag}
-              isDeleting={deleteTagIsPending}
-              isUpdating={updateTagIsPending}
-            />
-          </div>
-        )}
-      </div>
-    </div>
+    <TablePage>
+      <WorkflowTagsTable
+        tags={tags}
+        onDeleteTag={handleDeleteTag}
+        onUpdateTag={handleUpdateTag}
+        isDeleting={deleteTagIsPending}
+        isUpdating={updateTagIsPending}
+      />
+    </TablePage>
   )
 }
