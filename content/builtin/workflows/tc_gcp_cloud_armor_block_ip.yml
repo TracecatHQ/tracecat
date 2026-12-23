@@ -68,8 +68,10 @@ definition:
     depends_on:
     - read_before
     run_if: ${{ not (TRIGGER.priority in ACTIONS.read_before.result.rules[*].priority) && not (FN.contains('"' + TRIGGER.ip_address
-      + '/32"', FN.serialize_json(ACTIONS.read_before.result.rules[*].match.config.srcIpRanges)) || FN.contains('"' + TRIGGER.ip_address
-      + '"', FN.serialize_json(ACTIONS.read_before.result.rules[*].match.config.srcIpRanges))) && not FN.contains_any_of(FN.flatten([ACTIONS.read_before.result.rules[?(@.action
+      + '/32"', FN.join(FN.difference(FN.serialize_json.map(ACTIONS.read_before.result.rules[*]),
+      FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.preview == true)])), '')) || FN.contains('"' + TRIGGER.ip_address
+      + '"', FN.join(FN.difference(FN.serialize_json.map(ACTIONS.read_before.result.rules[*]),
+      FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.preview == true)])), ''))) && not FN.contains_any_of(FN.flatten([ACTIONS.read_before.result.rules[?(@.action
       == "allow")].priority]), FN.range(0, TRIGGER.priority)) }}
     args:
       body:
@@ -112,9 +114,10 @@ definition:
       }}
     reason: ${{ None if ACTIONS.apply_change.result != None else ('Priority ' + FN.serialize_json(TRIGGER.priority) + ' is
       taken, see priorities_in_use' if (TRIGGER.priority in ACTIONS.read_before.result.rules[*].priority) else ('This address
-      is already in a rule' if (FN.contains('"' + TRIGGER.ip_address + '/32"', FN.serialize_json(ACTIONS.read_before.result.rules[*].match.config.srcIpRanges))
-      || FN.contains('"' + TRIGGER.ip_address + '"', FN.serialize_json(ACTIONS.read_before.result.rules[*].match.config.srcIpRanges)))
-      else 'An allow rule with a lower priority number would run first')) }}
+      is already in a rule' if (FN.contains('"' + TRIGGER.ip_address + '/32"', FN.join(FN.difference(FN.serialize_json.map(ACTIONS.read_before.result.rules[*]),
+      FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.preview == true)])), '')) || FN.contains('"' + TRIGGER.ip_address
+      + '"', FN.join(FN.difference(FN.serialize_json.map(ACTIONS.read_before.result.rules[*]),
+      FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.preview == true)])), ''))) else 'An allow rule with a lower priority number would run first')) }}
     status: ${{ ('verified' if (ACTIONS.wait_operation.result.status == 'DONE' && FN.lookup(ACTIONS.wait_operation.result,
       'error') == None && (FN.merge([(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.rules[*].priority, ACTIONS.verify_state.result.rules[*]),
       TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map(['priority', 'action', 'description', 'preview',
@@ -129,9 +132,10 @@ definition:
       ACTIONS.read_before.result.rules[*]), FN.zip_map([TRIGGER.priority], [(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.rules[*].priority,
       ACTIONS.verify_state.result.rules[*]), TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)))])]) == FN.zip_map(ACTIONS.verify_state.result.rules[*].priority,
       ACTIONS.verify_state.result.rules[*])) else 'unverified') if ACTIONS.apply_change.result != None else ('already_in_state'
-      if (FN.contains('"' + TRIGGER.ip_address + '/32"', FN.serialize_json(ACTIONS.read_before.result.rules[?(@.action ==
-      "deny(403)")].match.config.srcIpRanges)) || FN.contains('"' + TRIGGER.ip_address + '"', FN.serialize_json(ACTIONS.read_before.result.rules[?(@.action
-      == "deny(403)")].match.config.srcIpRanges))) else 'refused') }}
+      if (FN.contains('"' + TRIGGER.ip_address + '/32"', FN.join(FN.difference(FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.action
+      == "deny(403)")]), FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.preview == true)])), '')) || FN.contains('"' + TRIGGER.ip_address
+      + '"', FN.join(FN.difference(FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.action == "deny(403)")]),
+      FN.serialize_json.map(ACTIONS.read_before.result.rules[?(@.preview == true)])), ''))) else 'refused') }}
     changed: ${{ ACTIONS.apply_change.result != None }}
     priority: ${{ TRIGGER.priority }}
     operation: ${{ FN.zip_map(['name', 'status', 'error'], [ACTIONS.wait_operation.result.name, ACTIONS.wait_operation.result.status,

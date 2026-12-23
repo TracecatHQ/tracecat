@@ -5,14 +5,14 @@ definition:
   title: Endpoint Response — Fleet Unlock Host
   description: 'Undo for Endpoint Response — Fleet Lock Host. Runs as Revert and stops unless the original run locked it.
     Windows and Linux: unlocks the same host, then reads it again to confirm. Mac: Fleet cannot unlock a Mac remotely, so
-    this fetches the 6-digit unlock PIN, returns it and posts it as a case comment, and reports pending until someone types
-    the PIN on the Mac. Anyone who can read the case or this run can see the PIN. No D3FEND mapping.'
+    this fetches the 6-digit unlock PIN and returns it in the run result, and reports pending until someone types the PIN
+    on the Mac. Anyone who can read this run can see the PIN. No D3FEND mapping.'
   entrypoint:
     expects:
       case_id:
         type: str | None
         default: null
-        description: 'Case to post the Mac unlock PIN to. Revert mapping: TRIGGER.case_id.'
+        description: Sent by the case task. Not used.
       task_id:
         type: str | None
         default: null
@@ -60,18 +60,6 @@ definition:
     args:
       host_id: ${{ TRIGGER.fleet_host_id }}
       base_url: ${{ VARS.fleetdm.base_url }}
-  - ref: post_pin
-    action: core.cases.create_comment
-    description: 'Mac only: post the unlock PIN as a comment on the case that ran the Revert, so the analyst can read it to
-      the user.'
-    depends_on:
-    - apply_change
-    run_if: ${{ TRIGGER.case_id != None && ACTIONS.apply_change.result.unlock_pin != None }}
-    args:
-      case_id: ${{ TRIGGER.case_id }}
-      content: 'Fleet unlock PIN for ${{ ACTIONS.read_before.result.host.hostname }} (Fleet host ${{ TRIGGER.fleet_host_id
-        }}): ${{ ACTIONS.apply_change.result.unlock_pin }}. Fleet cannot unlock a Mac remotely: type this PIN on the Mac''s
-        lock screen. Fleet shows the host as unlocked after its next check-in.'
   - ref: verify_state
     action: tools.fleetdm.get_host
     description: Wait 30 seconds, then read the same host again.
@@ -99,4 +87,3 @@ definition:
     unlock_pin: ${{ ACTIONS.apply_change.result.unlock_pin }}
     fleet_host_id: ${{ TRIGGER.fleet_host_id }}
     before_pending: ${{ ACTIONS.read_before.result.host.mdm.pending_action }}
-    pin_posted_to_case: ${{ ACTIONS.post_pin.result != None }}

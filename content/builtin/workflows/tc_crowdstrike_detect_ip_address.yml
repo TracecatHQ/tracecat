@@ -44,7 +44,7 @@ definition:
       - ${{ TRIGGER.indicator_type != 'ipv4' || FN.regex_match('^(0[.]|10[.]|127[.]|169[.]254[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.]|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])[.]|22[4-9][.]|2[3-5][0-9][.])',
         TRIGGER.indicator_value) != True }}
       - ${{ TRIGGER.indicator_type != 'ipv6' || (FN.regex_match('^[0-9a-f:]+$', FN.lowercase(TRIGGER.indicator_value)) &&
-        FN.regex_match(':', TRIGGER.indicator_value) && FN.regex_match('^(::1?$|fe[89ab]|f[cd]|ff)', FN.lowercase(TRIGGER.indicator_value))
+        FN.regex_match('^[0-9a-f]*:', FN.lowercase(TRIGGER.indicator_value)) && FN.regex_match('^([0:]*1?$|fe[89ab]|f[cd]|ff)', FN.lowercase(TRIGGER.indicator_value))
         != True) }}
       raise_error: true
       require_all: true

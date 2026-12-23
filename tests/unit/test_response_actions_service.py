@@ -116,10 +116,17 @@ async def test_managed_response_action_writes_require_bypass(
     )
     await session.commit()
 
-    with pytest.raises(ManagedResourceLockedError):
+    with pytest.raises(
+        ManagedResourceLockedError,
+        match="Built-in response actions can't be detached",
+    ) as exc_info:
         await service.update_response_action(
             response_action.ref, ResponseActionUpdate(title="Updated")
         )
+    assert exc_info.value.detail == {
+        "resource_type": SyncResourceType.RESPONSE_ACTION.value,
+        "local_id": str(response_action.id),
+    }
     with pytest.raises(ManagedResourceLockedError):
         await service.delete_response_action(response_action.ref)
     with pytest.raises(ManagedResourceLockedError):

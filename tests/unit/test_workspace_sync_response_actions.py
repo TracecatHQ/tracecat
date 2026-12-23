@@ -113,7 +113,7 @@ def test_spec_classification_checks_format_but_allows_newer_catalog_ids() -> Non
             spec(invalid)
 
 
-async def test_content_pack_source_ids_skip_uuid_row_fallbacks(
+async def test_response_action_adapter_does_not_match_content_pack_source_id(
     session: AsyncSession,
     svc_role: Role,
 ) -> None:

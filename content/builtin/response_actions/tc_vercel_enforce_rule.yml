@@ -9,6 +9,6 @@ revert:
   workflow_alias: tc_vercel_waf_return_rule_to_log
   args:
     original_rule: ${{ RUN.result.rule }}
-    vercel_team_id: ${{ TRIGGER.vercel_team_id }}
+    vercel_team_id: ${{ RUN.result.vercel_team_id }}
     original_changed: ${{ RUN.result.changed }}
     vercel_project_id: ${{ TRIGGER.vercel_project_id }}

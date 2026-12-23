@@ -57,11 +57,22 @@ definition:
       teamId: ${{ TRIGGER.vercel_team_id || None }}
       projectId: ${{ TRIGGER.vercel_project_id }}
       configVersion: active
+  - ref: check_unchanged
+    action: core.require
+    description: Stop the run with an error if the firewall could not be read or the rule was changed since, so Revert can be retried.
+    depends_on:
+    - read_before
+    args:
+      conditions:
+      - ${{ ACTIONS.read_before.result.data.rules != None }}
+      - ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*]), TRIGGER.original_rule.id) == None || FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*]), TRIGGER.original_rule.id) == TRIGGER.original_rule }}
+      raise_error: true
+      require_all: true
   - ref: apply_change
     action: tools.vercel_security.update_firewall_configuration
     description: Remove this rule by ID, once. Skipped if it is gone or was changed since.
     depends_on:
-    - read_before
+    - check_unchanged
     run_if: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*]),
       TRIGGER.original_rule.id) != None && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].id, ACTIONS.read_before.result.data.rules[*]),
       TRIGGER.original_rule.id) == TRIGGER.original_rule }}

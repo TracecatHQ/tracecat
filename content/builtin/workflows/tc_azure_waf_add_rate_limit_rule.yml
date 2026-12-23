@@ -127,12 +127,21 @@ definition:
       api_version: '2026-04-01'
       subscriptionId: ${{ TRIGGER.azure_subscription_id }}
       resourceGroupName: ${{ TRIGGER.azure_resource_group }}
-  - ref: verify_state
-    action: tools.azure_waf.get_front_door_waf_policy
-    description: Wait 5 seconds, then read the policy again. If this read fails, the change may still be live. Check Azure.
+  - ref: poll_deadline
+    action: core.transform.reshape
+    description: Polling stops 5 minutes after the save.
     depends_on:
     - apply_change
+    args:
+      value: ${{ FN.to_timestamp(FN.utcnow()) + 300 }}
+  - ref: verify_state
+    action: tools.azure_waf.get_front_door_waf_policy
+    description: Wait 5 seconds, then read the policy again, every 5 seconds until Azure finishes saving or 5 minutes pass.
+    depends_on:
+    - poll_deadline
     start_delay: 5.0
+    retry_policy:
+      retry_until: ${{ not (ACTIONS.verify_state.result.data.properties.provisioningState in ['Creating', 'Updating', 'Accepted']) || FN.to_timestamp(FN.utcnow()) > ACTIONS.poll_deadline.result }}
     args:
       policyName: ${{ TRIGGER.waf_policy_name }}
       api_version: '2026-04-01'
@@ -148,7 +157,7 @@ definition:
       exists, see existing_rule' if FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
       ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) != None else 'This priority is
       taken'))) }}
-    status: '${{ (''verified'' if ((FN.merge([FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+    status: '${{ (''verified'' if (not (ACTIONS.verify_state.result.data.properties.provisioningState in [''Creating'', ''Updating'', ''Accepted'']) && (FN.merge([FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
       ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0),
       FN.range(0, 0)), {"name": TRIGGER.rule_name, "priority": TRIGGER.priority, "enabledState": ''Enabled'', "ruleType":
       ''RateLimitRule'', "action": ''Log'', "rateLimitThreshold": TRIGGER.rate_limit_threshold, "rateLimitDurationInMinutes":

@@ -1017,15 +1017,15 @@
 </ResponseField>
 
 <ResponseField name="get_content_pack_status" type="tool">
-  Get the built-in SOC content pack's status: what is connected, installed and ready.
+  Get built-in SOC pack status.
 
-  Use it to find which vendor connections still need credentials (in the `default` environment; `status` is separate from the advisory `last_test`), which built-in agents, workflows and response actions are ready, and the IDs of installed resources (`install.*_ids`, keyed by slug, alias or name). `install.installed_version` is the lowest deployed pack version and `has_managed_target` marks a workspace owned by managed rollouts. Requires `agent:read`; refused unless the built-in content pack is enabled (single-tenant with the `builtin-content-pack` feature flag).
+  Shows default-environment connection readiness (`status` differs from advisory `last_test`), ready agents/workflows/response actions, installed IDs (`install.*_ids`, keyed by slug, alias, or name), lowest deployed version (`install.installed_version`), and managed-rollout status (`has_managed_target`). Requires `agent:read` and the single-tenant `builtin-content-pack` flag.
 </ResponseField>
 
 <ResponseField name="install_content_pack" type="tool">
   Install or upgrade the built-in SOC content pack and return the installed resource IDs.
 
-  Creates the built-in skills, agents, workflows (default schedules start paused), response actions and tables atomically as Tracecat-managed resources. Running it again upgrades pack-owned rows to a newer pack version and keeps customer-added skill bindings and user-enabled schedules. A name collision with a non-pack resource fails with nothing written. Built-in agents use the workspace or organization default model at run time. Single-tenant deployments with the `builtin-content-pack` feature flag only (they also apply the pack on API startup); refuses workspaces owned by managed rollouts. Call `get_content_pack_status` afterwards for what is ready. Requires `agent:create`, `agent:update`, `table:create`, `table:update`, `workflow:create`, `workflow:update`, `schedule:create` and `schedule:update`.
+  Creates the built-in skills, agents, workflows (default schedules start paused), response actions, and tables atomically as Tracecat-managed resources. Running it again upgrades pack-owned rows to a newer pack version and keeps customer-added skill bindings and user-enabled schedules. A name collision with a non-pack resource fails with nothing written. Built-in agents use the workspace or organization default model at run time. Single-tenant deployments with the `builtin-content-pack` feature flag only (they also apply the pack on API startup); refuses workspaces owned by managed rollouts. Call `get_content_pack_status` afterwards for what is ready. Requires `agent:create`, `agent:update`, `table:create`, `table:update`, `workflow:create`, `workflow:update`, `schedule:create` and `schedule:update`.
 </ResponseField>
 
 <ResponseField name="test_content_pack_connection" type="tool">
