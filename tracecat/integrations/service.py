@@ -7,7 +7,7 @@ import secrets
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict, cast
 from urllib.parse import urlparse, urlunparse
@@ -1205,6 +1205,7 @@ class IntegrationService(BaseWorkspaceService):
         server_uri: str,
         provider_config: ProviderConfig,
         oauth_resource: str | None = None,
+        allowed_endpoint_hosts: frozenset[str] = frozenset(),
     ) -> MCPOAuthDiscoveryEndpoints:
         """Resolve OAuth endpoints for a custom MCP provider.
 
@@ -1235,12 +1236,64 @@ class IntegrationService(BaseWorkspaceService):
                 registration_endpoint=None,
                 resource=self._mcp_resource_uri(oauth_resource or server_uri),
             )
+        return await self._discover_mcp_oauth_endpoints_for_route(
+            server_uri=server_uri,
+            oauth_resource=oauth_resource,
+            allowed_endpoint_hosts=allowed_endpoint_hosts,
+        )
+
+    async def _discover_mcp_oauth_endpoints_for_route(
+        self,
+        *,
+        server_uri: str,
+        oauth_resource: str | None = None,
+        allowed_endpoint_hosts: frozenset[str] = frozenset(),
+    ) -> MCPOAuthDiscoveryEndpoints:
+        if oauth_resource is not None and allowed_endpoint_hosts:
+            return await self._discover_mcp_oauth_endpoints(
+                server_uri=server_uri,
+                oauth_resource=oauth_resource,
+                allowed_endpoint_hosts=allowed_endpoint_hosts,
+            )
         if oauth_resource is not None:
             return await self._discover_mcp_oauth_endpoints(
                 server_uri=server_uri,
                 oauth_resource=oauth_resource,
             )
+        if allowed_endpoint_hosts:
+            return await self._discover_mcp_oauth_endpoints(
+                server_uri=server_uri,
+                allowed_endpoint_hosts=allowed_endpoint_hosts,
+            )
         return await self._discover_mcp_oauth_endpoints(server_uri=server_uri)
+
+    async def _discover_mcp_token_methods(
+        self,
+        *,
+        server_uri: str,
+        oauth_resource: str | None = None,
+        allowed_endpoint_hosts: frozenset[str] = frozenset(),
+    ) -> list[str]:
+        """Best-effort discovery of supported token endpoint auth methods.
+
+        Used when reconnecting or refreshing a confidential MCP OAuth client
+        whose ``token_endpoint_auth_method`` was not persisted yet (e.g. rows
+        abandoned in Configuration required before callback completion). Static
+        providers without RFC 8414 metadata fall back to ``[]``.
+        """
+        try:
+            discovered = await self._discover_mcp_oauth_endpoints_for_route(
+                server_uri=server_uri,
+                oauth_resource=oauth_resource,
+                allowed_endpoint_hosts=allowed_endpoint_hosts,
+            )
+        except (httpx.HTTPError, ValueError, InsecureOAuthEndpointError) as exc:
+            self.logger.warning(
+                "Failed to discover MCP token auth methods for existing client; falling back to default",
+                error_type=type(exc).__name__,
+            )
+            return []
+        return discovered.token_methods
 
     async def _post_mcp_dcr_request(
         self,
@@ -1390,6 +1443,20 @@ class IntegrationService(BaseWorkspaceService):
         integration = await self.get_integration(provider_key=provider_key)
         if integration is None:
             raise ValueError("Failed to create MCP OAuth integration")
+        token_auth_method = (
+            self._mcp_token_auth_method(
+                methods=endpoints.token_methods,
+                client_secret=registration.client_secret,
+                registered_auth_method=registration.auth_method,
+            )
+            if (registration.auth_method or endpoints.token_methods)
+            else None
+        )
+        if token_auth_method is not None:
+            integration.token_endpoint_auth_method = token_auth_method
+            self.session.add(integration)
+            await self._commit_integration()
+            await self.session.refresh(integration)
         return integration
 
     async def _start_custom_mcp_oauth_authorization(
@@ -1964,6 +2031,9 @@ class IntegrationService(BaseWorkspaceService):
             oauth_resource=self._catalog_mcp_oauth_resource(
                 mcp_integration.catalog_slug
             ),
+            allowed_endpoint_hosts=self._catalog_mcp_allowed_endpoint_hosts(
+                mcp_integration.catalog_slug
+            ),
         )
         client_secret = (
             provider_config.client_secret.get_secret_value()
@@ -2054,18 +2124,36 @@ class IntegrationService(BaseWorkspaceService):
         if mcp_integration is None or not mcp_integration.server_uri:
             return integration
 
+        oauth_resource = self._catalog_mcp_oauth_resource(mcp_integration.catalog_slug)
+        allowed_endpoint_hosts = self._catalog_mcp_allowed_endpoint_hosts(
+            mcp_integration.catalog_slug
+        )
         endpoints = await self._resolve_mcp_oauth_endpoints(
             server_uri=mcp_integration.server_uri,
             provider_config=provider_config,
-            oauth_resource=self._catalog_mcp_oauth_resource(
-                mcp_integration.catalog_slug
-            ),
+            oauth_resource=oauth_resource,
+            allowed_endpoint_hosts=allowed_endpoint_hosts,
         )
         client_secret = (
             provider_config.client_secret.get_secret_value()
             if provider_config.client_secret
             else None
         )
+        if (
+            integration.token_endpoint_auth_method is None
+            and client_secret is not None
+            and not endpoints.token_methods
+        ):
+            discovered_token_methods = await self._discover_mcp_token_methods(
+                server_uri=mcp_integration.server_uri,
+                oauth_resource=oauth_resource,
+                allowed_endpoint_hosts=allowed_endpoint_hosts,
+            )
+            if (
+                discovered_token_methods
+                and "client_secret_basic" not in discovered_token_methods
+            ):
+                endpoints = replace(endpoints, token_methods=discovered_token_methods)
         token_auth_method = self._mcp_token_auth_method(
             methods=endpoints.token_methods,
             client_secret=client_secret,
@@ -2115,6 +2203,11 @@ class IntegrationService(BaseWorkspaceService):
             )
         if token.scope:
             integration.scope = token.scope
+        if (
+            integration.token_endpoint_auth_method is None
+            and token_auth_method is not None
+        ):
+            integration.token_endpoint_auth_method = token_auth_method
         self.logger.info(
             "Refreshed MCP OAuth integration",
             provider_id=integration.provider_id,
@@ -3489,18 +3582,36 @@ class IntegrationService(BaseWorkspaceService):
         if provider_config is None or not provider_config.client_id:
             return None
 
+        oauth_resource = self._catalog_mcp_oauth_resource(mcp_integration.catalog_slug)
+        allowed_endpoint_hosts = self._catalog_mcp_allowed_endpoint_hosts(
+            mcp_integration.catalog_slug
+        )
         endpoints = await self._resolve_mcp_oauth_endpoints(
             server_uri=mcp_integration.server_uri,
             provider_config=provider_config,
-            oauth_resource=self._catalog_mcp_oauth_resource(
-                mcp_integration.catalog_slug
-            ),
+            oauth_resource=oauth_resource,
+            allowed_endpoint_hosts=allowed_endpoint_hosts,
         )
         client_secret = (
             provider_config.client_secret.get_secret_value()
             if provider_config.client_secret
             else None
         )
+        if (
+            oauth_integration.token_endpoint_auth_method is None
+            and client_secret is not None
+            and not endpoints.token_methods
+        ):
+            discovered_token_methods = await self._discover_mcp_token_methods(
+                server_uri=mcp_integration.server_uri,
+                oauth_resource=oauth_resource,
+                allowed_endpoint_hosts=allowed_endpoint_hosts,
+            )
+            if (
+                discovered_token_methods
+                and "client_secret_basic" not in discovered_token_methods
+            ):
+                endpoints = replace(endpoints, token_methods=discovered_token_methods)
         # Reconnect reuses the registered client, so stored scopes go out
         # verbatim; legacy NULL rows still expand with offline_access.
         requested_scopes = mcp_requested_scopes(
@@ -3819,6 +3930,33 @@ class IntegrationService(BaseWorkspaceService):
             ):
                 return spec.oauth_authorize_params
         return {}
+
+    @classmethod
+    def _catalog_mcp_allowed_endpoint_hosts(
+        cls, catalog_slug: str | None
+    ) -> frozenset[str]:
+        """Return OAuth endpoint hosts pinned by a catalog entry for discovery."""
+        if catalog_slug is None:
+            return frozenset()
+        catalog = get_platform_mcp_catalog_entry_by_slug(
+            catalog_slug, include_private=True
+        )
+        if catalog is None:
+            return frozenset()
+        specs = [
+            catalog.connection_spec,
+            *(option.connection_spec for option in catalog.connection_options or []),
+        ]
+        return frozenset(
+            hostname
+            for spec in specs
+            if isinstance(spec, MCPHTTPOAuth2ConnectionSpec)
+            for endpoint in (
+                spec.oauth_authorization_endpoint,
+                spec.oauth_token_endpoint,
+            )
+            if endpoint and (hostname := urlparse(endpoint).hostname)
+        )
 
     @staticmethod
     def _catalog_requires_user_config(spec: MCPConnectionSpec) -> bool:
