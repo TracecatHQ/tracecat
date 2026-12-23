@@ -115,4 +115,78 @@ describe("CasesAccordion", () => {
     })
     expect(renderedGroups(countsLoading.container)).toHaveLength(7)
   })
+
+  it("renders per-group loading, error, and group-scoped pagination sentinels", () => {
+    const fetchClosedNext = jest.fn()
+    const observerCallbacks: IntersectionObserverCallback[] = []
+    const originalIO = globalThis.IntersectionObserver
+    class MockIntersectionObserver implements IntersectionObserver {
+      readonly root = null
+      readonly rootMargin = ""
+      readonly thresholds = []
+      constructor(cb: IntersectionObserverCallback) {
+        observerCallbacks.push(cb)
+      }
+      observe = jest.fn()
+      unobserve = jest.fn()
+      disconnect = jest.fn()
+      takeRecords = () => []
+    }
+    globalThis.IntersectionObserver = MockIntersectionObserver
+
+    try {
+      const closedCase: CaseReadMinimal = {
+        ...NEW_CASE,
+        id: "00000000-0000-4000-8000-000000000099",
+        short_id: "CASE-0099",
+        status: "closed",
+      }
+      renderAccordion({
+        cases: [closedCase],
+        stageCounts: { ...STAGE_COUNTS, new: 5, closed: 200, resolved: 1 },
+        expandedGroups: ["new", "closed", "resolved"],
+        statusGroupQueries: {
+          new: {
+            cases: [],
+            isLoading: true,
+            error: null,
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            fetchNextPage: jest.fn(),
+          },
+          closed: {
+            cases: [closedCase],
+            isLoading: false,
+            error: null,
+            hasNextPage: true,
+            isFetchingNextPage: false,
+            fetchNextPage: fetchClosedNext,
+          },
+          resolved: {
+            cases: [],
+            isLoading: false,
+            error: new Error("Query failed"),
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            fetchNextPage: jest.fn(),
+          },
+        },
+      })
+
+      expect(screen.getByText("Loading cases...")).toBeInTheDocument()
+      expect(
+        screen.getByText(/Failed to load cases: Query failed/)
+      ).toBeInTheDocument()
+      expect(screen.getByText("Scroll to load more")).toBeInTheDocument()
+      expect(observerCallbacks).toHaveLength(1)
+
+      observerCallbacks[0](
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver
+      )
+      expect(fetchClosedNext).toHaveBeenCalledTimes(1)
+    } finally {
+      globalThis.IntersectionObserver = originalIO
+    }
+  })
 })

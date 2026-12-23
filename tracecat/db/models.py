@@ -4561,6 +4561,26 @@ class Case(WorkspaceModel):
             initially="DEFERRED",
         ),
         Index("ix_case_cursor_pagination", "workspace_id", "created_at", "id"),
+        Index(
+            "ix_case_workspace_updated_at_id",
+            "workspace_id",
+            desc("updated_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_case_workspace_status_updated_at_id",
+            "workspace_id",
+            "status",
+            desc("updated_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_case_workspace_status_created_at_id",
+            "workspace_id",
+            "status",
+            desc("created_at"),
+            desc("id"),
+        ),
         # Target of the agent resource bindings' same-workspace foreign key.
         UniqueConstraint("id", "workspace_id"),
         # Leads with parent_id so it also serves the ON DELETE SET NULL lookup

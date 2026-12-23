@@ -32,13 +32,16 @@ import type {
   SortDirection,
 } from "@/components/filters/filter-multi-select"
 import { PAGE_LIST_ROW_TRAILING_GUTTER_CLASS } from "@/components/page-toolbar"
+import type { StatusGroupQueryState } from "@/hooks/use-cases"
 import { useLocalStorage } from "@/hooks/use-local-storage"
 import { formatCaseCount } from "@/lib/cases/case-count"
+import { getApiErrorDetail } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
 type CaseFieldMetadata = Pick<CaseFieldReadMinimal, "display_name" | "type">
 
-type StatusGroup =
+/** Status group key used by the cases accordion. */
+export type StatusGroup =
   | "new"
   | "in_progress"
   | "on_hold"
@@ -119,6 +122,25 @@ const GROUP_ORDER: StatusGroup[] = [
 
 function isStatusGroup(value: unknown): value is StatusGroup {
   return typeof value === "string" && Object.hasOwn(STATUS_GROUPS, value)
+}
+
+/**
+ * Persists which status accordions are expanded per workspace so both the
+ * cases page query hook and the accordion UI stay in sync.
+ */
+export function useExpandedCaseStatusGroups(
+  workspaceId: string | undefined
+): [StatusGroup[], (groups: StatusGroup[]) => void] {
+  const [storedGroups, setStoredGroups] = useLocalStorage<unknown>(
+    `cases-expanded-groups:${workspaceId ?? ""}`,
+    []
+  )
+  const expandedGroups = useMemo(
+    () =>
+      Array.isArray(storedGroups) ? storedGroups.filter(isStatusGroup) : [],
+    [storedGroups]
+  )
+  return [expandedGroups, setStoredGroups]
 }
 
 /**
@@ -205,6 +227,15 @@ interface CasesAccordionProps {
   hasNextPage?: boolean
   isFetchingNextPage?: boolean
   onLoadMore?: () => void
+  /** Controlled expanded status groups, shared with per-group queries. */
+  expandedGroups?: StatusGroup[]
+  onExpandedGroupsChange?: (groups: StatusGroup[]) => void
+  /**
+   * Per-status-group paginated query state. When present, each expanded group
+   * renders and paginates its own status-scoped stream instead of bucketing
+   * one shared cross-status stream.
+   */
+  statusGroupQueries?: Partial<Record<StatusGroup, StatusGroupQueryState>>
 }
 
 interface VirtualizedGroupRowsProps {
@@ -361,6 +392,58 @@ function VirtualizedGroupRows({
   )
 }
 
+interface GroupLoadMoreSentinelProps {
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  onLoadMore: () => void
+}
+
+function GroupLoadMoreSentinel({
+  scrollContainerRef,
+  hasNextPage,
+  isFetchingNextPage,
+  onLoadMore,
+}: GroupLoadMoreSentinelProps) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!hasNextPage) {
+      return
+    }
+    const root = scrollContainerRef.current
+    const target = sentinelRef.current
+    if (!root || !target) {
+      return
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const isVisible = entries.some((entry) => entry.isIntersecting)
+        if (isVisible && !isFetchingNextPage) {
+          onLoadMore()
+        }
+      },
+      {
+        root,
+        rootMargin: "300px 0px",
+      }
+    )
+
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [hasNextPage, isFetchingNextPage, onLoadMore, scrollContainerRef])
+
+  return (
+    <div
+      ref={sentinelRef}
+      className="flex h-10 items-center justify-center text-xs text-muted-foreground"
+    >
+      {isFetchingNextPage ? "Loading more cases..." : "Scroll to load more"}
+    </div>
+  )
+}
+
 export function CasesAccordion({
   workspaceId,
   cases,
@@ -391,14 +474,20 @@ export function CasesAccordion({
   hasNextPage = false,
   isFetchingNextPage = false,
   onLoadMore,
+  expandedGroups: controlledExpandedGroups,
+  onExpandedGroupsChange,
+  statusGroupQueries,
 }: CasesAccordionProps) {
-  const [storedGroups, setExpandedGroups] = useLocalStorage<unknown>(
-    `cases-expanded-groups:${workspaceId ?? ""}`,
-    []
+  const [uncontrolledExpandedGroups, setUncontrolledExpandedGroups] =
+    useExpandedCaseStatusGroups(workspaceId)
+  const expandedGroups = controlledExpandedGroups ?? uncontrolledExpandedGroups
+  const setExpandedGroups =
+    onExpandedGroupsChange ?? setUncontrolledExpandedGroups
+  const hasPerGroupQueries = statusGroupQueries !== undefined
+  const expandedGroupSet = useMemo(
+    () => new Set(expandedGroups),
+    [expandedGroups]
   )
-  const expandedGroups = Array.isArray(storedGroups)
-    ? storedGroups.filter(isStatusGroup)
-    : []
   const hasExplicitSort =
     hasExplicitSortProp ||
     prioritySortDirection ||
@@ -430,7 +519,12 @@ export function CasesAccordion({
   const hasExpandedGroups = expandedGroups.length > 0
 
   useEffect(() => {
-    if (!hasExpandedGroups || !hasNextPage || !onLoadMore) {
+    if (
+      hasPerGroupQueries ||
+      !hasExpandedGroups ||
+      !hasNextPage ||
+      !onLoadMore
+    ) {
       return
     }
 
@@ -455,7 +549,13 @@ export function CasesAccordion({
 
     observer.observe(target)
     return () => observer.disconnect()
-  }, [hasExpandedGroups, hasNextPage, isFetchingNextPage, onLoadMore])
+  }, [
+    hasPerGroupQueries,
+    hasExpandedGroups,
+    hasNextPage,
+    isFetchingNextPage,
+    onLoadMore,
+  ])
 
   return (
     <div ref={scrollContainerRef} className="h-full overflow-auto">
@@ -469,7 +569,11 @@ export function CasesAccordion({
       >
         {GROUP_ORDER.map((groupKey) => {
           const config = STATUS_GROUPS[groupKey]
-          const groupCases = groupedCases[groupKey]
+          const groupQuery = statusGroupQueries?.[groupKey]
+          const groupCases = groupQuery
+            ? groupQuery.cases
+            : groupedCases[groupKey]
+          const isGroupExpanded = expandedGroupSet.has(groupKey)
           const StatusIcon = config.icon
           const aggregateKey = config.aggregateKey
           const globalCount = aggregateKey ? stageCounts?.[aggregateKey] : null
@@ -480,6 +584,7 @@ export function CasesAccordion({
           const isGroupCountCapped = isCountCapped && filteredCount !== null
           const isGroupEmpty =
             groupCases.length === 0 &&
+            !(groupQuery?.isLoading ?? false) &&
             (typeof knownCount === "number"
               ? knownCount === 0
               : !hasNextPage && !isCountsLoading)
@@ -538,22 +643,48 @@ export function CasesAccordion({
               </AccordionPrimitive.Header>
               <AccordionPrimitive.Content className="overflow-hidden data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down">
                 <div className="ml-[18px]">
-                  <VirtualizedGroupRows
-                    groupCases={groupCases}
-                    scrollContainerRef={scrollContainerRef}
-                    selectedId={selectedId}
-                    selectedCaseIds={selectedCaseIds}
-                    onSelect={onSelect}
-                    onCheckChange={onCheckChange}
-                    onDeleteRequest={onDeleteRequest}
-                    onOpenInSidePanel={onOpenInSidePanel}
-                    tags={tags}
-                    members={members}
-                    dropdownDefinitions={dropdownDefinitions}
-                    fieldMetadataById={fieldMetadataById}
-                    durationNamesById={durationNamesById}
-                    visibleColumnIds={visibleColumnIds}
-                  />
+                  {groupQuery?.isLoading && groupCases.length === 0 ? (
+                    <div className="flex h-10 items-center justify-center gap-1.5 text-xs text-muted-foreground">
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                      <span>Loading cases...</span>
+                    </div>
+                  ) : groupQuery?.error && groupCases.length === 0 ? (
+                    <div className="flex h-10 items-center justify-center text-xs text-red-500">
+                      Failed to load cases:{" "}
+                      {getApiErrorDetail(groupQuery.error) ??
+                        groupQuery.error.message}
+                    </div>
+                  ) : (
+                    <>
+                      <VirtualizedGroupRows
+                        groupCases={groupCases}
+                        scrollContainerRef={scrollContainerRef}
+                        selectedId={selectedId}
+                        selectedCaseIds={selectedCaseIds}
+                        onSelect={onSelect}
+                        onCheckChange={onCheckChange}
+                        onDeleteRequest={onDeleteRequest}
+                        onOpenInSidePanel={onOpenInSidePanel}
+                        tags={tags}
+                        members={members}
+                        dropdownDefinitions={dropdownDefinitions}
+                        fieldMetadataById={fieldMetadataById}
+                        durationNamesById={durationNamesById}
+                        visibleColumnIds={visibleColumnIds}
+                      />
+                      {groupQuery &&
+                        isGroupExpanded &&
+                        (groupQuery.hasNextPage ||
+                          groupQuery.isFetchingNextPage) && (
+                          <GroupLoadMoreSentinel
+                            scrollContainerRef={scrollContainerRef}
+                            hasNextPage={groupQuery.hasNextPage}
+                            isFetchingNextPage={groupQuery.isFetchingNextPage}
+                            onLoadMore={groupQuery.fetchNextPage}
+                          />
+                        )}
+                    </>
+                  )}
                 </div>
               </AccordionPrimitive.Content>
             </AccordionPrimitive.Item>
@@ -561,14 +692,18 @@ export function CasesAccordion({
         })}
       </AccordionPrimitive.Root>
 
-      {hasExpandedGroups && (hasNextPage || isFetchingNextPage) && (
-        <div
-          ref={loadMoreRef}
-          className="flex h-10 items-center justify-center text-xs text-muted-foreground"
-        >
-          {isFetchingNextPage ? "Loading more cases..." : "Scroll to load more"}
-        </div>
-      )}
+      {!hasPerGroupQueries &&
+        hasExpandedGroups &&
+        (hasNextPage || isFetchingNextPage) && (
+          <div
+            ref={loadMoreRef}
+            className="flex h-10 items-center justify-center text-xs text-muted-foreground"
+          >
+            {isFetchingNextPage
+              ? "Loading more cases..."
+              : "Scroll to load more"}
+          </div>
+        )}
     </div>
   )
 }

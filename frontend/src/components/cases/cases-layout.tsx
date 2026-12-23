@@ -29,6 +29,7 @@ import {
 import {
   CasesAccordion,
   orderCasesForDisplay,
+  type StatusGroup,
 } from "@/components/cases/cases-accordion"
 import { CasesHeader, type CasesViewBar } from "@/components/cases/cases-header"
 import { CasesTable } from "@/components/cases/cases-table"
@@ -47,6 +48,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useToast } from "@/components/ui/use-toast"
+import type { StatusGroupQueryState } from "@/hooks/use-cases"
 import type {
   CaseDateFilterValue,
   CaseTimeOfDayFilter,
@@ -117,6 +119,11 @@ interface CasesLayoutProps {
   hasNextPage: boolean
   isFetchingNextPage: boolean
   onLoadMore: () => void
+  /** Per-status-group paginated query state for accordion mode. */
+  statusGroupQueries?: Partial<Record<StatusGroup, StatusGroupQueryState>>
+  /** Controlled expanded status groups for accordion mode. */
+  expandedStatusGroups?: StatusGroup[]
+  onExpandedStatusGroupsChange?: (groups: StatusGroup[]) => void
   /** Saved-view controls for the header. */
   viewBar?: CasesViewBar
 }
@@ -172,6 +179,9 @@ export function CasesLayout({
   hasNextPage,
   isFetchingNextPage,
   onLoadMore,
+  statusGroupQueries,
+  expandedStatusGroups,
+  onExpandedStatusGroupsChange,
   viewBar,
 }: CasesLayoutProps) {
   const workspaceId = useWorkspaceId()
@@ -547,6 +557,14 @@ export function CasesLayout({
     setSidePanelCaseId(null)
   }, [])
 
+  const isPerGroupEmpty =
+    statusGroupQueries !== undefined &&
+    cases.length === 0 &&
+    !isCountsLoading &&
+    totalFilteredCaseEstimate === 0
+  const isEmptyList =
+    statusGroupQueries !== undefined ? isPerGroupEmpty : cases.length === 0
+
   return (
     <DeleteCaseAlertDialog
       selectedCase={caseToDelete}
@@ -578,7 +596,7 @@ export function CasesLayout({
               Failed to load cases: {getApiErrorDetail(error) ?? error.message}
             </span>
           </div>
-        ) : cases.length === 0 ? (
+        ) : isEmptyList ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4">
             <p className="text-sm text-muted-foreground">
               {hasNextPage
@@ -679,6 +697,9 @@ export function CasesLayout({
               hasNextPage={hasNextPage}
               isFetchingNextPage={isFetchingNextPage}
               onLoadMore={onLoadMore}
+              expandedGroups={expandedStatusGroups}
+              onExpandedGroupsChange={onExpandedStatusGroupsChange}
+              statusGroupQueries={statusGroupQueries}
             />
           </div>
         )}
