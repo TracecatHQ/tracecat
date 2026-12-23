@@ -5,10 +5,11 @@ import {
   MCP_ACCESS_QUERY_KEY,
   NOTIFICATIONS_QUERY_KEY,
   ORGANIZATION_MEMBERSHIPS_QUERY_KEY,
+  useAuth,
   useAuthActions,
   WORKSPACES_QUERY_KEY,
 } from "@/hooks/use-auth"
-import { QueryClient, QueryClientProvider } from "@/lib/query"
+import { QueryClient, QueryClientProvider, useQuery } from "@/lib/query"
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -86,5 +87,38 @@ describe("useAuthActions", () => {
       })
     })
     expect(remainingAccountQueries(queryClient)).toHaveLength(0)
+  })
+
+  it("does not refetch mounted auth-gated workspace queries on sign out", async () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(["auth"], { id: "user-1", email: "a@example.com" })
+    queryClient.setQueryData(
+      [...WORKSPACES_QUERY_KEY],
+      [{ id: "ws-1", name: "Org A Workspace" }]
+    )
+    const fetchWorkspaces = jest.fn(async () => [])
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+    const { result } = renderHook(
+      () => {
+        const { user } = useAuth()
+        useQuery({
+          queryKey: [...WORKSPACES_QUERY_KEY],
+          queryFn: fetchWorkspaces,
+          enabled: Boolean(user),
+          staleTime: 5 * 60 * 1000,
+        })
+        return useAuthActions()
+      },
+      { wrapper }
+    )
+
+    await act(async () => {
+      await result.current.logout()
+    })
+
+    expect(fetchWorkspaces).not.toHaveBeenCalled()
+    expect(queryClient.getQueryData(WORKSPACES_QUERY_KEY)).toBeUndefined()
   })
 })

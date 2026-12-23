@@ -71,11 +71,14 @@ export function useAuthActions() {
   const logout = useCallback(
     async (redirectUrl?: string) => {
       const logoutResponse = await authAuthDatabaseLogout()
-      removeAccountQueries(queryClient)
       Cookies.remove("tracecat:active-org-id")
       // Clear the legacy literal name as well as js-cookie's encoded name.
       document.cookie =
         "tracecat:active-org-id=; Path=/; Max-Age=0; SameSite=Lax"
+      // Mark the user signed out before dropping cached queries so mounted
+      // auth-gated hooks do not immediately refetch while unauthenticated.
+      queryClient.setQueryData(["auth"], null)
+      removeAccountQueries(queryClient)
       await queryClient.invalidateQueries({
         queryKey: ["auth"],
       })
