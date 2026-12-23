@@ -72,6 +72,15 @@ not need `allow_network: true`.
           }
 ```
 
+You can pin package digests with `requirements.txt` `--hash` options (`sha256`, `sha384`, or `sha512`). You can pass multiple `--hash` options on one line to cover wheels and source distributions.
+
+```yaml
+    dependencies:
+      - python-dateutil==2.9.0.post0 --hash=sha256:<sha256_hex_digest>
+```
+
+When any entry includes `--hash`, Tracecat enforces hash-checking mode (`--require-hashes`): every direct and transitive dependency must be pinned with `==` and a matching `--hash`. Direct URL pins (`package @ https://...#sha256=...`) also remain supported.
+
 ### Import Tracecat SDK
 
 Import `ctx` from `tracecat_registry`; do not add the SDK to

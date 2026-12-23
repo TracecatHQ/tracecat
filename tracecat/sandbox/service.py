@@ -25,6 +25,7 @@ from tracecat.config import (
 )
 from tracecat.logger import logger
 from tracecat.sandbox.cgroup import sandbox_cgroup
+from tracecat.sandbox.dependencies import compile_dependencies
 from tracecat.sandbox.exceptions import (
     PackageInstallError,
     SandboxExecutionError,
@@ -225,7 +226,8 @@ class SandboxService:
         Returns:
             16-character hexadecimal cache key.
         """
-        normalized = sorted(dep.lower().strip() for dep in dependencies)
+        compiled = compile_dependencies(dependencies)
+        normalized = sorted(entry.render_line().lower() for entry in compiled.entries)
         # Include workspace ID in hash for multi-tenant isolation
         # This prevents cross-workspace package cache poisoning
         if workspace_id:
@@ -254,8 +256,10 @@ class SandboxService:
         Raises:
             PackageInstallError: If package installation fails.
         """
-        # Serialize before filesystem writes so non-JSON user inputs stay user-owned.
-        deps_json = json.dumps(dependencies)
+        # Validate before filesystem writes so malformed inputs stay user-owned.
+        compiled = compile_dependencies(dependencies)
+        requirements_txt = compiled.render_requirements_txt()
+        install_config_json = json.dumps({"require_hashes": compiled.require_hashes})
 
         # Create cache dir and installation scripts in job_dir
         cache_dir = job_dir / "cache"
@@ -263,15 +267,19 @@ class SandboxService:
             cache_dir.mkdir(exist_ok=True)
             (cache_dir / "site-packages").mkdir(exist_ok=True)
 
-            # Write dependencies to secure JSON file (prevents code injection)
+            # Write validated requirements.txt and config (0o600 permissions)
             # SECURITY: Never interpolate user-provided dependency strings into Python code
-            deps_path = job_dir / "dependencies.json"
-            deps_path.write_text(deps_json)
-            deps_path.chmod(0o600)
+            reqs_path = job_dir / "requirements.txt"
+            reqs_path.write_text(requirements_txt, encoding="utf-8")
+            reqs_path.chmod(0o600)
+
+            install_config_path = job_dir / "install_config.json"
+            install_config_path.write_text(install_config_json, encoding="utf-8")
+            install_config_path.chmod(0o600)
 
             # Write static install script
             install_path = job_dir / "install.py"
-            install_path.write_text(INSTALL_SCRIPT)
+            install_path.write_text(INSTALL_SCRIPT, encoding="utf-8")
             install_path.chmod(0o600)
         except OSError as exc:
             raise SandboxInfrastructureError(
