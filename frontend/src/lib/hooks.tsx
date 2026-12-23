@@ -1105,7 +1105,7 @@ export function useWorkflowManager(
 export function useWorkspaceManager() {
   const queryClient = useQueryClient()
   const router = useRouter()
-  const { user } = useAuth()
+  const { user, userIsLoading } = useAuth()
 
   // List workspaces
   const {
@@ -1209,7 +1209,7 @@ export function useWorkspaceManager() {
   return {
     workspaces,
     workspacesError,
-    workspacesLoading,
+    workspacesLoading: userIsLoading || workspacesLoading,
     createWorkspace,
     deleteWorkspace,
     getLastWorkspaceId,

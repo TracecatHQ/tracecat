@@ -6,7 +6,6 @@ import {
   organizationGetOrganization,
   organizationListCurrentUserOrganizationMemberships,
 } from "@/client"
-import { useAuth } from "@/hooks/use-auth"
 import { useQuery } from "@/lib/query"
 
 /**
@@ -19,7 +18,6 @@ export function useOrganization({
 }: {
   enabled?: boolean
 } = {}) {
-  const { user } = useAuth()
   const {
     data: organization,
     isLoading,
@@ -27,7 +25,7 @@ export function useOrganization({
   } = useQuery<OrganizationGetOrganizationResponse>({
     queryKey: ["current-organization"],
     queryFn: organizationGetOrganization,
-    enabled: enabled && Boolean(user),
+    enabled,
     retry: false,
   })
 
@@ -48,7 +46,6 @@ export function useOrganizationMemberships({
 }: {
   enabled?: boolean
 } = {}) {
-  const { user } = useAuth()
   const {
     data: organizations,
     isLoading,
@@ -56,7 +53,7 @@ export function useOrganizationMemberships({
   } = useQuery<OrganizationListCurrentUserOrganizationMembershipsResponse>({
     queryKey: ["organization-memberships"],
     queryFn: organizationListCurrentUserOrganizationMemberships,
-    enabled: enabled && Boolean(user),
+    enabled,
     retry: false,
   })
 
