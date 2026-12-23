@@ -6562,6 +6562,295 @@ class TestMCPProviderOAuth:
         assert parsed.hostname == "www-api.runreveal.com"
         assert authorize_captured["resource"] == "https://api.runreveal.com/mcp"
 
+    async def test_runreveal_reconnect_after_abandoned_connect_keeps_client_secret_post(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Abandoning the first DCR connect and reconnecting keeps client_secret_post."""
+        await _seed_service_user(session, integration_service)
+        docs = {
+            "https://api.runreveal.com/.well-known/oauth-protected-resource/mcp": None,
+            "https://api.runreveal.com/.well-known/oauth-protected-resource": None,
+            "https://api.runreveal.com/.well-known/oauth-authorization-server": {
+                "issuer": "https://www-api.runreveal.com",
+                "authorization_endpoint": "https://www-api.runreveal.com/oauth/authorize",
+                "token_endpoint": "https://www-api.runreveal.com/oauth/token",
+                "registration_endpoint": "https://www-api.runreveal.com/oauth/client",
+                "token_endpoint_auth_methods_supported": [
+                    "client_secret_post",
+                    "none",
+                ],
+            },
+        }
+
+        async def fake_fetch(url: str) -> OAuthServerMetadata | None:
+            return OAuthServerMetadata.from_json(docs[url])
+
+        monkeypatch.setattr(integration_service, "_fetch_oauth_json", fake_fetch)
+
+        async def fake_register(
+            *,
+            registration_endpoint: str,
+            client_name: str,
+            token_auth_method: str | None,
+            requested_scopes: list[str],
+            public_client_supported: bool = False,
+        ) -> integration_service_module.MCPOAuthRegistrationResult:
+            _ = registration_endpoint, client_name, requested_scopes
+            _ = public_client_supported
+            assert token_auth_method == "client_secret_post"
+            return integration_service_module.MCPOAuthRegistrationResult(
+                client_id="runreveal-client",
+                client_secret="runreveal-secret",
+                auth_method="client_secret_post",
+                registered_scopes=None,
+            )
+
+        monkeypatch.setattr(
+            integration_service, "_perform_mcp_dynamic_registration", fake_register
+        )
+        init_calls: list[dict[str, object]] = []
+        _patch_mcp_oauth_client(monkeypatch, init_calls=init_calls)
+
+        # 1. First connect runs DCR and stops before callback (Configuration required).
+        initial = await integration_service.connect_mcp_oauth_discovery(
+            params=MCPHttpIntegrationCreate(
+                name="RunReveal",
+                catalog_slug="runreveal-mcp",
+                server_uri="https://api.runreveal.com/mcp",
+                auth_type=MCPAuthType.OAUTH2,
+            ),
+        )
+        assert initial.mcp_integration is not None
+        assert initial.mcp_integration.oauth_integration_id is not None
+        oauth_row = await session.get(
+            OAuthIntegration, initial.mcp_integration.oauth_integration_id
+        )
+        assert oauth_row is not None
+        assert oauth_row.token_endpoint_auth_method == "client_secret_post"
+
+        # 2. Reconnect from Configuration required must keep client_secret_post
+        # without re-running discovery.
+        async def fail_discover(
+            *,
+            server_uri: str,
+            oauth_resource: str | None = None,
+            allowed_endpoint_hosts: frozenset[str] = frozenset(),
+        ) -> integration_service_module.MCPOAuthDiscoveryEndpoints:
+            raise AssertionError(
+                f"discovery should not run when auth method is persisted: {server_uri}"
+            )
+
+        monkeypatch.setattr(
+            integration_service, "_discover_mcp_oauth_endpoints", fail_discover
+        )
+
+        reconnect = await integration_service.connect_platform_mcp_catalog(
+            catalog_slug="runreveal-mcp",
+        )
+        assert reconnect.oauth_connect is not None
+        state_id = uuid.UUID(
+            parse_qs(urlparse(reconnect.oauth_connect.auth_url).query)["state"][0]
+        )
+        oauth_state = await session.get(OAuthStateDB, state_id)
+        assert oauth_state is not None
+        callback_state = integration_service._decode_mcp_oauth_callback_state(
+            oauth_state.code_verifier
+        )
+        assert callback_state.token_auth_method == "client_secret_post"
+        assert init_calls[-1]["token_endpoint_auth_method"] == "client_secret_post"
+
+    async def test_reconnect_null_token_auth_method_discovers_with_catalog_allowed_hosts(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Stuck Configuration required rows with NULL auth method discover token_methods."""
+        await _seed_service_user(session, integration_service)
+        provider_key = ProviderKey(
+            id="custom_mcp_runreveal_stuck",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        oauth_integration = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="stuck-runreveal-client",
+            client_secret=SecretStr("stuck-runreveal-secret"),
+            authorization_endpoint="https://www-api.runreveal.com/oauth/authorize",
+            token_endpoint="https://www-api.runreveal.com/oauth/token",
+        )
+        assert oauth_integration.token_endpoint_auth_method is None
+
+        mcp_integration = MCPIntegration(
+            workspace_id=integration_service.workspace_id,
+            name="RunReveal",
+            slug="runreveal-stuck-mcp",
+            catalog_slug="runreveal-mcp",
+            server_type="http",
+            server_uri="https://api.runreveal.com/mcp",
+            auth_type=MCPAuthType.OAUTH2,
+            oauth_integration_id=oauth_integration.id,
+        )
+        session.add(mcp_integration)
+        await session.commit()
+
+        docs = {
+            "https://api.runreveal.com/.well-known/oauth-protected-resource/mcp": None,
+            "https://api.runreveal.com/.well-known/oauth-protected-resource": None,
+            "https://api.runreveal.com/.well-known/oauth-authorization-server": {
+                "issuer": "https://www-api.runreveal.com",
+                "authorization_endpoint": "https://www-api.runreveal.com/oauth/authorize",
+                "token_endpoint": "https://www-api.runreveal.com/oauth/token",
+                "registration_endpoint": "https://www-api.runreveal.com/oauth/client",
+                "token_endpoint_auth_methods_supported": [
+                    "client_secret_post",
+                    "none",
+                ],
+            },
+        }
+
+        async def fake_fetch(url: str) -> OAuthServerMetadata | None:
+            return OAuthServerMetadata.from_json(docs[url])
+
+        monkeypatch.setattr(integration_service, "_fetch_oauth_json", fake_fetch)
+        init_calls: list[dict[str, object]] = []
+        _patch_mcp_oauth_client(monkeypatch, init_calls=init_calls)
+
+        result = await integration_service._start_existing_custom_mcp_oauth(
+            mcp_integration=mcp_integration
+        )
+        assert result is not None
+        assert result.oauth_connect is not None
+        state_id = uuid.UUID(
+            parse_qs(urlparse(result.oauth_connect.auth_url).query)["state"][0]
+        )
+        oauth_state = await session.get(OAuthStateDB, state_id)
+        assert oauth_state is not None
+        callback_state = integration_service._decode_mcp_oauth_callback_state(
+            oauth_state.code_verifier
+        )
+        assert callback_state.token_auth_method == "client_secret_post"
+        assert init_calls[-1]["token_endpoint_auth_method"] == "client_secret_post"
+
+    async def test_reconnect_null_token_auth_method_falls_back_when_discovery_unavailable(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Static-endpoint confidential providers without metadata still fall back cleanly."""
+        await _seed_service_user(session, integration_service)
+        provider_key = ProviderKey(
+            id="custom_mcp_static_confidential",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        oauth_integration = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="static-client",
+            client_secret=SecretStr("static-secret"),
+            authorization_endpoint="https://accounts.example.test/oauth/authorize",
+            token_endpoint="https://accounts.example.test/oauth/token",
+        )
+        mcp_integration = MCPIntegration(
+            workspace_id=integration_service.workspace_id,
+            name="Static Confidential MCP",
+            slug="static-confidential-mcp",
+            server_type="http",
+            server_uri="https://mcp.example.test/mcp",
+            auth_type=MCPAuthType.OAUTH2,
+            oauth_integration_id=oauth_integration.id,
+        )
+        session.add(mcp_integration)
+        await session.commit()
+
+        async def fail_discover(
+            *,
+            server_uri: str,
+        ) -> integration_service_module.MCPOAuthDiscoveryEndpoints:
+            raise ValueError(f"no metadata at {server_uri}")
+
+        monkeypatch.setattr(
+            integration_service, "_discover_mcp_oauth_endpoints", fail_discover
+        )
+        init_calls: list[dict[str, object]] = []
+        _patch_mcp_oauth_client(monkeypatch, init_calls=init_calls)
+
+        result = await integration_service._start_existing_custom_mcp_oauth(
+            mcp_integration=mcp_integration
+        )
+        assert result is not None
+        assert result.oauth_connect is not None
+        assert init_calls[-1]["token_endpoint_auth_method"] == "client_secret_basic"
+
+    async def test_refresh_null_token_auth_method_discovers_and_persists(
+        self,
+        integration_service: IntegrationService,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Legacy confidential rows with NULL auth method discover and persist it on refresh."""
+        provider_key = ProviderKey(
+            id="custom_mcp_legacy_refresh_post",
+            grant_type=OAuthGrantType.AUTHORIZATION_CODE,
+        )
+        integration = await integration_service.store_provider_config(
+            provider_key=provider_key,
+            client_id="legacy-client",
+            client_secret=SecretStr("legacy-secret"),
+            authorization_endpoint="https://www-api.runreveal.com/oauth/authorize",
+            token_endpoint="https://www-api.runreveal.com/oauth/token",
+        )
+        assert integration.token_endpoint_auth_method is None
+        session.add(
+            MCPIntegration(
+                workspace_id=integration_service.workspace_id,
+                name="RunReveal Legacy Refresh",
+                slug="runreveal-legacy-refresh",
+                catalog_slug="runreveal-mcp",
+                server_type="http",
+                server_uri="https://api.runreveal.com/mcp",
+                auth_type=MCPAuthType.OAUTH2,
+                oauth_integration_id=integration.id,
+            )
+        )
+        await session.commit()
+
+        docs = {
+            "https://api.runreveal.com/.well-known/oauth-protected-resource/mcp": None,
+            "https://api.runreveal.com/.well-known/oauth-protected-resource": None,
+            "https://api.runreveal.com/.well-known/oauth-authorization-server": {
+                "issuer": "https://www-api.runreveal.com",
+                "authorization_endpoint": "https://www-api.runreveal.com/oauth/authorize",
+                "token_endpoint": "https://www-api.runreveal.com/oauth/token",
+                "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
+            },
+        }
+
+        async def fake_fetch(url: str) -> OAuthServerMetadata | None:
+            return OAuthServerMetadata.from_json(docs[url])
+
+        monkeypatch.setattr(integration_service, "_fetch_oauth_json", fake_fetch)
+        init_calls: list[dict[str, object]] = []
+        _patch_mcp_oauth_client(
+            monkeypatch,
+            refresh_response={
+                "access_token": "new-access-token",
+                "refresh_token": "new-refresh-token",
+                "expires_in": 3600,
+                "scope": "queries#read",
+            },
+            init_calls=init_calls,
+        )
+
+        refreshed = await integration_service._refresh_custom_mcp_integration(
+            integration=integration,
+            refresh_token="old-refresh-token",
+        )
+        assert init_calls[-1]["token_endpoint_auth_method"] == "client_secret_post"
+        assert refreshed.token_endpoint_auth_method == "client_secret_post"
+
     @pytest.mark.parametrize(
         ("row_uri", "user_uri", "expect_pinned"),
         [
