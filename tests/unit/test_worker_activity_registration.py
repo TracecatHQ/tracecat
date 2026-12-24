@@ -465,14 +465,21 @@ async def test_dsl_worker_treats_empty_concurrency_env_vars_as_defaults(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("env_value", "expected_workflow_tasks"),
-    [(None, None), ("", None), ("8", 8)],
-    ids=["unset", "empty", "explicit"],
+    ("tasks_env", "expected_workflow_tasks", "cache_env", "expected_cache"),
+    [
+        (None, None, None, 200),
+        ("", None, "", 200),
+        ("8", 8, "50", 50),
+        ("1", 1, "0", 0),
+    ],
+    ids=["unset", "empty", "explicit", "one_task_without_cache"],
 )
-async def test_agent_worker_registers_interceptor_and_workflow_task_slots(
+async def test_agent_worker_registers_interceptor_and_workflow_limits(
     monkeypatch: pytest.MonkeyPatch,
-    env_value: str | None,
+    tasks_env: str | None,
     expected_workflow_tasks: int | None,
+    cache_env: str | None,
+    expected_cache: int,
 ) -> None:
     from tracecat.agent import worker
 
@@ -496,10 +503,14 @@ async def test_agent_worker_registers_interceptor_and_workflow_task_slots(
         ) -> None:
             del exc_type, exc, tb
 
-    if env_value is None:
-        monkeypatch.delenv("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", raising=False)
-    else:
-        monkeypatch.setenv("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", env_value)
+    for name, value in (
+        ("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", tasks_env),
+        ("TEMPORAL__MAX_CACHED_WORKFLOWS", cache_env),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
     monkeypatch.delenv("SENTRY_DSN", raising=False)
     monkeypatch.setattr(worker, "get_temporal_client", AsyncMock(return_value=object()))
     monkeypatch.setattr(worker, "get_activities", lambda: [])
@@ -513,24 +524,40 @@ async def test_agent_worker_registers_interceptor_and_workflow_task_slots(
     assert len(interceptors) == 1
     assert isinstance(interceptors[0], RuntimeErrorAttributionInterceptor)
     assert captured["max_concurrent_workflow_tasks"] == expected_workflow_tasks
+    assert captured["max_cached_workflows"] == expected_cache
 
 
 @pytest.mark.anyio
-async def test_agent_worker_rejects_single_workflow_task_slot(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("env_var", "value", "message"),
+    [
+        (
+            "TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS",
+            "1",
+            "TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2",
+        ),
+        (
+            "TEMPORAL__MAX_CACHED_WORKFLOWS",
+            "-1",
+            "TEMPORAL__MAX_CACHED_WORKFLOWS must be at least 0",
+        ),
+    ],
+    ids=["single_workflow_task_slot", "negative_cache"],
+)
+async def test_agent_worker_rejects_invalid_workflow_limits(
+    monkeypatch: pytest.MonkeyPatch, env_var: str, value: str, message: str
 ) -> None:
     from tracecat.agent import worker
 
     temporal_worker = Mock()
     monkeypatch.delenv("SENTRY_DSN", raising=False)
-    monkeypatch.setenv("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", "1")
+    monkeypatch.delenv("TEMPORAL__MAX_CACHED_WORKFLOWS", raising=False)
+    monkeypatch.setenv(env_var, value)
     monkeypatch.setattr(worker, "get_temporal_client", AsyncMock(return_value=object()))
     monkeypatch.setattr(worker, "get_activities", lambda: [])
     monkeypatch.setattr(worker, "Worker", temporal_worker)
 
-    with pytest.raises(
-        ValueError, match="TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2"
-    ):
+    with pytest.raises(ValueError, match=message):
         await worker.main(shutdown_event=asyncio.Event())
 
     temporal_worker.assert_not_called()
