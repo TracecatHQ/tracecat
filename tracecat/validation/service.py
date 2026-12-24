@@ -101,6 +101,14 @@ async def validate_single_secret(
         )
         slack_bot_provides_token = slack_bot_auth.is_active
 
+    required_keys = frozenset(registry_secret.keys or ())
+    optional_keys = frozenset(registry_secret.optional_keys or ())
+    if slack_bot_provides_token and not (
+        (required_keys - {"SLACK_BOT_TOKEN"}) - optional_keys
+    ):
+        checked_keys.add(checked_key)
+        return []
+
     try:
         defined_secret = await secrets_service.get_secret_by_name(
             registry_secret.name, environment=environment

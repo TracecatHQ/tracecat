@@ -449,13 +449,14 @@ async def test_validate_single_secret_accepts_slack_channel_bot_in_default_env(
         lambda: Fernet.generate_key().decode(),
     )
     secrets_service = SecretsService(AsyncMock(), role=_make_role())
+    get_secret_mock = AsyncMock(side_effect=TracecatNotFoundError("not found"))
     monkeypatch.setattr(
         secrets_service,
         "get_secret_by_name",
-        AsyncMock(side_effect=TracecatNotFoundError("not found")),
+        get_secret_mock,
     )
 
-    # Default env with only SLACK_BOT_TOKEN required passes without a manual secret.
+    # Default env with only SLACK_BOT_TOKEN required passes without reading the manual secret.
     results = await validation_service.validate_single_secret(
         secrets_service=secrets_service,
         checked_keys=set(),
@@ -463,6 +464,7 @@ async def test_validate_single_secret_accepts_slack_channel_bot_in_default_env(
         registry_secret=RegistrySecret(name="slack", keys=["SLACK_BOT_TOKEN"]),
     )
     assert results == []
+    get_secret_mock.assert_not_awaited()
 
     # Default env requesting another required key still reports that key missing.
     extra_results = await validation_service.validate_single_secret(
