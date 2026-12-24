@@ -181,7 +181,7 @@ async def get_aws_assume_role_access(
         ) from exc
 
 
-@router.get("/slack-channel-bot-auth", response_model=SlackChannelBotUdfAuthRead)
+@router.get("/channel-bot-auth/slack", response_model=SlackChannelBotUdfAuthRead)
 @require_scope("secret:read")
 async def get_slack_channel_bot_secret_auth(
     *,

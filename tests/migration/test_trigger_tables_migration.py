@@ -203,11 +203,12 @@ def _workspaces(engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
     with Session(engine) as db, db.begin():
         db.add(Organization(id=org, name="o", slug=f"o-{org.hex}"))
         db.flush()
-        db.add_all(
-            [
-                Workspace(id=ws, organization_id=org, name="w"),
-                Workspace(id=other_ws, organization_id=org, name="x"),
-            ]
+        db.execute(
+            text(
+                "INSERT INTO workspace (id, organization_id, name)"
+                " VALUES (:ws, :org, 'w'), (:other_ws, :org, 'x')"
+            ),
+            {"ws": ws, "other_ws": other_ws, "org": org},
         )
     return ws, other_ws
 

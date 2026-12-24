@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
-from tracecat.db.models import Base, Organization, Workspace
+from tracecat.db.models import Base, Organization
 
 MIGRATION_REVISION = "a4c8e2f7d103"
 PREVIOUS_REVISION = "9d3f6a1b2c57"
@@ -153,7 +153,13 @@ def test_upgrade_backfills_ready_matches_model_and_downgrades(
     with Session(engine) as db, db.begin():
         db.add(Organization(id=org_id, name="o", slug=f"o-{org_id.hex}"))
         db.flush()
-        db.add(Workspace(id=ws_id, organization_id=org_id, name="w"))
+        db.execute(
+            text(
+                "INSERT INTO workspace (id, organization_id, name)"
+                " VALUES (:ws_id, :org_id, 'w')"
+            ),
+            {"ws_id": ws_id, "org_id": org_id},
+        )
         db.flush()
         db.execute(
             insert(_PRE_MIGRATION_SOURCE).values(

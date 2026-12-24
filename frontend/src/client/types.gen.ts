@@ -35723,7 +35723,7 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/secrets/slack-channel-bot-auth": {
+  "/workspaces/{workspace_id}/secrets/channel-bot-auth/slack": {
     get: {
       req: SecretsGetSlackChannelBotSecretAuthData
       res: {

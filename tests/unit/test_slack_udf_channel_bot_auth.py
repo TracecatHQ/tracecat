@@ -29,17 +29,21 @@ from tracecat.agent.channels.bots.udf_auth import (
 )
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.auth.types import Role
+from tracecat.authz.controls import ScopeDeniedError
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.secrets.encryption import encrypt_value
+from tracecat.secrets.service import SecretsService
+from tracecat.validation import service as validation_service
 
 
 def _make_role(
     *,
     workspace_id: uuid.UUID | None = None,
     organization_id: uuid.UUID | None = None,
+    scopes: frozenset[str] = frozenset({"agent:update", "secret:update"}),
 ) -> Role:
     return Role(
         type="user",
@@ -47,6 +51,7 @@ def _make_role(
         service_id="tracecat-api",
         workspace_id=workspace_id or uuid.uuid4(),
         organization_id=organization_id or uuid.uuid4(),
+        scopes=scopes,
     )
 
 
@@ -359,12 +364,16 @@ async def test_resolve_action_secrets_channel_bot_precedence_in_default_env(
                     "optional_secrets": optional_secrets,
                 }
             )
-            self.secrets = {
-                "slack": {
-                    "SLACK_BOT_TOKEN": "xoxb-manual-secret",
-                    "EXTRA_KEY": "keep-me",
+            self.secrets = (
+                {
+                    "slack": {
+                        "SLACK_BOT_TOKEN": "xoxb-manual-secret",
+                        "EXTRA_KEY": "keep-me",
+                    }
                 }
-            }
+                if "slack" in secrets
+                else {}
+            )
 
         async def __aenter__(self) -> _FakeAuthSandbox:
             return self
@@ -379,19 +388,103 @@ async def test_resolve_action_secrets_channel_bot_precedence_in_default_env(
 
     token = ctx_role.set(_make_role())
     try:
+        # When only SLACK_BOT_TOKEN is needed, AuthSandbox skips loading the
+        # stored `slack` secret entirely so disabled fallback stores cannot fail it.
         resolved = await secrets_manager.resolve_action_secrets(
             secret_exprs=set(),
             action_secrets={RegistrySecret(name="slack", keys=["SLACK_BOT_TOKEN"])},
             environment=DEFAULT_SECRETS_ENVIRONMENT,
         )
+        # When another key of `slack` is also requested, AuthSandbox still loads
+        # `slack` optionally and channel-bot auth overrides SLACK_BOT_TOKEN.
+        resolved_with_extra = await secrets_manager.resolve_action_secrets(
+            secret_exprs=set(),
+            action_secrets={
+                RegistrySecret(name="slack", keys=["SLACK_BOT_TOKEN", "EXTRA_KEY"])
+            },
+            environment=DEFAULT_SECRETS_ENVIRONMENT,
+        )
     finally:
         ctx_role.reset(token)
 
-    resolver_mock.assert_awaited_once()
-    assert sandbox_calls[0]["optional_secrets"] == {"slack"}
-    assert resolved.values["slack"]["SLACK_BOT_TOKEN"] == "xoxb-channel-bot"
-    assert resolved.values["slack"]["EXTRA_KEY"] == "keep-me"
+    assert resolver_mock.await_count == 2
+    assert sandbox_calls[0]["secrets"] == set()
+    assert resolved.values["slack"] == {"SLACK_BOT_TOKEN": "xoxb-channel-bot"}
     assert resolved.expires_at == expires
+
+    assert sandbox_calls[1]["secrets"] == {"slack"}
+    assert sandbox_calls[1]["optional_secrets"] == {"slack"}
+    assert resolved_with_extra.values["slack"]["SLACK_BOT_TOKEN"] == "xoxb-channel-bot"
+    assert resolved_with_extra.values["slack"]["EXTRA_KEY"] == "keep-me"
+    assert resolved_with_extra.expires_at == expires
+
+
+@pytest.mark.anyio
+async def test_set_slack_udf_bot_auth_enforces_scopes_before_db() -> None:
+    session = AsyncMock()
+    role = _make_role(scopes=frozenset({"agent:read", "secret:read"}))
+
+    with pytest.raises(ScopeDeniedError):
+        await set_slack_udf_bot_auth(session, role, uuid.uuid4())
+
+    session.scalar.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_validate_single_secret_accepts_slack_channel_bot_in_default_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        validation_service,
+        "get_slack_udf_bot_auth",
+        AsyncMock(
+            return_value=SlackChannelBotUdfAuthRead(
+                bot_id=uuid.uuid4(),
+                is_active=True,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.secrets.service.get_db_encryption_key",
+        lambda: Fernet.generate_key().decode(),
+    )
+    secrets_service = SecretsService(AsyncMock(), role=_make_role())
+    monkeypatch.setattr(
+        secrets_service,
+        "get_secret_by_name",
+        AsyncMock(side_effect=TracecatNotFoundError("not found")),
+    )
+
+    # Default env with only SLACK_BOT_TOKEN required passes without a manual secret.
+    results = await validation_service.validate_single_secret(
+        secrets_service=secrets_service,
+        checked_keys=set(),
+        environment=DEFAULT_SECRETS_ENVIRONMENT,
+        registry_secret=RegistrySecret(name="slack", keys=["SLACK_BOT_TOKEN"]),
+    )
+    assert results == []
+
+    # Default env requesting another required key still reports that key missing.
+    extra_results = await validation_service.validate_single_secret(
+        secrets_service=secrets_service,
+        checked_keys=set(),
+        environment=DEFAULT_SECRETS_ENVIRONMENT,
+        registry_secret=RegistrySecret(
+            name="slack", keys=["SLACK_BOT_TOKEN", "EXTRA_KEY"]
+        ),
+    )
+    assert len(extra_results) == 1
+    assert "EXTRA_KEY" in extra_results[0].msg
+
+    # Non-default env still requires a manual secret.
+    staging_results = await validation_service.validate_single_secret(
+        secrets_service=secrets_service,
+        checked_keys=set(),
+        environment="staging",
+        registry_secret=RegistrySecret(name="slack", keys=["SLACK_BOT_TOKEN"]),
+    )
+    assert len(staging_results) == 1
+    assert "missing in the secrets manager" in staging_results[0].msg
 
 
 @pytest.mark.anyio

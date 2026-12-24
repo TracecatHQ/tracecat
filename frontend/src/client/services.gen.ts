@@ -16312,7 +16312,7 @@ export const secretsGetSlackChannelBotSecretAuth = (
 ): CancelablePromise<SecretsGetSlackChannelBotSecretAuthResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/secrets/slack-channel-bot-auth",
+    url: "/workspaces/{workspace_id}/secrets/channel-bot-auth/slack",
     path: {
       workspace_id: data.workspaceId,
     },

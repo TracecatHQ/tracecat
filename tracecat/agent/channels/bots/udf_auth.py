@@ -16,6 +16,7 @@ from tracecat.agent.channels.bots.schemas import ChannelBotAppOwner, ChannelBotS
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
+from tracecat.authz.controls import check_scopes
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import AgentChannelBot, AgentPreset, Workspace
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
@@ -201,6 +202,7 @@ async def set_slack_udf_bot_auth(
     session: AsyncSession, role: Role, bot_id: uuid.UUID | None
 ) -> SlackChannelBotUdfAuthRead:
     """Select or clear the Slack channel bot used for default-env Slack UDF auth."""
+    check_scopes(role, "agent:update", "secret:update")
     if role.workspace_id is None:
         raise TracecatValidationError("Workspace context is required")
 

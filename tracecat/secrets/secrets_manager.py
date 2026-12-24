@@ -232,9 +232,36 @@ async def resolve_action_secrets(
         and "slack" in requested_basic_names
         else None
     )
+    slack_needs_other_keys = False
+    if slack_channel_bot_token is not None:
+        for secret in action_secrets:
+            if secret.type != "oauth" and secret.name == "slack":
+                secret_keys = builtins.set(secret.keys or ()) | builtins.set(
+                    secret.optional_keys or ()
+                )
+                if secret_keys - {"SLACK_BOT_TOKEN"}:
+                    slack_needs_other_keys = True
+                    break
+        if not slack_needs_other_keys:
+            for expr in args_basic_secrets:
+                if expr == "slack" or (
+                    expr.startswith("slack.") and expr != "slack.SLACK_BOT_TOKEN"
+                ):
+                    slack_needs_other_keys = True
+                    break
+
+    sandbox_secrets = (
+        {
+            path
+            for path in all_basic_secrets
+            if path != "slack" and path != "slack.SLACK_BOT_TOKEN"
+        }
+        if slack_channel_bot_token is not None and not slack_needs_other_keys
+        else all_basic_secrets
+    )
     sandbox_optional_secrets = (
         optional_basic_secrets | {"slack"}
-        if slack_channel_bot_token is not None
+        if slack_channel_bot_token is not None and slack_needs_other_keys
         else optional_basic_secrets
     )
 
@@ -242,7 +269,7 @@ async def resolve_action_secrets(
     expires_at: datetime | None = None
     partial = False
     async with AuthSandbox(
-        secrets=all_basic_secrets,
+        secrets=sandbox_secrets,
         environment=effective_env,
         optional_secrets=sandbox_optional_secrets,
     ) as sandbox:  # ty: ignore[invalid-context-manager]
