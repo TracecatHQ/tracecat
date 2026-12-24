@@ -48,7 +48,10 @@ from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.tiers.service import TierService
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
-from tracecat.workspaces.delete_hooks import run_workspace_delete_hooks
+from tracecat.workspaces.delete_hooks import (
+    check_workspace_delete_hooks,
+    run_workspace_delete_hooks,
+)
 from tracecat.workspaces.service import WorkspaceService
 
 
@@ -265,6 +268,37 @@ async def delete_organization_with_cleanup(
     organization-scoped today, sessions for users linked to the deleted
     organization are revoked before the org membership rows are removed.
     """
+    result = await session.execute(
+        select(Workspace)
+        .where(Workspace.organization_id == organization.id)
+        .order_by(Workspace.id.asc())
+    )
+    workspaces = list(result.scalars().all())
+    workspace_ids = [workspace.id for workspace in workspaces]
+    if await has_managed_sns_sources(session, workspace_ids):
+        raise TracecatValidationError(
+            "Cannot delete this organization while managed SNS event"
+            " sources still exist or are tearing down. Delete them and"
+            " wait for teardown to finish first."
+        )
+
+    refusals: list[str] = []
+    for workspace in workspaces:
+        reasons = await check_workspace_delete_hooks(session, workspace.id)
+        if reasons:
+            label = (
+                f"{workspace.name} ({workspace.id})"
+                if workspace.name
+                else str(workspace.id)
+            )
+            detail = ", ".join(dict.fromkeys(reasons))
+            refusals.append(f"{label}: {detail}")
+    if refusals:
+        raise TracecatValidationError(
+            "Cannot delete this organization because some workspaces cannot be"
+            " deleted yet: " + "; ".join(refusals)
+        )
+
     org_member_user_ids = select(OrganizationMembership.user_id).where(
         OrganizationMembership.organization_id == organization.id
     )
@@ -284,18 +318,6 @@ async def delete_organization_with_cleanup(
             type_cast(Any, AccessToken.user_id).in_(org_member_user_ids)
         )
     )
-
-    result = await session.execute(
-        select(Workspace).where(Workspace.organization_id == organization.id)
-    )
-    workspaces = list(result.scalars().all())
-    workspace_ids = [workspace.id for workspace in workspaces]
-    if await has_managed_sns_sources(session, workspace_ids):
-        raise TracecatValidationError(
-            "Cannot delete this organization while managed SNS event"
-            " sources still exist or are tearing down. Delete them and"
-            " wait for teardown to finish first."
-        )
 
     for workspace in workspaces:
         await run_workspace_delete_hooks(session, workspace.id)

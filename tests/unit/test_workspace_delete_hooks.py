@@ -15,7 +15,15 @@ from tests.support.membership import grant_workspace_membership
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
-from tracecat.db.models import Membership, Organization, User, Workspace
+from tracecat.db.models import (
+    AccessToken,
+    Membership,
+    Organization,
+    OrganizationMembership,
+    User,
+    Workspace,
+)
+from tracecat.exceptions import TracecatManagementError, TracecatValidationError
 from tracecat.organization.management import delete_organization_with_cleanup
 from tracecat.workspaces import delete_hooks
 from tracecat.workspaces.service import WorkspaceService
@@ -74,6 +82,75 @@ async def test_hooks_load_sorted_and_accept_async_callable_objects(
 
     assert list(delete_hooks.load_workspace_delete_hooks()) == ["alpha", "beta"]
     assert order == ["alpha", "beta"]
+
+
+@pytest.mark.anyio
+async def test_check_hooks_skips_legacy_and_var_kwargs_and_collects_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, bool]] = []
+
+    async def legacy(session: AsyncSession, workspace_id: uuid.UUID) -> None:
+        _ = (session, workspace_id)
+        calls.append(("legacy", False))
+
+    async def var_kwargs(*args: object, **kwargs: object) -> None:
+        _ = (args, kwargs)
+        calls.append(("var_kwargs", True))
+
+    async def check_a(
+        session: AsyncSession, workspace_id: uuid.UUID, *, dry_run: bool = False
+    ) -> None:
+        _ = (session, workspace_id)
+        calls.append(("check_a", dry_run))
+        raise TracecatValidationError("has active sources")
+
+    class CheckB:
+        async def __call__(
+            self,
+            session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = (session, workspace_id)
+            calls.append(("check_b", dry_run))
+            raise TracecatManagementError("cleanup in progress")
+
+    _install(
+        monkeypatch,
+        _entry("legacy", legacy),
+        _entry("var_kwargs", var_kwargs),
+        _entry("check_a", check_a),
+        _entry("check_b", CheckB()),
+    )
+    fake_session = Mock(spec=AsyncSession)
+    fake_session.in_transaction.return_value = False
+
+    reasons = await delete_hooks.check_workspace_delete_hooks(
+        fake_session, uuid.uuid4()
+    )
+
+    assert calls == [("check_a", True), ("check_b", True)]
+    assert reasons == ["has active sources", "cleanup in progress"]
+
+
+@pytest.mark.anyio
+async def test_check_hooks_propagates_unexpected_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def broken(
+        session: AsyncSession, workspace_id: uuid.UUID, *, dry_run: bool = False
+    ) -> None:
+        _ = (session, workspace_id, dry_run)
+        raise RuntimeError("unexpected failure")
+
+    _install(monkeypatch, _entry("broken", broken))
+    fake_session = Mock(spec=AsyncSession)
+    fake_session.in_transaction.return_value = False
+
+    with pytest.raises(RuntimeError, match="unexpected failure"):
+        await delete_hooks.check_workspace_delete_hooks(fake_session, uuid.uuid4())
 
 
 async def _bad_zero_args() -> None:
@@ -356,6 +433,251 @@ class TestWorkspaceDeleteHookTransactions:
         assert (
             await session.scalar(select(Organization).where(Organization.id == org.id))
             is None
+        )
+
+    async def test_delete_organization_preflight_refuses_before_mutating_earlier_workspaces(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+    ) -> None:
+        org = Organization(
+            id=uuid.uuid4(),
+            name="Preflight refused org",
+            slug=f"preflight-refused-{uuid.uuid4().hex[:8]}",
+            is_active=True,
+        )
+        ws_ids = sorted(uuid.uuid4() for _ in range(3))
+        ws1 = Workspace(id=ws_ids[0], name="ws-first", organization_id=org.id)
+        ws2 = Workspace(id=ws_ids[1], name="ws-second", organization_id=org.id)
+        ws3 = Workspace(id=ws_ids[2], name="ws-third", organization_id=org.id)
+        member = User(
+            id=uuid.uuid4(),
+            email=f"org-member-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="hashed",
+            role=UserRole.BASIC,
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
+        )
+        session.add_all([org, ws1, ws2, ws3, member])
+        await session.flush()
+        session.add(OrganizationMembership(organization_id=org.id, user_id=member.id))
+        token = AccessToken(
+            token=f"tok-{uuid.uuid4().hex}",
+            user_id=member.id,
+        )
+        session.add(token)
+        await session.commit()
+
+        checked: list[uuid.UUID] = []
+        mutated: list[uuid.UUID] = []
+        legacy_calls: list[uuid.UUID] = []
+
+        async def guarded_hook(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = tx_session
+            if dry_run:
+                checked.append(workspace_id)
+                if workspace_id == ws3.id:
+                    raise TracecatValidationError(
+                        "Delete this workspace's S3 sources and wait for cleanup first"
+                    )
+                return
+            mutated.append(workspace_id)
+
+        async def legacy_hook(
+            tx_session: AsyncSession, workspace_id: uuid.UUID
+        ) -> None:
+            _ = tx_session
+            legacy_calls.append(workspace_id)
+
+        _install(
+            monkeypatch,
+            _entry("guarded", guarded_hook),
+            _entry("legacy", legacy_hook),
+        )
+
+        with pytest.raises(TracecatValidationError) as exc_info:
+            await delete_organization_with_cleanup(
+                session, organization=org, operator_user_id=uuid.uuid4()
+            )
+
+        message = str(exc_info.value)
+        assert f"ws-third ({ws3.id})" in message
+        assert (
+            "Delete this workspace's S3 sources and wait for cleanup first" in message
+        )
+        assert "ws-first" not in message
+        assert "ws-second" not in message
+        assert checked == [ws1.id, ws2.id, ws3.id]
+        assert mutated == []
+        assert legacy_calls == []
+        # Nothing in the organization or its tokens was deleted before preflight refused.
+        assert (
+            await session.scalar(select(Organization).where(Organization.id == org.id))
+            is not None
+        )
+        assert (
+            await session.scalar(
+                select(AccessToken).where(AccessToken.token == token.token)
+            )
+            is not None
+        )
+        remaining_ws_ids = list(
+            await session.scalars(
+                select(Workspace.id).where(Workspace.organization_id == org.id)
+            )
+        )
+        assert set(remaining_ws_ids) == {ws1.id, ws2.id, ws3.id}
+
+    async def test_delete_organization_preflight_lists_all_refusing_workspaces(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+    ) -> None:
+        org = Organization(
+            id=uuid.uuid4(),
+            name="Multi-refusal org",
+            slug=f"multi-refusal-{uuid.uuid4().hex[:8]}",
+            is_active=True,
+        )
+        ws_ids = sorted(uuid.uuid4() for _ in range(3))
+        ws1 = Workspace(id=ws_ids[0], name="ws-clean", organization_id=org.id)
+        ws2 = Workspace(id=ws_ids[1], name="ws-blocked-a", organization_id=org.id)
+        ws3 = Workspace(id=ws_ids[2], name="ws-blocked-b", organization_id=org.id)
+        session.add_all([org, ws1, ws2, ws3])
+        await session.commit()
+
+        mutated: list[uuid.UUID] = []
+
+        async def guarded_hook(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = tx_session
+            if dry_run:
+                if workspace_id == ws2.id:
+                    raise TracecatValidationError("active S3 source")
+                if workspace_id == ws3.id:
+                    raise TracecatManagementError("teardown still running")
+                return
+            mutated.append(workspace_id)
+
+        _install(monkeypatch, _entry("guarded", guarded_hook))
+
+        with pytest.raises(TracecatValidationError) as exc_info:
+            await delete_organization_with_cleanup(
+                session, organization=org, operator_user_id=uuid.uuid4()
+            )
+
+        message = str(exc_info.value)
+        assert f"ws-blocked-a ({ws2.id}): active S3 source" in message
+        assert f"ws-blocked-b ({ws3.id}): teardown still running" in message
+        assert "ws-clean" not in message
+        assert mutated == []
+
+    async def test_delete_organization_preflight_passes_and_runs_all_hooks(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+    ) -> None:
+        org = Organization(
+            id=uuid.uuid4(),
+            name="Preflight clear org",
+            slug=f"preflight-clear-{uuid.uuid4().hex[:8]}",
+            is_active=True,
+        )
+        ws_ids = sorted(uuid.uuid4() for _ in range(3))
+        ws1 = Workspace(id=ws_ids[0], name="ws-1", organization_id=org.id)
+        ws2 = Workspace(id=ws_ids[1], name="ws-2", organization_id=org.id)
+        ws3 = Workspace(id=ws_ids[2], name="ws-3", organization_id=org.id)
+        session.add_all([org, ws1, ws2, ws3])
+        await session.commit()
+
+        events: list[tuple[str, str, uuid.UUID]] = []
+
+        async def guarded_hook(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = tx_session
+            events.append(("guarded", "check" if dry_run else "delete", workspace_id))
+
+        async def legacy_hook(
+            tx_session: AsyncSession, workspace_id: uuid.UUID
+        ) -> None:
+            _ = tx_session
+            events.append(("legacy", "delete", workspace_id))
+
+        _install(
+            monkeypatch,
+            _entry("guarded", guarded_hook),
+            _entry("legacy", legacy_hook),
+        )
+
+        await delete_organization_with_cleanup(
+            session, organization=org, operator_user_id=uuid.uuid4()
+        )
+        await session.commit()
+
+        assert events == [
+            ("guarded", "check", ws1.id),
+            ("guarded", "check", ws2.id),
+            ("guarded", "check", ws3.id),
+            ("guarded", "delete", ws1.id),
+            ("legacy", "delete", ws1.id),
+            ("guarded", "delete", ws2.id),
+            ("legacy", "delete", ws2.id),
+            ("guarded", "delete", ws3.id),
+            ("legacy", "delete", ws3.id),
+        ]
+        assert (
+            await session.scalar(select(Organization).where(Organization.id == org.id))
+            is None
+        )
+
+    async def test_check_hook_committing_session_raises_and_aborts_org_delete(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+    ) -> None:
+        org = Organization(
+            id=uuid.uuid4(),
+            name="Bad preflight commit org",
+            slug=f"bad-preflight-commit-{uuid.uuid4().hex[:8]}",
+            is_active=True,
+        )
+        ws = Workspace(name="ws-1", organization_id=org.id)
+        session.add_all([org, ws])
+        await session.commit()
+
+        async def bad_preflight_hook(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = (workspace_id, dry_run)
+            await tx_session.commit()
+
+        _install(monkeypatch, _entry("bad_commit", bad_preflight_hook))
+
+        with pytest.raises(RuntimeError, match="must not commit or roll back"):
+            await delete_organization_with_cleanup(
+                session, organization=org, operator_user_id=uuid.uuid4()
+            )
+
+        assert (
+            await session.scalar(select(Organization).where(Organization.id == org.id))
+            is not None
         )
 
     async def test_hook_committing_session_raises_and_aborts_delete(
