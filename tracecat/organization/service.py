@@ -65,6 +65,7 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers import SessionID, UserID
 from tracecat.organization.management import (
+    can_view_org_workspace_delete_details,
     delete_organization_with_cleanup,
     validate_organization_delete_confirmation,
 )
@@ -913,6 +914,7 @@ class OrgService(BaseOrgService):
             self.session,
             organization=organization,
             operator_user_id=self.role.user_id,
+            include_workspace_details=can_view_org_workspace_delete_details(self.role),
         )
         await self.session.commit()
         invalidate_org_entitlement_cache(org_id)

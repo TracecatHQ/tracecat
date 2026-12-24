@@ -38,6 +38,7 @@ from tracecat.invitations.service import (
 )
 from tracecat.organization.domains import normalize_domain
 from tracecat.organization.management import (
+    can_view_org_workspace_delete_details,
     create_organization_with_defaults,
     delete_organization_with_cleanup,
     validate_organization_delete_confirmation,
@@ -161,6 +162,7 @@ class AdminOrgService(BasePlatformService):
             self.session,
             organization=org,
             operator_user_id=self.role.user_id,
+            include_workspace_details=can_view_org_workspace_delete_details(self.role),
         )
         await self.session.commit()
         invalidate_org_entitlement_cache(org_id)

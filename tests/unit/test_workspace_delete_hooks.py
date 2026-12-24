@@ -10,10 +10,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_ee.admin.organizations.service import AdminOrgService
 
 from tests.support.membership import grant_workspace_membership
 from tracecat.auth.schemas import UserRole
-from tracecat.auth.types import Role
+from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.db.models import (
     AccessToken,
@@ -24,7 +25,9 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import TracecatManagementError, TracecatValidationError
+from tracecat.organization import management as org_management
 from tracecat.organization.management import delete_organization_with_cleanup
+from tracecat.organization.service import OrgService
 from tracecat.workspaces import delete_hooks
 from tracecat.workspaces.service import WorkspaceService
 
@@ -127,12 +130,19 @@ async def test_check_hooks_skips_legacy_and_var_kwargs_and_collects_refusals(
     fake_session = Mock(spec=AsyncSession)
     fake_session.in_transaction.return_value = False
 
-    reasons = await delete_hooks.check_workspace_delete_hooks(
+    refusals = await delete_hooks.check_workspace_delete_hooks(
         fake_session, uuid.uuid4()
     )
 
     assert calls == [("check_a", True), ("check_b", True)]
-    assert reasons == ["has active sources", "cleanup in progress"]
+    assert refusals == [
+        delete_hooks.WorkspaceDeleteRefusal(
+            hook_name="check_a", reason="has active sources"
+        ),
+        delete_hooks.WorkspaceDeleteRefusal(
+            hook_name="check_b", reason="cleanup in progress"
+        ),
+    ]
 
 
 @pytest.mark.anyio
@@ -503,7 +513,10 @@ class TestWorkspaceDeleteHookTransactions:
 
         with pytest.raises(TracecatValidationError) as exc_info:
             await delete_organization_with_cleanup(
-                session, organization=org, operator_user_id=uuid.uuid4()
+                session,
+                organization=org,
+                operator_user_id=uuid.uuid4(),
+                include_workspace_details=True,
             )
 
         message = str(exc_info.value)
@@ -573,7 +586,10 @@ class TestWorkspaceDeleteHookTransactions:
 
         with pytest.raises(TracecatValidationError) as exc_info:
             await delete_organization_with_cleanup(
-                session, organization=org, operator_user_id=uuid.uuid4()
+                session,
+                organization=org,
+                operator_user_id=uuid.uuid4(),
+                include_workspace_details=True,
             )
 
         message = str(exc_info.value)
@@ -581,6 +597,150 @@ class TestWorkspaceDeleteHookTransactions:
         assert f"ws-blocked-b ({ws3.id}): teardown still running" in message
         assert "ws-clean" not in message
         assert mutated == []
+
+    async def test_delete_organization_visibility_by_role_and_superuser(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+    ) -> None:
+        org = Organization(
+            id=uuid.uuid4(),
+            name="Scoped visibility org",
+            slug=f"scoped-visibility-{uuid.uuid4().hex[:8]}",
+            is_active=True,
+        )
+        ws_ids = sorted(uuid.uuid4() for _ in range(3))
+        ws1 = Workspace(id=ws_ids[0], name="ws-open", organization_id=org.id)
+        ws2 = Workspace(id=ws_ids[1], name="ws-secret-a", organization_id=org.id)
+        ws3 = Workspace(id=ws_ids[2], name="ws-secret-b", organization_id=org.id)
+        session.add_all([org, ws1, ws2, ws3])
+        await session.commit()
+
+        blocked_ids: set[uuid.UUID] = {ws2.id, ws3.id}
+
+        async def guarded_hook(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = tx_session
+            if dry_run and workspace_id in blocked_ids:
+                raise TracecatValidationError("active S3 source")
+
+        _install(monkeypatch, _entry("guarded", guarded_hook))
+        warn_mock = Mock()
+        monkeypatch.setattr(org_management.logger, "warning", warn_mock)
+
+        expected_logged = [
+            {"workspace_id": str(ws2.id), "hooks": ["guarded"]},
+            {"workspace_id": str(ws3.id), "hooks": ["guarded"]},
+        ]
+
+        # 1. Role with org:delete only (no org:workspace:read): generic count only.
+        delete_only_service = OrgService(
+            session=session,
+            role=Role(
+                type="user",
+                organization_id=org.id,
+                user_id=uuid.uuid4(),
+                service_id="tracecat-api",
+                scopes=frozenset({"org:delete"}),
+            ),
+        )
+        with pytest.raises(TracecatValidationError) as exc_delete_only:
+            await delete_only_service.delete_organization(confirmation=org.name)
+
+        delete_only_msg = str(exc_delete_only.value)
+        assert (
+            delete_only_msg
+            == "2 workspaces can't be deleted yet. Ask someone who can see all workspaces."
+        )
+        for leaked in (
+            "ws-secret-a",
+            "ws-secret-b",
+            str(ws2.id),
+            str(ws3.id),
+            "active S3 source",
+        ):
+            assert leaked not in delete_only_msg
+        warn_mock.assert_called_once_with(
+            "Organization deletion refused by workspace delete hooks",
+            organization_id=str(org.id),
+            blocked_workspaces=expected_logged,
+        )
+        warn_mock.reset_mock()
+
+        # Singular phrasing when only one workspace refuses.
+        blocked_ids.remove(ws3.id)
+        with pytest.raises(TracecatValidationError) as exc_single:
+            await delete_only_service.delete_organization(confirmation=org.name)
+        assert (
+            str(exc_single.value)
+            == "1 workspace can't be deleted yet. Ask someone who can see all workspaces."
+        )
+        blocked_ids.add(ws3.id)
+        warn_mock.reset_mock()
+
+        # 2. Role with org:delete + org:workspace:read: full workspace names, IDs, and reasons.
+        org_ws_reader_service = OrgService(
+            session=session,
+            role=Role(
+                type="user",
+                organization_id=org.id,
+                user_id=uuid.uuid4(),
+                service_id="tracecat-api",
+                scopes=frozenset({"org:delete", "org:workspace:read"}),
+            ),
+        )
+        with pytest.raises(TracecatValidationError) as exc_reader:
+            await org_ws_reader_service.delete_organization(confirmation=org.name)
+
+        reader_msg = str(exc_reader.value)
+        assert f"ws-secret-a ({ws2.id}): active S3 source" in reader_msg
+        assert f"ws-secret-b ({ws3.id}): active S3 source" in reader_msg
+        assert "ws-open" not in reader_msg
+        warn_mock.assert_called_once_with(
+            "Organization deletion refused by workspace delete hooks",
+            organization_id=str(org.id),
+            blocked_workspaces=expected_logged,
+        )
+        warn_mock.reset_mock()
+
+        # 3. Platform superuser (even without org:workspace:read in scopes): full details
+        #    on both OrgService and AdminOrgService.
+        superuser_role = Role(
+            type="user",
+            organization_id=org.id,
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+            is_platform_superuser=True,
+            scopes=frozenset({"org:delete"}),
+        )
+        platform_superuser_role = PlatformRole(
+            type="user",
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+        )
+        for call in (
+            OrgService(session=session, role=superuser_role).delete_organization(
+                confirmation=org.name
+            ),
+            AdminOrgService(
+                session=session, role=platform_superuser_role
+            ).delete_organization(org.id, confirmation=org.name),
+        ):
+            with pytest.raises(TracecatValidationError) as exc_su:
+                await call
+            su_msg = str(exc_su.value)
+            assert f"ws-secret-a ({ws2.id}): active S3 source" in su_msg
+            assert f"ws-secret-b ({ws3.id}): active S3 source" in su_msg
+            warn_mock.assert_called_once_with(
+                "Organization deletion refused by workspace delete hooks",
+                organization_id=str(org.id),
+                blocked_workspaces=expected_logged,
+            )
+            warn_mock.reset_mock()
 
     async def test_delete_organization_preflight_passes_and_runs_all_hooks(
         self,

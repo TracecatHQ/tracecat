@@ -14,7 +14,8 @@ from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
-from tracecat.auth.types import Role
+from tracecat.auth.types import PlatformRole, Role
+from tracecat.authz.controls import has_scope
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org
 from tracecat.cases.service import CaseFieldsService
@@ -49,6 +50,7 @@ from tracecat.tiers.service import TierService
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.delete_hooks import (
+    WorkspaceDeleteRefusal,
     check_workspace_delete_hooks,
     run_workspace_delete_hooks,
 )
@@ -253,11 +255,23 @@ def validate_organization_delete_confirmation(
         )
 
 
+def can_view_org_workspace_delete_details(role: Role | PlatformRole) -> bool:
+    """Return whether ``role`` may see workspace names, IDs, and refusal reasons."""
+    if role.is_platform_superuser:
+        return True
+    return (
+        isinstance(role, Role)
+        and role.scopes is not None
+        and has_scope(role.scopes, "org:workspace:read")
+    )
+
+
 async def delete_organization_with_cleanup(
     session: AsyncSession,
     *,
     organization: Organization,
     operator_user_id: uuid.UUID | None,
+    include_workspace_details: bool = False,
 ) -> None:
     """Delete an organization after cleaning up dependent resources.
 
@@ -282,21 +296,38 @@ async def delete_organization_with_cleanup(
             " wait for teardown to finish first."
         )
 
-    refusals: list[str] = []
+    blocked: list[tuple[Workspace, list[WorkspaceDeleteRefusal]]] = []
     for workspace in workspaces:
-        reasons = await check_workspace_delete_hooks(session, workspace.id)
-        if reasons:
-            label = (
-                f"{workspace.name} ({workspace.id})"
-                if workspace.name
-                else str(workspace.id)
+        ws_refusals = await check_workspace_delete_hooks(session, workspace.id)
+        if ws_refusals:
+            blocked.append((workspace, ws_refusals))
+    if blocked:
+        logger.warning(
+            "Organization deletion refused by workspace delete hooks",
+            organization_id=str(organization.id),
+            blocked_workspaces=[
+                {
+                    "workspace_id": str(workspace.id),
+                    "hooks": [refusal.hook_name for refusal in ws_refusals],
+                }
+                for workspace, ws_refusals in blocked
+            ],
+        )
+        if include_workspace_details:
+            refusals = [
+                f"{f'{workspace.name} ({workspace.id})' if workspace.name else str(workspace.id)}: "
+                + ", ".join(dict.fromkeys(refusal.reason for refusal in ws_refusals))
+                for workspace, ws_refusals in blocked
+            ]
+            raise TracecatValidationError(
+                "Cannot delete this organization because some workspaces cannot be"
+                " deleted yet: " + "; ".join(refusals)
             )
-            detail = ", ".join(dict.fromkeys(reasons))
-            refusals.append(f"{label}: {detail}")
-    if refusals:
+        count = len(blocked)
+        noun = "workspace" if count == 1 else "workspaces"
         raise TracecatValidationError(
-            "Cannot delete this organization because some workspaces cannot be"
-            " deleted yet: " + "; ".join(refusals)
+            f"{count} {noun} can't be deleted yet."
+            " Ask someone who can see all workspaces."
         )
 
     org_member_user_ids = select(OrganizationMembership.user_id).where(

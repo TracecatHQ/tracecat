@@ -19,6 +19,7 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from importlib.metadata import entry_points
 from types import MappingProxyType
@@ -40,6 +41,14 @@ _REFUSAL_EXCEPTIONS = (
     TracecatManagementError,
     TracecatConflictError,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceDeleteRefusal:
+    """One hook refusal reported during workspace-deletion preflight."""
+
+    hook_name: str
+    reason: str
 
 
 @runtime_checkable
@@ -143,26 +152,27 @@ def load_workspace_delete_hooks() -> Mapping[str, WorkspaceDeleteHook]:
 
 async def check_workspace_delete_hooks(
     session: AsyncSession, workspace_id: WorkspaceID
-) -> list[str]:
+) -> list[WorkspaceDeleteRefusal]:
     """Run read-only preflight checks for hooks that support ``dry_run``.
 
     Hooks that do not declare a ``dry_run`` parameter are skipped during
     preflight and still run in ``run_workspace_delete_hooks``. User-facing
-    refusal errors are collected as reasons so multi-workspace deletes can
-    report every blocked workspace before mutating anything; unexpected errors
-    and session transaction violations propagate immediately.
+    refusal errors are collected as ``WorkspaceDeleteRefusal`` entries so
+    multi-workspace deletes can log hook names and report blocked workspaces
+    before mutating anything; unexpected errors and session transaction
+    violations propagate immediately.
 
     Args:
         session: Active database session for the deletion transaction.
         workspace_id: ID of the workspace being checked.
 
     Returns:
-        Refusal reasons reported by hooks for this workspace.
+        Refusals reported by hooks for this workspace.
     """
     hooks = load_workspace_delete_hooks()
     if not hooks:
         return []
-    reasons: list[str] = []
+    refusals: list[WorkspaceDeleteRefusal] = []
     for name, hook in hooks.items():
         if not _supports_dry_run(hook):
             continue
@@ -173,10 +183,15 @@ async def check_workspace_delete_hooks(
             await hook(session, workspace_id, dry_run=True)
         except _REFUSAL_EXCEPTIONS as exc:
             _ensure_same_transaction(session, transaction_before, name)
-            reasons.append(str(exc).strip() or type(exc).__name__)
+            refusals.append(
+                WorkspaceDeleteRefusal(
+                    hook_name=name,
+                    reason=str(exc).strip() or type(exc).__name__,
+                )
+            )
         else:
             _ensure_same_transaction(session, transaction_before, name)
-    return reasons
+    return refusals
 
 
 async def run_workspace_delete_hooks(
