@@ -26,3 +26,30 @@
 revision = "c4e7a2d91b05"
 table = "agent_usage_event_pYYYYMM"
 reason = "maintain_agent_usage_event_partitions drops expired monthly partitions at runtime; never a live table."
+
+[[drop]]
+revision = "629ab41fe370"
+table = "case"
+columns = ["case_type_version_id"]
+reason = "The previous release unpinned cases and stopped reading case types."
+
+[[drop]]
+revision = "629ab41fe370"
+table = "case_task"
+columns = ["position"]
+reason = "The previous release converted typed tasks to ordinary tasks."
+
+[[drop]]
+revision = "629ab41fe370"
+table = "case_task_run"
+reason = "The previous release stopped reading and writing case task run snapshots."
+
+[[drop]]
+revision = "629ab41fe370"
+table = "case_type_version"
+reason = "The previous release stopped reading and writing case type versions."
+
+[[drop]]
+revision = "629ab41fe370"
+table = "case_type"
+reason = "The previous release stopped reading and writing case types."

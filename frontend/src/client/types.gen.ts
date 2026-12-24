@@ -4857,7 +4857,6 @@ export type CaseSnapshot = {
   verdict?: CaseVerdict | null
   assignee_id?: string | null
   parent_id?: string | null
-  case_type_version_id?: string | null
   /**
    * The payload, or a truncation stub if too large.
    */
@@ -4912,7 +4911,6 @@ export type CaseState = {
   verdict?: CaseVerdict | null
   assignee_id?: string | null
   parent_id?: string | null
-  case_type_version_id?: string | null
   /**
    * The payload, or a truncation stub if too large.
    */

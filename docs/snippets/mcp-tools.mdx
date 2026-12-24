@@ -637,7 +637,7 @@
 <ResponseField name="get_case_state_at" type="tool">
   Rebuild a case as it was at a past moment, from the snapshot taken when it was created plus every change recorded up to `at`. Use get_case for the current case.
 
-  Needs `case:read`. `case` holds `id`, `case_number`, `summary`, `description`, `status`, `priority`, `severity`, `verdict`, `assignee_id`, `parent_id`, `case_type_version_id`, `payload`, `fields` (by field name), `tags` (each `id` and `ref`) and `dropdowns` (by definition ID, each `ref` and `option_id`). Comments, tasks and attachments are not part of the state. A field renamed since keeps its old name. An oversized summary, description or payload reads as `{"truncated": true, "sha256": ..., "bytes": ...}`. A case deleted by `at` has `deleted` true and its last state. `applied_change_ids` lists the changes used, oldest first.
+  Needs `case:read`. `case` holds `id`, `case_number`, `summary`, `description`, `status`, `priority`, `severity`, `verdict`, `assignee_id`, `parent_id`, `payload`, `fields` (by field name), `tags` (each `id` and `ref`) and `dropdowns` (by definition ID, each `ref` and `option_id`). Comments, tasks and attachments are not part of the state. A field renamed since keeps its old name. An oversized summary, description or payload reads as `{"truncated": true, "sha256": ..., "bytes": ...}`. A case deleted by `at` has `deleted` true and its last state. `applied_change_ids` lists the changes used, oldest first.
 
   Fails when the case was created after `at`, or when its history cannot be rebuilt: it predates change recording, or its snapshot was too large to store.
 </ResponseField>

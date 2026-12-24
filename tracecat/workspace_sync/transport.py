@@ -617,7 +617,9 @@ class BaseWorkspaceSyncTransport(BaseWorkspaceService):
             if manifest_content is not None:
                 files[MANIFEST_FILENAME] = manifest_content
                 try:
-                    manifest = workspace_manifest_from_json(manifest_content)
+                    manifest = workspace_manifest_from_json(
+                        manifest_content, blob_paths=paths
+                    )
                     resource_roots = manifest_resource_roots(manifest)
                 except Exception:
                     pass

@@ -100,6 +100,31 @@ To update Tracecat, update the Terraform variable `tracecat_image_tag` to the la
 Data migrations are non-trivial operations.
 We recommend backing up your database before running migrations, especially in a production environment.
 
+### Upgrading from 1.6.0 after the Case Types schema is removed
+
+Before you upgrade to a release that drops the Case Types tables, upgrade to
+the intermediate release that removes Case Types from the app but keeps the
+database schema. Wait for that rollout to finish across all Tracecat services
+before running the schema-drop migration.
+
+<Warning>
+  If you skip the intermediate release, stop all Tracecat application
+  processes, including the API, workers, and action gateway, before you run
+  migrations. Keep them stopped until migrations finish, then start the new
+  version. An old process can fail on ordinary case reads once the migration
+  drops the columns it expects.
+</Warning>
+
+Before upgrading, remove old `case_types/` folders and Case Types entries in
+`tracecat.json` and managed package include files. Git Sync accepts the old
+default manifest path when the folder is empty, but rejects a declared path
+that still contains Case Types files. Finish any pending Git Sync operations and
+create new previews after upgrading. Old Case Types bookmarks no longer
+redirect; use the workspace's Cases page instead.
+
+The migration keeps case history but removes the retired Case Types reference
+from historical snapshots.
+
 <Info>
 If the API service fails to spin up due to a data migration error, do not worry.
 Your data is still intact. Make sure you backup the core Tracecat database:
