@@ -97,9 +97,9 @@ export function PinDefaultButton({
             onToggle()
           }}
           className={cn(
-            "mr-2 flex shrink-0 cursor-pointer items-center justify-center rounded outline-none transition-opacity focus:text-foreground focus:opacity-100 data-[highlighted]:text-foreground data-[highlighted]:opacity-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
+            "mr-2.5 flex shrink-0 cursor-pointer items-center justify-center rounded outline-none transition-opacity focus:text-foreground focus:opacity-100 data-[highlighted]:text-foreground data-[highlighted]:opacity-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
             pinned
-              ? "px-0.5 text-[10px] font-medium text-muted-foreground opacity-100 hover:text-foreground"
+              ? "text-[10px] font-medium text-muted-foreground opacity-100 hover:text-foreground"
               : "size-5 p-0 text-muted-foreground opacity-0 hover:bg-foreground/10 hover:text-foreground group-hover/item:opacity-100"
           )}
         >
@@ -133,7 +133,7 @@ function OrganizationScopeItem({ label }: { label: string | undefined }) {
         <button
           type="button"
           aria-label={`Switch organization (${label})`}
-          className="-mx-1 flex max-w-44 items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
+          className="-ml-2.5 flex max-w-44 items-center gap-1.5 rounded-md px-2.5 py-1 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
         >
           <span className="truncate">{label}</span>
           <ChevronsUpDownIcon className="size-3 shrink-0 opacity-60" />
@@ -223,7 +223,7 @@ function WorkspaceScopeItem({ label }: { label: string | undefined }) {
         <button
           type="button"
           aria-label={`Switch workspace (${label})`}
-          className="-mx-1 flex max-w-44 items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
+          className="flex max-w-44 items-center gap-1.5 rounded-md px-2.5 py-1 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
         >
           <span className="truncate">{label}</span>
           <ChevronsUpDownIcon className="size-3 shrink-0 opacity-60" />
