@@ -10,7 +10,8 @@ const INTAKE = ["form:read", "form:submit"]
 
 function renderLanding(
   scopes: Record<string, string[] | Error>,
-  lastViewedWorkspaceId?: string
+  lastViewedWorkspaceId?: string,
+  pinnedWorkspaceId?: string
 ) {
   jest
     .mocked(usersGetMyScopes)
@@ -24,6 +25,7 @@ function renderLanding(
     () =>
       useLandingWorkspace({
         workspaces: workspaces as WorkspaceReadMinimal[],
+        pinnedWorkspaceId,
         lastViewedWorkspaceId,
         enabled: true,
       }),
@@ -111,4 +113,43 @@ it.each([
 
   expect(result.current).toBeUndefined()
   await waitFor(() => expect(result.current).toBe(landing))
+})
+
+it("tries the pinned workspace before the last-viewed workspace and falls back when unreadable", async () => {
+  const pinnedFirst = renderLanding(
+    { a: ["workspace:read"], b: ["workspace:read"], c: ["workspace:read"] },
+    "b",
+    "c"
+  )
+  await waitFor(() => expect(pinnedFirst.current).toBe("c"))
+  expect(askedFor()).toEqual(["c"])
+
+  jest.mocked(usersGetMyScopes).mockClear()
+  const pinnedUnreadable = renderLanding(
+    { a: ["workspace:read"], b: ["workspace:read"], c: INTAKE },
+    "b",
+    "c"
+  )
+  await waitFor(() => expect(pinnedUnreadable.current).toBe("b"))
+  expect(askedFor()).toEqual(["c", "b"])
+})
+
+it("returns undefined while disabled instead of falling back to the first workspace", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } })
+  const { result } = renderHook(
+    () =>
+      useLandingWorkspace({
+        workspaces: [{ id: "a" }, { id: "b" }] as WorkspaceReadMinimal[],
+        pinnedWorkspaceId: undefined,
+        lastViewedWorkspaceId: undefined,
+        enabled: false,
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    }
+  )
+  expect(result.current).toBeUndefined()
+  expect(askedFor()).toEqual([])
 })

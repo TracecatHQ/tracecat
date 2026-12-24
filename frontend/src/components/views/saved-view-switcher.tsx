@@ -343,12 +343,12 @@ export function SavedViewMenu({
                   <CommandSeparator />
                   <CommandGroup>
                     <CommandItem
-                      value="new view"
+                      value="save new view"
                       onSelect={() => openEditor({ kind: "create" })}
                       className="flex items-center gap-2 text-xs"
                     >
                       <LayersPlusIcon className="size-3.5 shrink-0" />
-                      New view from current filters
+                      Save new view
                     </CommandItem>
                   </CommandGroup>
                 </>

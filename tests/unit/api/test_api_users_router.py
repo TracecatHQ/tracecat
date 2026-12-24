@@ -109,3 +109,69 @@ async def test_change_password_route_returns_error_code(
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.json()["detail"]["code"] == "invalid_current_password"
     assert user_manager.change_password.await_args.kwargs["current_token"] == "current"
+
+
+@pytest.mark.anyio
+async def test_patch_current_user_merges_and_clears_default_settings(
+    client: TestClient, test_admin_role: Role
+) -> None:
+    user_manager = AsyncMock()
+    user = _override_user_and_manager(user_manager)
+    org_a = str(uuid.uuid4())
+    org_b = str(uuid.uuid4())
+    ws_a = str(uuid.uuid4())
+    ws_b = str(uuid.uuid4())
+    user.settings = {
+        "theme": "dark",
+        "default_organization_id": org_a,
+        "default_workspaces": {org_a: ws_a},
+    }
+    user_manager.update.return_value = user
+
+    response = client.patch(
+        "/users/me",
+        json={"settings": {"default_workspaces": {org_b: ws_b}}},
+    )
+    assert response.status_code == status.HTTP_200_OK
+    merged = user_manager.update.await_args.args[0].settings
+    assert merged == {
+        "theme": "dark",
+        "default_organization_id": org_a,
+        "default_workspaces": {org_a: ws_a, org_b: ws_b},
+    }
+
+    user.settings = merged
+    response = client.patch(
+        "/users/me",
+        json={
+            "settings": {
+                "default_organization_id": None,
+                "default_workspaces": {org_a: None},
+            }
+        },
+    )
+    assert response.status_code == status.HTTP_200_OK
+    cleared = user_manager.update.await_args.args[0].settings
+    assert cleared == {
+        "theme": "dark",
+        "default_workspaces": {org_b: ws_b},
+    }
+
+
+@pytest.mark.anyio
+async def test_patch_current_user_rejects_invalid_default_settings(
+    client: TestClient, test_admin_role: Role
+) -> None:
+    user_manager = AsyncMock()
+    _override_user_and_manager(user_manager)
+
+    for bad_settings in (
+        {"default_organization_id": "not-a-uuid"},
+        {"default_workspaces": "not-a-dict"},
+        {"default_workspaces": {"not-a-uuid": str(uuid.uuid4())}},
+        {"default_workspaces": {str(uuid.uuid4()): "not-a-uuid"}},
+    ):
+        response = client.patch("/users/me", json={"settings": bad_settings})
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+    user_manager.update.assert_not_awaited()

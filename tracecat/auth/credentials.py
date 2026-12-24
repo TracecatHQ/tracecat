@@ -557,6 +557,37 @@ async def _require_workspace_membership(
 
 
 ACTIVE_ORG_COOKIE = "tracecat:active-org-id"
+DEFAULT_ORGANIZATION_ID_SETTING = "default_organization_id"
+
+
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+async def _is_active_org_member(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+) -> bool:
+    membership_stmt = (
+        select(OrganizationMembership.organization_id)
+        .join(
+            Organization,
+            Organization.id == OrganizationMembership.organization_id,
+        )
+        .where(
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.organization_id == organization_id,
+            Organization.is_active.is_(True),
+        )
+    )
+    return (await session.execute(membership_stmt)).scalar_one_or_none() is not None
 
 
 async def _resolve_org_for_regular_user(
@@ -566,40 +597,33 @@ async def _resolve_org_for_regular_user(
 ) -> uuid.UUID:
     """Resolve organization context for a regular user from their memberships.
 
-    Honors the ``tracecat:active-org-id`` cookie when the user is a confirmed
-    member of the cookie's organization. The cookie is an untrusted hint —
-    membership is re-validated here on every request, so a tampered or stale
+    Resolution order:
+    1. ``tracecat:active-org-id`` cookie (in-session org switcher).
+    2. ``user.settings["default_organization_id"]`` (user-pinned default org).
+    3. Oldest active organization membership.
+
+    Both the cookie and saved setting are untrusted hints — active membership
+    is re-validated here on every request, so a tampered, stale, or revoked
     value cannot grant access to an org the user does not belong to.
 
     Raises:
         HTTPException(400): If user has no org memberships.
     """
-    if cookie_value := (
+    cookie_org_id = _parse_uuid(
         request.cookies.get("tracecat%3Aactive-org-id")
         or request.cookies.get(ACTIVE_ORG_COOKIE)
+    )
+    if cookie_org_id is not None and await _is_active_org_member(
+        session, user_id=user.id, organization_id=cookie_org_id
     ):
-        try:
-            cookie_org_id = uuid.UUID(cookie_value)
-        except ValueError:
-            cookie_org_id = None
-        if cookie_org_id is not None:
-            membership_stmt = (
-                select(OrganizationMembership.organization_id)
-                .join(
-                    Organization,
-                    Organization.id == OrganizationMembership.organization_id,
-                )
-                .where(
-                    OrganizationMembership.user_id == user.id,
-                    OrganizationMembership.organization_id == cookie_org_id,
-                    Organization.is_active.is_(True),
-                )
-            )
-            membership_row = (
-                await session.execute(membership_stmt)
-            ).scalar_one_or_none()
-            if membership_row is not None:
-                return cookie_org_id
+        return cookie_org_id
+
+    if isinstance(user.settings, dict):
+        pinned_org_id = _parse_uuid(user.settings.get(DEFAULT_ORGANIZATION_ID_SETTING))
+        if pinned_org_id is not None and await _is_active_org_member(
+            session, user_id=user.id, organization_id=pinned_org_id
+        ):
+            return pinned_org_id
 
     org_mem_stmt = (
         select(OrganizationMembership.organization_id)

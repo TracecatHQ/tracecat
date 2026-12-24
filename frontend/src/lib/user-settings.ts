@@ -1,94 +1,68 @@
-export type DefaultWorkspacePreference =
-  | {
-      strategy: "last_viewed"
-    }
-  | {
-      strategy: "specific"
-      workspaceId: string | null
-    }
-
-const DEFAULT_WORKSPACE_PREFERENCE: DefaultWorkspacePreference = {
-  strategy: "last_viewed",
-}
+const DEFAULT_ORGANIZATION_ID_KEY = "default_organization_id"
+const DEFAULT_WORKSPACES_KEY = "default_workspaces"
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function getDefaultWorkspacePreference(
+/** Return the user's pinned default organization ID, if set. */
+export function getDefaultOrganizationId(
   settings?: Record<string, unknown>
-): DefaultWorkspacePreference {
+): string | null {
   if (!isRecord(settings)) {
-    return DEFAULT_WORKSPACE_PREFERENCE
+    return null
   }
-
-  const defaultWorkspace = settings.default_workspace
-
-  if (isRecord(defaultWorkspace)) {
-    const strategy = defaultWorkspace.strategy
-    const workspaceId = defaultWorkspace.workspace_id
-
-    if (strategy === "specific") {
-      return {
-        strategy: "specific",
-        workspaceId:
-          typeof workspaceId === "string" && workspaceId.length > 0
-            ? workspaceId
-            : null,
-      }
-    }
-
-    if (strategy === "last_viewed") {
-      return DEFAULT_WORKSPACE_PREFERENCE
-    }
-
-    if (typeof workspaceId === "string") {
-      return {
-        strategy: "specific",
-        workspaceId,
-      }
-    }
-  }
-
-  const legacyDefaultWorkspaceId = settings.default_workspace_id
-  if (typeof legacyDefaultWorkspaceId === "string") {
-    return {
-      strategy: "specific",
-      workspaceId: legacyDefaultWorkspaceId,
-    }
-  }
-
-  return DEFAULT_WORKSPACE_PREFERENCE
+  const value = settings[DEFAULT_ORGANIZATION_ID_KEY]
+  return typeof value === "string" && value.length > 0 ? value : null
 }
 
-export function withDefaultWorkspacePreference(
+/** Return the user's pinned default workspace ID for a given organization. */
+export function getDefaultWorkspaceId(
   settings: Record<string, unknown> | undefined,
-  preference: DefaultWorkspacePreference
+  organizationId: string | undefined
+): string | null {
+  if (!organizationId || !isRecord(settings)) {
+    return null
+  }
+  const map = settings[DEFAULT_WORKSPACES_KEY]
+  if (!isRecord(map)) {
+    return null
+  }
+  const value = map[organizationId]
+  return typeof value === "string" && value.length > 0 ? value : null
+}
+
+/** Return true when the user has pinned a default workspace in at least one org. */
+export function hasAnyDefaultWorkspace(
+  settings?: Record<string, unknown>
+): boolean {
+  if (!isRecord(settings)) {
+    return false
+  }
+  const map = settings[DEFAULT_WORKSPACES_KEY]
+  if (!isRecord(map)) {
+    return false
+  }
+  return Object.values(map).some(
+    (value) => typeof value === "string" && value.length > 0
+  )
+}
+
+/** Build a partial `user.settings` patch to pin or unpin the default organization. */
+export function buildDefaultOrganizationPatch(
+  organizationId: string | null
 ): Record<string, unknown> {
-  const nextSettings: Record<string, unknown> = isRecord(settings)
-    ? { ...settings }
-    : {}
+  return { [DEFAULT_ORGANIZATION_ID_KEY]: organizationId }
+}
 
-  nextSettings.default_workspace =
-    preference.strategy === "specific"
-      ? {
-          strategy: "specific",
-          workspace_id: preference.workspaceId ?? null,
-        }
-      : {
-          strategy: "last_viewed",
-        }
-
-  if (
-    "default_workspace_id" in nextSettings &&
-    preference.strategy === "last_viewed"
-  ) {
-    delete nextSettings.default_workspace_id
+/** Build a partial `user.settings` patch to pin or unpin an organization's default workspace. */
+export function buildDefaultWorkspacePatch(
+  organizationId: string,
+  workspaceId: string | null
+): Record<string, unknown> {
+  return {
+    [DEFAULT_WORKSPACES_KEY]: {
+      [organizationId]: workspaceId,
+    },
   }
-
-  if (preference.strategy === "specific") {
-    nextSettings.default_workspace_id = preference.workspaceId ?? null
-  }
-
-  return nextSettings
 }

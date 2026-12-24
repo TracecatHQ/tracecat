@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi_users import InvalidPasswordException
@@ -46,6 +46,50 @@ def _credential_change_http_error(e: CredentialChangeError) -> HTTPException:
     )
 
 
+def _merge_user_settings(
+    existing: dict[str, Any] | None, patch: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge a partial settings update into the user's existing JSONB settings.
+
+    Setting ``default_organization_id`` to ``None`` unpins the default org.
+    Setting ``default_workspaces[org_id]`` to ``None`` unpins that org's
+    default workspace without affecting other orgs.
+    """
+    merged: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+    for key, value in patch.items():
+        if key == "default_organization_id":
+            if value is None:
+                merged.pop("default_organization_id", None)
+            else:
+                merged["default_organization_id"] = value
+        elif key == "default_workspaces":
+            if value is None:
+                merged.pop("default_workspaces", None)
+            else:
+                existing_map = merged.get("default_workspaces")
+                next_map: dict[str, str] = (
+                    {
+                        k: v
+                        for k, v in existing_map.items()
+                        if isinstance(k, str) and isinstance(v, str)
+                    }
+                    if isinstance(existing_map, dict)
+                    else {}
+                )
+                for org_id, workspace_id in value.items():
+                    if workspace_id is None:
+                        next_map.pop(org_id, None)
+                    else:
+                        next_map[org_id] = workspace_id
+                if next_map:
+                    merged["default_workspaces"] = next_map
+                else:
+                    merged.pop("default_workspaces", None)
+        else:
+            merged[key] = value
+    return merged
+
+
 @router.patch("/me", name="users:patch_current_user", tags=["users"])
 async def patch_current_user(
     *,
@@ -60,7 +104,10 @@ async def patch_current_user(
     Replaces the fastapi-users route, which also accepted email and password
     without the current password.
     """
-    update = UserUpdate.model_validate(params.model_dump(exclude_unset=True))
+    payload = params.model_dump(exclude_unset=True)
+    if "settings" in payload and payload["settings"] is not None:
+        payload["settings"] = _merge_user_settings(user.settings, payload["settings"])
+    update = UserUpdate.model_validate(payload)
     try:
         updated = await user_manager.update(update, user, safe=True, request=request)
     except PermissionsException as e:
