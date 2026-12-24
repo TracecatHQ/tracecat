@@ -18,6 +18,9 @@ from temporalio.worker.workflow_sandbox import (
 )
 
 _MIN_CONCURRENT_WORKFLOW_TASKS = 2
+# Workflows terminated on the server can stay cached until the cache is full. At
+# about 2-3 MiB each, the SDK default of 1,000 outgrows a 2 GiB pod.
+_DEFAULT_MAX_CACHED_WORKFLOWS = 200
 
 with workflow.unsafe.imports_passed_through():
     import uvloop
@@ -152,12 +155,20 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
     max_concurrent_workflow_tasks = (
         int(workflow_tasks_env) if workflow_tasks_env else None
     )
-    # Workflow caching is always on here, which needs at least 2 slots.
+    max_cached_workflows = int(
+        os.environ.get("TEMPORAL__MAX_CACHED_WORKFLOWS")
+        or _DEFAULT_MAX_CACHED_WORKFLOWS
+    )
+    if max_cached_workflows < 0:
+        raise ValueError("TEMPORAL__MAX_CACHED_WORKFLOWS must be at least 0.")
     if (
-        max_concurrent_workflow_tasks is not None
+        max_cached_workflows > 0
+        and max_concurrent_workflow_tasks is not None
         and max_concurrent_workflow_tasks < _MIN_CONCURRENT_WORKFLOW_TASKS
     ):
-        raise ValueError("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2.")
+        raise ValueError(
+            "TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2 when workflow caching is enabled."
+        )
 
     logger.info("Starting AgentWorker")
     log_loaded_internal_tool_plugins()
@@ -204,6 +215,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 interceptors=interceptors,
                 max_concurrent_activities=max_concurrent,
                 max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
+                max_cached_workflows=max_cached_workflows,
                 disable_eager_activity_execution=config.TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION,
                 activity_executor=executor,
                 graceful_shutdown_timeout=timedelta(seconds=30),
@@ -211,6 +223,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 logger.info(
                     "AgentWorker started, ctrl+c to exit",
                     max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
+                    max_cached_workflows=max_cached_workflows,
                 )
                 await shutdown_event.wait()
                 logger.info("AgentWorker shutdown requested")

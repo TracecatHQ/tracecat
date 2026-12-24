@@ -1498,7 +1498,8 @@ TEMPORAL__MAX_CACHED_WORKFLOWS = int(
     os.environ.get("TEMPORAL__MAX_CACHED_WORKFLOWS") or 1000
 )
 """Workflows the DSL worker keeps cached in memory (Temporal SDK default 1000).
-Lower it to bound worker memory; 0 disables the cache and sticky queues."""
+Lower it to bound worker memory; 0 disables the cache and sticky queues.
+The agent worker reads the same variable but defaults to 200."""
 
 # === Rate Limiting === #
 TRACECAT__RATE_LIMIT_ENABLED = env_bool("TRACECAT__RATE_LIMIT_ENABLED", default=True)
