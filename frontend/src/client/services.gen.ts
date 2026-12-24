@@ -168,6 +168,8 @@ import type {
   AgentChannelBotsDisconnectBotResponse,
   AgentChannelBotsGetBotAppManifestData,
   AgentChannelBotsGetBotAppManifestResponse,
+  AgentChannelBotsGetSlackUdfAuthData,
+  AgentChannelBotsGetSlackUdfAuthResponse,
   AgentChannelBotsInstallBotData,
   AgentChannelBotsInstallBotResponse,
   AgentChannelBotsInstallPlatformBotData,
@@ -190,6 +192,8 @@ import type {
   AgentChannelBotsSetBotRouteResponse,
   AgentChannelBotsUpdateBotData,
   AgentChannelBotsUpdateBotResponse,
+  AgentChannelBotsUpdateSlackUdfAuthData,
+  AgentChannelBotsUpdateSlackUdfAuthResponse,
   AgentChannelsCreateChannelTokenData,
   AgentChannelsCreateChannelTokenResponse,
   AgentChannelsDeleteChannelTokenData,
@@ -1066,6 +1070,8 @@ import type {
   SecretsGetAwsAssumeRoleAccessResponse,
   SecretsGetSecretByNameData,
   SecretsGetSecretByNameResponse,
+  SecretsGetSlackChannelBotSecretAuthData,
+  SecretsGetSlackChannelBotSecretAuthResponse,
   SecretsListAuthorizedSecretStoresData,
   SecretsListAuthorizedSecretStoresResponse,
   SecretsListSecretDefinitionsData,
@@ -4035,6 +4041,55 @@ export const agentChannelBotsCreateBot = (
   return __request(OpenAPI, {
     method: "POST",
     url: "/workspaces/{workspace_id}/agent/channel-bots",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Slack Udf Auth
+ * Get which Slack channel bot provides default-environment Slack UDF auth.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns SlackChannelBotUdfAuthRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsGetSlackUdfAuth = (
+  data: AgentChannelBotsGetSlackUdfAuthData
+): CancelablePromise<AgentChannelBotsGetSlackUdfAuthResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/slack-udf-auth",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Slack Udf Auth
+ * Select or clear the Slack channel bot for default-environment Slack UDF auth.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SlackChannelBotUdfAuthRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsUpdateSlackUdfAuth = (
+  data: AgentChannelBotsUpdateSlackUdfAuthData
+): CancelablePromise<AgentChannelBotsUpdateSlackUdfAuthResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/slack-udf-auth",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -16235,6 +16290,29 @@ export const secretsGetAwsAssumeRoleAccess = (
   return __request(OpenAPI, {
     method: "GET",
     url: "/workspaces/{workspace_id}/secrets/aws-assume-role",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Slack Channel Bot Secret Auth
+ * Get whether default-env Slack UDFs are backed by a workspace Slack channel bot.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns SlackChannelBotUdfAuthRead Successful Response
+ * @throws ApiError
+ */
+export const secretsGetSlackChannelBotSecretAuth = (
+  data: SecretsGetSlackChannelBotSecretAuthData
+): CancelablePromise<SecretsGetSlackChannelBotSecretAuthResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/secrets/channel-bot-auth/slack",
     path: {
       workspace_id: data.workspaceId,
     },

@@ -76,6 +76,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { useSlackUdfChannelBotAuth } from "@/hooks/use-agent-channel-bots"
 import { getApiErrorDetail, type TracecatApiError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
@@ -157,6 +158,12 @@ export function WorkspaceChannelsTable({
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [addingTo, setAddingTo] = useState<AgentChannelBotRead | null>(null)
   const canUpdate = useScopeCheck("agent:update") === true
+  const canRead = useScopeCheck("agent:read") === true
+  const hasSlackBot = bots.some((bot) => bot.provider === "slack")
+  const { slackUdfAuth } = useSlackUdfChannelBotAuth(workspaceId, {
+    enabled: canRead && hasSlackBot,
+    source: "channel-bots",
+  })
   const table = useReactTable({
     data: rows,
     columns: COLUMNS,
@@ -182,6 +189,7 @@ export function WorkspaceChannelsTable({
     chatAgents,
     canUpdate,
     managingBotId,
+    slackUdfBotId: slackUdfAuth?.is_active ? slackUdfAuth.bot_id : null,
     onManage,
   }
 

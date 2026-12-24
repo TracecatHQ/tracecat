@@ -23,6 +23,10 @@ jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: () => ({ hasEntitlement: () => false }),
 }))
 
+jest.mock("@/hooks/use-agent-channel-bots", () => ({
+  useSlackUdfChannelBotAuth: () => ({ data: undefined }),
+}))
+
 jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: () => true,
 }))

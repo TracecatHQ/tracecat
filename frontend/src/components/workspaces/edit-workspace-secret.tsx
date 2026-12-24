@@ -47,6 +47,8 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
+import { SlackChannelBotAuthAlert } from "@/components/workspaces/slack-channel-bot-auth-notice"
+import { useSlackUdfChannelBotAuth } from "@/hooks/use-agent-channel-bots"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { useWorkspaceSecrets, type WorkspaceSecretListItem } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
@@ -230,6 +232,20 @@ export function EditCredentialsDialog({
   const { control, register, reset } = methods
   const oktaAuthMethod = methods.watch("okta_auth_method")
   const oktaDpopEnabled = methods.watch("okta_dpop_enabled")
+  const isSlackSecret = selectedSecret?.name === "slack"
+  const { slackUdfAuth } = useSlackUdfChannelBotAuth(workspaceId, {
+    enabled: Boolean(isDialogOpen && workspaceId && isSlackSecret),
+    source: "secrets",
+  })
+  const effectiveEnvironment = (
+    methods.watch("environment")?.trim() ||
+    selectedSecret?.environment?.trim() ||
+    "default"
+  ).toLowerCase()
+  const showSlackChannelBotNotice =
+    isSlackSecret &&
+    effectiveEnvironment === "default" &&
+    slackUdfAuth?.is_active === true
 
   React.useEffect(() => {
     if (selectedSecret) {
@@ -700,6 +716,12 @@ export function EditCredentialsDialog({
             className="flex min-h-0 flex-1 flex-col"
           >
             <DialogBody>
+              {showSlackChannelBotNotice && slackUdfAuth ? (
+                <SlackChannelBotAuthAlert
+                  workspaceId={workspaceId}
+                  auth={slackUdfAuth}
+                />
+              ) : null}
               {selectedSecret?.is_corrupted && (
                 <Alert>
                   <AlertTriangleIcon className="size-4 !text-amber-600" />

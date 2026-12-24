@@ -50,11 +50,14 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
+import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/use-toast"
 import {
   useChannelBotsBusy,
   useInstallPlatformChannelBot,
+  useSlackUdfChannelBotAuth,
   useUpdateAgentChannelBot,
+  useUpdateSlackUdfChannelBotAuth,
 } from "@/hooks/use-agent-channel-bots"
 import { useAgentPresetApprovers } from "@/hooks/use-agent-preset-approvers"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
@@ -113,6 +116,12 @@ export function ChannelBotManageSheet({
               presetId={bot.agent_preset_id}
               agentName={agentName}
             />
+          </>
+        ) : null}
+        {bot.provider === "slack" ? (
+          <>
+            <Separator />
+            <SlackUdfAuthSection workspaceId={workspaceId} bot={bot} />
           </>
         ) : null}
         <Separator />
@@ -360,6 +369,97 @@ function permissionsLabel(missing: number, updateNeeded: boolean): string {
     return `${missing} missing`
   }
   return updateNeeded ? "Update needed" : "Up to date"
+}
+
+/** Toggle using this Slack bot's token for default-environment Slack UDFs. */
+function SlackUdfAuthSection({
+  workspaceId,
+  bot,
+}: {
+  workspaceId: string
+  bot: AgentChannelBotRead
+}) {
+  const canRead = useScopeCheck("agent:read") === true
+  const canUpdateAgent = useScopeCheck("agent:update") === true
+  const canUpdateSecret = useScopeCheck("secret:update") === true
+  const canEdit = canUpdateAgent && canUpdateSecret
+  const { slackUdfAuth, slackUdfAuthIsLoading } = useSlackUdfChannelBotAuth(
+    workspaceId,
+    { enabled: canRead, source: "channel-bots" }
+  )
+  const { updateSlackUdfAuth, updateSlackUdfAuthIsPending } =
+    useUpdateSlackUdfChannelBotAuth(workspaceId)
+  const busy = useChannelBotsBusy(workspaceId)
+
+  const isSelected = slackUdfAuth?.bot_id === bot.id
+  const anotherSelected =
+    slackUdfAuth?.bot_id != null && slackUdfAuth.bot_id !== bot.id
+  const isActiveBot = bot.status === "active"
+  const disabled =
+    !canEdit ||
+    slackUdfAuthIsLoading ||
+    updateSlackUdfAuthIsPending ||
+    busy ||
+    (!isSelected && !isActiveBot)
+
+  function handleToggle(checked: boolean): void {
+    updateSlackUdfAuth(checked ? bot.id : null)
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <SectionTitle>Workflow authentication</SectionTitle>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground"
+          asChild
+        >
+          <Link
+            href={`/workspaces/${workspaceId}/integrations?vendor=slack&tab=api`}
+          >
+            Slack integration
+            <ArrowUpRight className="ml-1 size-3.5" />
+          </Link>
+        </Button>
+      </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <label
+            htmlFor={`slack-udf-auth-${bot.id}`}
+            className="text-xs font-medium text-foreground"
+          >
+            Use for Slack UDFs (default environment)
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Takes precedence over the default{" "}
+            <code className="font-mono text-[11px]">slack</code> secret for{" "}
+            <code className="font-mono text-[11px]">tools.slack.*</code>{" "}
+            actions. Non-default environments still use workspace secrets.
+          </p>
+        </div>
+        <Switch
+          id={`slack-udf-auth-${bot.id}`}
+          checked={isSelected}
+          onCheckedChange={handleToggle}
+          disabled={disabled}
+          aria-label="Use for Slack UDFs (default environment)"
+        />
+      </div>
+      {anotherSelected ? (
+        <p className="text-xs text-muted-foreground">
+          Another Slack bot is currently selected. Enabling this switches
+          default-environment Slack UDFs to this bot.
+        </p>
+      ) : null}
+      {!isSelected && !isActiveBot ? (
+        <p className="text-xs text-muted-foreground">
+          Only active Slack bots can be used for UDF authentication.
+        </p>
+      ) : null}
+    </div>
+  )
 }
 
 /** Status, tenant, transport and scopes, then reconnect, pause and disconnect. */

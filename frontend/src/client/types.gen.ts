@@ -15736,6 +15736,50 @@ export type SlackBotInstall = {
 }
 
 /**
+ * Workspace Slack channel bot UDF authentication status (metadata only).
+ */
+export type SlackChannelBotUdfAuthRead = {
+  /**
+   * Selected Slack channel bot ID, or null when disabled.
+   */
+  bot_id?: string | null
+  /**
+   * Whether the selected bot is the platform app or a custom workspace app.
+   */
+  app_owner?: ChannelBotAppOwner | null
+  /**
+   * Current status of the selected Slack channel bot.
+   */
+  status?: ChannelBotStatus | null
+  /**
+   * True when the selected bot is active and has a readable bot token.
+   */
+  is_active?: boolean
+  /**
+   * Default agent preset ID associated with the selected bot.
+   */
+  agent_preset_id?: string | null
+  /**
+   * Name of the default agent preset associated with the selected bot.
+   */
+  agent_name?: string | null
+  /**
+   * Slack workspace/team ID where the selected bot is installed.
+   */
+  provider_tenant_id?: string | null
+}
+
+/**
+ * Request payload to select or clear the workspace's Slack UDF channel bot.
+ */
+export type SlackChannelBotUdfAuthUpdate = {
+  /**
+   * Active Slack channel bot ID to use for default-environment Slack UDFs, or null to disable and fall back to the workspace `slack` secret.
+   */
+  bot_id?: string | null
+}
+
+/**
  * Slack channel token configuration.
  */
 export type SlackChannelTokenConfig = {
@@ -21486,6 +21530,20 @@ export type AgentChannelBotsCreateBotData = {
 
 export type AgentChannelBotsCreateBotResponse = AgentChannelBotRead
 
+export type AgentChannelBotsGetSlackUdfAuthData = {
+  workspaceId: string
+}
+
+export type AgentChannelBotsGetSlackUdfAuthResponse = SlackChannelBotUdfAuthRead
+
+export type AgentChannelBotsUpdateSlackUdfAuthData = {
+  requestBody: SlackChannelBotUdfAuthUpdate
+  workspaceId: string
+}
+
+export type AgentChannelBotsUpdateSlackUdfAuthResponse =
+  SlackChannelBotUdfAuthRead
+
 export type AgentChannelBotsUpdateBotData = {
   botId: string
   requestBody: AgentChannelBotUpdate
@@ -25395,6 +25453,13 @@ export type SecretsGetAwsAssumeRoleAccessData = {
 
 export type SecretsGetAwsAssumeRoleAccessResponse = AwsAssumeRoleAccessRead
 
+export type SecretsGetSlackChannelBotSecretAuthData = {
+  workspaceId: string
+}
+
+export type SecretsGetSlackChannelBotSecretAuthResponse =
+  SlackChannelBotUdfAuthRead
+
 export type SecretsGetSecretByNameData = {
   secretName: string
   workspaceId: string
@@ -28715,6 +28780,34 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: AgentChannelBotRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/slack-udf-auth": {
+    get: {
+      req: AgentChannelBotsGetSlackUdfAuthData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SlackChannelBotUdfAuthRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: AgentChannelBotsUpdateSlackUdfAuthData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SlackChannelBotUdfAuthRead
         /**
          * Validation Error
          */
@@ -35623,6 +35716,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: AwsAssumeRoleAccessRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/channel-bot-auth/slack": {
+    get: {
+      req: SecretsGetSlackChannelBotSecretAuthData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SlackChannelBotUdfAuthRead
         /**
          * Validation Error
          */

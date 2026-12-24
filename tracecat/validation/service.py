@@ -15,6 +15,7 @@ from tracecat_registry._internal.models import (
     RegistrySecret,
 )
 
+from tracecat.agent.channels.bots.udf_auth import get_slack_udf_bot_auth
 from tracecat.auth.types import Role
 from tracecat.db.models import WorkspaceTunnel
 from tracecat.dsl.common import (
@@ -39,6 +40,7 @@ from tracecat.integrations.service import IntegrationService
 from tracecat.logger import logger
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.versions.schemas import RegistryVersionManifest
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.secrets.service import SecretsService, secret_key_names
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -88,14 +90,32 @@ async def validate_single_secret(
 
     results: list[SecretValidationResult] = []
     defined_secret = None
+    slack_bot_provides_token = False
+    if (
+        environment == DEFAULT_SECRETS_ENVIRONMENT
+        and registry_secret.name == "slack"
+        and secrets_service.role is not None
+    ):
+        slack_bot_auth = await get_slack_udf_bot_auth(
+            secrets_service.session, secrets_service.role
+        )
+        slack_bot_provides_token = slack_bot_auth.is_active
+
+    required_keys = frozenset(registry_secret.keys or ())
+    optional_keys = frozenset(registry_secret.optional_keys or ())
+    if slack_bot_provides_token and not (
+        (required_keys - {"SLACK_BOT_TOKEN"}) - optional_keys
+    ):
+        checked_keys.add(checked_key)
+        return []
 
     try:
         defined_secret = await secrets_service.get_secret_by_name(
             registry_secret.name, environment=environment
         )
     except TracecatNotFoundError as e:
-        # If the secret is required, we fail early
-        if not registry_secret.optional:
+        # If the secret is required and not backed by an active Slack channel bot, fail early
+        if not registry_secret.optional and not slack_bot_provides_token:
             secret_repr = f"{registry_secret.name!r} (env: {environment!r})"
             match e.__cause__:
                 case MultipleResultsFound():
@@ -112,14 +132,20 @@ async def validate_single_secret(
                     ),
                 )
             ]
-        # If the secret is optional, we just log and move on
+        # If the secret is optional (or satisfied by a Slack channel bot), continue
     finally:
         checked_keys.add(checked_key)
 
-    # At this point we either have an optional secret, or the secret is defined
+    # At this point we have an optional secret, a defined secret, or an active Slack channel bot
     # Validate secret keys
-    if defined_secret:
-        defined_keys = set(secret_key_names(secrets_service, defined_secret))
+    if defined_secret or slack_bot_provides_token:
+        defined_keys = (
+            set(secret_key_names(secrets_service, defined_secret))
+            if defined_secret is not None
+            else set()
+        )
+        if slack_bot_provides_token:
+            defined_keys.add("SLACK_BOT_TOKEN")
         required_keys = frozenset(registry_secret.keys or ())
         optional_keys = frozenset(registry_secret.optional_keys or ())
 
