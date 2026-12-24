@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, overload
 
+from tracecat.agent.channels.bots.udf_auth import resolve_slack_channel_bot_token
 from tracecat.auth.sandbox import AuthSandbox
 from tracecat.contexts import ctx_env, ctx_role, ctx_run, get_env
 from tracecat.exceptions import ScopeDeniedError, TracecatCredentialsError
@@ -223,15 +224,36 @@ async def resolve_action_secrets(
     )
 
     # Get all basic secrets in one call
+    effective_env = environment if environment is not None else get_runtime_env()
+    requested_basic_names = {path.split(".")[0] for path in all_basic_secrets}
+    slack_channel_bot_token = (
+        await resolve_slack_channel_bot_token(ctx_role.get())
+        if effective_env == DEFAULT_SECRETS_ENVIRONMENT
+        and "slack" in requested_basic_names
+        else None
+    )
+    sandbox_optional_secrets = (
+        optional_basic_secrets | {"slack"}
+        if slack_channel_bot_token is not None
+        else optional_basic_secrets
+    )
+
     secrets: dict[str, Any] = {}
     expires_at: datetime | None = None
     partial = False
     async with AuthSandbox(
         secrets=all_basic_secrets,
-        environment=environment if environment is not None else get_runtime_env(),
-        optional_secrets=optional_basic_secrets,
+        environment=effective_env,
+        optional_secrets=sandbox_optional_secrets,
     ) as sandbox:  # ty: ignore[invalid-context-manager]
         secrets |= sandbox.secrets.copy()
+    if slack_channel_bot_token is not None:
+        slack_secrets = secrets.get("slack")
+        merged_slack = dict(slack_secrets) if isinstance(slack_secrets, dict) else {}
+        merged_slack["SLACK_BOT_TOKEN"] = slack_channel_bot_token.bot_token
+        secrets["slack"] = merged_slack
+        if slack_channel_bot_token.expires_at is not None:
+            expires_at = slack_channel_bot_token.expires_at
     _inject_runtime_aws_external_id(secrets)
 
     # Get oauth integrations (from both action-declared secrets and expression-based secrets)

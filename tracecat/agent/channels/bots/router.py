@@ -39,6 +39,13 @@ from tracecat.agent.channels.bots.schemas import (
     ChannelBotPlatformApp,
     ChannelBotPlatformInstall,
 )
+from tracecat.agent.channels.bots.udf_auth import (
+    SlackChannelBotUdfAuthRead,
+    SlackChannelBotUdfAuthUpdate,
+    clear_slack_udf_bot_auth_if_matches,
+    get_slack_udf_bot_auth,
+    set_slack_udf_bot_auth,
+)
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.auth.credentials import OptionalUserDep
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
@@ -142,6 +149,31 @@ async def create_bot(
     return await _call(admin.create_bot(session, role, params))
 
 
+@router.get("/slack-udf-auth", response_model=SlackChannelBotUdfAuthRead)
+@require_scope("agent:read")
+async def get_slack_udf_auth(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> SlackChannelBotUdfAuthRead:
+    """Get which Slack channel bot provides default-environment Slack UDF auth."""
+    return await get_slack_udf_bot_auth(session, role)
+
+
+@router.put("/slack-udf-auth", response_model=SlackChannelBotUdfAuthRead)
+@require_scope("agent:update", "secret:update")
+async def update_slack_udf_auth(
+    *,
+    params: SlackChannelBotUdfAuthUpdate,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> SlackChannelBotUdfAuthRead:
+    """Select or clear the Slack channel bot for default-environment Slack UDF auth."""
+    result = await _call(set_slack_udf_bot_auth(session, role, params.bot_id))
+    await session.commit()
+    return result
+
+
 @router.patch("/{bot_id}", response_model=AgentChannelBotRead)
 @require_scope("agent:update")
 async def update_bot(
@@ -176,7 +208,11 @@ async def disconnect_bot(
     session: AsyncDBSession,
     admin: Admin,
 ) -> AgentChannelBotRead:
-    return await _call(admin.disconnect_bot(session, role, bot_id))
+    disconnected = await _call(admin.disconnect_bot(session, role, bot_id))
+    if role.workspace_id is not None:
+        await clear_slack_udf_bot_auth_if_matches(session, role.workspace_id, bot_id)
+        await session.commit()
+    return disconnected
 
 
 @router.post("/install", response_model=ChannelBotInstallResult)

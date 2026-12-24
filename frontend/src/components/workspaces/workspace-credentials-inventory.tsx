@@ -2,12 +2,14 @@
 
 import {
   AlertTriangleIcon,
+  ArrowUpRight,
   ChevronRight,
   KeyRoundIcon,
   Layers2Icon,
   Link2,
   SquareAsterisk,
 } from "lucide-react"
+import Link from "next/link"
 import { useMemo, useState } from "react"
 import type { SecretDefinition } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -90,6 +92,8 @@ import {
   SecretReferenceCheckHint,
   SecretReferenceCheckScope,
 } from "@/components/workspaces/secret-reference-check-button"
+import { slackChannelBotAuthLabel } from "@/components/workspaces/slack-channel-bot-auth-notice"
+import { useSlackUdfChannelBotAuth } from "@/hooks/use-agent-channel-bots"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -148,7 +152,13 @@ export function WorkspaceCredentialsInventory({
   const { hasEntitlement } = useEntitlements()
   const externalSecretStoresEnabled = hasEntitlement("external_secret_stores")
   const builtinEnabled = useBuiltinContentPackEnabled()
+  const canReadSecrets = useScopeCheck("secret:read") === true
   const canUpdateSecrets = useScopeCheck("secret:update") === true
+  const { slackUdfAuth } = useSlackUdfChannelBotAuth(workspaceId, {
+    enabled: canReadSecrets && (!names || names.has("slack")),
+    source: "secrets",
+  })
+  const slackChannelBotActive = slackUdfAuth?.is_active === true
   const canDeleteSecrets = useScopeCheck("secret:delete") === true
   const canCreateSecrets = useScopeCheck("secret:create") === true
   const canUpdateVariables = useScopeCheck("variable:update") === true
@@ -190,10 +200,25 @@ export function WorkspaceCredentialsInventory({
   const allSecrets = secrets ?? []
   const allSecretDefinitions = secretDefinitions ?? []
 
-  const credentialGroups = useMemo(
-    () => buildCredentialGroups(allSecretDefinitions, allSecrets),
-    [allSecretDefinitions, allSecrets]
-  )
+  const credentialGroups = useMemo(() => {
+    const groups = buildCredentialGroups(allSecretDefinitions, allSecrets)
+    if (!slackChannelBotActive) {
+      return groups
+    }
+    return groups.map((group) => {
+      if (group.name !== "slack") {
+        return group
+      }
+      const environments = group.environments.includes("default")
+        ? group.environments
+        : ["default", ...group.environments]
+      return {
+        ...group,
+        isConnected: true,
+        environments,
+      }
+    })
+  }, [allSecretDefinitions, allSecrets, slackChannelBotActive])
 
   const availableEnvironments = useMemo(
     () =>
@@ -452,7 +477,10 @@ export function WorkspaceCredentialsInventory({
             <ScrollArea className="flex-1 min-h-0 [&>[data-radix-scroll-area-viewport]]:[scrollbar-width:none] [&>[data-radix-scroll-area-viewport]::-webkit-scrollbar]:hidden [&>[data-orientation=vertical]]:!hidden [&>[data-orientation=horizontal]]:!hidden">
               <div className="w-full pb-10">
                 {filteredGroups.map((group) => {
-                  const isExpandable = group.secrets.length > 0
+                  const hasSlackChannelBotAuth =
+                    group.name === "slack" && slackChannelBotActive
+                  const isExpandable =
+                    group.secrets.length > 0 || hasSlackChannelBotAuth
                   const isExpanded = expandedGroups[group.name] ?? embedded
                   const builtinGap = group.isConnected
                     ? builtinSecretGap(contentPack, group.name)
@@ -586,6 +614,61 @@ export function WorkspaceCredentialsInventory({
                         {isExpandable ? (
                           <CollapsibleContent>
                             <div className="divide-y divide-border/50">
+                              {hasSlackChannelBotAuth && slackUdfAuth ? (
+                                <Item
+                                  variant="default"
+                                  size="sm"
+                                  className="w-full flex-nowrap rounded-none border-none px-3 py-1.5 pl-12 pr-4 text-left"
+                                >
+                                  <ItemMedia className="translate-y-0 self-center">
+                                    <SecretIcon
+                                      secretName={group.name}
+                                      actions={group.template?.actions}
+                                      className="size-6 rounded"
+                                    />
+                                  </ItemMedia>
+                                  <ItemContent className="min-w-0 gap-1">
+                                    <ItemTitle className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                      <span className="truncate font-medium">
+                                        default
+                                      </span>
+                                      <Badge
+                                        variant="secondary"
+                                        className="text-[10px]"
+                                      >
+                                        Via channel bot
+                                      </Badge>
+                                      <Badge
+                                        variant="secondary"
+                                        className="font-mono text-[10px]"
+                                      >
+                                        SLACK_BOT_TOKEN
+                                      </Badge>
+                                    </ItemTitle>
+                                    <p className="truncate text-xs text-muted-foreground">
+                                      Default environment set via{" "}
+                                      {slackChannelBotAuthLabel(slackUdfAuth)}.
+                                      Takes precedence over the default slack
+                                      secret.
+                                    </p>
+                                  </ItemContent>
+                                  <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 self-center pl-3">
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-7 px-2 text-xs text-muted-foreground"
+                                      asChild
+                                    >
+                                      <Link
+                                        href={`/workspaces/${workspaceId}/agents/channels`}
+                                      >
+                                        Manage in Channels
+                                        <ArrowUpRight className="ml-1 size-3.5" />
+                                      </Link>
+                                    </Button>
+                                  </ItemActions>
+                                </Item>
+                              ) : null}
                               {group.secrets.map((secret) => {
                                 const provider = providerForSource(
                                   secret.source
@@ -623,6 +706,17 @@ export function WorkspaceCredentialsInventory({
                                               secret.environment
                                             )}
                                           </span>
+                                          {hasSlackChannelBotAuth &&
+                                          normalizeSecretEnvironment(
+                                            secret.environment
+                                          ) === "default" ? (
+                                            <Badge
+                                              variant="outline"
+                                              className="text-[10px] text-muted-foreground"
+                                            >
+                                              Overridden by channel bot
+                                            </Badge>
+                                          ) : null}
                                           {isExternal &&
                                             secret.keys.map((key) => (
                                               <Badge

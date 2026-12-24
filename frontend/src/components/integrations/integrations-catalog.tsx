@@ -67,6 +67,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { workspaceSecretTypeLabels } from "@/components/workspaces/credentials-utils"
 import { WorkspaceCredentialsInventory } from "@/components/workspaces/workspace-credentials-inventory"
+import { useSlackUdfChannelBotAuth } from "@/hooks/use-agent-channel-bots"
 import type { TracecatApiError } from "@/lib/errors"
 import {
   useIntegrations,
@@ -214,6 +215,11 @@ export function IntegrationsCatalog() {
   const { secrets, secretsIsLoading } = useWorkspaceSecrets(workspaceId, {
     listEnabled: canReadSecrets === true,
   })
+  const { slackUdfAuth } = useSlackUdfChannelBotAuth(workspaceId, {
+    enabled: canReadSecrets === true,
+    source: "secrets",
+  })
+  const slackChannelBotActive = slackUdfAuth?.is_active === true
   const { providers, providersIsLoading, providersError } =
     useIntegrations(workspaceId)
   const integrationsEnabled = Boolean(
@@ -249,26 +255,48 @@ export function IntegrationsCatalog() {
       refetchOnWindowFocus: false,
     })
 
-  const vendors = useMemo(
-    () =>
-      buildIntegrationVendors({
-        secretDefinitions:
-          canReadSecrets === true ? (secretDefinitions ?? []) : [],
-        secrets: secrets ?? [],
-        providers: canReadIntegrations === true ? (providers ?? []) : [],
-        mcpCatalog: catalogData?.items ?? [],
-        workspaceMcpServers: workspaceMcpServers ?? [],
-      }),
-    [
-      canReadIntegrations,
-      canReadSecrets,
-      catalogData?.items,
-      providers,
-      secretDefinitions,
-      secrets,
-      workspaceMcpServers,
-    ]
-  )
+  const vendors = useMemo(() => {
+    const built = buildIntegrationVendors({
+      secretDefinitions:
+        canReadSecrets === true ? (secretDefinitions ?? []) : [],
+      secrets: secrets ?? [],
+      providers: canReadIntegrations === true ? (providers ?? []) : [],
+      mcpCatalog: catalogData?.items ?? [],
+      workspaceMcpServers: workspaceMcpServers ?? [],
+    })
+    if (!slackChannelBotActive) {
+      return built
+    }
+    return built.map((vendor) => {
+      if (vendor.id !== "slack") {
+        return vendor
+      }
+      return {
+        ...vendor,
+        credentials: vendor.credentials.map((credential) => {
+          if (credential.definition.name !== "slack") {
+            return credential
+          }
+          if (credential.environments.includes("default")) {
+            return credential
+          }
+          return {
+            ...credential,
+            environments: ["default", ...credential.environments],
+          }
+        }),
+      }
+    })
+  }, [
+    canReadIntegrations,
+    canReadSecrets,
+    catalogData?.items,
+    providers,
+    secretDefinitions,
+    secrets,
+    slackChannelBotActive,
+    workspaceMcpServers,
+  ])
 
   const visibleVendors = useMemo(
     () =>

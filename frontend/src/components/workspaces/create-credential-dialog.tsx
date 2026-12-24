@@ -64,6 +64,8 @@ import {
   SecretSourcePicker,
   type SecretSourceValue,
 } from "@/components/workspaces/secret-source-picker"
+import { SlackChannelBotAuthAlert } from "@/components/workspaces/slack-channel-bot-auth-notice"
+import { useSlackUdfChannelBotAuth } from "@/hooks/use-agent-channel-bots"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useAwsAssumeRoleAccess, useWorkspaceSecrets } from "@/lib/hooks"
 import { cn, copyToClipboard } from "@/lib/utils"
@@ -618,6 +620,18 @@ export function CreateCredentialDialog({
     externalSecretStoresEnabled &&
     secretSource !== null
   const secretName = methods.watch("name")
+  const secretEnvironment = (
+    methods.watch("environment")?.trim() || "default"
+  ).toLowerCase()
+  const isSlackSecret = secretName === "slack"
+  const { slackUdfAuth } = useSlackUdfChannelBotAuth(workspaceId, {
+    enabled: Boolean(open && workspaceId && isSlackSecret),
+    source: "secrets",
+  })
+  const showSlackChannelBotNotice =
+    isSlackSecret &&
+    secretEnvironment === "default" &&
+    slackUdfAuth?.is_active === true
   const isOktaCredentialForm = isOktaCredential({
     type: secretType,
     name: secretName,
@@ -960,6 +974,12 @@ export function CreateCredentialDialog({
               className="flex min-h-0 flex-1 flex-col"
             >
               <DialogBody>
+                {showSlackChannelBotNotice && slackUdfAuth ? (
+                  <SlackChannelBotAuthAlert
+                    workspaceId={workspaceId}
+                    auth={slackUdfAuth}
+                  />
+                ) : null}
                 <FormField
                   key="name"
                   control={control}

@@ -1070,6 +1070,18 @@
   Requires `secret:read`; the read is audited.
 </ResponseField>
 
+<ResponseField name="get_slack_udf_channel_bot_auth" type="tool">
+  Get whether default-environment Slack UDFs are backed by a Slack channel bot.
+
+  Returns non-sensitive metadata (selected bot ID, app owner, status, active state, and default agent), never token values. Requires `secret:read`.
+</ResponseField>
+
+<ResponseField name="set_slack_udf_channel_bot_auth" type="tool">
+  Select or clear the active Slack channel bot used for default-env Slack UDF auth.
+
+  When set, the bot's OAuth token takes precedence over the workspace `slack` secret in the `default` environment. Pass `bot_id=None` to disable and fall back to the `slack` secret. Requires `agent:update` and `secret:update`.
+</ResponseField>
+
 <ResponseField name="list_mcp_integrations" type="tool">
   List the workspace's external MCP server integrations, all in one response.
 

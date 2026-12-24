@@ -657,6 +657,8 @@ Tunnels are an enterprise feature: these tools need the tunnels entitlement. The
 - `delete_variable(workspace_id, variable_name, environment=DEFAULT_SECRETS_ENVIRONMENT)`
 - `list_secrets_metadata(workspace_id, environment=DEFAULT_SECRETS_ENVIRONMENT, limit=20, cursor=None)`
 - `get_secret_metadata(workspace_id, secret_name, environment=DEFAULT_SECRETS_ENVIRONMENT)`
+- `get_slack_udf_channel_bot_auth(workspace_id)`
+- `set_slack_udf_channel_bot_auth(workspace_id, bot_id=None)`
 
 ## Content pack tools
 

@@ -34,6 +34,7 @@ import {
   isPlatformRow,
 } from "@/components/agents/external-channels/workspace-channels-rows"
 import { ProviderIcon } from "@/components/icons"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   RowMenu,
@@ -63,6 +64,7 @@ export type ChannelsRowContext = {
   chatAgents: AgentPresetReadMinimal[]
   canUpdate: boolean
   managingBotId: string | null
+  slackUdfBotId?: string | null
   onManage: (botId: string) => void
 }
 
@@ -231,6 +233,14 @@ export function BotGroup({
                 {title}
               </TruncatedText>
               {platform ? null : <CustomBadge />}
+              {context.slackUdfBotId === bot.id ? (
+                <Badge
+                  variant="secondary"
+                  className="h-4 shrink-0 px-1.5 text-[10px] font-normal"
+                >
+                  UDF auth
+                </Badge>
+              ) : null}
             </div>
           </TableCell>
           <TableCell className="px-3 py-2 text-muted-foreground">

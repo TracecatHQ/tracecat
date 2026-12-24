@@ -92,6 +92,11 @@ from tracecat.agent.authoring_context import (
     secrets_to_requirements,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.channels.bots.udf_auth import (
+    SlackChannelBotUdfAuthRead,
+    get_slack_udf_bot_auth,
+    set_slack_udf_bot_auth,
+)
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.peers.constants import (
@@ -434,6 +439,7 @@ from tracecat.tables.schemas import (
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagRead, TagUpdate
 from tracecat.tags.service import TagsService
+from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
@@ -15300,6 +15306,70 @@ async def get_secret_metadata(
     except Exception as e:
         logger.error("Failed to get secret metadata", error=str(e))
         raise ToolError(f"Failed to get secret metadata: {e}") from None
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_slack_udf_channel_bot_auth(
+    workspace_id: uuid.UUID,
+) -> SlackChannelBotUdfAuthRead:
+    """Get whether default-environment Slack UDFs are backed by a Slack channel bot.
+
+    Returns non-sensitive metadata (selected bot ID, app owner, status, active state,
+    and default agent), never token values. Requires `secret:read`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "secret:read")
+        async with get_async_session_context_manager() as session:
+            return await get_slack_udf_bot_auth(session, role)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to get Slack UDF channel bot auth", error=str(e))
+        raise ToolError(f"Failed to get Slack UDF channel bot auth: {e}") from None
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def set_slack_udf_channel_bot_auth(
+    workspace_id: uuid.UUID,
+    bot_id: uuid.UUID | None = None,
+) -> SlackChannelBotUdfAuthRead:
+    """Select or clear the active Slack channel bot used for default-env Slack UDF auth.
+
+    When set, the bot's OAuth token takes precedence over the workspace `slack` secret
+    in the `default` environment. Pass `bot_id=None` to disable and fall back to the
+    `slack` secret. Requires `agent:update` and `secret:update`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:update", "secret:update")
+        async with get_async_session_context_manager() as session:
+            await check_entitlement(session, role, Entitlement.AGENT_CHANNELS_PREVIEW)
+            result = await set_slack_udf_bot_auth(session, role, bot_id)
+            await session.commit()
+            return result
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (
+        EntitlementRequired,
+        TracecatNotFoundError,
+        TracecatValidationError,
+        ValueError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to update Slack UDF channel bot auth", error=str(e))
+        raise ToolError(f"Failed to update Slack UDF channel bot auth: {e}") from None
 
 
 @mcp.tool(annotations=_READ_ONLY)

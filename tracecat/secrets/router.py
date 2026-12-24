@@ -5,6 +5,10 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
+from tracecat.agent.channels.bots.udf_auth import (
+    SlackChannelBotUdfAuthRead,
+    get_slack_udf_bot_auth,
+)
 from tracecat.auth.dependencies import OrgActorRole, WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
@@ -175,6 +179,17 @@ async def get_aws_assume_role_access(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AWS AssumeRole access is not available right now.",
         ) from exc
+
+
+@router.get("/slack-channel-bot-auth", response_model=SlackChannelBotUdfAuthRead)
+@require_scope("secret:read")
+async def get_slack_channel_bot_secret_auth(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> SlackChannelBotUdfAuthRead:
+    """Get whether default-env Slack UDFs are backed by a workspace Slack channel bot."""
+    return await get_slack_udf_bot_auth(session, role)
 
 
 @router.get("/{secret_name}")

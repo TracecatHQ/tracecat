@@ -11,6 +11,7 @@ import {
   agentChannelBotsDeleteBotRoute,
   agentChannelBotsDisconnectBot,
   agentChannelBotsGetBotAppManifest,
+  agentChannelBotsGetSlackUdfAuth,
   agentChannelBotsInstallBot,
   agentChannelBotsInstallPlatformBot,
   agentChannelBotsListBotChannels,
@@ -21,6 +22,7 @@ import {
   agentChannelBotsListWorkspaceRoutes,
   agentChannelBotsSetBotRoute,
   agentChannelBotsUpdateBot,
+  agentChannelBotsUpdateSlackUdfAuth,
   type ChannelBotAppManifest,
   type ChannelBotAppOwner,
   type ChannelBotChannel,
@@ -31,6 +33,8 @@ import {
   type ChannelBotProvider,
   type CursorPaginatedResponse_AgentChannelRouteRead_,
   type SessionChannelThread,
+  type SlackChannelBotUdfAuthRead,
+  secretsGetSlackChannelBotSecretAuth,
 } from "@/client"
 import type { SlackPlacement } from "@/components/agents/agent-slack-badges"
 import {
@@ -62,6 +66,7 @@ import {
 } from "@/lib/query"
 
 export const CHANNEL_BOTS_QUERY_KEY = "agent-channel-bots"
+export const SLACK_UDF_AUTH_QUERY_KEY = "slack-udf-channel-bot-auth"
 const INSTALL_MESSAGE_LIMIT = 200
 // Only the first 100 channels a bot is in are read; the accepted bound per bot.
 const BOT_CHANNEL_LIMIT = 100
@@ -667,10 +672,16 @@ function useChannelBotMutation<TData, TVariables>(
     // A reset mutation leaves the cache at once, taking any secret with it.
     gcTime: 0,
     // Returned so callers resume only after the bot list has refetched.
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: [CHANNEL_BOTS_QUERY_KEY, workspaceId],
-      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: [CHANNEL_BOTS_QUERY_KEY, workspaceId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: [SLACK_UDF_AUTH_QUERY_KEY, workspaceId],
+        }),
+      ])
+    },
     onError: (error) => {
       toast({
         title: `Could not ${verb} the ${CHANNEL_BOT_PROVIDER_NAMES[provider]} bot`,
@@ -831,4 +842,64 @@ export function useDeleteChannelBotRoute(
     "remove a channel route from"
   )
   return { deleteRoute }
+}
+
+/** Source endpoint for reading workspace Slack UDF channel bot auth status. */
+export type SlackUdfAuthSource = "channel-bots" | "secrets"
+
+/** Reads which Slack channel bot (if any) supplies default-env Slack UDF auth. */
+export function useSlackUdfChannelBotAuth(
+  workspaceId: string,
+  options: { enabled?: boolean; source?: SlackUdfAuthSource } = {}
+) {
+  const { enabled = true, source = "channel-bots" } = options
+  const query = useQuery<SlackChannelBotUdfAuthRead, TracecatApiError>({
+    queryKey: [SLACK_UDF_AUTH_QUERY_KEY, workspaceId, source],
+    queryFn: async () =>
+      source === "secrets"
+        ? await secretsGetSlackChannelBotSecretAuth({ workspaceId })
+        : await agentChannelBotsGetSlackUdfAuth({ workspaceId }),
+    enabled: Boolean(workspaceId && enabled),
+    retry: retryHandler,
+  })
+  return {
+    slackUdfAuth: query.data,
+    slackUdfAuthIsLoading: query.isLoading,
+    slackUdfAuthError: query.error,
+  }
+}
+
+/** Selects or clears the Slack channel bot used for default-env Slack UDFs. */
+export function useUpdateSlackUdfChannelBotAuth(workspaceId: string) {
+  const queryClient = useQueryClient()
+  const { mutate: updateSlackUdfAuth, isPending: updateSlackUdfAuthIsPending } =
+    useMutation<SlackChannelBotUdfAuthRead, TracecatApiError, string | null>({
+      mutationKey: [SLACK_UDF_AUTH_QUERY_KEY, workspaceId],
+      mutationFn: async (botId: string | null) =>
+        await agentChannelBotsUpdateSlackUdfAuth({
+          workspaceId,
+          requestBody: { bot_id: botId },
+        }),
+      onSuccess: async (data) => {
+        await queryClient.invalidateQueries({
+          queryKey: [SLACK_UDF_AUTH_QUERY_KEY, workspaceId],
+        })
+        toast({
+          title: data.bot_id
+            ? "Slack UDF authentication updated"
+            : "Slack UDF channel bot disabled",
+          description: data.bot_id
+            ? "Default-environment Slack UDFs now use this Slack channel bot."
+            : "Default-environment Slack UDFs now fall back to the workspace slack secret.",
+        })
+      },
+      onError: (error) => {
+        toast({
+          title: "Could not update Slack UDF authentication",
+          description: getApiErrorDetail(error) ?? "Please try again.",
+          variant: "destructive",
+        })
+      },
+    })
+  return { updateSlackUdfAuth, updateSlackUdfAuthIsPending }
 }

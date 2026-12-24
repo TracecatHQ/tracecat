@@ -556,6 +556,17 @@ class Workspace(OrganizationModel):
         ),
         nullable=True,
     )
+    slack_udf_channel_bot_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey(
+            "agent_channel_bot.id",
+            name="fk_workspace_slack_udf_channel_bot_id_agent_channel_bot",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+        doc="Slack channel bot providing SLACK_BOT_TOKEN for default-env Slack UDFs.",
+    )
     last_case_number: Mapped[int] = mapped_column(
         Integer,
         default=0,

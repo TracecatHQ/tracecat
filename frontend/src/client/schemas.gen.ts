@@ -49740,6 +49740,121 @@ export const $SlackBotInstall = {
   description: "Install a workspace-owned Slack app over OAuth.",
 } as const
 
+export const $SlackChannelBotUdfAuthRead = {
+  properties: {
+    bot_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bot Id",
+      description: "Selected Slack channel bot ID, or null when disabled.",
+    },
+    app_owner: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChannelBotAppOwner",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Whether the selected bot is the platform app or a custom workspace app.",
+    },
+    status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChannelBotStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Current status of the selected Slack channel bot.",
+    },
+    is_active: {
+      type: "boolean",
+      title: "Is Active",
+      description:
+        "True when the selected bot is active and has a readable bot token.",
+      default: false,
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+      description: "Default agent preset ID associated with the selected bot.",
+    },
+    agent_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Name",
+      description:
+        "Name of the default agent preset associated with the selected bot.",
+    },
+    provider_tenant_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Tenant Id",
+      description:
+        "Slack workspace/team ID where the selected bot is installed.",
+    },
+  },
+  type: "object",
+  title: "SlackChannelBotUdfAuthRead",
+  description:
+    "Workspace Slack channel bot UDF authentication status (metadata only).",
+} as const
+
+export const $SlackChannelBotUdfAuthUpdate = {
+  properties: {
+    bot_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bot Id",
+      description:
+        "Active Slack channel bot ID to use for default-environment Slack UDFs, or null to disable and fall back to the workspace `slack` secret.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "SlackChannelBotUdfAuthUpdate",
+  description:
+    "Request payload to select or clear the workspace's Slack UDF channel bot.",
+} as const
+
 export const $SlackChannelTokenConfig = {
   properties: {
     slack_bot_token: {

@@ -21471,6 +21471,68 @@ async def test_skill_tag_tools(monkeypatch: pytest.MonkeyPatch) -> None:
                 await _tool(tool)(workspace_id=workspace_id, skill_id=skill_id, tag=ref)
 
 
+@pytest.mark.anyio
+async def test_slack_udf_channel_bot_auth_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    bot_id = uuid.uuid4()
+    expected = mcp_server.SlackChannelBotUdfAuthRead(
+        bot_id=bot_id,
+        is_active=True,
+        agent_name="SOC Agent",
+    )
+
+    get_mock = AsyncMock(return_value=expected)
+    set_mock = AsyncMock(return_value=expected)
+    entitlement_mock = AsyncMock(return_value=None)
+    fake_session = AsyncMock()
+
+    @asynccontextmanager
+    async def _fake_session_cm() -> AsyncIterator[Any]:
+        yield fake_session
+
+    monkeypatch.setattr(
+        mcp_server, "get_async_session_context_manager", _fake_session_cm
+    )
+    monkeypatch.setattr(mcp_server, "get_slack_udf_bot_auth", get_mock)
+    monkeypatch.setattr(mcp_server, "set_slack_udf_bot_auth", set_mock)
+    monkeypatch.setattr(mcp_server, "check_entitlement", entitlement_mock)
+
+    # Missing scope fails before calling service or entitlement checks.
+    _scoped_workspace(monkeypatch)
+    with pytest.raises(ToolError, match="Missing required scope"):
+        await _tool(mcp_server.get_slack_udf_channel_bot_auth)(
+            workspace_id=workspace_id
+        )
+    get_mock.assert_not_awaited()
+
+    _scoped_workspace(monkeypatch, "secret:read", "agent:read")
+    with pytest.raises(ToolError, match="Missing required scope"):
+        await _tool(mcp_server.set_slack_udf_channel_bot_auth)(
+            workspace_id=workspace_id, bot_id=bot_id
+        )
+    set_mock.assert_not_awaited()
+    entitlement_mock.assert_not_awaited()
+
+    # Read succeeds with secret:read.
+    read_result = await _tool(mcp_server.get_slack_udf_channel_bot_auth)(
+        workspace_id=workspace_id
+    )
+    assert read_result.bot_id == bot_id
+    assert read_result.is_active is True
+    get_mock.assert_awaited_once()
+
+    # Write succeeds with agent:update + secret:update.
+    _scoped_workspace(monkeypatch, "agent:update", "secret:update")
+    write_result = await _tool(mcp_server.set_slack_udf_channel_bot_auth)(
+        workspace_id=workspace_id, bot_id=bot_id
+    )
+    assert write_result.bot_id == bot_id
+    entitlement_mock.assert_awaited_once()
+    set_mock.assert_awaited_once()
+
+
 _TOOLS_LIST_BUDGET_CHARS = 400_000
 _TOOL_BUDGET_CHARS = 12_000
 
