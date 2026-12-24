@@ -83,6 +83,16 @@ jest.mock("@/hooks/use-landing-workspace", () => ({
   }) => lastViewedWorkspaceId ?? workspaces?.[0]?.id,
 }))
 
+jest.mock("@/hooks/use-organization", () => ({
+  useOrganization: () => ({
+    organization: { id: "org-1", name: "Org 1" },
+    isLoading: false,
+  }),
+  useOrganizationMemberships: () => ({
+    organizations: [{ id: "org-1", name: "Org 1" }],
+  }),
+}))
+
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => ({
     appInfo: mockAppInfo,

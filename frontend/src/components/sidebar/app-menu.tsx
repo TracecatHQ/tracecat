@@ -279,7 +279,8 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
                       }
                       onToggle={() => {
                         void setDefaultOrganization(
-                          isPinned ? null : organization.id
+                          isPinned ? null : organization.id,
+                          activeOrganization?.id
                         )
                       }}
                     />

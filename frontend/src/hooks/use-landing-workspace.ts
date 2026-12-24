@@ -65,6 +65,9 @@ export function useLandingWorkspace({
     }
   }, [isUnreadable, index])
 
+  if (!enabled) {
+    return undefined
+  }
   if (!needsSearch || index >= count) {
     return candidates[0]
   }

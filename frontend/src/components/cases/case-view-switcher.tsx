@@ -288,14 +288,13 @@ export function CaseViewMenu({
               <CommandSeparator />
               <CommandGroup>
                 <CommandItem
-                  value="new view"
+                  value="save new view"
                   disabled={controls.saveBlockedReason !== null}
                   onSelect={() => openEditor({ kind: "create" })}
                   className="flex items-center gap-2 text-xs"
                 >
                   <LayersPlusIcon className="size-3.5 shrink-0" />
-                  {controls.saveBlockedReason ??
-                    "New view from current filters"}
+                  {controls.saveBlockedReason ?? "Save new view"}
                 </CommandItem>
               </CommandGroup>
             </CommandList>

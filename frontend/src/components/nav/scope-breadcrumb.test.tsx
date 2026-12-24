@@ -66,16 +66,28 @@ jest.mock("@/components/ui/dropdown-menu", () => ({
     asChild,
     children,
     onSelect,
+    disabled,
+    "aria-label": ariaLabel,
+    "aria-pressed": ariaPressed,
   }: {
     asChild?: boolean
     children: ReactNode
-    onSelect?: () => void
+    onSelect?: (event: { preventDefault: () => void }) => void
+    disabled?: boolean
+    "aria-label"?: string
+    "aria-pressed"?: boolean
   }) => {
     if (asChild) {
       return <>{children}</>
     }
     return (
-      <button type="button" onClick={() => onSelect?.()}>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-pressed={ariaPressed}
+        onClick={() => onSelect?.({ preventDefault: () => {} })}
+      >
         {children}
       </button>
     )
@@ -110,8 +122,8 @@ jest.mock("@/hooks/use-user-defaults", () => ({
     defaultOrganizationId: mockDefaultOrgId,
     getPinnedWorkspaceId: (orgId: string | undefined) =>
       orgId ? (mockDefaultWorkspaces[orgId] ?? null) : null,
-    setDefaultOrganization: (orgId: string | null) =>
-      mockSetDefaultOrganization(orgId),
+    setDefaultOrganization: (orgId: string | null, activeOrgId?: string) =>
+      mockSetDefaultOrganization(orgId, activeOrgId),
     setDefaultWorkspace: (orgId: string, wsId: string | null) =>
       mockSetDefaultWorkspace(orgId, wsId),
     isUpdating: false,
@@ -192,14 +204,14 @@ describe("ScopeBreadcrumb", () => {
         name: "Unpin Acme Corp as default organization",
       })
     )
-    expect(mockSetDefaultOrganization).toHaveBeenCalledWith(null)
+    expect(mockSetDefaultOrganization).toHaveBeenCalledWith(null, "org-1")
 
     await user.click(
       screen.getByRole("button", {
         name: "Pin Beta Sec as default organization",
       })
     )
-    expect(mockSetDefaultOrganization).toHaveBeenCalledWith("org-2")
+    expect(mockSetDefaultOrganization).toHaveBeenCalledWith("org-2", "org-1")
 
     // Workspace link and pin/unpin
     const stagingLink = screen.getByRole("link", { name: /Staging/i })

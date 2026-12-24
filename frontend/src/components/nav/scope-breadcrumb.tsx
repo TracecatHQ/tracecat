@@ -1,11 +1,6 @@
 "use client"
 
-import {
-  CheckIcon,
-  ChevronRightIcon,
-  ChevronsUpDownIcon,
-  PinIcon,
-} from "lucide-react"
+import { ChevronRightIcon, ChevronsUpDownIcon, PinIcon } from "lucide-react"
 import Link from "next/link"
 import { Fragment, type ReactNode } from "react"
 import {
@@ -71,7 +66,11 @@ export function getScopeInitials(name: string): string {
     .toUpperCase()
 }
 
-/** Compact pin/unpin icon button used inside org and workspace switcher rows. */
+/**
+ * Compact default-pin control used inside org and workspace switcher rows.
+ * Renders a muted `Default` pill when pinned and a hover-revealed pin icon
+ * when unpinned; clicking or activating via keyboard toggles the default.
+ */
 export function PinDefaultButton({
   pinned,
   disabled,
@@ -88,25 +87,24 @@ export function PinDefaultButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <DropdownMenuItem
+          disabled={disabled}
+          textValue=""
           aria-label={label}
           aria-pressed={pinned}
-          disabled={disabled}
-          onClick={(event) => {
+          onSelect={(event) => {
             event.preventDefault()
-            event.stopPropagation()
             onToggle()
           }}
           className={cn(
-            "mr-1 flex size-6 shrink-0 items-center justify-center rounded-sm outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+            "mr-2 flex shrink-0 cursor-pointer items-center justify-center rounded outline-none transition-opacity focus:text-foreground focus:opacity-100 data-[highlighted]:text-foreground data-[highlighted]:opacity-100 data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
             pinned
-              ? "text-foreground opacity-100 hover:bg-foreground/10"
-              : "text-muted-foreground opacity-0 hover:bg-foreground/10 hover:text-foreground group-hover/item:opacity-100"
+              ? "px-0.5 text-[10px] font-medium text-muted-foreground opacity-100 hover:text-foreground"
+              : "size-5 p-0 text-muted-foreground opacity-0 hover:bg-foreground/10 hover:text-foreground group-hover/item:opacity-100"
           )}
         >
-          <PinIcon className={cn("size-3.5", pinned && "fill-current")} />
-        </button>
+          {pinned ? <span>Default</span> : <PinIcon className="size-3" />}
+        </DropdownMenuItem>
       </TooltipTrigger>
       <TooltipContent side="right" className="text-xs">
         {tooltip}
@@ -135,7 +133,7 @@ function OrganizationScopeItem({ label }: { label: string | undefined }) {
         <button
           type="button"
           aria-label={`Switch organization (${label})`}
-          className="-mx-1 flex max-w-44 items-center gap-1 rounded px-1 py-0.5 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
+          className="-mx-1 flex max-w-44 items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
         >
           <span className="truncate">{label}</span>
           <ChevronsUpDownIcon className="size-3 shrink-0 opacity-60" />
@@ -146,7 +144,7 @@ function OrganizationScopeItem({ label }: { label: string | undefined }) {
         sideOffset={6}
         className="no-scrollbar flex max-h-[50vh] min-w-[230px] flex-col gap-0.5 overflow-y-auto rounded-lg p-1"
       >
-        <DropdownMenuLabel className="px-2 py-1 text-xs font-medium text-muted-foreground">
+        <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
           Organizations
         </DropdownMenuLabel>
         {organizations.map((org) => {
@@ -161,7 +159,7 @@ function OrganizationScopeItem({ label }: { label: string | undefined }) {
               )}
             >
               <DropdownMenuItem
-                className="flex min-w-0 flex-1 items-center gap-2 bg-transparent py-1.5 pl-2 pr-1 text-xs focus:bg-transparent"
+                className="flex min-w-0 flex-1 items-center gap-2 bg-transparent py-1.5 pl-2.5 pr-1.5 text-xs focus:bg-transparent"
                 onSelect={() => {
                   if (!isActive) {
                     switchOrganization(org.id)
@@ -172,9 +170,6 @@ function OrganizationScopeItem({ label }: { label: string | undefined }) {
                   {getScopeInitials(org.name)}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{org.name}</span>
-                {isActive && (
-                  <CheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                )}
               </DropdownMenuItem>
               <PinDefaultButton
                 pinned={isPinned}
@@ -190,7 +185,10 @@ function OrganizationScopeItem({ label }: { label: string | undefined }) {
                     : "Pin as default organization"
                 }
                 onToggle={() => {
-                  void setDefaultOrganization(isPinned ? null : org.id)
+                  void setDefaultOrganization(
+                    isPinned ? null : org.id,
+                    activeOrganization?.id
+                  )
                 }}
               />
             </div>
@@ -225,7 +223,7 @@ function WorkspaceScopeItem({ label }: { label: string | undefined }) {
         <button
           type="button"
           aria-label={`Switch workspace (${label})`}
-          className="-mx-1 flex max-w-44 items-center gap-1 rounded px-1 py-0.5 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
+          className="-mx-1 flex max-w-44 items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
         >
           <span className="truncate">{label}</span>
           <ChevronsUpDownIcon className="size-3 shrink-0 opacity-60" />
@@ -236,7 +234,7 @@ function WorkspaceScopeItem({ label }: { label: string | undefined }) {
         sideOffset={6}
         className="no-scrollbar flex max-h-[50vh] min-w-[230px] flex-col gap-0.5 overflow-y-auto rounded-lg p-1"
       >
-        <DropdownMenuLabel className="px-2 py-1 text-xs font-medium text-muted-foreground">
+        <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
           Workspaces
         </DropdownMenuLabel>
         {workspaces.map((workspace) => {
@@ -253,7 +251,7 @@ function WorkspaceScopeItem({ label }: { label: string | undefined }) {
               <DropdownMenuItem asChild>
                 <Link
                   href={getWorkspaceLandingPath(workspace.id)}
-                  className="flex min-w-0 flex-1 items-center gap-2 bg-transparent py-1.5 pl-2 pr-1 text-xs focus:bg-transparent"
+                  className="flex min-w-0 flex-1 items-center gap-2 bg-transparent py-1.5 pl-2.5 pr-1.5 text-xs focus:bg-transparent"
                 >
                   <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted text-[10px] font-medium text-muted-foreground">
                     {getScopeInitials(workspace.name)}
@@ -261,9 +259,6 @@ function WorkspaceScopeItem({ label }: { label: string | undefined }) {
                   <span className="min-w-0 flex-1 truncate">
                     {workspace.name}
                   </span>
-                  {isActive && (
-                    <CheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
                 </Link>
               </DropdownMenuItem>
               {activeOrgId && (

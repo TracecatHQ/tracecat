@@ -1,7 +1,7 @@
 "use client"
 
 import { ReactFlowProvider } from "@xyflow/react"
-import { LogOut, Plus, Shield } from "lucide-react"
+import { Building2, Check, LogOut, Plus, Shield } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
 import { useParams, usePathname, useRouter } from "next/navigation"
@@ -27,14 +27,25 @@ import {
 } from "@/components/sidebar/app-sidebar"
 import { useAppSidebarStyle } from "@/components/sidebar/app-sidebar-width"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useAuth, useAuthActions } from "@/hooks/use-auth"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { useLandingWorkspace } from "@/hooks/use-landing-workspace"
-import { useOrganization } from "@/hooks/use-organization"
+import {
+  useOrganization,
+  useOrganizationMemberships,
+} from "@/hooks/use-organization"
 import { useWorkspaceManager } from "@/lib/hooks"
+import { switchOrganization } from "@/lib/organization-navigation"
 import {
   getDefaultWorkspaceId,
   hasAnyDefaultWorkspace,
@@ -142,6 +153,7 @@ export default function WorkspaceLayout({
   useEffect(() => {
     if (
       workspacesLoading ||
+      waitingForPinnedOrg ||
       workspacesError ||
       !workspaceId ||
       requestedWorkspaceExists ||
@@ -154,6 +166,7 @@ export default function WorkspaceLayout({
     fallbackWorkspaceId,
     requestedWorkspaceExists,
     router,
+    waitingForPinnedOrg,
     workspaceId,
     workspacesError,
     workspacesLoading,
@@ -453,6 +466,8 @@ function WorkflowView({
 function NoWorkspaces() {
   const { user } = useAuth()
   const { logout } = useAuthActions()
+  const { organization: activeOrganization } = useOrganization()
+  const { organizations } = useOrganizationMemberships()
   const canCreateWorkspaceScope = useScopeCheck("workspace:create")
   const canReadOrganizationWorkspaces = useScopeCheck("org:workspace:read")
   const {
@@ -514,6 +529,40 @@ function NoWorkspaces() {
               <span>Admin</span>
             </Link>
           </Button>
+        )}
+        {organizations && organizations.length > 1 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline">
+                <Building2 className="mr-2 size-4" />
+                <span>Switch organization</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="center" className="min-w-[220px]">
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                Organizations
+              </DropdownMenuLabel>
+              {organizations.map((org) => {
+                const isActive = org.id === activeOrganization?.id
+                return (
+                  <DropdownMenuItem
+                    key={org.id}
+                    onSelect={() => {
+                      if (!isActive) {
+                        switchOrganization(org.id)
+                      }
+                    }}
+                    className="flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="truncate">{org.name}</span>
+                    {isActive && (
+                      <Check className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         <Button variant="outline" onClick={handleLogout}>
           <LogOut className="mr-2 size-4" />

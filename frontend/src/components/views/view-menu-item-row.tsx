@@ -1,7 +1,6 @@
 "use client"
 
 import {
-  CheckIcon,
   LayersPlusIcon,
   LinkIcon,
   PencilIcon,
@@ -114,14 +113,14 @@ export function ViewMenuItemRow({
         value={`${item.name} ${item.id}`}
         onSelect={onSelect}
         data-view-actions=""
-        className="group flex items-center gap-1.5 text-xs"
+        className={cn(
+          "group flex items-center gap-0 text-xs",
+          isActive && "bg-foreground/5 dark:bg-foreground/10"
+        )}
       >
-        <CheckIcon
-          className={cn("size-3.5 shrink-0", !isActive && "invisible")}
-        />
         <span className="min-w-0 flex-1 truncate">{item.name}</span>
         {isDefault && (
-          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+          <span className="ml-1.5 shrink-0 text-[10px] font-medium text-muted-foreground">
             Default
           </span>
         )}
@@ -129,22 +128,22 @@ export function ViewMenuItemRow({
           type="button"
           aria-label={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
           title={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          className={cn(
-            "flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground",
-            !item.pinned &&
-              "opacity-0 group-hover:opacity-100 group-data-[selected=true]:opacity-100 focus-visible:opacity-100"
-          )}
+          className="flex h-5 w-0 shrink-0 items-center justify-center overflow-hidden rounded text-muted-foreground opacity-0 transition-colors hover:bg-foreground/10 hover:text-foreground group-hover:ml-1.5 group-hover:w-5 group-hover:opacity-100 group-data-[selected=true]:ml-1.5 group-data-[selected=true]:w-5 group-data-[selected=true]:opacity-100 focus-visible:ml-1.5 focus-visible:w-5 focus-visible:opacity-100"
           onClick={(event) => {
             event.stopPropagation()
             onTogglePin()
           }}
         >
-          <PinIcon className={cn("size-3", item.pinned && "fill-current")} />
+          {item.pinned ? (
+            <PinOffIcon className="size-3" />
+          ) : (
+            <PinIcon className="size-3" />
+          )}
         </button>
         <RowMenu>
           <RowMenuButton
             label={`View actions for ${item.name}`}
-            className="size-5 text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100 group-data-[selected=true]:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [&_svg]:size-3.5"
+            className="flex h-5 w-0 shrink-0 overflow-hidden p-0 text-muted-foreground opacity-0 hover:text-foreground group-hover:ml-1 group-hover:w-5 group-hover:opacity-100 group-data-[selected=true]:ml-1 group-data-[selected=true]:w-5 group-data-[selected=true]:opacity-100 focus-visible:ml-1 focus-visible:w-5 focus-visible:opacity-100 data-[state=open]:ml-1 data-[state=open]:w-5 data-[state=open]:opacity-100 [&_svg]:size-3.5"
           />
           <RowMenuContent className="w-48">
             {isCustom && item.can_edit && onEdit && (
@@ -232,17 +231,17 @@ export function AllViewsMenuItemRow({
       value={value}
       onSelect={onSelect}
       data-view-actions={showDefaultAction ? "" : undefined}
-      className="group flex items-center gap-1.5 text-xs"
+      className={cn(
+        "group flex items-center gap-0 text-xs",
+        isActive && "bg-foreground/5 dark:bg-foreground/10"
+      )}
     >
-      <CheckIcon
-        className={cn("size-3.5 shrink-0", !isActive && "invisible")}
-      />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {showDefaultAction && (
         <RowMenu>
           <RowMenuButton
             label={`View actions for ${label}`}
-            className="size-5 text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100 group-data-[selected=true]:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [&_svg]:size-3.5"
+            className="flex h-5 w-0 shrink-0 overflow-hidden p-0 text-muted-foreground opacity-0 hover:text-foreground group-hover:ml-1 group-hover:w-5 group-hover:opacity-100 group-data-[selected=true]:ml-1 group-data-[selected=true]:w-5 group-data-[selected=true]:opacity-100 focus-visible:ml-1 focus-visible:w-5 focus-visible:opacity-100 data-[state=open]:ml-1 data-[state=open]:w-5 data-[state=open]:opacity-100 [&_svg]:size-3.5"
           />
           <RowMenuContent className="w-48">
             <RowMenuItem

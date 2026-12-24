@@ -133,9 +133,7 @@ describe("saved views without the custom views entitlement", () => {
     expect(
       screen.getByText("Saved views are an Enterprise feature")
     ).toBeInTheDocument()
-    expect(
-      screen.queryByText("New view from current filters")
-    ).not.toBeInTheDocument()
+    expect(screen.queryByText("Save new view")).not.toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Pin to sidebar" }))
     expect(pinView).toHaveBeenCalledWith(BUILTIN)
@@ -154,7 +152,7 @@ describe("saved views with the custom views entitlement", () => {
 
     await user.click(screen.getByRole("button", { name: "Save view" }))
     await user.click(screen.getByRole("button", { name: "Session views" }))
-    await user.click(screen.getByText("New view from current filters"))
+    await user.click(screen.getByText("Save new view"))
 
     await waitFor(() => expect(viewEditor.open).toHaveBeenCalledTimes(2))
     expect(viewEditor.open).toHaveBeenCalledWith({ kind: "create" })

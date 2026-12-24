@@ -5,6 +5,7 @@ import { usersUsersPatchCurrentUser } from "@/client"
 import { toast } from "@/components/ui/use-toast"
 import { useAuth } from "@/hooks/use-auth"
 import { User } from "@/lib/auth"
+import { ensureActiveOrganizationCookie } from "@/lib/organization-navigation"
 import { useMutation, useQueryClient } from "@/lib/query"
 import {
   buildDefaultOrganizationPatch,
@@ -47,7 +48,10 @@ export function useUserDefaults() {
   )
 
   const setDefaultOrganization = useCallback(
-    async (organizationId: string | null) => {
+    async (organizationId: string | null, activeOrganizationId?: string) => {
+      if (activeOrganizationId) {
+        ensureActiveOrganizationCookie(activeOrganizationId)
+      }
       await mutateAsync(buildDefaultOrganizationPatch(organizationId))
     },
     [mutateAsync]

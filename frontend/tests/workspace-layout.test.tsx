@@ -114,6 +114,9 @@ jest.mock("@/hooks/use-organization", () => ({
     organization: { id: "org-1", name: "Org 1" },
     isLoading: false,
   }),
+  useOrganizationMemberships: () => ({
+    organizations: [{ id: "org-1", name: "Org 1" }],
+  }),
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({

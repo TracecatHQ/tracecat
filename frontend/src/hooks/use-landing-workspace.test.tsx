@@ -133,3 +133,23 @@ it("tries the pinned workspace before the last-viewed workspace and falls back w
   await waitFor(() => expect(pinnedUnreadable.current).toBe("b"))
   expect(askedFor()).toEqual(["c", "b"])
 })
+
+it("returns undefined while disabled instead of falling back to the first workspace", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } })
+  const { result } = renderHook(
+    () =>
+      useLandingWorkspace({
+        workspaces: [{ id: "a" }, { id: "b" }] as WorkspaceReadMinimal[],
+        pinnedWorkspaceId: undefined,
+        lastViewedWorkspaceId: undefined,
+        enabled: false,
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    }
+  )
+  expect(result.current).toBeUndefined()
+  expect(askedFor()).toEqual([])
+})
