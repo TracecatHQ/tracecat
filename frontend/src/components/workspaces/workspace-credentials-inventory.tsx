@@ -474,7 +474,7 @@ export function WorkspaceCredentialsInventory({
               </Alert>
             ) : null}
 
-            <ScrollArea className="flex-1 min-h-0 [&>[data-radix-scroll-area-viewport]]:[scrollbar-width:none] [&>[data-radix-scroll-area-viewport]::-webkit-scrollbar]:hidden [&>[data-orientation=vertical]]:!hidden [&>[data-orientation=horizontal]]:!hidden">
+            <ScrollArea className="flex-1 min-h-0 [&>[data-radix-scroll-area-viewport]]:[scrollbar-width:none] [&>[data-radix-scroll-area-viewport]::-webkit-scrollbar]:hidden [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]>div]:!w-full [&>[data-radix-scroll-area-viewport]>div]:!min-w-0 [&>[data-radix-scroll-area-viewport]>div]:!max-w-full [&>[data-orientation=vertical]]:!hidden [&>[data-orientation=horizontal]]:!hidden">
               <div className="w-full pb-10">
                 {filteredGroups.map((group) => {
                   const hasSlackChannelBotAuth =
@@ -645,14 +645,14 @@ export function WorkspaceCredentialsInventory({
                                         SLACK_BOT_TOKEN
                                       </Badge>
                                     </ItemTitle>
-                                    <p className="truncate text-xs text-muted-foreground">
+                                    <p className="text-xs leading-relaxed text-muted-foreground">
                                       Default environment set via{" "}
                                       {slackChannelBotAuthLabel(slackUdfAuth)}.
                                       Takes precedence over the default slack
                                       secret.
                                     </p>
                                   </ItemContent>
-                                  <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 self-center pl-3">
+                                  <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 self-start pl-3">
                                     <Button
                                       variant="ghost"
                                       size="sm"
