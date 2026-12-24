@@ -8,6 +8,10 @@ Installed packages can register async hooks under the
 
 Each entry point must resolve to an async callable with signature
 ``async def hook(session: AsyncSession, workspace_id: WorkspaceID) -> None``.
+Hooks may optionally accept a ``dry_run: bool = False`` keyword argument; when
+called with ``dry_run=True`` (for example, during multi-workspace organization
+deletion preflight), the hook checks whether the workspace can be deleted
+without mutating external state and raises a user-facing refusal error if not.
 """
 
 from __future__ import annotations
@@ -18,14 +22,28 @@ from collections.abc import Mapping
 from functools import lru_cache
 from importlib.metadata import entry_points
 from types import MappingProxyType
-from typing import Protocol, runtime_checkable
+from typing import Protocol, TypeGuard, runtime_checkable
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatManagementError,
+    TracecatValidationError,
+)
 from tracecat.identifiers import WorkspaceID
+from tracecat.workspaces.types import (
+    DryRunWorkspaceDeleteHook,
+    WorkspaceDeleteRefusal,
+)
 
 WORKSPACE_DELETE_HOOK_ENTRY_POINT_GROUP = "tracecat.workspace_delete_hooks"
 _HOOK_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,49}")
+_REFUSAL_EXCEPTIONS = (
+    TracecatValidationError,
+    TracecatManagementError,
+    TracecatConflictError,
+)
 
 
 @runtime_checkable
@@ -53,6 +71,31 @@ def _is_async_callable(obj: object) -> bool:
     return inspect.iscoroutinefunction(obj) or inspect.iscoroutinefunction(
         type(obj).__call__
     )
+
+
+def _supports_dry_run(
+    hook: WorkspaceDeleteHook,
+) -> TypeGuard[DryRunWorkspaceDeleteHook]:
+    """Return whether ``hook`` explicitly declares a ``dry_run`` keyword parameter."""
+    param = inspect.signature(hook).parameters.get("dry_run")
+    return param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
+
+
+def _ensure_same_transaction(
+    session: AsyncSession,
+    transaction_before: AsyncSessionTransaction | None,
+    hook_name: str,
+) -> None:
+    if (
+        transaction_before is not None
+        and session.get_transaction() is not transaction_before
+    ):
+        raise RuntimeError(
+            f"Workspace delete hook {hook_name} must not commit or roll back the session"
+        )
 
 
 @lru_cache(maxsize=1)
@@ -90,6 +133,50 @@ def load_workspace_delete_hooks() -> Mapping[str, WorkspaceDeleteHook]:
     return MappingProxyType(hooks)
 
 
+async def check_workspace_delete_hooks(
+    session: AsyncSession, workspace_id: WorkspaceID
+) -> list[WorkspaceDeleteRefusal]:
+    """Run read-only preflight checks for hooks that support ``dry_run``.
+
+    Hooks that do not declare a ``dry_run`` parameter are skipped during
+    preflight and still run in ``run_workspace_delete_hooks``. User-facing
+    refusal errors are collected as ``WorkspaceDeleteRefusal`` entries so
+    multi-workspace deletes can log hook names and report blocked workspaces
+    before mutating anything; unexpected errors and session transaction
+    violations propagate immediately.
+
+    Args:
+        session: Active database session for the deletion transaction.
+        workspace_id: ID of the workspace being checked.
+
+    Returns:
+        Refusals reported by hooks for this workspace.
+    """
+    hooks = load_workspace_delete_hooks()
+    if not hooks:
+        return []
+    refusals: list[WorkspaceDeleteRefusal] = []
+    for name, hook in hooks.items():
+        if not _supports_dry_run(hook):
+            continue
+        transaction_before = (
+            session.get_transaction() if session.in_transaction() else None
+        )
+        try:
+            await hook(session, workspace_id, dry_run=True)
+        except _REFUSAL_EXCEPTIONS as exc:
+            _ensure_same_transaction(session, transaction_before, name)
+            refusals.append(
+                WorkspaceDeleteRefusal(
+                    hook_name=name,
+                    reason=str(exc).strip() or type(exc).__name__,
+                )
+            )
+        else:
+            _ensure_same_transaction(session, transaction_before, name)
+    return refusals
+
+
 async def run_workspace_delete_hooks(
     session: AsyncSession, workspace_id: WorkspaceID
 ) -> None:
@@ -113,10 +200,4 @@ async def run_workspace_delete_hooks(
             session.get_transaction() if session.in_transaction() else None
         )
         await hook(session, workspace_id)
-        if (
-            transaction_before is not None
-            and session.get_transaction() is not transaction_before
-        ):
-            raise RuntimeError(
-                f"Workspace delete hook {name} must not commit or roll back the session"
-            )
+        _ensure_same_transaction(session, transaction_before, name)
