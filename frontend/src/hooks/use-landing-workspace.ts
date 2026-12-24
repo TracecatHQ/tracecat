@@ -7,31 +7,32 @@ const STALE_TIME_MS = 5 * 60 * 1000
 
 /**
  * Pick the workspace a user lands in when the URL names none they can open:
- * the first where they hold `workspace:read`, trying the last-viewed one
- * first (an intake-only workspace would bounce a builder to `/forms`, and
- * access can change after a visit), else the last-viewed or first one.
- * `undefined` while that is worked out. Scopes are asked for one workspace at
- * a time; a failed request counts as unreadable.
+ * the first where they hold `workspace:read`, trying the pinned default
+ * workspace first, then the last-viewed one (an intake-only workspace would
+ * bounce a builder to `/forms`, and access can change after a visit), else
+ * the preferred or first one. `undefined` while that is worked out. Scopes
+ * are asked for one workspace at a time; a failed request counts as unreadable.
  */
 export function useLandingWorkspace({
   workspaces,
+  pinnedWorkspaceId,
   lastViewedWorkspaceId,
   enabled,
 }: {
   workspaces: WorkspaceReadMinimal[] | undefined
+  pinnedWorkspaceId?: string | undefined
   lastViewedWorkspaceId: string | undefined
   enabled: boolean
 }): string | undefined {
   const [index, setIndex] = useState(0)
   const candidates = useMemo(() => {
     const ids = (workspaces ?? []).map((workspace) => workspace.id)
-    return lastViewedWorkspaceId
-      ? [
-          lastViewedWorkspaceId,
-          ...ids.filter((id) => id !== lastViewedWorkspaceId),
-        ]
-      : ids
-  }, [workspaces, lastViewedWorkspaceId])
+    const idSet = new Set(ids)
+    const preferred = [pinnedWorkspaceId, lastViewedWorkspaceId].filter(
+      (id): id is string => typeof id === "string" && idSet.has(id)
+    )
+    return [...new Set([...preferred, ...ids])]
+  }, [workspaces, pinnedWorkspaceId, lastViewedWorkspaceId])
   // A refreshed list starts the scan over: the index belongs to the old one.
   const candidateKey = candidates.join("\n")
   const [scannedKey, setScannedKey] = useState(candidateKey)

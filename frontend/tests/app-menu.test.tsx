@@ -42,6 +42,24 @@ jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: (scope: string) => mockUseScopeCheck(scope),
 }))
 
+jest.mock("@/components/ui/tooltip", () => ({
+  Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
+  TooltipTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+  TooltipContent: ({ children }: { children: ReactNode }) => (
+    <span>{children}</span>
+  ),
+}))
+
+jest.mock("@/hooks/use-user-defaults", () => ({
+  useUserDefaults: () => ({
+    defaultOrganizationId: null,
+    getPinnedWorkspaceId: () => null,
+    setDefaultOrganization: jest.fn(),
+    setDefaultWorkspace: jest.fn(),
+    isUpdating: false,
+  }),
+}))
+
 jest.mock("@/components/ui/button", () => ({
   Button: ({
     children,

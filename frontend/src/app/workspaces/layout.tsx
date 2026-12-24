@@ -33,7 +33,12 @@ import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-e
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { useLandingWorkspace } from "@/hooks/use-landing-workspace"
+import { useOrganization } from "@/hooks/use-organization"
 import { useWorkspaceManager } from "@/lib/hooks"
+import {
+  getDefaultWorkspaceId,
+  hasAnyDefaultWorkspace,
+} from "@/lib/user-settings"
 import { getWorkspaceLandingPath } from "@/lib/workspace-navigation"
 import { AgentPresetDetailProvider } from "@/providers/agent-preset-detail"
 import { WorkflowBuilderProvider } from "@/providers/builder"
@@ -72,6 +77,9 @@ export default function WorkspaceLayout({
     setLastWorkspaceId,
     getLastWorkspaceId,
   } = useWorkspaceManager()
+  const { organization, isLoading: organizationLoading } = useOrganization({
+    enabled: !userIsLoading && Boolean(user),
+  })
   const params = useParams<{
     workspaceId?: string
     workflowId?: string
@@ -88,6 +96,16 @@ export default function WorkspaceLayout({
     }
     return workspaces.some((workspace) => workspace.id === workspaceId)
   }, [workspaceId, workspaces])
+  const pinnedWorkspaceId = useMemo(() => {
+    if (!workspaces || workspaces.length === 0 || !organization?.id) {
+      return undefined
+    }
+    const pinned = getDefaultWorkspaceId(user?.settings, organization.id)
+    if (pinned && workspaces.some((workspace) => workspace.id === pinned)) {
+      return pinned
+    }
+    return undefined
+  }, [organization?.id, user?.settings, workspaces])
   const lastViewedWorkspaceId = useMemo(() => {
     if (!workspaces || workspaces.length === 0) {
       return undefined
@@ -103,12 +121,20 @@ export default function WorkspaceLayout({
     return undefined
   }, [getLastWorkspaceId, workspaces])
 
+  const needsFallbackWorkspace = !workspaceId || !requestedWorkspaceExists
+  const waitingForPinnedOrg =
+    needsFallbackWorkspace &&
+    hasAnyDefaultWorkspace(user?.settings) &&
+    organizationLoading &&
+    !organization?.id
+
   // Only needed when the URL names no workspace the user belongs to.
   // `undefined` while the landing workspace is being worked out.
   const fallbackWorkspaceId = useLandingWorkspace({
     workspaces,
+    pinnedWorkspaceId,
     lastViewedWorkspaceId,
-    enabled: !workspaceId || !requestedWorkspaceExists,
+    enabled: needsFallbackWorkspace && !waitingForPinnedOrg,
   })
   const hasNoOrgMemberships =
     workspacesError && isNoOrgMembershipsError(workspacesError)
@@ -150,7 +176,7 @@ export default function WorkspaceLayout({
     router.replace(`/sign-in?returnUrl=${returnUrl}`)
   }, [router, signedOut])
 
-  if (signedOut || workspacesLoading) {
+  if (signedOut || workspacesLoading || waitingForPinnedOrg) {
     return <CenteredSpinner />
   }
   if (hasNoOrgMemberships) {

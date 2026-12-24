@@ -109,6 +109,13 @@ jest.mock("@/hooks/use-auth", () => ({
   useAuthActions: () => ({ logout: mockLogout }),
 }))
 
+jest.mock("@/hooks/use-organization", () => ({
+  useOrganization: () => ({
+    organization: { id: "org-1", name: "Org 1" },
+    isLoading: false,
+  }),
+}))
+
 jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: () => ({
     hasEntitlement: (key: string) => mockEntitlements[key] ?? false,

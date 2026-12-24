@@ -52,7 +52,11 @@ export function SettingsHeader() {
     <header className="flex h-10 shrink-0 items-center gap-3 border-b pl-[18px] pr-3">
       <SidebarTrigger className="h-7 w-7 flex-shrink-0 md:hidden" />
       <ScopeBreadcrumb
-        scope={isPlatform ? ["Platform"] : [organization?.name]}
+        scope={
+          isPlatform
+            ? ["Platform"]
+            : [{ kind: "organization", label: organization?.name }]
+        }
         crumbs={[{ label: "Settings" }, ...crumbs]}
       />
       <div className="ml-auto flex shrink-0 items-center gap-2">

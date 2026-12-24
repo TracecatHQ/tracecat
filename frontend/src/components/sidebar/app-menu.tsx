@@ -1,11 +1,14 @@
 "use client"
 
-import Cookies from "js-cookie"
 import { CircleCheck, Plus } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  getScopeInitials,
+  PinDefaultButton,
+} from "@/components/nav/scope-breadcrumb"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -33,7 +36,9 @@ import {
   useOrganization,
   useOrganizationMemberships,
 } from "@/hooks/use-organization"
+import { useUserDefaults } from "@/hooks/use-user-defaults"
 import { useWorkspaceManager } from "@/lib/hooks"
+import { switchOrganization } from "@/lib/organization-navigation"
 import { cn } from "@/lib/utils"
 import { getWorkspaceLandingPath } from "@/lib/workspace-navigation"
 
@@ -42,6 +47,13 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
   const { workspaces, createWorkspace } = useWorkspaceManager()
   const { organization: activeOrganization } = useOrganization()
   const { organizations } = useOrganizationMemberships()
+  const {
+    defaultOrganizationId,
+    getPinnedWorkspaceId,
+    setDefaultOrganization,
+    setDefaultWorkspace,
+    isUpdating: isUpdatingDefaults,
+  } = useUserDefaults()
   const canCreateWorkspace = useScopeCheck("workspace:create")
   const {
     hasEntitlement,
@@ -56,6 +68,9 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
 
   const activeWorkspace = workspaces?.find((ws) => ws.id === workspaceId)
   const showOrganizationSelector = (organizations?.length ?? 0) > 1
+  const showWorkspacePinControls =
+    (workspaces?.length ?? 0) > 1 && Boolean(activeOrganization?.id)
+  const pinnedWorkspaceId = getPinnedWorkspaceId(activeOrganization?.id)
   const canCreateAdditionalWorkspace =
     canCreateWorkspace === true &&
     hasEntitlementData &&
@@ -80,31 +95,11 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
     }
   }
 
-  const getWorkspaceInitials = (name: string) => {
-    const words = name.trim().split(/\s+/)
-    if (words.length === 1) {
-      return words[0].substring(0, 2).toUpperCase()
-    }
-    return words
-      .slice(0, 2)
-      .map((word) => word[0])
-      .join("")
-      .toUpperCase()
-  }
-
   const handleSelectOrganization = (organizationId: string) => {
     if (organizationId === activeOrganization?.id) {
       return
     }
-
-    Cookies.set("tracecat:active-org-id", organizationId, {
-      sameSite: "lax",
-      secure:
-        typeof window !== "undefined" && window.location.protocol === "https:",
-    })
-    // Hard navigation: switching orgs invalidates all org-scoped client state
-    // (React Query caches, providers), so re-bootstrap instead of router.push.
-    window.location.assign("/workspaces")
+    switchOrganization(organizationId)
   }
 
   return (
@@ -128,27 +123,58 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
           <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
             Workspaces
           </DropdownMenuLabel>
-          {workspaces?.map((workspace) => (
-            <DropdownMenuItem key={workspace.id} asChild>
-              <Link
+          {workspaces?.map((workspace) => {
+            const isActive = workspace.id === workspaceId
+            const isPinned = workspace.id === pinnedWorkspaceId
+            return (
+              <div
                 key={workspace.id}
-                href={getWorkspaceLandingPath(workspace.id)}
                 className={cn(
-                  "flex items-center gap-2 py-1 px-2",
-                  workspace.id === workspaceId &&
-                    "bg-foreground/5 dark:bg-foreground/10"
+                  "group/item flex items-center rounded-sm transition-colors hover:bg-accent focus-within:bg-accent",
+                  isActive && "bg-foreground/5 dark:bg-foreground/10"
                 )}
               >
-                <div className="flex size-6 items-center justify-center rounded-md bg-muted text-[10px]">
-                  {getWorkspaceInitials(workspace.name)}
-                </div>
-                <span className="flex-1">{workspace.name}</span>
-                {workspace.id === workspaceId && (
-                  <CircleCheck className="ml-auto size-4" />
+                <DropdownMenuItem asChild>
+                  <Link
+                    href={getWorkspaceLandingPath(workspace.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 bg-transparent py-1 pl-2 pr-1 focus:bg-transparent"
+                  >
+                    <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[10px]">
+                      {getScopeInitials(workspace.name)}
+                    </div>
+                    <span className="min-w-0 flex-1 truncate">
+                      {workspace.name}
+                    </span>
+                    {isActive && (
+                      <CircleCheck className="ml-auto size-4 shrink-0" />
+                    )}
+                  </Link>
+                </DropdownMenuItem>
+                {showWorkspacePinControls && activeOrganization?.id && (
+                  <PinDefaultButton
+                    pinned={isPinned}
+                    disabled={isUpdatingDefaults}
+                    label={
+                      isPinned
+                        ? `Unpin ${workspace.name} as default workspace`
+                        : `Pin ${workspace.name} as default workspace`
+                    }
+                    tooltip={
+                      isPinned
+                        ? "Default workspace (click to unpin)"
+                        : "Pin as default workspace"
+                    }
+                    onToggle={() => {
+                      void setDefaultWorkspace(
+                        activeOrganization.id,
+                        isPinned ? null : workspace.id
+                      )
+                    }}
+                  />
                 )}
-              </Link>
-            </DropdownMenuItem>
-          ))}
+              </div>
+            )
+          })}
           {canCreateAdditionalWorkspace && (
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
               <DialogTrigger asChild>
@@ -213,25 +239,53 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
               <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
                 Organizations
               </DropdownMenuLabel>
-              {organizations?.map((organization) => (
-                <DropdownMenuItem
-                  key={organization.id}
-                  className={cn(
-                    "flex items-center gap-2 py-1 px-2",
-                    organization.id === activeOrganization?.id &&
-                      "bg-foreground/5 dark:bg-foreground/10"
-                  )}
-                  onSelect={() => handleSelectOrganization(organization.id)}
-                >
-                  <div className="flex size-6 items-center justify-center rounded-md bg-muted text-[10px]">
-                    {getWorkspaceInitials(organization.name)}
+              {organizations?.map((organization) => {
+                const isActive = organization.id === activeOrganization?.id
+                const isPinned = organization.id === defaultOrganizationId
+                return (
+                  <div
+                    key={organization.id}
+                    className={cn(
+                      "group/item flex items-center rounded-sm transition-colors hover:bg-accent focus-within:bg-accent",
+                      isActive && "bg-foreground/5 dark:bg-foreground/10"
+                    )}
+                  >
+                    <DropdownMenuItem
+                      className="flex min-w-0 flex-1 items-center gap-2 bg-transparent py-1 pl-2 pr-1 focus:bg-transparent"
+                      onSelect={() => handleSelectOrganization(organization.id)}
+                    >
+                      <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[10px]">
+                        {getScopeInitials(organization.name)}
+                      </div>
+                      <span className="min-w-0 flex-1 truncate">
+                        {organization.name}
+                      </span>
+                      {isActive && (
+                        <CircleCheck className="ml-auto size-4 shrink-0" />
+                      )}
+                    </DropdownMenuItem>
+                    <PinDefaultButton
+                      pinned={isPinned}
+                      disabled={isUpdatingDefaults}
+                      label={
+                        isPinned
+                          ? `Unpin ${organization.name} as default organization`
+                          : `Pin ${organization.name} as default organization`
+                      }
+                      tooltip={
+                        isPinned
+                          ? "Default on sign-in (click to unpin)"
+                          : "Pin as default organization"
+                      }
+                      onToggle={() => {
+                        void setDefaultOrganization(
+                          isPinned ? null : organization.id
+                        )
+                      }}
+                    />
                   </div>
-                  <span className="flex-1">{organization.name}</span>
-                  {organization.id === activeOrganization?.id && (
-                    <CircleCheck className="ml-auto size-4" />
-                  )}
-                </DropdownMenuItem>
-              ))}
+                )
+              })}
             </>
           )}
 

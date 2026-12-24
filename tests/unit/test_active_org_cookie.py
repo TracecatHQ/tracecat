@@ -264,3 +264,63 @@ async def test_browser_encoded_cookie_overrides_legacy_selection(
     request = _request_with_cookie(str(org_a.id))
     request.cookies["tracecat%3Aactive-org-id"] = str(org_b.id)
     assert await _resolve_org_for_regular_user(request, session, user) == org_b.id
+
+
+@pytest.mark.anyio
+async def test_default_org_setting_honored_without_cookie(
+    session: AsyncSession,
+) -> None:
+    user = await _seed_user(session)
+    base_time = datetime(2024, 1, 1, tzinfo=UTC)
+    org_older = await _seed_org(session, "older", created_at=base_time)
+    org_newer = await _seed_org(
+        session, "newer", created_at=base_time + timedelta(days=1)
+    )
+    await _add_membership(session, user_id=user.id, organization_id=org_older.id)
+    await _add_membership(session, user_id=user.id, organization_id=org_newer.id)
+    user.settings = {"default_organization_id": str(org_newer.id)}
+
+    request = _request_with_cookie(None)
+    assert await _resolve_org_for_regular_user(request, session, user) == org_newer.id
+
+
+@pytest.mark.anyio
+async def test_cookie_takes_precedence_over_default_org_setting(
+    session: AsyncSession,
+) -> None:
+    user = await _seed_user(session)
+    org_a = await _seed_org(session, "a")
+    org_b = await _seed_org(session, "b")
+    await _add_membership(session, user_id=user.id, organization_id=org_a.id)
+    await _add_membership(session, user_id=user.id, organization_id=org_b.id)
+    user.settings = {"default_organization_id": str(org_b.id)}
+
+    request = _request_with_cookie(str(org_a.id))
+    assert await _resolve_org_for_regular_user(request, session, user) == org_a.id
+
+
+@pytest.mark.anyio
+async def test_default_org_setting_ignored_when_not_member_or_inactive(
+    session: AsyncSession,
+) -> None:
+    user = await _seed_user(session)
+    base_time = datetime(2024, 1, 1, tzinfo=UTC)
+    org_active = await _seed_org(session, "active", created_at=base_time)
+    org_other = await _seed_org(
+        session, "other", created_at=base_time + timedelta(days=1)
+    )
+    org_inactive = await _seed_org(
+        session,
+        "inactive",
+        created_at=base_time + timedelta(days=2),
+        is_active=False,
+    )
+    await _add_membership(session, user_id=user.id, organization_id=org_active.id)
+    await _add_membership(session, user_id=user.id, organization_id=org_inactive.id)
+
+    request = _request_with_cookie(None)
+    for invalid_value in (str(org_other.id), str(org_inactive.id), "not-a-uuid", 123):
+        user.settings = {"default_organization_id": invalid_value}
+        assert (
+            await _resolve_org_for_regular_user(request, session, user) == org_active.id
+        )

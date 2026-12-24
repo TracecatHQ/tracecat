@@ -4,7 +4,15 @@ from enum import StrEnum
 from typing import Any, Literal, Self
 
 from fastapi_users import schemas
-from pydantic import UUID4, BaseModel, ConfigDict, EmailStr, Field, SecretStr
+from pydantic import (
+    UUID4,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    field_validator,
+)
 
 
 # === Users ===
@@ -87,6 +95,59 @@ class UserSelfUpdate(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     settings: dict[str, Any] | None = None
+
+    @field_validator("settings")
+    @classmethod
+    def _validate_settings(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        normalized = dict(value)
+        if "default_organization_id" in normalized:
+            raw_org = normalized["default_organization_id"]
+            if raw_org is not None:
+                if not isinstance(raw_org, str):
+                    raise ValueError(
+                        "default_organization_id must be a UUID string or null"
+                    )
+                try:
+                    normalized["default_organization_id"] = str(uuid.UUID(raw_org))
+                except ValueError as exc:
+                    raise ValueError(
+                        "default_organization_id must be a valid UUID"
+                    ) from exc
+
+        if "default_workspaces" in normalized:
+            raw_workspaces = normalized["default_workspaces"]
+            if raw_workspaces is not None:
+                if not isinstance(raw_workspaces, dict):
+                    raise ValueError(
+                        "default_workspaces must be an object mapping org UUIDs to workspace UUIDs"
+                    )
+                normalized_map: dict[str, str | None] = {}
+                for raw_org_id, raw_ws_id in raw_workspaces.items():
+                    if not isinstance(raw_org_id, str):
+                        raise ValueError("default_workspaces keys must be UUID strings")
+                    try:
+                        org_key = str(uuid.UUID(raw_org_id))
+                    except ValueError as exc:
+                        raise ValueError(
+                            "default_workspaces keys must be valid UUIDs"
+                        ) from exc
+                    if raw_ws_id is None:
+                        normalized_map[org_key] = None
+                    elif isinstance(raw_ws_id, str):
+                        try:
+                            normalized_map[org_key] = str(uuid.UUID(raw_ws_id))
+                        except ValueError as exc:
+                            raise ValueError(
+                                "default_workspaces values must be valid UUIDs or null"
+                            ) from exc
+                    else:
+                        raise ValueError(
+                            "default_workspaces values must be UUID strings or null"
+                        )
+                normalized["default_workspaces"] = normalized_map
+        return normalized
 
 
 class LoginMethodsRead(BaseModel):
