@@ -50,11 +50,11 @@ from tracecat.tiers.service import TierService
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.delete_hooks import (
-    WorkspaceDeleteRefusal,
     check_workspace_delete_hooks,
     run_workspace_delete_hooks,
 )
 from tracecat.workspaces.service import WorkspaceService
+from tracecat.workspaces.types import WorkspaceDeleteRefusal
 
 
 @dataclass(frozen=True)

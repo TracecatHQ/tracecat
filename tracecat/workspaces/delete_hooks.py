@@ -19,7 +19,6 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
 from functools import lru_cache
 from importlib.metadata import entry_points
 from types import MappingProxyType
@@ -33,6 +32,10 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers import WorkspaceID
+from tracecat.workspaces.types import (
+    DryRunWorkspaceDeleteHook,
+    WorkspaceDeleteRefusal,
+)
 
 WORKSPACE_DELETE_HOOK_ENTRY_POINT_GROUP = "tracecat.workspace_delete_hooks"
 _HOOK_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,49}")
@@ -41,14 +44,6 @@ _REFUSAL_EXCEPTIONS = (
     TracecatManagementError,
     TracecatConflictError,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class WorkspaceDeleteRefusal:
-    """One hook refusal reported during workspace-deletion preflight."""
-
-    hook_name: str
-    reason: str
 
 
 @runtime_checkable
@@ -69,18 +64,6 @@ class WorkspaceDeleteHook(Protocol):
     ) -> None: ...
 
 
-class _DryRunWorkspaceDeleteHook(WorkspaceDeleteHook, Protocol):
-    """Workspace-delete hook that also supports a read-only ``dry_run`` check."""
-
-    async def __call__(
-        self,
-        session: AsyncSession,
-        workspace_id: WorkspaceID,
-        *,
-        dry_run: bool = False,
-    ) -> None: ...
-
-
 def _is_async_callable(obj: object) -> bool:
     """Return whether ``obj`` is an async function or async callable instance."""
     if isinstance(obj, type) or not callable(obj):
@@ -92,7 +75,7 @@ def _is_async_callable(obj: object) -> bool:
 
 def _supports_dry_run(
     hook: WorkspaceDeleteHook,
-) -> TypeGuard[_DryRunWorkspaceDeleteHook]:
+) -> TypeGuard[DryRunWorkspaceDeleteHook]:
     """Return whether ``hook`` explicitly declares a ``dry_run`` keyword parameter."""
     param = inspect.signature(hook).parameters.get("dry_run")
     return param is not None and param.kind in (

@@ -30,6 +30,7 @@ from tracecat.organization.management import delete_organization_with_cleanup
 from tracecat.organization.service import OrgService
 from tracecat.workspaces import delete_hooks
 from tracecat.workspaces.service import WorkspaceService
+from tracecat.workspaces.types import WorkspaceDeleteRefusal
 
 
 @pytest.fixture(autouse=True)
@@ -136,12 +137,8 @@ async def test_check_hooks_skips_legacy_and_var_kwargs_and_collects_refusals(
 
     assert calls == [("check_a", True), ("check_b", True)]
     assert refusals == [
-        delete_hooks.WorkspaceDeleteRefusal(
-            hook_name="check_a", reason="has active sources"
-        ),
-        delete_hooks.WorkspaceDeleteRefusal(
-            hook_name="check_b", reason="cleanup in progress"
-        ),
+        WorkspaceDeleteRefusal(hook_name="check_a", reason="has active sources"),
+        WorkspaceDeleteRefusal(hook_name="check_b", reason="cleanup in progress"),
     ]
 
 
