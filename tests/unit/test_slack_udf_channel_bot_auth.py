@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -12,7 +14,10 @@ from unittest.mock import AsyncMock, MagicMock
 import orjson
 import pytest
 from cryptography.fernet import Fernet
+from slack_sdk.web.async_client import AsyncWebClient
+from tracecat_registry import secrets as registry_secrets
 from tracecat_registry._internal.models import RegistrySecret
+from tracecat_registry.integrations import slack_sdk as slack_sdk_udf
 
 from tracecat.agent.channels.bots import udf_auth
 from tracecat.agent.channels.bots.schemas import (
@@ -527,3 +532,143 @@ async def test_resolve_action_secrets_skips_channel_bot_in_non_default_env(
 
     resolver_mock.assert_not_awaited()
     assert resolved.values["slack"]["SLACK_BOT_TOKEN"] == "xoxb-staging-secret"
+
+
+@pytest.mark.anyio
+async def test_slack_sdk_udf_end_to_end_wire_auth_precedence_and_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolve channel-bot vs manual secrets and execute tools.slack_sdk.call_method over HTTP."""
+    captured_requests: list[tuple[str, str | None, bytes]] = []
+
+    class _StubSlackHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(content_length)
+            captured_requests.append(
+                (self.path, self.headers.get("Authorization"), body)
+            )
+            payload = orjson.dumps(
+                {"ok": True, "channel": "C01SYNTHETIC", "ts": "1700000000.000100"}
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _StubSlackHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    enc_key = Fernet.generate_key().decode()
+    monkeypatch.setattr(udf_auth, "get_db_encryption_key", lambda: enc_key)
+    monkeypatch.setattr(udf_auth, "is_org_entitled", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        slack_sdk_udf,
+        "AsyncWebClient",
+        lambda *, token: AsyncWebClient(
+            token=token, base_url=f"http://127.0.0.1:{port}/api/"
+        ),
+    )
+    monkeypatch.setattr(
+        secrets_manager, "_inject_runtime_aws_external_id", lambda _s: None
+    )
+
+    encrypted_bot_creds = encrypt_value(
+        orjson.dumps({"bot_token": "xoxb-channel-bot-wire"}),
+        key=enc_key,
+    )
+    bot_id = uuid.uuid4()
+    active_bot_row: tuple[uuid.UUID, bytes] | None = (bot_id, encrypted_bot_creds)
+
+    class _FakeSession:
+        async def execute(self, _stmt: Any) -> Any:
+            result = MagicMock()
+            result.tuples.return_value.one_or_none.return_value = active_bot_row
+            return result
+
+    @asynccontextmanager
+    async def _fake_session_cm():
+        yield _FakeSession()
+
+    monkeypatch.setattr(udf_auth, "get_async_session_context_manager", _fake_session_cm)
+
+    manual_tokens = {
+        DEFAULT_SECRETS_ENVIRONMENT: "xoxb-manual-default-wire",
+        "staging": "xoxb-manual-staging-wire",
+    }
+
+    class _FakeAuthSandbox:
+        def __init__(self, **kwargs: Any) -> None:
+            env = kwargs.get("environment") or DEFAULT_SECRETS_ENVIRONMENT
+            requested = set(kwargs.get("secrets") or ())
+            self.secrets = (
+                {"slack": {"SLACK_BOT_TOKEN": manual_tokens[env]}}
+                if "slack" in requested
+                else {}
+            )
+
+        async def __aenter__(self) -> _FakeAuthSandbox:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    monkeypatch.setattr(secrets_manager, "AuthSandbox", _FakeAuthSandbox)
+
+    async def _run_slack_udf(environment: str) -> dict[str, Any]:
+        role_token = ctx_role.set(_make_role())
+        try:
+            resolved = await secrets_manager.resolve_action_secrets(
+                secret_exprs=set(),
+                action_secrets={
+                    RegistrySecret(
+                        name=slack_sdk_udf.slack_secret.name,
+                        keys=list(slack_sdk_udf.slack_secret.keys or ()),
+                    )
+                },
+                environment=environment,
+            )
+        finally:
+            ctx_role.reset(role_token)
+
+        reg_token = registry_secrets.set_context(resolved.values["slack"])
+        try:
+            return await slack_sdk_udf.call_method(
+                sdk_method="chat_postMessage",
+                params={"channel": "C01SYNTHETIC", "text": f"hello from {environment}"},
+            )
+        finally:
+            registry_secrets.reset_context(reg_token)
+
+    try:
+        # 1. Default env with active channel bot -> bot token takes precedence over manual secret.
+        default_resp = await _run_slack_udf(DEFAULT_SECRETS_ENVIRONMENT)
+        assert default_resp["ok"] is True
+        assert default_resp["channel"] == "C01SYNTHETIC"
+
+        # 2. Staging env with channel bot enabled -> manual staging secret is used.
+        staging_resp = await _run_slack_udf("staging")
+        assert staging_resp["ok"] is True
+
+        # 3. Default env after clearing channel bot -> falls back to manual default secret.
+        active_bot_row = None
+        fallback_resp = await _run_slack_udf(DEFAULT_SECRETS_ENVIRONMENT)
+        assert fallback_resp["ok"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert len(captured_requests) == 3
+    assert captured_requests[0][0] == "/api/chat.postMessage"
+    assert captured_requests[0][1] == "Bearer xoxb-channel-bot-wire"
+    assert captured_requests[1][0] == "/api/chat.postMessage"
+    assert captured_requests[1][1] == "Bearer xoxb-manual-staging-wire"
+    assert captured_requests[2][0] == "/api/chat.postMessage"
+    assert captured_requests[2][1] == "Bearer xoxb-manual-default-wire"
