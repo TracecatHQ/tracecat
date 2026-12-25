@@ -314,11 +314,31 @@ def _field_clause(
     native_exact = vector.bool_op("@@")(tsquery)
     if clause.kind == "phrase":
         # Below the byte/position budget a positive phrase result is exact.
-        # Negative phrases with all words present may have lost positions after
-        # the256-occurrence cap; recover them from the complete native stream.
+        # PostgreSQL keeps at most 255 positions per lexeme in a tsvector, so
+        # a miss is final unless some lexeme reached that cap; only then
+        # recheck the complete native stream.
+        vector_entries = (
+            sa.func.unnest(vector)
+            .table_valued(
+                sa.column("lexeme", sa.Text()),
+                sa.column("positions", ARRAY(sa.SmallInteger())),
+                sa.column("weights", ARRAY(sa.Text())),
+            )
+            .render_derived(name="w")
+        )
+        position_capped = sa.exists(
+            sa.select(1)
+            .select_from(vector_entries)
+            .where(sa.func.cardinality(vector_entries.c.positions) >= 255)
+            .correlate_except(vector_entries)
+        )
         indexed_exact = sa.and_(
             indexed_words,
-            sa.case((native_exact, sa.true()), else_=_native_match(source, clause)),
+            sa.case(
+                (native_exact, sa.true()),
+                (sa.not_(position_capped), sa.false()),
+                else_=_native_match(source, clause),
+            ),
         )
     else:
         indexed_exact = indexed_words

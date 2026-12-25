@@ -87,6 +87,28 @@ def test_phrase_sql_uses_separate_source_vectors() -> None:
     assert "%>>" not in sql
 
 
+def test_phrase_sql_skips_native_recheck_below_position_cap() -> None:
+    expression = build_case_text_expressions(
+        parse_case_text_query('"powershell encoded"'), WORKSPACE
+    )
+    sql = str(
+        sa.select(Case.id)
+        .where(expression.predicate)
+        .compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+    for field in ("summary", "description"):
+        assert (
+            f'CASE WHEN ("case".{field}_tsv @@ phraseto_tsquery(' in sql
+            and f'THEN true WHEN (NOT (EXISTS (SELECT 1 \nFROM unnest("case".{field}_tsv) AS w(lexeme, positions, weights) \nWHERE cardinality(w.positions) >= 255))) THEN false ELSE public.tracecat_case_text_matches_v1('
+            in sql
+        )
+    # Correlated EXISTS subqueries must not introduce a second FROM "case".
+    assert sql.count('FROM "case"') == 1
+
+
 def test_fuzzy_operator_matches_index_expression_and_literals_are_bound() -> None:
     expression = build_case_text_expressions(
         parse_case_text_query("powershel"), WORKSPACE
