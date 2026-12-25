@@ -39,11 +39,14 @@ from tracecat import config
 from tracecat.auth.dependencies import ExecutorWorkspaceRole, WorkspaceActorRouteRole
 from tracecat.auth.types import Role
 from tracecat.cases import search_bounds
-from tracecat.cases.enums import CaseStatus
+from tracecat.cases.enums import CasePriority, CaseStatus
 from tracecat.cases.hierarchy import CaseHierarchyService
 from tracecat.cases.router import cases_router
 from tracecat.cases.search_schemas import CaseQuery, CaseSearchRequest
-from tracecat.cases.search_service import CaseSearchService
+from tracecat.cases.search_service import (
+    CaseSearchService,
+    _use_text_index_only_for_view_match_ids,
+)
 from tracecat.cases.service import CaseFieldsService, CasesService
 from tracecat.contexts import ctx_role
 from tracecat.db import engine as db_engine
@@ -389,7 +392,7 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
 
     async def capture_and_explain(
         run_call: Any, *, force_direct_join: bool = False
-    ) -> list[tuple[str, str]]:
+    ) -> tuple[list[tuple[str, str]], list[str]]:
         if force_direct_join:
             monkeypatch.setattr(
                 search_bounds, "VIEW_MATERIALIZE_LIMIT", 2, raising=False
@@ -472,11 +475,11 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
                 )
                 plan_json = res.scalar_one()
                 all_conds.extend(_collect_index_conds(plan_json[0]["Plan"]))
-        return all_conds
+        return all_conds, [stmt for stmt, _ in captured]
 
     try:
         # 1. Full-text word (materialized branch)
-        ft_conds = await capture_and_explain(
+        ft_conds, _ = await capture_and_explain(
             lambda svc: svc.query_cases(
                 CaseSearchRequest(
                     search_term="okta",
@@ -491,7 +494,7 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
         ), f"Expected ix_case_summary_tsv Index Cond, got: {ft_conds}"
 
         # 2. Full-text word (direct-join branch, > VIEW_MATERIALIZE_LIMIT)
-        direct_conds = await capture_and_explain(
+        direct_conds, _ = await capture_and_explain(
             lambda svc: svc.query_cases(
                 CaseSearchRequest(
                     search_term="okta",
@@ -507,7 +510,7 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
         ), f"Expected direct-join ix_case_summary_tsv Index Cond, got: {direct_conds}"
 
         # 3. Typo/fuzzy search pushes both %>> (vocab trgm) and && (words GIN) into Index Cond
-        typo_conds = await capture_and_explain(
+        typo_conds, _ = await capture_and_explain(
             lambda svc: svc.query_cases(
                 CaseSearchRequest(
                     search_term="exfiltraton",
@@ -526,7 +529,7 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
         ), f"Expected ix_case_summary_words Index Cond, got: {typo_conds}"
 
         # 4. Literal search pushes LIKE (~~) into trigram GIN Index Cond
-        lit_conds = await capture_and_explain(
+        lit_conds, _ = await capture_and_explain(
             lambda svc: svc.query_cases(
                 CaseSearchRequest(
                     search_term="alert-code-7741",
@@ -541,7 +544,7 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
         ), f"Expected ix_case_summary_trgm Index Cond, got: {lit_conds}"
 
         # 5. Omitted-mode legacy substring search pushes LIKE (~~) into trigram GIN Index Cond
-        leg_conds = await capture_and_explain(
+        leg_conds, _ = await capture_and_explain(
             lambda svc: svc.query_cases(
                 CaseSearchRequest(search_term="okta", include_count=False),
                 case_addons_enabled=False,
@@ -551,8 +554,8 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
             idx == "ix_case_summary_trgm" and "~~" in cond for idx, cond in leg_conds
         ), f"Expected legacy ix_case_summary_trgm Index Cond, got: {leg_conds}"
 
-        # 6. Counts (query_aggregates) also push search predicates into Index Cond
-        agg_conds = await capture_and_explain(
+        # 6. Counts (query_aggregates, materialized branch) also push search predicates into Index Cond
+        agg_conds, _ = await capture_and_explain(
             lambda svc: svc.query_aggregates(
                 CaseQuery(search_term="okta", search_mode=SearchMode.FULL_TEXT),
                 case_addons_enabled=False,
@@ -561,6 +564,49 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
         assert any(
             idx == "ix_case_summary_tsv" and "@@" in cond for idx, cond in agg_conds
         ), f"Expected aggregate ix_case_summary_tsv Index Cond, got: {agg_conds}"
+
+        # 7. Uncapped counts > VIEW_MATERIALIZE_LIMIT without extra filters read
+        # case_search_source alone by status (no join to "case") with Index Cond.
+        agg_view_conds, agg_view_stmts = await capture_and_explain(
+            lambda svc: svc.query_aggregates(
+                CaseQuery(
+                    search_term="okta",
+                    search_mode=SearchMode.FULL_TEXT,
+                    cap_broad_matches=False,
+                ),
+                case_addons_enabled=False,
+            ),
+            force_direct_join=True,
+        )
+        assert any(
+            idx == "ix_case_summary_tsv" and "@@" in cond
+            for idx, cond in agg_view_conds
+        ), f"Expected view-only aggregate Index Cond, got: {agg_view_conds}"
+        count_stmts = [s for s in agg_view_stmts if "count(" in s.lower()]
+        assert len(count_stmts) == 1
+        assert "case_search_source" in count_stmts[0]
+        assert "JOIN" not in count_stmts[0].upper()
+
+        # 8. Uncapped counts > VIEW_MATERIALIZE_LIMIT WITH extra filters keep the join to "case".
+        agg_filt_conds, agg_filt_stmts = await capture_and_explain(
+            lambda svc: svc.query_aggregates(
+                CaseQuery(
+                    search_term="okta",
+                    search_mode=SearchMode.FULL_TEXT,
+                    cap_broad_matches=False,
+                    status=[CaseStatus.NEW],
+                ),
+                case_addons_enabled=False,
+            ),
+            force_direct_join=True,
+        )
+        assert any(
+            idx == "ix_case_summary_tsv" and "@@" in cond
+            for idx, cond in agg_filt_conds
+        ), f"Expected filtered aggregate Index Cond, got: {agg_filt_conds}"
+        filt_count_stmts = [s for s in agg_filt_stmts if "count(" in s.lower()]
+        assert len(filt_count_stmts) == 1
+        assert "JOIN" in filt_count_stmts[0].upper()
     finally:
         await app_engine.dispose()
 
@@ -765,3 +811,156 @@ async def test_all_session_entrypoints_and_tx_boundaries_set_view_rls_context(
             ctx_role.set(previous_role)
     finally:
         await test_async_engine.dispose()
+
+
+async def test_uncapped_exact_aggregates_over_limit_reads_view_alone_unless_filtered(
+    aggregate_service: CasesService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Over VIEW_MATERIALIZE_LIMIT, uncapped aggregates count from the view alone when unfiltered."""
+    await provision_case_search(aggregate_service.session)
+    monkeypatch.setattr(search_bounds, "VIEW_MATERIALIZE_LIMIT", 3)
+
+    statuses_and_priorities = [
+        (CaseStatus.NEW, CasePriority.HIGH),
+        (CaseStatus.NEW, CasePriority.LOW),
+        (CaseStatus.IN_PROGRESS, CasePriority.HIGH),
+        (CaseStatus.ON_HOLD, CasePriority.LOW),
+        (CaseStatus.RESOLVED, CasePriority.HIGH),
+        (CaseStatus.CLOSED, CasePriority.LOW),
+    ]
+    for idx, (status, priority) in enumerate(statuses_and_priorities):
+        case = await _add_text_case(
+            aggregate_service,
+            summary=f"security incident {idx}",
+            description="broad match body",
+            status=status,
+        )
+        case.priority = priority
+    await aggregate_service.session.flush()
+
+    captured: list[str] = []
+
+    def record(
+        conn: Any,
+        cursor: Any,
+        statement: str,
+        parameters: Any,
+        context: Any,
+        executemany: bool,
+    ) -> None:
+        if "count(" in statement.lower() and "case_search_source" in statement:
+            captured.append(statement)
+
+    sync_engine = aggregate_service.session.get_bind()
+    event.listen(sync_engine, "before_cursor_execute", record)
+    try:
+        # Uncapped, no extra filters -> view alone by status
+        unfiltered = await aggregate_service.query_case_aggregates(
+            CaseQuery(
+                search_term="security",
+                search_mode=SearchMode.FULL_TEXT,
+                cap_broad_matches=False,
+            )
+        )
+        assert unfiltered.total == 6
+        assert unfiltered.capped is False
+        assert unfiltered.status_groups is not None
+        assert unfiltered.status_groups.new == 2
+        assert unfiltered.status_groups.in_progress == 1
+        assert unfiltered.status_groups.on_hold == 1
+        assert unfiltered.status_groups.resolved == 1
+        assert unfiltered.status_groups.closed == 1
+        assert len(captured) == 1
+        assert "JOIN" not in captured[0].upper()
+
+        captured.clear()
+
+        # Uncapped, with extra filter -> keeps join to "case"
+        filtered = await aggregate_service.query_case_aggregates(
+            CaseQuery(
+                search_term="security",
+                search_mode=SearchMode.FULL_TEXT,
+                cap_broad_matches=False,
+                priority=[CasePriority.HIGH],
+            )
+        )
+        assert filtered.total == 3
+        assert filtered.capped is False
+        assert filtered.status_groups is not None
+        assert filtered.status_groups.new == 1
+        assert filtered.status_groups.in_progress == 1
+        assert filtered.status_groups.on_hold == 0
+        assert filtered.status_groups.resolved == 1
+        assert filtered.status_groups.closed == 0
+        assert len(captured) == 1
+        assert "JOIN" in captured[0].upper()
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize(
+    ("search_term", "search_mode", "expected"),
+    [
+        # Full text always uses _TEXT_INDEX_ONLY in fetch_view_match_ids.
+        ("security", SearchMode.FULL_TEXT, True),
+        ("ok", SearchMode.FULL_TEXT, True),
+        ("CASE-0042", SearchMode.FULL_TEXT, True),
+        # Literal uses _TEXT_INDEX_ONLY only with [A-Za-z0-9]{3} and not short-ID.
+        ("vanguard", SearchMode.LITERAL, True),
+        ("alert-code-7741", SearchMode.LITERAL, True),
+        ("security", SearchMode.LITERAL, True),
+        ("t-c", SearchMode.LITERAL, False),
+        ("a-b", SearchMode.LITERAL, False),
+        ("---", SearchMode.LITERAL, False),
+        ("CASE-0042", SearchMode.LITERAL, False),
+        ("0042", SearchMode.LITERAL, False),
+        ("CASE", SearchMode.LITERAL, False),
+        # Omitted (legacy) mode uses the same trigram + non-short-ID guard.
+        ("vanguard", None, True),
+        ("okta", None, True),
+        ("ok", None, False),
+        ("a-b", None, False),
+        ("CASE-0042", None, False),
+        ("0042", None, False),
+        ("CASE", None, False),
+        ("E-1", None, False),
+    ],
+)
+def test_use_text_index_only_for_view_match_ids_condition(
+    search_term: str,
+    search_mode: SearchMode | None,
+    expected: bool,
+) -> None:
+    """_TEXT_INDEX_ONLY applies only to full text or usable-trigram non-short-ID terms."""
+    query = CaseQuery(search_term=search_term, search_mode=search_mode)
+    lexical = CaseSearchService.parse_lexical_query(query)
+    assert _use_text_index_only_for_view_match_ids(query, lexical=lexical) is expected
+
+
+async def test_fetch_view_match_ids_scopes_text_index_only_to_single_statement(
+    aggregate_service: CasesService,
+) -> None:
+    """_TEXT_INDEX_ONLY is restored immediately after fetch_view_match_ids returns."""
+    await provision_case_search(aggregate_service.session)
+    await _add_text_case(
+        aggregate_service, summary="vanguard alert", description="body"
+    )
+    await aggregate_service.session.flush()
+
+    session = aggregate_service.session
+    assert await session.scalar(sa.text("SHOW enable_indexscan")) == "on"
+    assert await session.scalar(sa.text("SHOW enable_seqscan")) == "on"
+
+    count, ids = await search_bounds.fetch_view_match_ids(
+        session,
+        workspace_id=aggregate_service.workspace_id,
+        view_predicate=sa.true(),
+        use_text_index_only=True,
+    )
+    assert count == 1
+    assert ids is not None and len(ids) == 1
+
+    # Immediately restored so the very next statement keeps index scans.
+    assert await session.scalar(sa.text("SHOW enable_indexscan")) == "on"
+    assert await session.scalar(sa.text("SHOW enable_seqscan")) == "on"

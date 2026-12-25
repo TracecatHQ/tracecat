@@ -77,11 +77,14 @@ async def fetch_view_match_ids(
     workspace_id: uuid.UUID,
     view_predicate: ColumnElement[bool],
     limit: int | None = None,
+    use_text_index_only: bool = False,
 ) -> tuple[int, tuple[uuid.UUID, ...] | None]:
     """Collect matching IDs from ``case_search_source``, stopping at ``limit + 1``.
 
     Returns ``(count, ids)`` where ``ids`` is ``None`` when more than ``limit``
-    rows match (signaling the caller to use the direct-join branch).
+    rows match (signaling the caller to use the direct-join branch). When
+    ``use_text_index_only`` is true, ``_TEXT_INDEX_ONLY`` is scoped strictly to
+    this statement so later statements in the transaction keep index scans.
     """
     cap = VIEW_MATERIALIZE_LIMIT if limit is None else limit
     stmt = (
@@ -93,7 +96,11 @@ async def fetch_view_match_ids(
         )
         .limit(cap + 1)
     )
-    rows = tuple((await session.scalars(stmt)).all())
+    if use_text_index_only:
+        async with transaction_settings(session, _TEXT_INDEX_ONLY):
+            rows = tuple((await session.scalars(stmt)).all())
+    else:
+        rows = tuple((await session.scalars(stmt)).all())
     if len(rows) > cap:
         return len(rows), None
     return len(rows), rows

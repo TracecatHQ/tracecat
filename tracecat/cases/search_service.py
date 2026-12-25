@@ -108,6 +108,8 @@ CASE_VERDICT_SORT_ORDER = tuple(verdict.value for verdict in CaseVerdict)
 _SHORT_ID_PREFIX = "CASE-"
 # A suffix of the prefix (or none), then digits: the tail of a short ID.
 _SHORT_ID_FRAGMENT = re.compile(r"(?:(?:CASE|ASE|SE|E)?-)?[0-9]+", re.IGNORECASE)
+# At least three consecutive ASCII alphanumerics give pg_trgm a usable trigram.
+_USABLE_TRIGRAM = re.compile(r"[A-Za-z0-9]{3}")
 
 
 def parse_case_short_id(value: str) -> int | None:
@@ -197,6 +199,22 @@ def _may_occur_in_short_id(term: str) -> bool:
         term.upper() in _SHORT_ID_PREFIX
         or _SHORT_ID_FRAGMENT.fullmatch(term) is not None
     )
+
+
+def _use_text_index_only_for_view_match_ids(
+    query: CaseQuery, *, lexical: CaseTextQuery | None
+) -> bool:
+    """Whether ``fetch_view_match_ids`` should run under ``_TEXT_INDEX_ONLY``.
+
+    Under ``LIMIT 10001``, PostgreSQL 15 and 16 can otherwise choose a
+    single-threaded sequential scan when another workspace holds many matches.
+    Leave sequential scans enabled when the query is not full text and either
+    lacks a usable trigram or can match an unindexed formatted short ID.
+    """
+    if lexical is not None and lexical.mode == SearchMode.FULL_TEXT:
+        return True
+    term = query.search_term or ""
+    return _USABLE_TRIGRAM.search(term) is not None and not _may_occur_in_short_id(term)
 
 
 def case_legacy_search_predicate(
@@ -500,6 +518,9 @@ class CaseSearchService(BaseWorkspaceService):
                 self.session,
                 workspace_id=self.workspace_id,
                 view_predicate=view_predicate,
+                use_text_index_only=_use_text_index_only_for_view_match_ids(
+                    query, lexical=lexical
+                ),
             )
         view_filter = CaseViewFilter(
             workspace_id=self.workspace_id,
@@ -1218,6 +1239,17 @@ class CaseSearchService(BaseWorkspaceService):
                 return CaseSearchAggregateRead(
                     total=0, status_groups=CaseStatusGroupCounts(), capped=False
                 )
+            if not view_filter.materialize and not has_extra_case_filters:
+                agg_stmt = (
+                    select(*status_count_columns(CASE_SEARCH_SOURCE.c.status))
+                    .select_from(CASE_SEARCH_SOURCE)
+                    .where(
+                        CASE_SEARCH_SOURCE.c.workspace_id == self.workspace_id,
+                        view_filter.view_predicate,
+                    )
+                )
+                row = (await self.session.execute(agg_stmt)).one()
+                return aggregate_read(row)
             agg_stmt, _ = build_view_joined_case_select(
                 *status_count_columns(Case.status),
                 case_filters=case_filters,

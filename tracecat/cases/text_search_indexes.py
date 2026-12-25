@@ -235,6 +235,22 @@ async def _ensure_search_views(session: AsyncSession) -> None:
             raise LexicalSearchError(LexicalSearchErrorCode.CONFIGURATION_CHANGED)
         if can_select is not True:
             raise LexicalSearchError(LexicalSearchErrorCode.UNAVAILABLE)
+    has_status = await session.scalar(
+        sa.text("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_attribute a
+            JOIN pg_class c ON c.oid = a.attrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relname = 'case_search_source'
+              AND a.attname = 'status'
+              AND NOT a.attisdropped
+        )
+    """)
+    )
+    if not has_status:
+        raise LexicalSearchError(LexicalSearchErrorCode.INDEXING)
 
 
 async def _ensure_oversized_sources(session: AsyncSession, trgm_schema: str) -> None:

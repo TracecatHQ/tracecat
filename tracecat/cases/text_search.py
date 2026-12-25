@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from tracecat import config
+from tracecat.cases.enums import CaseStatus
 from tracecat.cases.exact_search import MAX_CASE_NUMBER
 from tracecat.cases.text_search_indexes import (
     CASE_TEXT_DOCUMENT_BYTES,
@@ -127,6 +128,7 @@ CASE_SEARCH_SOURCE = sa.Table(
     sa.Column("description_words", ARRAY(sa.Text)),
     sa.Column("summary_lexemes", TSVECTOR),
     sa.Column("description_lexemes", TSVECTOR),
+    sa.Column("status", sa.Enum(CaseStatus, name="casestatus", create_type=False)),
 )
 
 CASE_SEARCH_VOCABULARY = sa.Table(
