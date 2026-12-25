@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, text, update
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -17,6 +19,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from tests.database import TEST_DB_CONFIG
+from tests.support.sql_capture import capture_statements
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CasePriority,
@@ -26,7 +29,10 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
+from tracecat.cases.versions.service import CaseVersionsService
 from tracecat.db.models import Case, CaseEvent, CaseVersion, User, Workspace
+from tracecat.db.rls import set_rls_context
+from tracecat.db.tenant_rls import enable_workspace_table_rls
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.pagination import PageParams
 
@@ -544,3 +550,366 @@ async def test_restore_case_version_is_scoped_append_only_and_atomic(
     )
     assert test_workspace is not None
     await session.refresh(test_workspace)
+
+
+def _iter_plan_nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield a JSON EXPLAIN node and all of its descendant plan nodes."""
+    yield node
+    for child in node.get("Plans", ()):
+        yield from _iter_plan_nodes(child)
+
+
+async def test_compare_with_predecessor_first_version_gap_and_scoping(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """Compare skips the predecessor query on v1, keeps exact version - 1
+    semantics across gaps, and preserves workspace/case scoping."""
+    assert svc_role.workspace_id is not None
+    assert svc_role.organization_id is not None
+
+    case_id = uuid.uuid4()
+    other_case_id = uuid.uuid4()
+    foreign_ws_id = uuid.uuid4()
+    foreign_case_id = uuid.uuid4()
+    v1_id = uuid.uuid4()
+    v3_id = uuid.uuid4()
+    v4_id = uuid.uuid4()
+    foreign_v1_id = uuid.uuid4()
+
+    session.add_all(
+        [
+            Case(
+                id=case_id,
+                workspace_id=svc_role.workspace_id,
+                case_number=8001,
+                summary="Versioned case",
+                description="Desc",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+            ),
+            Case(
+                id=other_case_id,
+                workspace_id=svc_role.workspace_id,
+                case_number=8002,
+                summary="Other case",
+                description="Desc",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+            ),
+            Workspace(
+                id=foreign_ws_id,
+                organization_id=svc_role.organization_id,
+                name=f"foreign-version-ws-{foreign_ws_id.hex[:8]}",
+            ),
+            Case(
+                id=foreign_case_id,
+                workspace_id=foreign_ws_id,
+                case_number=8003,
+                summary="Foreign case",
+                description="Desc",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+            ),
+            # Deliberate gap: versions 1, 3, 4 (no version 2).
+            CaseVersion(
+                id=v1_id,
+                workspace_id=svc_role.workspace_id,
+                case_id=case_id,
+                field=CaseVersionField.SUMMARY,
+                version=1,
+                content="Summary v1",
+            ),
+            CaseVersion(
+                id=v3_id,
+                workspace_id=svc_role.workspace_id,
+                case_id=case_id,
+                field=CaseVersionField.SUMMARY,
+                version=3,
+                content="Summary v3",
+            ),
+            CaseVersion(
+                id=v4_id,
+                workspace_id=svc_role.workspace_id,
+                case_id=case_id,
+                field=CaseVersionField.SUMMARY,
+                version=4,
+                content="Summary v4",
+            ),
+            CaseVersion(
+                id=foreign_v1_id,
+                workspace_id=foreign_ws_id,
+                case_id=foreign_case_id,
+                field=CaseVersionField.SUMMARY,
+                version=1,
+                content="Foreign v1",
+            ),
+        ]
+    )
+    await session.flush()
+
+    versions = CaseVersionsService(session=session, role=svc_role)
+
+    # First version: no predecessor and no second query.
+    with capture_statements() as stmts:
+        first = await versions.compare_with_predecessor(
+            case_id=case_id, version_id=v1_id
+        )
+    assert first is not None
+    assert first.selected.version == 1
+    assert first.selected.content == "Summary v1"
+    assert first.predecessor is None
+    assert len([s for s in stmts if s.lstrip().upper().startswith("SELECT")]) == 1
+
+    # Gap at version 2: comparing version 3 looks strictly for version 2 -> None.
+    gapped = await versions.compare_with_predecessor(case_id=case_id, version_id=v3_id)
+    assert gapped is not None
+    assert gapped.selected.version == 3
+    assert gapped.predecessor is None
+
+    # Consecutive version 4 finds version 3.
+    consecutive = await versions.compare_with_predecessor(
+        case_id=case_id, version_id=v4_id
+    )
+    assert consecutive is not None
+    assert consecutive.selected.version == 4
+    assert consecutive.predecessor is not None
+    assert consecutive.predecessor.version == 3
+    assert consecutive.predecessor.content == "Summary v3"
+
+    # Wrong case, foreign workspace, and missing version all return None (404).
+    assert (
+        await versions.compare_with_predecessor(case_id=other_case_id, version_id=v4_id)
+        is None
+    )
+    assert (
+        await versions.compare_with_predecessor(
+            case_id=foreign_case_id, version_id=foreign_v1_id
+        )
+        is None
+    )
+    assert (
+        await versions.compare_with_predecessor(
+            case_id=case_id, version_id=uuid.uuid4()
+        )
+        is None
+    )
+
+
+async def test_compare_with_predecessor_keeps_version_index_cond_under_rls(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """Under enforced RLS as a non-owner role, compare_with_predecessor keeps
+    version in Index Cond on uq_case_version_workspace_case_field_version."""
+    assert svc_role.workspace_id is not None
+    assert svc_role.organization_id is not None
+
+    hot_case_id = uuid.uuid4()
+    other_ws_id = uuid.uuid4()
+    other_ws_case_id = uuid.uuid4()
+    other_ws_version_id = uuid.uuid4()
+    base_time = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+
+    session.add_all(
+        [
+            Workspace(
+                id=other_ws_id,
+                organization_id=svc_role.organization_id,
+                name=f"other-rls-ver-ws-{other_ws_id.hex[:8]}",
+            ),
+            Case(
+                id=hot_case_id,
+                workspace_id=svc_role.workspace_id,
+                case_number=8101,
+                summary="Hot versioned case",
+                description="Many versions",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+            ),
+            Case(
+                id=other_ws_case_id,
+                workspace_id=other_ws_id,
+                case_number=8102,
+                summary="Other workspace case",
+                description="Hidden by RLS",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+            ),
+            CaseVersion(
+                id=other_ws_version_id,
+                workspace_id=other_ws_id,
+                case_id=other_ws_case_id,
+                field=CaseVersionField.SUMMARY,
+                version=1,
+                content="Foreign summary",
+            ),
+        ]
+    )
+    await session.flush()
+
+    # Seed 500 SUMMARY + 500 DESCRIPTION versions on hot_case and 4,000 rows
+    # across 20 other cases so the planner chooses the unique index reliably.
+    await session.execute(
+        text(
+            """
+            INSERT INTO case_version (
+                id, workspace_id, case_id, field, version, content, created_at, updated_at
+            )
+            SELECT
+                gen_random_uuid(),
+                :ws_id,
+                :case_id,
+                f.field::caseversionfield,
+                g,
+                f.field || ' v' || g,
+                CAST(:base_time AS timestamptz) + (g * interval '1 minute'),
+                CAST(:base_time AS timestamptz) + (g * interval '1 minute')
+            FROM (VALUES ('SUMMARY'), ('DESCRIPTION')) AS f(field)
+            CROSS JOIN generate_series(1, 500) AS g
+            """
+        ),
+        {
+            "ws_id": svc_role.workspace_id,
+            "case_id": hot_case_id,
+            "base_time": base_time,
+        },
+    )
+    await session.execute(
+        text(
+            """
+            WITH other_cases AS (
+                INSERT INTO "case" (
+                    id, workspace_id, case_number, summary, description,
+                    status, priority, severity, created_at, updated_at
+                )
+                SELECT
+                    gen_random_uuid(),
+                    :ws_id,
+                    8200 + g,
+                    'Case ' || g,
+                    'Desc',
+                    'NEW',
+                    'MEDIUM',
+                    'LOW',
+                    :base_time,
+                    :base_time
+                FROM generate_series(1, 20) AS g
+                RETURNING id
+            )
+            INSERT INTO case_version (
+                id, workspace_id, case_id, field, version, content, created_at, updated_at
+            )
+            SELECT
+                gen_random_uuid(),
+                :ws_id,
+                oc.id,
+                'SUMMARY'::caseversionfield,
+                v,
+                'v' || v,
+                :base_time,
+                :base_time
+            FROM other_cases oc
+            CROSS JOIN generate_series(1, 200) AS v
+            """
+        ),
+        {"ws_id": svc_role.workspace_id, "base_time": base_time},
+    )
+
+    selected_v450_id = (
+        await session.execute(
+            select(CaseVersion.id).where(
+                CaseVersion.workspace_id == svc_role.workspace_id,
+                CaseVersion.case_id == hot_case_id,
+                CaseVersion.field == CaseVersionField.SUMMARY,
+                CaseVersion.version == 450,
+            )
+        )
+    ).scalar_one()
+
+    for ddl in enable_workspace_table_rls("case_version").split(";"):
+        if ddl.strip():
+            await session.execute(text(ddl))
+    await session.execute(text("ANALYZE case_version"))
+
+    rls_role = f"rls_ver_{uuid.uuid4().hex[:10]}"
+    await session.execute(text(f'CREATE ROLE "{rls_role}" NOSUPERUSER NOBYPASSRLS'))
+    await session.execute(text(f'GRANT USAGE ON SCHEMA public TO "{rls_role}"'))
+    await session.execute(text(f'GRANT SELECT ON case_version TO "{rls_role}"'))
+
+    sync_conn = (await session.connection()).sync_connection
+    assert sync_conn is not None
+    captured: list[tuple[str, Any]] = []
+
+    def _capture(_conn: Any, _cursor: Any, stmt: str, params: Any, *_rest: Any) -> None:
+        if "case_version" in stmt:
+            captured.append((stmt, params))
+
+    await session.execute(text(f'SET LOCAL ROLE "{rls_role}"'))
+    try:
+        await set_rls_context(
+            session,
+            org_id=svc_role.organization_id,
+            workspace_id=svc_role.workspace_id,
+            user_id=svc_role.user_id,
+            bypass=False,
+        )
+        versions = CaseVersionsService(session=session, role=svc_role)
+
+        # Confirm RLS hides rows from another workspace.
+        assert (
+            await versions.compare_with_predecessor(
+                case_id=other_ws_case_id, version_id=other_ws_version_id
+            )
+            is None
+        )
+
+        event.listen(sync_conn, "before_cursor_execute", _capture)
+        try:
+            comparison = await versions.compare_with_predecessor(
+                case_id=hot_case_id,
+                version_id=selected_v450_id,
+            )
+        finally:
+            event.remove(sync_conn, "before_cursor_execute", _capture)
+
+        assert comparison is not None
+        assert comparison.selected.version == 450
+        assert comparison.predecessor is not None
+        assert comparison.predecessor.version == 449
+        assert comparison.predecessor.field == CaseVersionField.SUMMARY
+        assert comparison.predecessor.content == "SUMMARY v449"
+        assert captured
+
+        raw_conn = await (await session.connection()).get_raw_connection()
+        driver_conn = raw_conn.driver_connection
+        assert driver_conn is not None
+
+        plans: list[dict[str, Any]] = []
+        for sql, params in captured:
+            rows = await driver_conn.fetch(f"EXPLAIN (FORMAT JSON) {sql}", *params)
+            raw_plan = rows[0][0]
+            parsed_plan = (
+                json.loads(raw_plan) if isinstance(raw_plan, str) else raw_plan
+            )
+            plans.append(parsed_plan[0]["Plan"])
+
+        predecessor_index_scans = [
+            node
+            for plan_root in plans
+            for node in _iter_plan_nodes(plan_root)
+            if node.get("Index Name") == "uq_case_version_workspace_case_field_version"
+            and "version" in str(node.get("Index Cond", ""))
+        ]
+        assert predecessor_index_scans, (
+            "compare_with_predecessor lost version from Index Cond on "
+            "uq_case_version_workspace_case_field_version under RLS:\n"
+            f"{json.dumps(plans, indent=2)}"
+        )
+    finally:
+        await session.execute(text("RESET ROLE"))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from slugify import slugify
@@ -14,7 +14,6 @@ from sqlalchemy import (
     column,
     func,
     literal,
-    literal_column,
     select,
     true,
     union_all,
@@ -77,10 +76,11 @@ from tracecat.workspace_sync.enums import SyncResourceType
 _PROBE_PLANNER_SETTINGS: Mapping[str, str] = {"jit": "off"}
 
 # A lower time bound that admits every event, so one predicate covers cases
-# with and without a start match.
-_NO_LOWER_BOUND = literal_column(
-    "'-infinity'::timestamptz", type_=DateTime(timezone=True)
-)
+# with and without a start match. Filled into the unnest array in Python
+# instead of SQL COALESCE so the predicate stays a plain `created_at >= bound`
+# and keeps using ix_case_event_anchor_lookup under row security; asyncpg
+# encodes UTC datetime.min as PostgreSQL -infinity.
+_NO_LOWER_BOUND = datetime.min.replace(tzinfo=UTC)
 
 
 async def _load_definitions(
@@ -638,12 +638,15 @@ class CaseDurationService(BaseWorkspaceService):
         parts: list[Select[Any]] = []
         for index, probe in enumerate(probes):
             anchor = probe.anchor
+            lower_bounds = [
+                _NO_LOWER_BOUND if bound is None else bound for bound in probe.bounds
+            ]
             bounds = (
                 func.unnest(
                     bindparam(None, list(case_ids), type_=ARRAY(PG_UUID(as_uuid=True))),
                     bindparam(
                         None,
-                        list(probe.bounds),
+                        lower_bounds,
                         type_=ARRAY(DateTime(timezone=True)),
                     ),
                 )
@@ -653,7 +656,7 @@ class CaseDurationService(BaseWorkspaceService):
                 )
                 .render_derived(name=f"duration_bounds_{index}")
             )
-            lower_bound = func.coalesce(bounds.c.earliest_after, _NO_LOWER_BOUND)
+            lower_bound = bounds.c.earliest_after
             match_query = (
                 change_match(self.workspace_id, anchor, bounds.c.case_id, lower_bound)
                 if isinstance(anchor, CaseDurationChangeAnchor)

@@ -8,7 +8,6 @@ from typing import cast
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
@@ -230,28 +229,29 @@ class CaseVersionsService(BaseWorkspaceService):
         version_id: uuid.UUID,
     ) -> CaseVersionCompareRead | None:
         """Return one scoped version and its immediate same-field predecessor."""
-        selected = aliased(CaseVersion, name="selected_case_version")
-        predecessor = aliased(CaseVersion, name="predecessor_case_version")
-        statement = (
-            select(selected, predecessor)
-            .outerjoin(
-                predecessor,
-                (predecessor.workspace_id == selected.workspace_id)
-                & (predecessor.case_id == selected.case_id)
-                & (predecessor.field == selected.field)
-                & (predecessor.version == selected.version - 1),
-            )
-            .where(
-                selected.workspace_id == self.workspace_id,
-                selected.case_id == case_id,
-                selected.id == version_id,
-            )
+        selected_version = await self.get_version(
+            case_id=case_id,
+            version_id=version_id,
         )
-        row = (await self.session.execute(statement)).one_or_none()
-        if row is None:
+        if selected_version is None:
             return None
-        selected_version = cast(CaseVersion, row[0])
-        predecessor_version = cast(CaseVersion | None, row[1])
+
+        predecessor_version: CaseVersion | None = None
+        if selected_version.version > 1:
+            # Look up version - 1 as a bind parameter rather than joining on
+            # selected.version - 1: int4mi is not leakproof, so arithmetic on
+            # a joined column blocks uq_case_version_workspace_case_field_version
+            # under row security. Case versions are immutable and append-only.
+            predecessor_stmt = select(CaseVersion).where(
+                CaseVersion.workspace_id == self.workspace_id,
+                CaseVersion.case_id == case_id,
+                CaseVersion.field == selected_version.field,
+                CaseVersion.version == selected_version.version - 1,
+            )
+            predecessor_version = (
+                await self.session.execute(predecessor_stmt)
+            ).scalar_one_or_none()
+
         selected_read = CaseVersionContentRead.model_validate(selected_version)
         predecessor_read = (
             CaseVersionContentRead.model_validate(predecessor_version)
