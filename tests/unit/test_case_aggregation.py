@@ -49,6 +49,10 @@ async def aggregate_service(
     )
     session.add(workspace)
     await session.flush()
+    await session.execute(
+        sa.text("SELECT set_config('app.current_workspace_id', :ws, true)"),
+        {"ws": str(workspace.id)},
+    )
     role = Role(
         type="service",
         service_id="tracecat-executor",

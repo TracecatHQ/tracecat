@@ -195,6 +195,29 @@ AGENT_USAGE_MIGRATION = _MIGRATIONS / "c4e7a2d91b05_add_agent_usage_ledger.py"
 REASONING_EFFORT_SYNC_MIGRATION = (
     _MIGRATIONS / "2264bbb355b2_add_reasoning_effort_and_catalog_match.py"
 )
+CASE_SEARCH_VIEWS_MIGRATION = _MIGRATIONS / "a3b8c5d2e9f4_add_case_search_views.py"
+
+
+def _install_case_search_views(conn: Any) -> None:
+    """Install the workspace-scoped case search views after ``create_all``."""
+    installed = conn.execute(
+        text(
+            "SELECT to_regclass('public.case_search_source') IS NOT NULL "
+            "AND to_regclass('public.case_search_vocabulary') IS NOT NULL"
+        )
+    ).scalar_one()
+    if installed:
+        return
+    spec = importlib.util.spec_from_file_location(
+        CASE_SEARCH_VIEWS_MIGRATION.stem, CASE_SEARCH_VIEWS_MIGRATION
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load {CASE_SEARCH_VIEWS_MIGRATION}")
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    conn.execute(text(migration._CREATE_CASE_SEARCH_SOURCE_SQL))
+    conn.execute(text(migration._CREATE_CASE_SEARCH_VOCABULARY_SQL))
+    conn.execute(text(migration._SYNC_OWNERSHIP_AND_GRANTS_SQL))
 
 
 def _install_partitioned_table(
@@ -660,6 +683,7 @@ def db() -> Iterator[None]:
             _install_reasoning_effort_sync(conn)
             _install_trigger_sync(conn)
             _install_partitioned_tables(conn)
+            _install_case_search_views(conn)
         yield
     finally:
         if test_engine is not None:
@@ -699,6 +723,7 @@ def default_org(db: None, env_sandbox: None) -> Iterator[None]:
             _install_reasoning_effort_sync(conn)
             _install_trigger_sync(conn)
             _install_partitioned_tables(conn)
+            _install_case_search_views(conn)
 
         with Session(sync_engine) as session:
             base_org_slug = f"test-org-{TEST_ORG_ID.hex[:8]}"
@@ -1907,6 +1932,11 @@ async def svc_workspace(
         organization_id=svc_organization.id,
     )
     session.add(workspace)
+    await session.flush()
+    await session.execute(
+        text("SELECT set_config('app.current_workspace_id', :ws, true)"),
+        {"ws": str(workspace.id)},
+    )
     await session.commit()
 
     # Also persist the workspace in the default engine used by BaseWorkspaceService

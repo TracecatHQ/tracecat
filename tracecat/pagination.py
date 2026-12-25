@@ -671,6 +671,8 @@ async def paginate[T](
     order_by: tuple[ColumnElement[Any], ...],
     row_factory: None = None,
     anchor: str | None = None,
+    fingerprint_statement: Select[Any] | None = None,
+    fingerprint_order_by: tuple[ColumnElement[Any], ...] | None = None,
 ) -> Page[T]: ...
 
 
@@ -683,6 +685,8 @@ async def paginate[T](
     order_by: tuple[ColumnElement[Any], ...],
     row_factory: Callable[[tuple[object, ...]], T],
     anchor: str | None = None,
+    fingerprint_statement: Select[Any] | None = None,
+    fingerprint_order_by: tuple[ColumnElement[Any], ...] | None = None,
 ) -> Page[T]: ...
 
 
@@ -694,6 +698,8 @@ async def paginate[T](
     order_by: tuple[ColumnElement[Any], ...],
     row_factory: Callable[[tuple[object, ...]], T] | None = None,
     anchor: str | None = None,
+    fingerprint_statement: Select[Any] | None = None,
+    fingerprint_order_by: tuple[ColumnElement[Any], ...] | None = None,
 ) -> Page[T]:
     """Execute a stable keyset-paginated SQLAlchemy query.
 
@@ -726,6 +732,13 @@ async def paginate[T](
             first page decided and later pages must reuse. Read it back with
             ``read_cursor_anchor``. A cursor is rejected unless it carries the
             same anchor.
+        fingerprint_statement: Optional canonical ``Select`` to hash into the
+            cursor instead of ``statement`` when a caller picks between
+            semantically equivalent execution plans (for example a materialized
+            CTE vs a direct join) based on runtime row counts.
+        fingerprint_order_by: Optional canonical ordering paired with
+            ``fingerprint_statement``. Must have the same length, directions,
+            and null placement as ``order_by``.
 
     Returns:
         Items in canonical order with opaque next and previous cursors.
@@ -749,7 +762,27 @@ async def paginate[T](
             "Multi-column pagination requires a row_factory"
         )
 
-    query_fingerprint = _query_fingerprint(session, statement, ordering)
+    if fingerprint_statement is not None:
+        _validate_statement(fingerprint_statement)
+    fingerprint_ordering = (
+        _normalize_ordering(fingerprint_order_by)
+        if fingerprint_order_by is not None
+        else ordering
+    )
+    if len(fingerprint_ordering) != len(ordering) or any(
+        (key.direction, key.nulls, key.not_null)
+        != (fp_key.direction, fp_key.nulls, fp_key.not_null)
+        for key, fp_key in zip(ordering, fingerprint_ordering, strict=True)
+    ):
+        raise PaginationConfigurationError(
+            "fingerprint_order_by must match order_by direction and null placement"
+        )
+
+    query_fingerprint = _query_fingerprint(
+        session,
+        fingerprint_statement if fingerprint_statement is not None else statement,
+        fingerprint_ordering,
+    )
     secret = get_signing_secret().encode()
     direction = _Direction.FORWARD
     boundary = _Boundary.EXCLUSIVE

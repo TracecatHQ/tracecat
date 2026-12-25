@@ -18,7 +18,7 @@ from typing import Any, Literal, TypedDict, cast
 
 import orjson
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY, REGCONFIG, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, REGCONFIG, TSVECTOR, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -108,6 +108,36 @@ class _SearchField:
     lexemes: ColumnElement[Any]
 
 
+# Read-only descriptors for the workspace-scoped search views created by
+# revision a3b8c5d2e9f4. Kept on a private MetaData so Base.metadata.create_all
+# and Alembic autogenerate never treat them as tables.
+_VIEW_METADATA = sa.MetaData()
+
+CASE_SEARCH_SOURCE = sa.Table(
+    "case_search_source",
+    _VIEW_METADATA,
+    sa.Column("id", UUID(as_uuid=True)),
+    sa.Column("workspace_id", UUID(as_uuid=True)),
+    sa.Column("case_number", sa.Integer),
+    sa.Column("summary", sa.String),
+    sa.Column("description", sa.String),
+    sa.Column("summary_tsv", TSVECTOR),
+    sa.Column("description_tsv", TSVECTOR),
+    sa.Column("summary_words", ARRAY(sa.Text)),
+    sa.Column("description_words", ARRAY(sa.Text)),
+    sa.Column("summary_lexemes", TSVECTOR),
+    sa.Column("description_lexemes", TSVECTOR),
+)
+
+CASE_SEARCH_VOCABULARY = sa.Table(
+    "case_search_vocabulary",
+    _VIEW_METADATA,
+    sa.Column("id", sa.BigInteger),
+    sa.Column("workspace_id", UUID(as_uuid=True)),
+    sa.Column("word", sa.Text),
+)
+
+
 _SEARCH_FIELDS = (
     _SearchField(
         "summary",
@@ -122,6 +152,23 @@ _SEARCH_FIELDS = (
         Case.description_tsv,
         Case.description_words,
         Case.description_lexemes,
+    ),
+)
+
+_VIEW_SEARCH_FIELDS = (
+    _SearchField(
+        "summary",
+        CASE_SEARCH_SOURCE.c.summary,
+        CASE_SEARCH_SOURCE.c.summary_tsv,
+        CASE_SEARCH_SOURCE.c.summary_words,
+        CASE_SEARCH_SOURCE.c.summary_lexemes,
+    ),
+    _SearchField(
+        "description",
+        CASE_SEARCH_SOURCE.c.description,
+        CASE_SEARCH_SOURCE.c.description_tsv,
+        CASE_SEARCH_SOURCE.c.description_words,
+        CASE_SEARCH_SOURCE.c.description_lexemes,
     ),
 )
 
@@ -279,7 +326,7 @@ def _literal_match(field: _SearchField, value: str) -> ColumnElement[bool]:
     return sa.or_(indexed, sa.and_(field.vector.is_(None), fallback))
 
 
-def case_substring_match(value: str) -> ColumnElement[bool]:
+def case_substring_match(value: str, *, use_views: bool = False) -> ColumnElement[bool]:
     """Match ``value`` as a case-insensitive substring of summary or description.
 
     It matches what ``ILIKE '%value%'`` does on each field, but through the
@@ -288,7 +335,8 @@ def case_substring_match(value: str) -> ColumnElement[bool]:
     three characters has no trigrams, so it reads each case; lower() and LIKE
     still do that faster than ILIKE (0.16 s against 0.43 s at 100,000 cases).
     """
-    return sa.or_(*(_literal_match(field, value) for field in _SEARCH_FIELDS))
+    fields = _VIEW_SEARCH_FIELDS if use_views else _SEARCH_FIELDS
+    return sa.or_(*(_literal_match(field, value) for field in fields))
 
 
 def _literal_pattern(value: str) -> str:
@@ -299,7 +347,12 @@ def _literal_pattern(value: str) -> str:
 
 
 def _field_clause(
-    field: _SearchField, clause: SearchClause, workspace_id: uuid.UUID
+    field: _SearchField,
+    clause: SearchClause,
+    workspace_id: uuid.UUID,
+    *,
+    source_from: sa.FromClause,
+    vocabulary: sa.FromClause,
 ) -> tuple[ColumnElement[bool], ColumnElement[bool], ColumnElement[float]]:
     if clause.kind == "literal":
         exact = _literal_match(field, clause.value)
@@ -353,12 +406,11 @@ def _field_clause(
     # through the vocabulary's trigram index. The explicit similarity check
     # keeps the result independent of the session's pg_trgm threshold.
     typo_words = sa.func.array(
-        sa.select(CaseSearchWord.word)
+        sa.select(vocabulary.c.word)
         .where(
-            CaseSearchWord.workspace_id == workspace_id,
-            CaseSearchWord.word.bool_op("%>>")(term),
-            sa.func.strict_word_similarity(term, CaseSearchWord.word)
-            >= FUZZY_THRESHOLD,
+            vocabulary.c.workspace_id == workspace_id,
+            vocabulary.c.word.bool_op("%>>")(term),
+            sa.func.strict_word_similarity(term, vocabulary.c.word) >= FUZZY_THRESHOLD,
         )
         .scalar_subquery(),
         type_=ARRAY(sa.Text()),
@@ -377,7 +429,7 @@ def _field_clause(
         .where(
             sa.func.strict_word_similarity(term, split_words.c.word) >= FUZZY_THRESHOLD
         )
-        .correlate(Case)
+        .correlate(source_from)
     )
     # A source with a word too long to index has no stored list: split its
     # complete text per row. The full-text operator rejects most rows before
@@ -424,12 +476,18 @@ def _field_clause(
 
 
 def build_case_text_expressions(
-    query: CaseTextQuery, workspace_id: uuid.UUID
+    query: CaseTextQuery,
+    workspace_id: uuid.UUID,
+    *,
+    use_views: bool = False,
+    use_vocabulary_view: bool = False,
 ) -> CaseTextExpressions:
     """Build indexed matching and a deterministic integer relevance score.
 
     ``workspace_id`` selects the typo vocabulary; callers still scope the cases
-    to that workspace themselves.
+    to that workspace themselves. When ``use_views`` is true, expressions target
+    ``case_search_source`` and ``case_search_vocabulary`` so GIN and trigram
+    indexes remain usable under row-level security for non-owner logins.
 
     Rank tiers prefer exact identifier, whole summary, contiguous text, all
     exact clauses, then fuzzy clauses. Native per-clause cover-density ranks
@@ -437,11 +495,24 @@ def build_case_text_expressions(
     cross a tier boundary, and its integer representation survives cursor
     serialization without floating-point seek errors.
     """
+    fields = _VIEW_SEARCH_FIELDS if use_views else _SEARCH_FIELDS
+    source_from: sa.FromClause = CASE_SEARCH_SOURCE if use_views else Case.__table__
+    vocabulary: sa.FromClause = (
+        CASE_SEARCH_VOCABULARY
+        if (use_views or use_vocabulary_view)
+        else CaseSearchWord.__table__
+    )
+    case_number_col = (
+        CASE_SEARCH_SOURCE.c.case_number if use_views else Case.case_number
+    )
+    case_id_col = CASE_SEARCH_SOURCE.c.id if use_views else Case.id
+    summary_col = CASE_SEARCH_SOURCE.c.summary if use_views else Case.summary
+
     identifier: ColumnElement[bool] = sa.false()
     if query.case_number is not None:
-        identifier = Case.case_number == query.case_number
+        identifier = case_number_col == query.case_number
     elif query.case_id is not None:
-        identifier = Case.id == query.case_id
+        identifier = case_id_col == query.case_id
     if not query.clauses:
         raise ValueError("Search must contain at least one clause")
     exact_clauses: list[ColumnElement[bool]] = []
@@ -451,8 +522,14 @@ def build_case_text_expressions(
     ranks: list[ColumnElement[float]] = []
     for clause in query.clauses:
         field_matches = {
-            field.name: _field_clause(field, clause, workspace_id)
-            for field in _SEARCH_FIELDS
+            field.name: _field_clause(
+                field,
+                clause,
+                workspace_id,
+                source_from=source_from,
+                vocabulary=vocabulary,
+            )
+            for field in fields
             if field.name in query.columns
         }
         summary_exact, summary_match, summary_rank = field_matches.get(
@@ -476,7 +553,7 @@ def build_case_text_expressions(
         (
             sa.and_(
                 sa.literal("summary" in query.columns),
-                _full_normalized(Case.summary) == sa.func.lower(contiguous),
+                _full_normalized(summary_col) == sa.func.lower(contiguous),
             ),
             4,
         ),
@@ -484,7 +561,7 @@ def build_case_text_expressions(
             sa.or_(
                 *(
                     _literal_match(field, contiguous)
-                    for field in _SEARCH_FIELDS
+                    for field in fields
                     if field.name in query.columns
                 ),
             ),

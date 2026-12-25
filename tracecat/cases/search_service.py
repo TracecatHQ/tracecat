@@ -44,6 +44,7 @@ from tracecat.cases.schemas import (
     CaseReadMinimal,
     CaseSearchAggregateRead,
     CaseSearchMatchRead,
+    CaseStatusGroupCounts,
 )
 from tracecat.cases.search_adapters import (
     UNASSIGNED_IDENTIFIERS,
@@ -54,9 +55,11 @@ from tracecat.cases.search_adapters import (
     resolve_user_refs,
 )
 from tracecat.cases.search_bounds import (
+    CaseViewFilter,
     aggregate_read,
+    build_view_joined_case_select,
     capped_status_counts,
-    matches_more_than_cap,
+    fetch_view_match_ids,
     ranks_newest_matches,
     relevance_window_start,
     status_count_columns,
@@ -73,7 +76,9 @@ from tracecat.cases.sorting import case_relationship_sort_key
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.search import resolve_case_tag_filters
 from tracecat.cases.text_search import (
+    CASE_SEARCH_SOURCE,
     SEARCH_PLANNER_SETTINGS,
+    CaseTextExpressions,
     CaseTextQuery,
     build_case_text_expressions,
     case_search_execution_context,
@@ -194,39 +199,53 @@ def _may_occur_in_short_id(term: str) -> bool:
     )
 
 
-def case_identity_predicates(query: CaseQuery) -> list[ColumnElement[bool]]:
+def case_legacy_search_predicate(
+    term: str, *, use_views: bool = False
+) -> ColumnElement[bool]:
+    """Build the omitted-mode substring + identifier search predicate."""
+    case_number_col = (
+        CASE_SEARCH_SOURCE.c.case_number if use_views else Case.case_number
+    )
+    case_id_col = CASE_SEARCH_SOURCE.c.id if use_views else Case.id
+    # Same matches as ILIKE on each field. From three characters they are
+    # found through the trigram indexes instead of reading the workspace.
+    search_conditions: list[ColumnElement[bool]] = [
+        case_substring_match(term, use_views=use_views)
+    ]
+    # The formatted short ID has no index. Leaving it out when it cannot
+    # match keeps the OR above fully index-backed for ordinary words.
+    if _may_occur_in_short_id(term):
+        case_number_text = cast(case_number_col, sa.String)
+        short_id_expr = func.concat(
+            _SHORT_ID_PREFIX,
+            func.lpad(
+                case_number_text,
+                func.greatest(4, func.length(case_number_text)),
+                "0",
+            ),
+        )
+        search_conditions.append(
+            short_id_expr.icontains(term, autoescape=True, escape="\\")
+        )
+    case_number = parse_case_short_id(term)
+    if case_number is not None and case_number <= MAX_CASE_NUMBER:
+        search_conditions.append(case_number_col == case_number)
+    try:
+        search_conditions.append(case_id_col == uuid.UUID(term.strip()))
+    except ValueError:
+        pass
+    return or_(*search_conditions)
+
+
+def case_identity_predicates(
+    query: CaseQuery, *, include_legacy_text: bool = True
+) -> list[ColumnElement[bool]]:
     """Build literal text and exact-ID predicates independent of boolean filters."""
     filters: list[ColumnElement[bool]] = []
     if query.case_id is not None:
         filters.append(Case.id == query.case_id)
-    if query.search_term and query.search_mode is None:
-        term = query.search_term
-        # Same matches as ILIKE on each field. From three characters they are
-        # found through the trigram indexes instead of reading the workspace.
-        search_conditions: list[Any] = [case_substring_match(term)]
-        # The formatted short ID has no index. Leaving it out when it cannot
-        # match keeps the OR above fully index-backed for ordinary words.
-        if _may_occur_in_short_id(term):
-            case_number_text = cast(Case.case_number, sa.String)
-            short_id_expr = func.concat(
-                _SHORT_ID_PREFIX,
-                func.lpad(
-                    case_number_text,
-                    func.greatest(4, func.length(case_number_text)),
-                    "0",
-                ),
-            )
-            search_conditions.append(
-                short_id_expr.icontains(term, autoescape=True, escape="\\")
-            )
-        case_number = parse_case_short_id(query.search_term)
-        if case_number is not None and case_number <= MAX_CASE_NUMBER:
-            search_conditions.append(Case.case_number == case_number)
-        try:
-            search_conditions.append(Case.id == uuid.UUID(query.search_term.strip()))
-        except ValueError:
-            pass
-        filters.append(or_(*search_conditions))
+    if include_legacy_text and query.search_term and query.search_mode is None:
+        filters.append(case_legacy_search_predicate(query.search_term))
 
     if query.short_id:
         normalized_short_id = query.short_id.strip().upper()
@@ -372,6 +391,7 @@ class CaseSearchService(BaseWorkspaceService):
         linked_row: tuple[uuid.UUID, uuid.UUID] | None = None,
         exclude_case_id: uuid.UUID | None = None,
         lexical: CaseTextQuery | None = None,
+        include_text_predicates: bool = True,
     ) -> list[ColumnElement[bool]]:
         """Keep trusted scope and compatibility constraints outside the user tree."""
         compatibility = await self.compatibility_filters(query)
@@ -381,9 +401,11 @@ class CaseSearchService(BaseWorkspaceService):
         )
         predicates = [
             Case.workspace_id == self.workspace_id,
-            *case_identity_predicates(query),
+            *case_identity_predicates(
+                query, include_legacy_text=include_text_predicates
+            ),
         ]
-        if lexical is not None:
+        if include_text_predicates and lexical is not None:
             predicates.append(
                 build_case_text_expressions(lexical, self.workspace_id).predicate
             )
@@ -434,6 +456,60 @@ class CaseSearchService(BaseWorkspaceService):
         if exclude_case_id is not None:
             predicates.append(Case.id != exclude_case_id)
         return predicates
+
+    async def _prepare_view_filter(
+        self,
+        query: CaseQuery,
+        *,
+        lexical: CaseTextQuery | None,
+    ) -> tuple[
+        CaseViewFilter | None,
+        CaseTextExpressions | None,
+        CaseTextExpressions | None,
+    ]:
+        """Collect matches in ``case_search_source`` up to limit + 1."""
+        if lexical is not None:
+            text_expressions = build_case_text_expressions(
+                lexical, self.workspace_id, use_views=True
+            )
+            row_expressions = build_case_text_expressions(
+                lexical,
+                self.workspace_id,
+                use_views=False,
+                use_vocabulary_view=True,
+            )
+            view_predicate = text_expressions.predicate
+            row_predicate = row_expressions.predicate
+        elif query.search_term:
+            text_expressions = None
+            row_expressions = None
+            view_predicate = case_legacy_search_predicate(
+                query.search_term, use_views=True
+            )
+            row_predicate = case_legacy_search_predicate(
+                query.search_term, use_views=False
+            )
+        else:
+            return None, None, None
+
+        if query.match_none:
+            view_match_count = 0
+            matched_ids: tuple[uuid.UUID, ...] | None = ()
+        else:
+            view_match_count, matched_ids = await fetch_view_match_ids(
+                self.session,
+                workspace_id=self.workspace_id,
+                view_predicate=view_predicate,
+            )
+        view_filter = CaseViewFilter(
+            workspace_id=self.workspace_id,
+            view_predicate=view_predicate,
+            row_predicate=row_predicate,
+            view_match_count=view_match_count,
+            materialize=matched_ids is not None,
+            matched_ids=matched_ids,
+        )
+        return view_filter, text_expressions, row_expressions
 
     async def query_cases(
         self,
@@ -522,18 +598,20 @@ class CaseSearchService(BaseWorkspaceService):
             if request.payload_fields or request.payload_paths
             else None
         )
-        filters = await self.prepare_query(
+        case_filters = await self.prepare_query(
             request,
             case_addons_enabled=case_addons_enabled,
             legacy_filters=legacy_filters,
             linked_row=linked_row,
             exclude_case_id=exclude_case_id,
             lexical=lexical,
+            include_text_predicates=False,
         )
         if request.match_none:
-            filters.append(sa.false())
-        exact_match = None
-        if request.promote_exact_match and not any(
+            case_filters.append(sa.false())
+        has_extra_case_filters = len(case_filters) > 1
+
+        promote_allowed = request.promote_exact_match and not any(
             (
                 request.case_id,
                 request.short_id,
@@ -542,12 +620,27 @@ class CaseSearchService(BaseWorkspaceService):
                 linked_row,
                 exclude_case_id,
             )
-        ):
+        )
+        (
+            view_filter,
+            text_expressions,
+            row_expressions,
+        ) = await self._prepare_view_filter(
+            request,
+            lexical=lexical,
+        )
+        exact_match = None
+        if promote_allowed:
+            exact_check_filters = (
+                [*case_filters, view_filter.row_predicate]
+                if view_filter is not None
+                else case_filters
+            )
             exact_match = await prepare_exact_case_match(
                 self.session,
                 workspace_id=self.workspace_id,
                 search_term=request.search_term,
-                filters=filters,
+                filters=exact_check_filters,
             )
         # Scoring is the expensive part of relevance order, and it grows with
         # every match; a capped search ranks only the newest matches.
@@ -556,69 +649,39 @@ class CaseSearchService(BaseWorkspaceService):
                 self.session,
                 workspace_id=self.workspace_id,
                 request=request,
-                filters=filters,
+                filters=case_filters,
+                view_filter=view_filter,
+                has_extra_case_filters=has_extra_case_filters,
             )
             if ranks_newest_matches(request)
             else None
         )
-        ordinary_filters = filters
+        ordinary_case_filters = case_filters
         if window_start is not None:
-            ordinary_filters = [*filters, Case.created_at >= window_start]
-        result_filters = ordinary_filters
-        if exact_match is not None:
-            result_filters = [
-                Case.workspace_id == self.workspace_id,
-                sa.or_(sa.and_(*ordinary_filters), exact_match.predicate),
-            ]
+            ordinary_case_filters = [*case_filters, Case.created_at >= window_start]
 
         include_case_addons = case_addons_enabled
         # Keep pagination independent of detail flags and exclude large text /
         # JSON columns. Wildcard raiseload suppresses model-default selectin
         # relationships, including table_rows and unrelated nested collections.
-        stmt = (
-            select(Case)
-            .where(*result_filters)
-            .options(
-                load_only(
-                    Case.id,
-                    Case.workspace_id,
-                    Case.case_number,
-                    Case.created_at,
-                    Case.updated_at,
-                    Case.summary,
-                    Case.status,
-                    Case.priority,
-                    Case.severity,
-                    Case.verdict,
-                    Case.assignee_id,
-                    Case.parent_id,
-                    raiseload=True,
-                ),
-                raiseload("*"),
-            )
+        page_options: tuple[ExecutableOption, ...] = (
+            load_only(
+                Case.id,
+                Case.workspace_id,
+                Case.case_number,
+                Case.created_at,
+                Case.updated_at,
+                Case.summary,
+                Case.status,
+                Case.priority,
+                Case.severity,
+                Case.verdict,
+                Case.assignee_id,
+                Case.parent_id,
+                raiseload=True,
+            ),
+            raiseload("*"),
         )
-
-        text_expressions = (
-            build_case_text_expressions(lexical, self.workspace_id)
-            if lexical is not None
-            else None
-        )
-        if lexical is not None:
-            stmt = stmt.execution_options(
-                case_lexical_context=(
-                    lexical.mode.value,
-                    lexical.columns,
-                    text_search_indexes.CASE_SEARCH_GENERATION,
-                )
-            )
-
-        total_estimate: int | None = None
-        if request.include_count:
-            # Preserve the legacy exact filtered count. The UI can use the
-            # aggregate endpoint as its sole population-count source instead.
-            count_stmt = select(func.count()).select_from(Case).where(*filters)
-            total_count = await self.session.scalar(count_stmt)
-            total_estimate = int(total_count or 0)
 
         # Determine sort column and direction
         sort_column = request.order_by or (
@@ -630,13 +693,101 @@ class CaseSearchService(BaseWorkspaceService):
         if sort_column == "short_id":
             sort_column = "case_number"
 
+        def _build_page_select(
+            *, materialize: bool
+        ) -> tuple[sa.Select[Any], ColumnElement[int] | None]:
+            if view_filter is not None:
+                built, joined_score = build_view_joined_case_select(
+                    Case,
+                    case_filters=ordinary_case_filters,
+                    view_filter=view_filter,
+                    materialize=materialize,
+                    score_expr=(
+                        text_expressions.score
+                        if sort_column == "relevance" and text_expressions is not None
+                        else None
+                    ),
+                    row_score_expr=(
+                        row_expressions.score
+                        if sort_column == "relevance" and row_expressions is not None
+                        else None
+                    ),
+                    exact_match_predicate=(
+                        exact_match.predicate if exact_match is not None else None
+                    ),
+                )
+            else:
+                result_filters = ordinary_case_filters
+                if exact_match is not None:
+                    result_filters = [
+                        Case.workspace_id == self.workspace_id,
+                        sa.or_(sa.and_(*ordinary_case_filters), exact_match.predicate),
+                    ]
+                built = select(Case).where(*result_filters)
+                joined_score = None
+            built = built.options(*page_options)
+            if lexical is not None:
+                built = built.execution_options(
+                    case_lexical_context=(
+                        lexical.mode.value,
+                        lexical.columns,
+                        text_search_indexes.CASE_SEARCH_GENERATION,
+                    )
+                )
+            return built, joined_score
+
+        stmt, page_score_expr = _build_page_select(
+            materialize=view_filter.materialize if view_filter is not None else False
+        )
+        # Cursor fingerprints always hash the canonical direct-join SQL shape
+        # so paging stays valid when match counts cross VIEW_MATERIALIZE_LIMIT.
+        fingerprint_stmt: sa.Select[Any] | None = None
+        fingerprint_score_expr: ColumnElement[int] | None = None
+        if view_filter is not None:
+            fingerprint_stmt, fingerprint_score_expr = _build_page_select(
+                materialize=False
+            )
+
+        total_estimate: int | None = None
+        if request.include_count:
+            # Preserve the legacy exact filtered count. The UI can use the
+            # aggregate endpoint as its sole population-count source instead.
+            if view_filter is None:
+                count_stmt = select(func.count()).select_from(Case).where(*case_filters)
+                total_count = await self.session.scalar(count_stmt)
+                total_estimate = int(total_count or 0)
+            elif view_filter.view_match_count == 0:
+                total_estimate = 0
+            elif not has_extra_case_filters and view_filter.materialize:
+                total_estimate = view_filter.view_match_count
+            elif not has_extra_case_filters:
+                count_stmt = (
+                    select(func.count())
+                    .select_from(CASE_SEARCH_SOURCE)
+                    .where(
+                        CASE_SEARCH_SOURCE.c.workspace_id == self.workspace_id,
+                        view_filter.view_predicate,
+                    )
+                )
+                total_count = await self.session.scalar(count_stmt)
+                total_estimate = int(total_count or 0)
+            else:
+                count_stmt, _ = build_view_joined_case_select(
+                    func.count(),
+                    case_filters=case_filters,
+                    view_filter=view_filter,
+                    materialize=view_filter.materialize,
+                )
+                total_count = await self.session.scalar(count_stmt)
+                total_estimate = int(total_count or 0)
+
         # Validate and get sort attribute
         # For "tasks", use a correlated subquery; for enum fields, sort by semantic rank.
         task_count_expr: ColumnElement[int] | None = None
         enum_sort_values: Sequence[str] | None = None
         if sort_column == "relevance":
-            assert text_expressions is not None
-            sort_attr = text_expressions.score
+            assert page_score_expr is not None
+            sort_attr: ColumnElement[Any] = page_score_expr
         elif sort_column == "tasks":
             task_count_expr = func.coalesce(
                 select(func.count())
@@ -671,49 +822,54 @@ class CaseSearchService(BaseWorkspaceService):
                 "case_number": Case.case_number,
             }[sort_column]
 
-        # The paginator owns cursor validation, seek predicates, scan direction,
-        # and reconstruction of backward pages. ``reverse`` remains accepted at
-        # the service boundary for compatibility; cursor direction is encoded in
-        # the opaque continuation token.
-        if sort_column == "id":
-            if sort_direction == "asc":
-                ordering = (sort_attr.asc(),)
+        def _build_ordering(
+            primary: sa.SQLColumnExpression[Any],
+        ) -> tuple[ColumnElement[Any], ...]:
+            # The paginator owns cursor validation, seek predicates, scan direction,
+            # and reconstruction of backward pages. ``reverse`` remains accepted at
+            # the service boundary for compatibility; cursor direction is encoded in
+            # the opaque continuation token.
+            if sort_column == "id":
+                base: tuple[ColumnElement[Any], ...] = (
+                    (primary.asc(),) if sort_direction == "asc" else (primary.desc(),)
+                )
+            elif sort_direction == "asc":
+                # The paginator omits NULLS LAST for NOT NULL columns (created_at,
+                # updated_at, case_number). For created_at and updated_at that lets
+                # the pagination indexes (including status-scoped variants) supply
+                # the order; case_number has no matching index. Computed keys can
+                # be NULL and keep NULLS LAST.
+                base = (primary.asc(), Case.id.asc())
             else:
-                ordering = (sort_attr.desc(),)
-        else:
-            # The paginator omits NULLS LAST for NOT NULL columns (created_at,
-            # updated_at, case_number). For created_at and updated_at that lets
-            # the pagination indexes (including status-scoped variants) supply
-            # the order; case_number has no matching index. Computed keys can
-            # be NULL and keep NULLS LAST.
-            if sort_direction == "asc":
-                ordering = (sort_attr.asc(), Case.id.asc())
-            else:
-                ordering = (sort_attr.desc(), Case.id.desc())
+                base = (primary.desc(), Case.id.desc())
+            if exact_match is not None:
+                return (sa.case((exact_match.predicate, 0), else_=1).asc(), *base)
+            return base
 
-        if exact_match is not None:
-            ordering = (sa.case((exact_match.predicate, 0), else_=1).asc(), *ordering)
-
-        index_plan: Mapping[str, str] = {}
-        if sort_column != "relevance" and request.search_term:
-            index_plan = TEXT_INDEX_PLAN
-            # A search that matches more than the cap fills a page within the
-            # first rows of the date index, so it may read the index in order
-            # (1.4 s became about 0.1 s at one million matches).
-            if (
-                request.cap_broad_matches
-                and request.search_mode is not None
-                and await matches_more_than_cap(self.session, filters)
-            ):
-                index_plan = {}
-        async with transaction_settings(self.session, index_plan):
-            case_page = await paginate(
-                self.session,
-                stmt,
-                page=PageParams(limit=request.limit, cursor=request.cursor),
-                order_by=ordering,
-                anchor=window_anchor(window_start),
+        ordering = _build_ordering(sort_attr)
+        fingerprint_ordering = (
+            _build_ordering(
+                fingerprint_score_expr
+                if sort_column == "relevance" and fingerprint_score_expr is not None
+                else sort_attr
             )
+            if fingerprint_stmt is not None
+            else None
+        )
+
+        # In the materialized branch (<= VIEW_MATERIALIZE_LIMIT matches), the
+        # CTE already finds matching IDs through the GIN/trgm indexes and the
+        # outer join needs ix_case_id. In the direct-join branch (> limit),
+        # matches are broad so PostgreSQL may walk the date/status B-tree index.
+        case_page = await paginate(
+            self.session,
+            stmt,
+            page=PageParams(limit=request.limit, cursor=request.cursor),
+            order_by=ordering,
+            anchor=window_anchor(window_start),
+            fingerprint_statement=fingerprint_stmt,
+            fingerprint_order_by=fingerprint_ordering,
+        )
         cases = case_page.items
 
         hydration_options: list[ExecutableOption] = [
@@ -873,7 +1029,7 @@ class CaseSearchService(BaseWorkspaceService):
                 (
                     await self.session.execute(
                         select(
-                            Case.id,
+                            CASE_SEARCH_SOURCE.c.id,
                             text_expressions.score.label("case_search_score"),
                             text_expressions.summary_match.label(
                                 "case_search_summary_match"
@@ -884,9 +1040,11 @@ class CaseSearchService(BaseWorkspaceService):
                             text_expressions.identifier_match.label(
                                 "case_search_identifier_match"
                             ),
-                        ).where(
-                            Case.workspace_id == self.workspace_id,
-                            Case.id.in_(selected_ids),
+                        )
+                        .select_from(CASE_SEARCH_SOURCE)
+                        .where(
+                            CASE_SEARCH_SOURCE.c.workspace_id == self.workspace_id,
+                            CASE_SEARCH_SOURCE.c.id.in_(selected_ids),
                         )
                     )
                 )
@@ -1037,19 +1195,40 @@ class CaseSearchService(BaseWorkspaceService):
         With cap_broad_matches, a search_mode search counts at most
         SEARCH_MATCH_CAP matches.
         """
-        filters = await self.prepare_query(
+        case_filters = await self.prepare_query(
             query,
             case_addons_enabled=case_addons_enabled,
             legacy_filters=legacy_filters,
             lexical=lexical,
+            include_text_predicates=False,
         )
         if query.match_none:
-            filters.append(sa.false())
+            case_filters.append(sa.false())
+        has_extra_case_filters = len(case_filters) > 1
+        view_filter, _, _ = await self._prepare_view_filter(query, lexical=lexical)
         if lexical is not None and query.cap_broad_matches:
-            return await capped_status_counts(self.session, filters)
+            return await capped_status_counts(
+                self.session,
+                case_filters,
+                view_filter=view_filter,
+                has_extra_case_filters=has_extra_case_filters,
+            )
+        if view_filter is not None:
+            if view_filter.view_match_count == 0:
+                return CaseSearchAggregateRead(
+                    total=0, status_groups=CaseStatusGroupCounts(), capped=False
+                )
+            agg_stmt, _ = build_view_joined_case_select(
+                *status_count_columns(Case.status),
+                case_filters=case_filters,
+                view_filter=view_filter,
+                materialize=view_filter.materialize,
+            )
+            row = (await self.session.execute(agg_stmt)).one()
+            return aggregate_read(row)
         row = (
             await self.session.execute(
-                select(*status_count_columns(Case.status)).where(*filters)
+                select(*status_count_columns(Case.status)).where(*case_filters)
             )
         ).one()
         return aggregate_read(row)

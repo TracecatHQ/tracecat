@@ -10,18 +10,22 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import Select
 
 from tracecat.cases.enums import CaseStatus
 from tracecat.cases.schemas import CaseSearchAggregateRead, CaseStatusGroupCounts
 from tracecat.cases.search_schemas import CaseSearchRequest
+from tracecat.cases.text_search import CASE_SEARCH_SOURCE
 from tracecat.db.models import Case
 from tracecat.pagination import read_cursor_anchor
 from tracecat.query.execution import transaction_settings
@@ -29,6 +33,10 @@ from tracecat.query.lexical_types import SearchMode
 
 # Keyword searches count, and rank by relevance, at most this many matches.
 SEARCH_MATCH_CAP = 10_000
+# Matches in case_search_source up to this count are collected first (stopping
+# at limit + 1) and joined to "case" as a materialized ID set; above it, the
+# view joins directly to "case" so PostgreSQL can choose the plan.
+VIEW_MATERIALIZE_LIMIT = 10_000
 # How far back, in cases, the relevance cutoff reads in date order before it
 # sorts the matches by date instead.
 NEWEST_CASES_SCAN = 100_000
@@ -43,6 +51,132 @@ _TEXT_INDEX_ONLY: Mapping[str, str] = {
     "enable_indexscan": "off",
     "enable_seqscan": "off",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class CaseViewFilter:
+    """A text search evaluated through ``case_search_source``.
+
+    Matches in the view are collected up to ``VIEW_MATERIALIZE_LIMIT + 1``
+    first. At or below the limit, queries join those collected IDs directly to
+    ``"case"`` under row security (without scanning the view a second time);
+    above it, they join ``case_search_source`` directly to ``"case"``.
+    """
+
+    workspace_id: uuid.UUID
+    view_predicate: ColumnElement[bool]
+    row_predicate: ColumnElement[bool]
+    view_match_count: int
+    materialize: bool
+    matched_ids: tuple[uuid.UUID, ...] | None = None
+
+
+async def fetch_view_match_ids(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    view_predicate: ColumnElement[bool],
+    limit: int | None = None,
+) -> tuple[int, tuple[uuid.UUID, ...] | None]:
+    """Collect matching IDs from ``case_search_source``, stopping at ``limit + 1``.
+
+    Returns ``(count, ids)`` where ``ids`` is ``None`` when more than ``limit``
+    rows match (signaling the caller to use the direct-join branch).
+    """
+    cap = VIEW_MATERIALIZE_LIMIT if limit is None else limit
+    stmt = (
+        select(CASE_SEARCH_SOURCE.c.id)
+        .select_from(CASE_SEARCH_SOURCE)
+        .where(
+            CASE_SEARCH_SOURCE.c.workspace_id == workspace_id,
+            view_predicate,
+        )
+        .limit(cap + 1)
+    )
+    rows = tuple((await session.scalars(stmt)).all())
+    if len(rows) > cap:
+        return len(rows), None
+    return len(rows), rows
+
+
+def build_view_joined_case_select(
+    *columns: sa.SQLColumnExpression[Any] | type[Case],
+    case_filters: Sequence[ColumnElement[bool]],
+    view_filter: CaseViewFilter,
+    materialize: bool,
+    score_expr: ColumnElement[int] | None = None,
+    row_score_expr: ColumnElement[int] | None = None,
+    exact_match_predicate: ColumnElement[bool] | None = None,
+) -> tuple[Select[Any], ColumnElement[int] | None]:
+    """Join ``Case`` (under RLS) to ``case_search_source`` via collected IDs or direct join.
+
+    Returns the ``Select`` and the relevance score expression bound to the
+    chosen relation.
+    """
+    if materialize:
+        if view_filter.matched_ids is not None:
+            id_array = sa.bindparam(
+                "case_search_hit_ids",
+                list(view_filter.matched_ids),
+                type_=ARRAY(UUID(as_uuid=True)),
+            )
+            hit_match: ColumnElement[bool] = Case.id == sa.any_(id_array)
+            if exact_match_predicate is not None:
+                where_clauses: list[ColumnElement[bool]] = [
+                    Case.workspace_id == view_filter.workspace_id,
+                    sa.or_(
+                        sa.and_(*case_filters, hit_match),
+                        exact_match_predicate,
+                    ),
+                ]
+            else:
+                where_clauses = [*case_filters, hit_match]
+            stmt = select(*columns).select_from(Case).where(*where_clauses)
+            return stmt, (row_score_expr if row_score_expr is not None else score_expr)
+
+        cte_columns: list[ColumnElement[Any]] = [CASE_SEARCH_SOURCE.c.id.label("id")]
+        if score_expr is not None:
+            cte_columns.append(score_expr.label("_search_score"))
+        hits = (
+            select(*cte_columns)
+            .select_from(CASE_SEARCH_SOURCE)
+            .where(
+                CASE_SEARCH_SOURCE.c.workspace_id == view_filter.workspace_id,
+                view_filter.view_predicate,
+            )
+            .cte("case_search_hits")
+            .prefix_with("MATERIALIZED")
+        )
+        stmt = (
+            select(*columns)
+            .select_from(Case)
+            .join(hits, Case.id == hits.c.id)
+            .where(*case_filters)
+        )
+        return stmt, (hits.c._search_score if score_expr is not None else None)
+
+    if exact_match_predicate is not None:
+        where_clauses = [
+            Case.workspace_id == view_filter.workspace_id,
+            CASE_SEARCH_SOURCE.c.workspace_id == view_filter.workspace_id,
+            sa.or_(
+                sa.and_(*case_filters, view_filter.view_predicate),
+                exact_match_predicate,
+            ),
+        ]
+    else:
+        where_clauses = [
+            *case_filters,
+            CASE_SEARCH_SOURCE.c.workspace_id == view_filter.workspace_id,
+            view_filter.view_predicate,
+        ]
+    stmt = (
+        select(*columns)
+        .select_from(Case)
+        .join(CASE_SEARCH_SOURCE, Case.id == CASE_SEARCH_SOURCE.c.id)
+        .where(*where_clauses)
+    )
+    return stmt, score_expr
 
 
 def ranks_newest_matches(request: CaseSearchRequest) -> bool:
@@ -60,6 +194,8 @@ async def relevance_window_start(
     workspace_id: uuid.UUID,
     request: CaseSearchRequest,
     filters: Sequence[ColumnElement[bool]],
+    view_filter: CaseViewFilter | None = None,
+    has_extra_case_filters: bool = True,
 ) -> datetime | None:
     """The cutoff for a ranked page: cases created at or after it are ranked.
 
@@ -70,7 +206,13 @@ async def relevance_window_start(
     if request.cursor is not None:
         anchor = read_cursor_anchor(request.cursor)
         return None if anchor is None else datetime.fromisoformat(anchor)
-    return await _newest_matches_start(session, workspace_id, filters)
+    return await _newest_matches_start(
+        session,
+        workspace_id,
+        filters,
+        view_filter=view_filter,
+        has_extra_case_filters=has_extra_case_filters,
+    )
 
 
 def window_anchor(start: datetime | None) -> str | None:
@@ -82,6 +224,9 @@ async def _newest_matches_start(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     filters: Sequence[ColumnElement[bool]],
+    *,
+    view_filter: CaseViewFilter | None = None,
+    has_extra_case_filters: bool = True,
 ) -> datetime | None:
     """Creation time of the SEARCH_MATCH_CAP-th newest match.
 
@@ -89,15 +234,23 @@ async def _newest_matches_start(
     at the returned instant are kept too.
     """
     # 1. Is the search broad?
-    if not await matches_more_than_cap(session, filters):
+    if not await matches_more_than_cap(
+        session,
+        filters,
+        view_filter=view_filter,
+        has_extra_case_filters=has_extra_case_filters,
+    ):
         return None
 
     # 2. A broad keyword usually matches a good share of recent cases. Read the
     # newest cases in date order and check each one. The LIMIT bounds the read
     # even when the matches are old, so this step reads the index in order on
     # purpose and runs without _TEXT_INDEX_ONLY.
+    row_filters = (
+        [*filters, view_filter.row_predicate] if view_filter is not None else filters
+    )
     newest = (
-        select(Case.created_at, sa.and_(*filters).label("matches"))
+        select(Case.created_at, sa.and_(*row_filters).label("matches"))
         .where(Case.workspace_id == workspace_id)
         .order_by(Case.created_at.desc())
         .limit(NEWEST_CASES_SCAN)
@@ -116,39 +269,86 @@ async def _newest_matches_start(
     # 3. Fewer than SEARCH_MATCH_CAP of the newest cases match: find the
     # matches through the text indexes and sort them by date. This reads every
     # match, at about a third of the cost of scoring them.
+    if view_filter is not None:
+        fallback_stmt, _ = build_view_joined_case_select(
+            Case.created_at,
+            case_filters=filters,
+            view_filter=view_filter,
+            materialize=view_filter.materialize,
+        )
+    else:
+        fallback_stmt = select(Case.created_at).where(*filters)
     async with transaction_settings(session, _TEXT_INDEX_ONLY):
         return await session.scalar(
-            select(Case.created_at)
-            .where(*filters)
-            .order_by(Case.created_at.desc())
+            fallback_stmt.order_by(Case.created_at.desc())
             .offset(SEARCH_MATCH_CAP - 1)
             .limit(1)
         )
 
 
 async def matches_more_than_cap(
-    session: AsyncSession, filters: Sequence[ColumnElement[bool]]
+    session: AsyncSession,
+    filters: Sequence[ColumnElement[bool]],
+    *,
+    view_filter: CaseViewFilter | None = None,
+    has_extra_case_filters: bool = True,
 ) -> bool:
     """Whether more than SEARCH_MATCH_CAP cases match, reading at most one more."""
+    if view_filter is not None:
+        # When the view count already stopped within SEARCH_MATCH_CAP (or when
+        # VIEW_MATERIALIZE_LIMIT >= SEARCH_MATCH_CAP and no extra case filters
+        # narrow the result), we already know whether matches exceed the cap.
+        if view_filter.view_match_count <= SEARCH_MATCH_CAP and view_filter.materialize:
+            return False
+        if (
+            not has_extra_case_filters
+            and view_filter.view_match_count > SEARCH_MATCH_CAP
+        ):
+            return True
     async with transaction_settings(session, _TEXT_INDEX_ONLY):
         matches = (
             await session.execute(
-                select(func.count()).select_from(_matches_up_to_cap(Case.id, filters))
+                select(func.count()).select_from(
+                    _matches_up_to_cap(Case.id, filters, view_filter=view_filter)
+                )
             )
         ).scalar_one()
     return matches > SEARCH_MATCH_CAP
 
 
 async def capped_status_counts(
-    session: AsyncSession, filters: Sequence[ColumnElement[bool]]
+    session: AsyncSession,
+    filters: Sequence[ColumnElement[bool]],
+    *,
+    view_filter: CaseViewFilter | None = None,
+    has_extra_case_filters: bool = True,
 ) -> CaseSearchAggregateRead:
     """Status counts that read at most one match past SEARCH_MATCH_CAP.
 
     Past the cap there are no per-status counts: an exact count per status
     would have to read every match, which is what the cap avoids.
     """
-    matches = _matches_up_to_cap(Case.status, filters)
-    async with transaction_settings(session, _TEXT_INDEX_ONLY):
+    if view_filter is not None:
+        if view_filter.view_match_count == 0:
+            return CaseSearchAggregateRead(
+                total=0, status_groups=CaseStatusGroupCounts(), capped=False
+            )
+        if (
+            not has_extra_case_filters
+            and view_filter.view_match_count > SEARCH_MATCH_CAP
+        ):
+            return CaseSearchAggregateRead(
+                total=SEARCH_MATCH_CAP, status_groups=None, capped=True
+            )
+    matches = _matches_up_to_cap(Case.status, filters, view_filter=view_filter)
+    # When the view matches are materialized in a CTE, PostgreSQL should use
+    # ix_case_id for the join into "case" rather than disabling index scans.
+    planner_settings = (
+        {}
+        if (view_filter is not None and view_filter.materialize)
+        else _TEXT_INDEX_ONLY
+    )
+    async with transaction_settings(session, planner_settings):
         row = (
             await session.execute(select(*status_count_columns(matches.c.status)))
         ).one()
@@ -160,8 +360,19 @@ async def capped_status_counts(
 
 
 def _matches_up_to_cap(
-    column: InstrumentedAttribute[Any], filters: Sequence[ColumnElement[bool]]
+    column: InstrumentedAttribute[Any],
+    filters: Sequence[ColumnElement[bool]],
+    *,
+    view_filter: CaseViewFilter | None = None,
 ) -> sa.Subquery:
+    if view_filter is not None:
+        stmt, _ = build_view_joined_case_select(
+            column,
+            case_filters=filters,
+            view_filter=view_filter,
+            materialize=view_filter.materialize,
+        )
+        return stmt.limit(SEARCH_MATCH_CAP + 1).subquery()
     return select(column).where(*filters).limit(SEARCH_MATCH_CAP + 1).subquery()
 
 

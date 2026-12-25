@@ -52,6 +52,8 @@ CASE_SEARCH_OVERSIZED_INDEXES = {
     "ix_case_summary_trgm_fallback": "CREATE INDEX ix_case_summary_trgm_fallback ON public.\"case\" USING gin (lower(COALESCE((summary)::text, ''::text)) gin_trgm_ops) WHERE (summary_tsv IS NULL)",
     "ix_case_description_trgm_fallback": "CREATE INDEX ix_case_description_trgm_fallback ON public.\"case\" USING gin (lower(COALESCE((description)::text, ''::text)) gin_trgm_ops) WHERE (description_tsv IS NULL)",
 }
+# Workspace-scoped search views from revision a3b8c5d2e9f4.
+CASE_SEARCH_VIEWS = ("case_search_source", "case_search_vocabulary")
 # pg_trigger.tgtype bits: ROW (1) | BEFORE (2) | INSERT (4) | UPDATE (16).
 _BEFORE_ROW_INSERT_UPDATE = 23
 
@@ -206,6 +208,33 @@ async def ensure_case_text_indexes(session: AsyncSession) -> None:
     await _ensure_indexes(session, CASE_SEARCH_VECTOR_INDEXES, trgm_schema)
     await _ensure_stored_words(session, trgm_schema)
     await _ensure_oversized_sources(session, trgm_schema)
+    await _ensure_search_views(session)
+
+
+async def _ensure_search_views(session: AsyncSession) -> None:
+    """Verify the workspace-scoped search views exist and are readable."""
+    rows = (
+        (
+            await session.execute(
+                sa.text("""
+        SELECT c.relname, c.relkind = 'v',
+            coalesce(has_table_privilege(c.oid, 'SELECT'), false)
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = ANY(:names)
+    """),
+                {"names": list(CASE_SEARCH_VIEWS)},
+            )
+        )
+        .tuples()
+        .all()
+    )
+    if len(rows) != len(CASE_SEARCH_VIEWS):
+        raise LexicalSearchError(LexicalSearchErrorCode.INDEXING)
+    for _, is_view, can_select in rows:
+        if is_view is not True:
+            raise LexicalSearchError(LexicalSearchErrorCode.CONFIGURATION_CHANGED)
+        if can_select is not True:
+            raise LexicalSearchError(LexicalSearchErrorCode.UNAVAILABLE)
 
 
 async def _ensure_oversized_sources(session: AsyncSession, trgm_schema: str) -> None:

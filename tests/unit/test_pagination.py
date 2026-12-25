@@ -1244,3 +1244,60 @@ def test_query_fingerprint_handles_bigint_jsonb_filters() -> None:
     assert fp_a != fp_b
     assert fp_a != fp_tag
     assert fp_a == _query_fingerprint(fake_session, stmt_a, ordering)
+
+
+@pytest.mark.anyio
+async def test_paginate_fingerprint_statement_allows_equivalent_execution_plans(
+    session: AsyncSession,
+) -> None:
+    """Cursors stay valid across different SQL shapes sharing a canonical fingerprint."""
+    metadata = sa.MetaData()
+    items = sa.Table(
+        "fingerprint_override_items",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("tag", sa.String(16), nullable=False),
+        prefixes=["TEMPORARY"],
+    )
+
+    connection = await session.connection()
+    await connection.run_sync(metadata.create_all)
+    await session.execute(
+        items.insert(),
+        [{"id": i, "tag": "match"} for i in range(1, 5)],
+    )
+
+    canonical = sa.select(items.c.id).where(items.c.tag == "match")
+    branch_a = sa.select(items.c.id).where(items.c.id.in_([1, 2, 3, 4]))
+    branch_b = sa.select(items.c.id).where(items.c.tag == "match")
+
+    page1 = await paginate(
+        session,
+        branch_a,
+        page=PageParams(limit=2),
+        order_by=(items.c.id.asc(),),
+        fingerprint_statement=canonical,
+        fingerprint_order_by=(items.c.id.asc(),),
+    )
+    assert page1.items == [1, 2]
+    assert page1.next_cursor is not None
+
+    page2 = await paginate(
+        session,
+        branch_b,
+        page=PageParams(limit=2, cursor=page1.next_cursor),
+        order_by=(items.c.id.asc(),),
+        fingerprint_statement=canonical,
+        fingerprint_order_by=(items.c.id.asc(),),
+    )
+    assert page2.items == [3, 4]
+
+    with pytest.raises(PaginationConfigurationError):
+        await paginate(
+            session,
+            branch_a,
+            page=PageParams(limit=2),
+            order_by=(items.c.id.asc(),),
+            fingerprint_statement=canonical,
+            fingerprint_order_by=(items.c.id.desc(),),
+        )

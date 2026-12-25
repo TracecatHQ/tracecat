@@ -25,6 +25,7 @@ from tests.integration.test_case_text_search_postgres import (
     load_oversized_migration,
     load_search_migration,
     load_vector_migration,
+    load_views_migration,
     load_word_migration,
 )
 from tests.unit.test_case_aggregation import add_case
@@ -37,6 +38,7 @@ from tracecat.cases.search_schemas import CaseQuery, CaseSearchRequest
 from tracecat.cases.service import CasesService
 from tracecat.db.engine import get_async_session
 from tracecat.db.models import Case, Organization, Workspace
+from tracecat.db.rls import set_rls_context
 from tracecat.executor.action_gateway.app import create_app
 from tracecat.middleware.disconnect import CancelOnDisconnectMiddleware
 from tracecat.pagination import PaginationError, PaginationErrorCode
@@ -112,6 +114,10 @@ async def provision_case_search(session: AsyncSession) -> None:
                 definition.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
             )
         )
+    views = load_views_migration()
+    await session.execute(sa.text(views._CREATE_CASE_SEARCH_SOURCE_SQL))
+    await session.execute(sa.text(views._CREATE_CASE_SEARCH_VOCABULARY_SQL))
+    await session.execute(sa.text(views._SYNC_OWNERSHIP_AND_GRANTS_SQL))
 
 
 @pytest.fixture
@@ -566,6 +572,7 @@ async def timeout_service(
                     scopes=frozenset({"case:read"}),
                 ),
             )
+            await set_rls_context(session, org_id=org_id, workspace_id=workspace_id)
             await provision_case_search(session)
             await text_case(service, "PowerShell encoded")
             await session.commit()

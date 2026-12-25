@@ -148,6 +148,26 @@ def load_oversized_migration() -> OversizedMigration:
     )
 
 
+class ViewsMigration(Protocol):
+    _CREATE_CASE_SEARCH_SOURCE_SQL: str
+    _CREATE_CASE_SEARCH_VOCABULARY_SQL: str
+    _SYNC_OWNERSHIP_AND_GRANTS_SQL: str
+
+    def upgrade(self) -> None: ...
+    def downgrade(self) -> None: ...
+
+
+def load_views_migration() -> ViewsMigration:
+    """Load the workspace-scoped case search views revision."""
+    return cast(
+        ViewsMigration,
+        _load_revision(
+            "a3b8c5d2e9f4_add_case_search_views.py",
+            "case_search_views_migration",
+        ),
+    )
+
+
 def apply_search_migration(
     engine: Engine, *, downgrade: bool = False, search_path: str | None = None
 ) -> None:
@@ -240,9 +260,25 @@ def apply_oversized_migration(
     engine: Engine, *, downgrade: bool = False, backfill_batch: int | None = None
 ) -> None:
     """Apply only the over-budget indexing revision; it requires the word revision."""
+    if downgrade:
+        apply_views_migration(engine, downgrade=True)
     migration = load_oversized_migration()
     if backfill_batch is not None:
         migration._BACKFILL_BATCH = backfill_batch
+    with engine.connect() as conn:
+        context = MigrationContext.configure(conn)
+        with context.begin_transaction(), Operations.context(context):
+            if downgrade:
+                migration.downgrade()
+            else:
+                migration.upgrade()
+    if not downgrade:
+        apply_views_migration(engine)
+
+
+def apply_views_migration(engine: Engine, *, downgrade: bool = False) -> None:
+    """Apply or downgrade the workspace-scoped search views revision."""
+    migration = load_views_migration()
     with engine.connect() as conn:
         context = MigrationContext.configure(conn)
         with context.begin_transaction(), Operations.context(context):
@@ -255,6 +291,7 @@ def apply_oversized_migration(
 def apply_case_search_migrations(engine: Engine, *, downgrade: bool = False) -> None:
     """Apply every case search revision in dependency order."""
     if downgrade:
+        apply_views_migration(engine, downgrade=True)
         apply_oversized_migration(engine, downgrade=True)
         apply_word_migration(engine, downgrade=True)
         apply_vector_migration(engine, downgrade=True)
@@ -262,7 +299,7 @@ def apply_case_search_migrations(engine: Engine, *, downgrade: bool = False) -> 
     else:
         apply_search_migration(engine)
         apply_vector_migration(engine)
-        # Also restores the over-budget revision, as Alembic would apply next.
+        # Also restores the over-budget and views revisions, as Alembic applies next.
         apply_word_migration(engine)
 
 
@@ -462,8 +499,11 @@ def test_exact_text_summary_and_fuzzy_relevance_tiers(search_database: Engine) -
 async def test_native_excerpts_find_late_exact_and_fuzzy_words_without_prefix_misattribution(
     search_database: Engine,
 ) -> None:
+    apply_views_migration(search_database, downgrade=True)
     with search_database.begin() as conn:
         conn.execute(sa.text('ALTER TABLE "case" ALTER COLUMN description TYPE text'))
+    apply_views_migration(search_database)
+    with search_database.begin() as conn:
         source = (
             "powershellquarantinedunrelatedlongword "
             + "padding " * 900
@@ -512,8 +552,11 @@ async def test_native_excerpts_find_late_exact_and_fuzzy_words_without_prefix_mi
 async def test_late_literal_excerpt_preserves_wildcard_and_indicator_semantics(
     search_database: Engine,
 ) -> None:
+    apply_views_migration(search_database, downgrade=True)
     with search_database.begin() as conn:
         conn.execute(sa.text('ALTER TABLE "case" ALTER COLUMN description TYPE text'))
+    apply_views_migration(search_database)
+    with search_database.begin() as conn:
         expected = seed_case(
             conn,
             1,
