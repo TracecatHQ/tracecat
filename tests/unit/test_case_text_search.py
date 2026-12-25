@@ -88,25 +88,37 @@ def test_phrase_sql_uses_separate_source_vectors() -> None:
 
 
 def test_phrase_sql_skips_native_recheck_below_position_cap() -> None:
-    expression = build_case_text_expressions(
-        parse_case_text_query('"powershell encoded"'), WORKSPACE
-    )
-    sql = str(
-        sa.select(Case.id)
-        .where(expression.predicate)
-        .compile(
-            dialect=postgresql.dialect(),
-            compile_kwargs={"literal_binds": True},
+    from tracecat.cases.text_search import CASE_SEARCH_SOURCE
+
+    for use_views, relation, table_sql in (
+        (False, Case, '"case"'),
+        (True, CASE_SEARCH_SOURCE, "case_search_source"),
+    ):
+        expression = build_case_text_expressions(
+            parse_case_text_query('"powershell encoded"'),
+            WORKSPACE,
+            use_views=use_views,
         )
-    )
-    for field in ("summary", "description"):
-        assert (
-            f'CASE WHEN ("case".{field}_tsv @@ phraseto_tsquery(' in sql
-            and f'THEN true WHEN (NOT (EXISTS (SELECT 1 \nFROM unnest("case".{field}_tsv) AS w(lexeme, positions, weights) \nWHERE cardinality(w.positions) >= 255))) THEN false ELSE public.tracecat_case_text_matches_v1('
-            in sql
+        id_col = CASE_SEARCH_SOURCE.c.id if use_views else Case.id
+        sql = str(
+            sa.select(id_col)
+            .select_from(relation)
+            .where(expression.predicate)
+            .compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": True},
+            )
         )
-    # Correlated EXISTS subqueries must not introduce a second FROM "case".
-    assert sql.count('FROM "case"') == 1
+        for field in ("summary", "description"):
+            assert (
+                f"CASE WHEN ({table_sql}.{field}_tsv @@ phraseto_tsquery(" in sql
+                and (
+                    f"THEN true WHEN (NOT (EXISTS (SELECT 1 \nFROM unnest({table_sql}.{field}_tsv) AS w(lexeme, positions, weights) \nWHERE w.lexeme = ANY (tsvector_to_array(to_tsvector('pg_catalog.simple'::regconfig, 'powershell encoded'))) AND cardinality(w.positions) >= 255))) THEN false ELSE public.tracecat_case_text_matches_v1("
+                )
+                in sql
+            )
+        # Correlated EXISTS subqueries must not introduce a second FROM relation.
+        assert sql.count(f"FROM {table_sql}") == 1
 
 
 def test_fuzzy_operator_matches_index_expression_and_literals_are_bound() -> None:

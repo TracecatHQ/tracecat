@@ -1298,6 +1298,9 @@ def test_phrase_position_cap_boundary_stop_words_and_null_vectors(
             ("rep255_miss", "foo " * 255 + "baz bar"),
             ("rep256_hit", "foo " * 255 + "foo bar"),
             ("rep256_miss", "foo " * 256 + "baz bar"),
+            # Another unrelated word repeated 300 times does not cap "foo" or "bar".
+            ("other_word_rep300_hit", "noise " * 300 + "foo bar"),
+            ("other_word_rep300_miss", "noise " * 300 + "foo gap bar"),
             ("stop_hit", "power on the host now"),
             ("stop_miss", "power host on the now"),
             ("stop_rep256_hit", "the " * 255 + "the end"),
@@ -1351,11 +1354,42 @@ def test_phrase_position_cap_boundary_stop_words_and_null_vectors(
             ids["rep254_hit"],
             ids["rep255_hit"],
             ids["rep256_hit"],
+            ids["other_word_rep300_hit"],
             ids["over_budget_hit"],
             ids["huge_word_hit"],
         }
         assert set(search_ids(conn, '"power on the host"')) == {ids["stop_hit"]}
         assert set(search_ids(conn, '"the end"')) == {ids["stop_rep256_hit"]}
+
+        # Prove that repeating an unrelated word 300 times does NOT trigger the
+        # position-cap recheck for "foo bar", while repeating a query word 255+
+        # times still does.
+        query_cap_sql = sa.text(
+            f"""
+            SELECT EXISTS (
+                SELECT 1
+                FROM unnest({tsv_col}) AS w(lexeme, positions, weights)
+                WHERE w.lexeme = ANY(tsvector_to_array(to_tsvector('pg_catalog.simple', :q)))
+                  AND cardinality(w.positions) >= 255
+            )
+            FROM "case"
+            WHERE id = :id
+            """
+        )
+        assert (
+            conn.scalar(
+                query_cap_sql, {"q": "foo bar", "id": ids["other_word_rep300_miss"]}
+            )
+            is False
+        )
+        assert (
+            conn.scalar(query_cap_sql, {"q": "foo bar", "id": ids["rep255_miss"]})
+            is True
+        )
+        assert (
+            conn.scalar(query_cap_sql, {"q": "foo bar", "id": ids["rep256_miss"]})
+            is True
+        )
 
 
 def test_phrase_predicate_agrees_with_native_matcher_on_random_texts(
@@ -1405,6 +1439,9 @@ def test_phrase_predicate_agrees_with_native_matcher_on_random_texts(
             elif kind == 2:
                 # Oversized token (NULL vector).
                 body = "x" * 2048 + " " + " ".join(rng.choices(vocab, k=15))
+            elif kind == 3:
+                # Unrelated word repeated 300 times alongside ordinary query words.
+                body = "noise " * 300 + " ".join(rng.choices(vocab, k=10))
             else:
                 body = " ".join(rng.choices(vocab, k=rng.randint(3, 40)))
             seed_case(

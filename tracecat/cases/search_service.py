@@ -55,11 +55,13 @@ from tracecat.cases.search_adapters import (
     resolve_user_refs,
 )
 from tracecat.cases.search_bounds import (
+    DIRECT_JOIN_HASH_PLAN,
     CaseViewFilter,
     aggregate_read,
     build_view_joined_case_select,
     capped_status_counts,
     fetch_view_match_ids,
+    ordered_probe_fills_page,
     ranks_newest_matches,
     relevance_window_start,
     status_count_columns,
@@ -134,17 +136,6 @@ def _enum_sort_expr(
         ],
         else_=None if nullable else len(ordered_values),
     )
-
-
-# Planner settings for a keyword page in column order (ORDER BY ... LIMIT).
-# Without them PostgreSQL may read ix_case_cursor_pagination in order and stop
-# once it has a page. Its row estimates for keyword predicates are unreliable,
-# and for a rare keyword that plan reads the whole workspace: a newest-first
-# page took 0.6 s instead of 0.1 s at 100,000 cases. Bitmap scans stay on, so
-# matches are still found through the GIN and trigram indexes and then sorted.
-# Sequential scans stay on too: for a keyword in most cases they are the best
-# plan (turning them off made such a page 0.19 s -> 0.30 s).
-TEXT_INDEX_PLAN: Mapping[str, str] = {"enable_indexscan": "off"}
 
 
 def relative_window_start(
@@ -527,7 +518,6 @@ class CaseSearchService(BaseWorkspaceService):
             view_predicate=view_predicate,
             row_predicate=row_predicate,
             view_match_count=view_match_count,
-            materialize=matched_ids is not None,
             matched_ids=matched_ids,
         )
         return view_filter, text_expressions, row_expressions
@@ -715,14 +705,14 @@ class CaseSearchService(BaseWorkspaceService):
             sort_column = "case_number"
 
         def _build_page_select(
-            *, materialize: bool
+            *, use_matched_ids: bool
         ) -> tuple[sa.Select[Any], ColumnElement[int] | None]:
             if view_filter is not None:
                 built, joined_score = build_view_joined_case_select(
                     Case,
                     case_filters=ordinary_case_filters,
                     view_filter=view_filter,
-                    materialize=materialize,
+                    use_matched_ids=use_matched_ids,
                     score_expr=(
                         text_expressions.score
                         if sort_column == "relevance" and text_expressions is not None
@@ -757,16 +747,14 @@ class CaseSearchService(BaseWorkspaceService):
                 )
             return built, joined_score
 
-        stmt, page_score_expr = _build_page_select(
-            materialize=view_filter.materialize if view_filter is not None else False
-        )
+        stmt, page_score_expr = _build_page_select(use_matched_ids=True)
         # Cursor fingerprints always hash the canonical direct-join SQL shape
         # so paging stays valid when match counts cross VIEW_MATERIALIZE_LIMIT.
         fingerprint_stmt: sa.Select[Any] | None = None
         fingerprint_score_expr: ColumnElement[int] | None = None
         if view_filter is not None:
             fingerprint_stmt, fingerprint_score_expr = _build_page_select(
-                materialize=False
+                use_matched_ids=False
             )
 
         total_estimate: int | None = None
@@ -779,7 +767,7 @@ class CaseSearchService(BaseWorkspaceService):
                 total_estimate = int(total_count or 0)
             elif view_filter.view_match_count == 0:
                 total_estimate = 0
-            elif not has_extra_case_filters and view_filter.materialize:
+            elif not has_extra_case_filters and view_filter.matched_ids is not None:
                 total_estimate = view_filter.view_match_count
             elif not has_extra_case_filters:
                 count_stmt = (
@@ -797,7 +785,6 @@ class CaseSearchService(BaseWorkspaceService):
                     func.count(),
                     case_filters=case_filters,
                     view_filter=view_filter,
-                    materialize=view_filter.materialize,
                 )
                 total_count = await self.session.scalar(count_stmt)
                 total_estimate = int(total_count or 0)
@@ -878,19 +865,42 @@ class CaseSearchService(BaseWorkspaceService):
             else None
         )
 
-        # In the materialized branch (<= VIEW_MATERIALIZE_LIMIT matches), the
-        # CTE already finds matching IDs through the GIN/trgm indexes and the
-        # outer join needs ix_case_id. In the direct-join branch (> limit),
-        # matches are broad so PostgreSQL may walk the date/status B-tree index.
-        case_page = await paginate(
-            self.session,
-            stmt,
-            page=PageParams(limit=request.limit, cursor=request.cursor),
-            order_by=ordering,
-            anchor=window_anchor(window_start),
-            fingerprint_statement=fingerprint_stmt,
-            fingerprint_order_by=fingerprint_ordering,
-        )
+        # When matched_ids is populated (<= VIEW_MATERIALIZE_LIMIT view matches),
+        # the page looks up those IDs via Case.id = ANY(...) and uses ix_case_id.
+        # In the direct-join branch (> limit) on a date-sorted first page without
+        # extra filters, walking the date B-tree fills a page in a few ms when
+        # matches are spread across time, but walks hundreds of thousands of
+        # self-join rows when all 10,001+ matches are old. Probe a bounded slice
+        # of the date index first; if it does not fill a page, disable nested
+        # loops so PostgreSQL uses a Hash Join driven by the GIN/trgm view scan.
+        index_plan: Mapping[str, str] = {}
+        if (
+            view_filter is not None
+            and view_filter.matched_ids is None
+            and not has_extra_case_filters
+            and sort_column in ("created_at", "updated_at")
+            and request.cursor is None
+            and exact_match is None
+            and _use_text_index_only_for_view_match_ids(request, lexical=lexical)
+            and not await ordered_probe_fills_page(
+                self.session,
+                case_filters=ordinary_case_filters,
+                view_filter=view_filter,
+                ordering=ordering,
+                page_limit=request.limit,
+            )
+        ):
+            index_plan = DIRECT_JOIN_HASH_PLAN
+        async with transaction_settings(self.session, index_plan):
+            case_page = await paginate(
+                self.session,
+                stmt,
+                page=PageParams(limit=request.limit, cursor=request.cursor),
+                order_by=ordering,
+                anchor=window_anchor(window_start),
+                fingerprint_statement=fingerprint_stmt,
+                fingerprint_order_by=fingerprint_ordering,
+            )
         cases = case_page.items
 
         hydration_options: list[ExecutableOption] = [
@@ -1267,7 +1277,6 @@ class CaseSearchService(BaseWorkspaceService):
                 *status_count_columns(Case.status),
                 case_filters=case_filters,
                 view_filter=view_filter,
-                materialize=view_filter.materialize,
             )
             row = (await self.session.execute(agg_stmt)).one()
             return aggregate_read(row)

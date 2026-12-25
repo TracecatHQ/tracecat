@@ -370,8 +370,8 @@ def _field_clause(
     if clause.kind == "phrase":
         # Below the byte/position budget a positive phrase result is exact.
         # PostgreSQL keeps at most 255 positions per lexeme in a tsvector, so
-        # a miss is final unless some lexeme reached that cap; only then
-        # recheck the complete native stream.
+        # a miss is final unless one of this phrase's own lexemes reached that
+        # cap; only then recheck the complete native stream.
         vector_entries = (
             sa.func.unnest(vector)
             .table_valued(
@@ -381,10 +381,16 @@ def _field_clause(
             )
             .render_derived(name="w")
         )
+        query_lexemes = sa.func.tsvector_to_array(
+            sa.func.to_tsvector(_CONFIG, clause.value)
+        )
         position_capped = sa.exists(
             sa.select(1)
             .select_from(vector_entries)
-            .where(sa.func.cardinality(vector_entries.c.positions) >= 255)
+            .where(
+                vector_entries.c.lexeme == sa.any_(query_lexemes),
+                sa.func.cardinality(vector_entries.c.positions) >= 255,
+            )
             .correlate_except(vector_entries)
         )
         indexed_exact = sa.and_(

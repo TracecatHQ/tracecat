@@ -97,13 +97,18 @@ exact behavior unless they opt in. The code is in
   exact count would have to read every match to give. The UI shows
   "10,000+ cases" and loaded counts per status group.
 - `include_count`'s `total_estimate` stays exact.
-- Column-ordered keyword pages (newest first and the rest) normally turn off
-  plain index scans, so a rare keyword finds its matches through the text
-  indexes and then sorts them instead of walking the date index. When the
-  capped count shows more than 10,000 matches, the page may walk the date
-  index instead: a page fills within its first rows (newest first at one
-  million matches went from 1.4 s to 0.1 s). Planner settings are not part of
-  the cursor fingerprint, so this can change from page to page safely.
+- Column-ordered keyword pages (newest first and the rest) collect up to
+  10,000 matching IDs from `case_search_source` and look them up on `"case"`
+  via `id = ANY(...)` (using `ix_case_id`). When more than 10,000 rows match
+  the view, the page joins `case_search_source` directly to `"case"` under row
+  security. On a date-sorted first page without extra filters, search checks a
+  bounded 2,000-row slice of the date index first (< 1 ms when matches are
+  spread across time); if that slice does not fill a page (for example, when
+  all 10,001+ matches are old), it disables nested loops (`enable_nestloop =
+  off`) so PostgreSQL uses a Hash Join driven by the GIN/trigram view scan
+  instead of walking the whole workspace through the self-join. Planner
+  settings are not part of the cursor fingerprint, so this can change from
+  page to page safely.
 
 The first page finds the cutoff in up to three steps:
 
@@ -156,7 +161,7 @@ population count, and status counts use exactly the same text predicate.
 Historically migrated case columns are unbounded VARCHAR, even though current
 SQLAlchemy metadata declares narrower lengths. Whole-document tsvector
 expression indexes would therefore reject legal old-version writes beyond the
-native vector-size limit. Native vectors also retain only 256 positions per
+native vector-size limit. Native vectors also retain at most 255 positions per
 lexeme and saturate positions at 16,383, which can lose a real late phrase even
 in a short repeated document.
 
@@ -223,6 +228,17 @@ trigger inlines its SQL instead of calling helper functions, so case writes
 need no extra `EXECUTE` grant. Writing a 10 KB source costs about 2 ms more;
 other writes are unaffected.
 
+A fifth migration creates two read-only, workspace-scoped views owned by the
+table owner: `public.case_search_source` (over `public."case"`) and
+`public.case_search_vocabulary` (over `public.case_search_word`). Under
+PostgreSQL row-level security for a non-owner application login, non-leakproof
+search operators (`@@`, `&&`, `%>>`, `LIKE`) cannot be pushed into GIN or
+trigram `Index Cond` predicates directly on the underlying tables. The views
+enforce the same workspace isolation predicate (`app.rls_bypass` /
+`app.current_workspace_id`) without `security_barrier` or `security_invoker`,
+so search keeps full GIN/trigram index pushdown while `"case"` reads remain
+under RLS.
+
 The immutable safe-vector helper returns a NULL sentinel above 8,192 source
 bytes or for conversion-unsafe tokens. A stored NULL keeps that meaning. Token
 safety is checked before native conversion. Its defensive exception boundary is
@@ -231,10 +247,11 @@ subtransaction. It is not safe to execute that boundary in a parallel
 operation.
 
 Safe ordinary positive phrase matches use the native vector fast path. A
-negative phrase with all required words present is rechecked against the full
-native positional stream to recover positions beyond the 256-occurrence cap.
-Sentinel documents without lexemes use the same complete stream for words and
-phrases.
+negative phrase with all required words present is final unless one of the
+phrase's own lexemes reached PostgreSQL's 255-position per-lexeme storage cap;
+only then is it rechecked against the full native positional stream to recover
+late positions. Sentinel documents without lexemes use the same complete stream
+for words and phrases.
 PostgreSQL's actual default parser, simple token mapping, and simple dictionary
 supply tokens and normalization; there is no application tokenizer. Raw tokens
 at or above 2,047 bytes are ignored without adding a position, matching the
@@ -342,8 +359,9 @@ These invoker functions retain the caller's existing database privileges.
 Runtime checks include the actual strict-word function/operator permissions,
 localized helper signatures/bodies, fixed simple configuration, the two trigram
 index definitions, the stored-vector trigger, its function attributes and body,
-the four stored-vector index definitions/readiness, and the same checks for the
-word-list helper, trigger, vocabulary table, and its six indexes. Missing
+the four stored-vector index definitions/readiness, the word-list helper,
+trigger, vocabulary table, its six indexes, and `SELECT` access on
+`public.case_search_source` and `public.case_search_vocabulary`. Missing
 prerequisites produce shared typed availability errors rather than a silent
 sequential-search fallback. The existing signed paginator fingerprints query
 values, ordering, and lexical mode/columns/configuration generation;
