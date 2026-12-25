@@ -8,6 +8,7 @@ fixture never migrates the shared application database.
 from __future__ import annotations
 
 import importlib.util
+import random
 import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -1280,3 +1281,155 @@ def test_typo_matching_uses_complete_words_and_over_budget_fallback(
         # Words of deleted cases stay in the vocabulary without matching.
         conn.execute(sa.text('DELETE FROM "case" WHERE id=:id'), {"id": listed})
         assert search_ids(conn, "powershell") == [large]
+
+
+@pytest.mark.parametrize("field", ["summary", "description"])
+def test_phrase_position_cap_boundary_stop_words_and_null_vectors(
+    search_database: Engine, field: str
+) -> None:
+    """Phrase search matches the native stream across 254/255/256 repeats, stop words, and NULL vectors."""
+    with search_database.begin() as conn:
+        ids: dict[str, uuid.UUID] = {}
+        cases: list[tuple[str, str]] = [
+            # 254, 255, and 256 total occurrences of "foo", with the phrase only at the end.
+            ("rep254_hit", "foo " * 253 + "foo bar"),
+            ("rep254_miss", "foo " * 254 + "baz bar"),
+            ("rep255_hit", "foo " * 254 + "foo bar"),
+            ("rep255_miss", "foo " * 255 + "baz bar"),
+            ("rep256_hit", "foo " * 255 + "foo bar"),
+            ("rep256_miss", "foo " * 256 + "baz bar"),
+            ("stop_hit", "power on the host now"),
+            ("stop_miss", "power host on the now"),
+            ("stop_rep256_hit", "the " * 255 + "the end"),
+            ("stop_rep256_miss", "the " * 255 + "gap end"),
+            ("over_budget_hit", "padding " * 1100 + "foo bar"),
+            ("over_budget_miss", "padding " * 1100 + "foo gap bar"),
+            ("huge_word_hit", "x" * 2048 + " foo bar"),
+            ("huge_word_miss", "x" * 2048 + " foo gap bar"),
+        ]
+        for number, (label, text) in enumerate(cases, start=1):
+            summary = text if field == "summary" else "unrelated summary"
+            description = text if field == "description" else "unrelated description"
+            ids[label] = seed_case(conn, number, summary, description)
+
+        tsv_col = f"{field}_tsv"
+        # Confirm 254 stays below the 255 stored-position cap while 255/256 hit it,
+        # 256 drops the late position from the stored tsvector, and over-budget /
+        # huge-word rows keep a NULL vector.
+        for label, expected_max in (
+            ("rep254_hit", 254),
+            ("rep254_miss", 254),
+            ("rep255_hit", 255),
+            ("rep256_hit", 255),
+        ):
+            max_pos = conn.scalar(
+                sa.text(
+                    f'SELECT max(cardinality(w.positions)) FROM "case", LATERAL unnest({tsv_col}) AS w(lexeme, positions, weights) WHERE id = :id'
+                ),
+                {"id": ids[label]},
+            )
+            assert max_pos == expected_max
+        assert (
+            conn.scalar(
+                sa.text(
+                    f"SELECT {tsv_col} @@ phraseto_tsquery('pg_catalog.simple', 'foo bar') FROM \"case\" WHERE id = :id"
+                ),
+                {"id": ids["rep256_hit"]},
+            )
+            is False
+        )
+        for label in ("over_budget_hit", "huge_word_hit"):
+            assert (
+                conn.scalar(
+                    sa.text(f'SELECT {tsv_col} IS NULL FROM "case" WHERE id = :id'),
+                    {"id": ids[label]},
+                )
+                is True
+            )
+
+        assert set(search_ids(conn, '"foo bar"')) == {
+            ids["rep254_hit"],
+            ids["rep255_hit"],
+            ids["rep256_hit"],
+            ids["over_budget_hit"],
+            ids["huge_word_hit"],
+        }
+        assert set(search_ids(conn, '"power on the host"')) == {ids["stop_hit"]}
+        assert set(search_ids(conn, '"the end"')) == {ids["stop_rep256_hit"]}
+
+
+def test_phrase_predicate_agrees_with_native_matcher_on_random_texts(
+    search_database: Engine,
+) -> None:
+    """Randomized documents and phrases match tracecat_case_text_matches_v1 exactly."""
+    rng = random.Random(2973)
+    vocab = [
+        "the",
+        "of",
+        "and",
+        "in",
+        "to",
+        "alpha",
+        "beta",
+        "gamma",
+        "delta",
+        "foo-bar",
+        "café",
+        "10.0.0.1",
+    ]
+    phrases = [
+        "alpha beta",
+        "the alpha",
+        "alpha the beta",
+        "the and of",
+        "foo-bar gamma",
+        "alpha alpha",
+        "café delta",
+    ]
+    with search_database.begin() as conn:
+        for number in range(1, 501):
+            kind = number % 10
+            if kind == 0:
+                # 250-260 repeats of a word, optionally with a late phrase.
+                word = rng.choice(["alpha", "the", "beta"])
+                count = rng.randint(250, 260)
+                tail = (
+                    rng.choice(["alpha beta", "the alpha", "the and of", "gamma delta"])
+                    if rng.random() < 0.6
+                    else "gamma delta"
+                )
+                body = f"{word} " * count + tail
+            elif kind == 1:
+                # Over 8,192 bytes (NULL vector, populated lexemes).
+                body = "filler " * 1200 + " ".join(rng.choices(vocab, k=15))
+            elif kind == 2:
+                # Oversized token (NULL vector).
+                body = "x" * 2048 + " " + " ".join(rng.choices(vocab, k=15))
+            else:
+                body = " ".join(rng.choices(vocab, k=rng.randint(3, 40)))
+            seed_case(
+                conn,
+                number,
+                body if number % 2 == 0 else "unrelated",
+                body if number % 2 == 1 else "unrelated",
+            )
+
+        for phrase in phrases:
+            expr = build_case_text_expressions(
+                parse_case_text_query(f'"{phrase}"'), WORKSPACE
+            )
+            native_any = sa.or_(
+                sa.func.public.tracecat_case_text_matches_v1(
+                    Case.summary, phrase, True, type_=sa.Boolean()
+                ),
+                sa.func.public.tracecat_case_text_matches_v1(
+                    Case.description, phrase, True, type_=sa.Boolean()
+                ),
+            )
+            mismatches = conn.execute(
+                sa.select(Case.id, expr.predicate, native_any).where(
+                    Case.workspace_id == WORKSPACE,
+                    expr.predicate.is_distinct_from(native_any),
+                )
+            ).all()
+            assert mismatches == [], f"Phrase {phrase!r} disagreed on {mismatches}"
