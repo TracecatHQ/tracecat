@@ -54,7 +54,8 @@ SELECT
     c.summary_words,
     c.description_words,
     c.summary_lexemes,
-    c.description_lexemes
+    c.description_lexemes,
+    c.status
 FROM public."case" AS c
 CROSS JOIN (
     {_SESSION_SUBQUERY}

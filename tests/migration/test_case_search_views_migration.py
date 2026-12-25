@@ -44,6 +44,7 @@ EXPECTED_SOURCE_COLUMNS = (
     "description_words",
     "summary_lexemes",
     "description_lexemes",
+    "status",
 )
 EXPECTED_VOCAB_COLUMNS = ("id", "workspace_id", "word")
 _POSTGRESQL_ENUM_DIFFS = frozenset({"create_enum", "drop_enum", "change_enum_variants"})
@@ -454,12 +455,16 @@ def test_isolation_parity_and_write_protection_as_non_owner(engine: Engine) -> N
                 dml_statements = (
                     (
                         f"INSERT INTO public.{SOURCE_VIEW} "
-                        "(id, workspace_id, case_number, summary, description) "
-                        "VALUES (:new_id, :ws_a, 99, 'x', 'y')"
+                        "(id, workspace_id, case_number, summary, description, status) "
+                        "VALUES (:new_id, :ws_a, 99, 'x', 'y', 'CLOSED')"
                     ),
                     (
                         f"UPDATE public.{SOURCE_VIEW} "
                         "SET workspace_id = :ws_b WHERE id = :case_a"
+                    ),
+                    (
+                        f"UPDATE public.{SOURCE_VIEW} "
+                        "SET status = 'CLOSED' WHERE id = :case_a"
                     ),
                     f"DELETE FROM public.{SOURCE_VIEW} WHERE id = :case_a",
                     (
@@ -485,14 +490,17 @@ def test_isolation_parity_and_write_protection_as_non_owner(engine: Engine) -> N
                                 },
                             )
 
-        # Confirm case_a was not modified or moved.
+        # Confirm case_a was not modified, closed, or moved.
         with engine.connect() as conn:
-            ws_after, summary_after = conn.execute(
-                text('SELECT workspace_id, summary FROM public."case" WHERE id = :id'),
+            ws_after, summary_after, status_after = conn.execute(
+                text(
+                    'SELECT workspace_id, summary, status FROM public."case" WHERE id = :id'
+                ),
                 {"id": case_a},
             ).one()
             assert ws_after == ws_a
             assert summary_after == "Alpha okta alert"
+            assert status_after == "NEW"
     finally:
         with engine.begin() as conn:
             conn.execute(
