@@ -1226,8 +1226,32 @@ class CaseSearchService(BaseWorkspaceService):
         if query.match_none:
             case_filters.append(sa.false())
         has_extra_case_filters = len(case_filters) > 1
+        has_text_search = lexical is not None or bool(query.search_term)
+        is_capped = lexical is not None and query.cap_broad_matches
+        if has_text_search and not is_capped and not has_extra_case_filters:
+            # Uncapped, unfiltered text counts read status straight from the
+            # view in one query instead of probing matching IDs first.
+            view_predicate = (
+                build_case_text_expressions(
+                    lexical, self.workspace_id, use_views=True
+                ).predicate
+                if lexical is not None
+                else case_legacy_search_predicate(
+                    query.search_term or "", use_views=True
+                )
+            )
+            agg_stmt = (
+                select(*status_count_columns(CASE_SEARCH_SOURCE.c.status))
+                .select_from(CASE_SEARCH_SOURCE)
+                .where(
+                    CASE_SEARCH_SOURCE.c.workspace_id == self.workspace_id,
+                    view_predicate,
+                )
+            )
+            row = (await self.session.execute(agg_stmt)).one()
+            return aggregate_read(row)
         view_filter, _, _ = await self._prepare_view_filter(query, lexical=lexical)
-        if lexical is not None and query.cap_broad_matches:
+        if is_capped:
             return await capped_status_counts(
                 self.session,
                 case_filters,
@@ -1239,17 +1263,6 @@ class CaseSearchService(BaseWorkspaceService):
                 return CaseSearchAggregateRead(
                     total=0, status_groups=CaseStatusGroupCounts(), capped=False
                 )
-            if not view_filter.materialize and not has_extra_case_filters:
-                agg_stmt = (
-                    select(*status_count_columns(CASE_SEARCH_SOURCE.c.status))
-                    .select_from(CASE_SEARCH_SOURCE)
-                    .where(
-                        CASE_SEARCH_SOURCE.c.workspace_id == self.workspace_id,
-                        view_filter.view_predicate,
-                    )
-                )
-                row = (await self.session.execute(agg_stmt)).one()
-                return aggregate_read(row)
             agg_stmt, _ = build_view_joined_case_select(
                 *status_count_columns(Case.status),
                 case_filters=case_filters,

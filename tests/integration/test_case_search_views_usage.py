@@ -413,6 +413,13 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
             executemany: bool,
         ) -> None:
             if (
+                "pg_class" in statement
+                or "pg_proc" in statement
+                or "pg_extension" in statement
+                or "pg_attribute" in statement
+            ):
+                return
+            if (
                 "case_search_source" in statement
                 or 'FROM "case"' in statement
                 or 'FROM public."case"' in statement
@@ -554,8 +561,9 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
             idx == "ix_case_summary_trgm" and "~~" in cond for idx, cond in leg_conds
         ), f"Expected legacy ix_case_summary_trgm Index Cond, got: {leg_conds}"
 
-        # 6. Counts (query_aggregates, materialized branch) also push search predicates into Index Cond
-        agg_conds, _ = await capture_and_explain(
+        # 6. Uncapped unfiltered counts read case_search_source in one query
+        # (no ID probe, no join to "case") and push search predicates into Index Cond.
+        agg_conds, agg_stmts = await capture_and_explain(
             lambda svc: svc.query_aggregates(
                 CaseQuery(search_term="okta", search_mode=SearchMode.FULL_TEXT),
                 case_addons_enabled=False,
@@ -564,9 +572,13 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
         assert any(
             idx == "ix_case_summary_tsv" and "@@" in cond for idx, cond in agg_conds
         ), f"Expected aggregate ix_case_summary_tsv Index Cond, got: {agg_conds}"
+        view_stmts = [s for s in agg_stmts if "case_search_source" in s]
+        assert len(view_stmts) == 1
+        assert "count(" in view_stmts[0].lower()
+        assert "JOIN" not in view_stmts[0].upper()
 
-        # 7. Uncapped counts > VIEW_MATERIALIZE_LIMIT without extra filters read
-        # case_search_source alone by status (no join to "case") with Index Cond.
+        # 7. Uncapped counts > VIEW_MATERIALIZE_LIMIT without extra filters also
+        # read case_search_source alone in one query (no ID probe, no join).
         agg_view_conds, agg_view_stmts = await capture_and_explain(
             lambda svc: svc.query_aggregates(
                 CaseQuery(
@@ -582,10 +594,10 @@ async def test_explain_as_non_owner_role_pushes_search_conditions_into_indexes(
             idx == "ix_case_summary_tsv" and "@@" in cond
             for idx, cond in agg_view_conds
         ), f"Expected view-only aggregate Index Cond, got: {agg_view_conds}"
-        count_stmts = [s for s in agg_view_stmts if "count(" in s.lower()]
-        assert len(count_stmts) == 1
-        assert "case_search_source" in count_stmts[0]
-        assert "JOIN" not in count_stmts[0].upper()
+        view_stmts_over = [s for s in agg_view_stmts if "case_search_source" in s]
+        assert len(view_stmts_over) == 1
+        assert "count(" in view_stmts_over[0].lower()
+        assert "JOIN" not in view_stmts_over[0].upper()
 
         # 8. Uncapped counts > VIEW_MATERIALIZE_LIMIT WITH extra filters keep the join to "case".
         agg_filt_conds, agg_filt_stmts = await capture_and_explain(
@@ -817,7 +829,7 @@ async def test_uncapped_exact_aggregates_over_limit_reads_view_alone_unless_filt
     aggregate_service: CasesService,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Over VIEW_MATERIALIZE_LIMIT, uncapped aggregates count from the view alone when unfiltered."""
+    """Uncapped unfiltered aggregates skip fetch_view_match_ids and read the view in one query."""
     await provision_case_search(aggregate_service.session)
     monkeypatch.setattr(search_bounds, "VIEW_MATERIALIZE_LIMIT", 3)
 
@@ -849,13 +861,17 @@ async def test_uncapped_exact_aggregates_over_limit_reads_view_alone_unless_filt
         context: Any,
         executemany: bool,
     ) -> None:
-        if "count(" in statement.lower() and "case_search_source" in statement:
+        if (
+            "case_search_source" in statement
+            and "pg_class" not in statement
+            and "pg_attribute" not in statement
+        ):
             captured.append(statement)
 
     sync_engine = aggregate_service.session.get_bind()
     event.listen(sync_engine, "before_cursor_execute", record)
     try:
-        # Uncapped, no extra filters -> view alone by status
+        # Uncapped, no extra filters -> single view-only query (no LIMIT ID probe, no JOIN)
         unfiltered = await aggregate_service.query_case_aggregates(
             CaseQuery(
                 search_term="security",
@@ -872,11 +888,27 @@ async def test_uncapped_exact_aggregates_over_limit_reads_view_alone_unless_filt
         assert unfiltered.status_groups.resolved == 1
         assert unfiltered.status_groups.closed == 1
         assert len(captured) == 1
+        assert "count(" in captured[0].lower()
         assert "JOIN" not in captured[0].upper()
 
         captured.clear()
 
-        # Uncapped, with extra filter -> keeps join to "case"
+        # Uncapped literal, no extra filters -> also single view-only query
+        literal_unfiltered = await aggregate_service.query_case_aggregates(
+            CaseQuery(
+                search_term="security",
+                search_mode=SearchMode.LITERAL,
+                cap_broad_matches=False,
+            )
+        )
+        assert literal_unfiltered.total == 6
+        assert len(captured) == 1
+        assert "count(" in captured[0].lower()
+        assert "JOIN" not in captured[0].upper()
+
+        captured.clear()
+
+        # Uncapped, with extra filter -> probes IDs and keeps join to "case"
         filtered = await aggregate_service.query_case_aggregates(
             CaseQuery(
                 search_term="security",
@@ -893,8 +925,10 @@ async def test_uncapped_exact_aggregates_over_limit_reads_view_alone_unless_filt
         assert filtered.status_groups.on_hold == 0
         assert filtered.status_groups.resolved == 1
         assert filtered.status_groups.closed == 0
-        assert len(captured) == 1
-        assert "JOIN" in captured[0].upper()
+        assert len(captured) == 2
+        count_stmts = [s for s in captured if "count(" in s.lower()]
+        assert len(count_stmts) == 1
+        assert "JOIN" in count_stmts[0].upper()
     finally:
         event.remove(sync_engine, "before_cursor_execute", record)
 
