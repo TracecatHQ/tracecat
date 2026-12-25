@@ -9,6 +9,11 @@ from __future__ import annotations
 
 RLS_BYPASS_VAR = "app.rls_bypass"
 RLS_BYPASS_ON = "on"
+RLS_WORKSPACE_ID_VAR = "app.current_workspace_id"
+RLS_BYPASS_CONDITION = f"current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'"
+RLS_CURRENT_WORKSPACE_ID = (
+    f"NULLIF(current_setting('{RLS_WORKSPACE_ID_VAR}', true), '')::uuid"
+)
 
 # Tables covered by the initial RLS rollout migration.
 INITIAL_WORKSPACE_SCOPED_TABLES = (
@@ -211,9 +216,7 @@ SPECIAL_ORG_POLICY_TABLES = (
     | SEARCH_POLICY_TABLES
 )
 
-_CURRENT_WORKSPACE_ID = (
-    "NULLIF(current_setting('app.current_workspace_id', true), '')::uuid"
-)
+_CURRENT_WORKSPACE_ID = RLS_CURRENT_WORKSPACE_ID
 _CURRENT_ORG_ID = "NULLIF(current_setting('app.current_org_id', true), '')::uuid"
 
 
@@ -329,6 +332,22 @@ def policy_name(table: str) -> str:
     return f"rls_policy_{table}"
 
 
+def workspace_rls_view_session_subquery() -> str:
+    """Return the CROSS JOIN session subquery for workspace-scoped views.
+
+    Uses the exact same bypass and workspace-id expressions as
+    :func:`enable_workspace_table_rls` so views and table RLS policies cannot
+    drift apart. Missing or empty ``app.current_workspace_id`` evaluates to
+    ``NULL``, so the outer ``WHERE s.bypass OR alias.workspace_id = s.workspace_id``
+    fails closed and returns zero rows.
+    """
+    return (
+        "SELECT\n"
+        f"        {RLS_BYPASS_CONDITION} AS bypass,\n"
+        f"        {RLS_CURRENT_WORKSPACE_ID} AS workspace_id"
+    )
+
+
 def enable_workspace_table_rls(table: str) -> str:
     return f"""
         ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY;
@@ -336,12 +355,12 @@ def enable_workspace_table_rls(table: str) -> str:
         CREATE POLICY {policy_name(table)} ON "{table}"
             FOR ALL
             USING (
-                current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'
-                OR workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
+                {RLS_BYPASS_CONDITION}
+                OR workspace_id = {RLS_CURRENT_WORKSPACE_ID}
             )
             WITH CHECK (
-                current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'
-                OR workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
+                {RLS_BYPASS_CONDITION}
+                OR workspace_id = {RLS_CURRENT_WORKSPACE_ID}
             );
     """
 

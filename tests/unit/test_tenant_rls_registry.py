@@ -15,12 +15,16 @@ from tracecat.db.tenant_rls import (
     GLOBAL_TABLES,
     ORG_OPTIONAL_WORKSPACE_POLICY_TABLES,
     ORG_POLICY_TABLES,
+    RLS_BYPASS_CONDITION,
+    RLS_CURRENT_WORKSPACE_ID,
     SPECIAL_ORG_POLICY_TABLES,
     SPECIAL_TENANT_POLICY_TABLES,
     SPECIAL_WORKSPACE_POLICY_TABLES,
     WORKSPACE_POLICY_TABLES,
     enable_agent_tag_link_table_rls,
     enable_skill_tag_link_table_rls,
+    enable_workspace_table_rls,
+    workspace_rls_view_session_subquery,
 )
 from tracecat.tables.service import TablesService
 
@@ -166,3 +170,16 @@ def test_dynamic_workspace_rls_targets_workspace_scoped_schemas() -> None:
         case_fields_service._table_definition().schema
         == case_fields_service.schema_name
     )
+
+
+def test_workspace_view_session_subquery_matches_workspace_rls_policy() -> None:
+    """View session expressions stay in lockstep with workspace table policies."""
+    subquery = workspace_rls_view_session_subquery()
+
+    assert RLS_BYPASS_CONDITION in subquery
+    assert RLS_CURRENT_WORKSPACE_ID in subquery
+
+    for table in ("case", "case_search_word"):
+        policy_sql = enable_workspace_table_rls(table)
+        assert RLS_BYPASS_CONDITION in policy_sql
+        assert f"workspace_id = {RLS_CURRENT_WORKSPACE_ID}" in policy_sql

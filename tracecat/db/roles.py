@@ -612,6 +612,19 @@ def owner_statements(roles: RoleNames = DEFAULT_ROLES) -> list[str]:
             "    END IF;\n"
             "  END IF;"
         ),
+        # Case search views are read-only; the CROSS JOIN also blocks writes,
+        # and revoking write privileges keeps ALL TABLES grants from leaving
+        # write permissions on them.
+        *(
+            _do(
+                f"  IF pg_catalog.to_regclass('public.{view}') IS NOT NULL THEN\n"
+                "    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, "
+                "REFERENCES, TRIGGER ON public.%I FROM %I, PUBLIC', "
+                f"{quote_literal(view)}, {quote_literal(roles.app)});\n"
+                "  END IF;"
+            )
+            for view in ("case_search_source", "case_search_vocabulary")
+        ),
         f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {app};",
         # The background worker adds and drops partitions through these
         # owner-run functions; nobody else may call them.
