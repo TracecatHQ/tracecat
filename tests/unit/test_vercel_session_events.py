@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tracecat.agent.adapter.vercel import sse_vercel
+from tracecat.agent.adapter.vercel import convert_chat_messages_to_ui, sse_vercel
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.stream.events import (
     StreamDelta,
@@ -17,6 +17,12 @@ from tracecat.agent.stream.events import (
     StreamEvent,
     StreamSessionEvent,
 )
+from tracecat.chat.constants import (
+    PEER_MESSAGE_DATA_PART_TYPE,
+    PEER_NOTICE_DATA_PART_TYPE,
+)
+from tracecat.chat.enums import MessageKind
+from tracecat.chat.schemas import ChatMessage, PeerMessagePayload, PeerNoticePayload
 
 CHILD_A = uuid.UUID("0b5c6f7e-1d2a-4c3b-9e8f-7a6b5c4d3e2f")
 CHILD_B = uuid.UUID("5f0d3c2b-8a7e-4f61-b0c9-1e2d3c4b5a69")
@@ -283,3 +289,127 @@ async def test_child_open_parts_close_only_on_explicit_stream_end(
     ]
     keys = [(data["event_id"], data["index"]) for data in chunks]
     assert len(keys) == len(set(keys))
+
+
+@pytest.mark.anyio
+async def test_peer_session_events_forward_peer_tag_through_stream_end() -> None:
+    events: list[StreamEvent] = [
+        StreamSessionEvent(
+            id="1-0",
+            session_id=CHILD_A,
+            event_id="p-1",
+            event=_text(StreamEventType.TEXT_START, "peer hello"),
+            peer="researcher",
+        ),
+        _child("2-0", CHILD_B, "c-1", _text(StreamEventType.TEXT_START, "subagent")),
+        StreamEnd(id="3-0"),
+    ]
+
+    frames = await _frames(events)
+    peer_chunks = _child_chunks(frames, CHILD_A)
+    plain_chunks = _child_chunks(frames, CHILD_B)
+
+    assert len(peer_chunks) == 4  # start, text-start, text-delta, text-end
+    for data in peer_chunks:
+        assert set(data) == {"session_id", "event_id", "index", "chunk", "peer"}
+        assert data["peer"] == "researcher"
+    assert peer_chunks[-1]["chunk"] == {"type": "text-end", "id": "msg_p-1:0"}
+
+    # Non-peer subagent frames keep the exact original four-key wire shape.
+    assert len(plain_chunks) == 4
+    for data in plain_chunks:
+        assert set(data) == {"session_id", "event_id", "index", "chunk"}
+
+
+def test_convert_chat_messages_to_ui_maps_peer_rows_as_system_data_parts() -> None:
+    peer_sid = str(CHILD_A)
+    ui_messages = convert_chat_messages_to_ui(
+        [
+            ChatMessage(
+                id="m-peer-msg",
+                kind=MessageKind.PEER_MESSAGE,
+                peer_message=PeerMessagePayload(
+                    from_peer="root",
+                    session_id=peer_sid,
+                    hop=1,
+                    text="Check login spike",
+                ),
+            ),
+            ChatMessage(
+                id="m-peer-notice",
+                kind=MessageKind.PEER_NOTICE,
+                peer_notice=PeerNoticePayload(
+                    peer="researcher",
+                    session_id=peer_sid,
+                    status="completed",
+                    submission_id=3,
+                    chars=42,
+                    excerpt="No anomaly found.",
+                ),
+            ),
+        ]
+    )
+
+    assert len(ui_messages) == 2
+
+    peer_msg, peer_notice = ui_messages
+    assert peer_msg.role == "system"
+    assert peer_msg.parts == [
+        {
+            "type": PEER_MESSAGE_DATA_PART_TYPE,
+            "data": {
+                "from_peer": "root",
+                "session_id": peer_sid,
+                "hop": 1,
+                "text": "Check login spike",
+            },
+        }
+    ]
+
+    assert peer_notice.role == "system"
+    assert peer_notice.parts == [
+        {
+            "type": PEER_NOTICE_DATA_PART_TYPE,
+            "data": {
+                "peer": "researcher",
+                "session_id": peer_sid,
+                "status": "completed",
+                "submission_id": 3,
+                "chars": 42,
+                "excerpt": "No anomaly found.",
+                "reason": None,
+            },
+        }
+    ]
+
+
+@pytest.mark.anyio
+async def test_peer_session_events_emit_stream_time_ms_from_redis_stream_id() -> None:
+    events: list[StreamEvent] = [
+        StreamSessionEvent(
+            id="1765324810000-0",
+            session_id=CHILD_A,
+            event_id="p-timed-1",
+            event=_text(StreamEventType.TEXT_START, "timed peer reply"),
+            peer="researcher",
+        ),
+        _child(
+            "1765324810500-0", CHILD_B, "c-1", _text(StreamEventType.TEXT_START, "sub")
+        ),
+        StreamEnd(id="1765324811000-0"),
+    ]
+
+    frames = await _frames(events)
+    peer_chunks = _child_chunks(frames, CHILD_A)
+    plain_chunks = _child_chunks(frames, CHILD_B)
+
+    assert len(peer_chunks) == 4
+    # Closing text-end comes from StreamEnd (no stream_time_ms on the closing frame).
+    for data in peer_chunks[:-1]:
+        assert data["peer"] == "researcher"
+        assert data["stream_time_ms"] == 1765324810000
+    assert peer_chunks[-1]["peer"] == "researcher"
+
+    # Non-peer subagent frames still keep the exact four-key wire shape.
+    for data in plain_chunks:
+        assert set(data) == {"session_id", "event_id", "index", "chunk"}

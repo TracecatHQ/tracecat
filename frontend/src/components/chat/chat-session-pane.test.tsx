@@ -38,6 +38,8 @@ import { useGetChatVercel } from "@/hooks/use-chat"
 import { useSessionChannelSync } from "@/hooks/use-session-channel-sync"
 import type { RunningComposer, RunningComposerContext } from "@/lib/extensions"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
+import { SubagentStreamStore } from "@/lib/subagent-stream"
+import { WorkspaceIdProvider } from "@/providers/workspace-id"
 
 // jsdom lacks structuredClone, which readUIMessageStream uses per update.
 if (typeof globalThis.structuredClone !== "function") {
@@ -56,6 +58,7 @@ const mockUseVercelChatResult = {
   }),
   sendMessage: jest.fn(),
   status: "ready" as ChatStatus,
+  subagentStore: undefined as SubagentStreamStore | undefined,
 }
 
 // Tracecat installs no running composer; tests opt in through this mock.
@@ -1205,6 +1208,626 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       ).not.toBeInTheDocument()
     )
     expect(mockUseVercelChatResult.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it("submits a pending approval that lives only in a peer session transcript", async () => {
+    const peerSessionId = "0b5c6f7e-1d2a-4c3b-9e8f-7a6b5c4d3e2f"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-1",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "running",
+            },
+          } as never,
+        ],
+      },
+    ]
+    const peerMessages: UIMessage[] = [
+      {
+        id: "peer-approval",
+        role: "assistant",
+        parts: [
+          {
+            type: "data-approval-request",
+            data: [
+              {
+                tool_call_id: "peer-call-1",
+                tool_name: TOOL,
+                args: {},
+                status: "pending",
+              },
+            ],
+          } as never,
+        ],
+      },
+    ]
+
+    mockUseVercelChatResult.messages = rootMessages
+    fetchSession.mockImplementation(((args: { sessionId: string }) =>
+      Promise.resolve(
+        args.sessionId === peerSessionId
+          ? { ...serverChat(peerMessages), id: peerSessionId }
+          : serverChat(rootMessages)
+      )) as never)
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function PeerApprovalPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    render(
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <QueryClientProvider client={queryClient}>
+          <PeerApprovalPane />
+        </QueryClientProvider>
+      </WorkspaceIdProvider>
+    )
+
+    const peerCard = within(
+      await screen.findByTestId("approval-card-peer-call-1")
+    )
+    fireEvent.click(peerCard.getByRole("button", { name: "Approve" }))
+
+    await waitFor(() =>
+      expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+    )
+    const [sent] = mockUseVercelChatResult.sendMessage.mock.calls[0]
+    expect(sent.parts[0].data.decisions).toEqual([
+      { tool_call_id: "peer-call-1", action: "approve" },
+    ])
+  })
+
+  it("still submits a peer approval if the pre-submit peer refresh fails transiently", async () => {
+    const peerSessionId = "5f0d3c2b-8a7e-4f61-b0c9-1e2d3c4b5a69"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-err",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-err",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "running",
+            },
+          } as never,
+        ],
+      },
+    ]
+    const peerMessages: UIMessage[] = [
+      {
+        id: "peer-approval-err",
+        role: "assistant",
+        parts: [
+          {
+            type: "data-approval-request",
+            data: [
+              {
+                tool_call_id: "peer-call-err",
+                tool_name: TOOL,
+                args: {},
+                status: "pending",
+              },
+            ],
+          } as never,
+        ],
+      },
+    ]
+
+    mockUseVercelChatResult.messages = rootMessages
+    let peerFetchCount = 0
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        peerFetchCount += 1
+        if (peerFetchCount === 1) {
+          return Promise.resolve({
+            ...serverChat(peerMessages),
+            id: peerSessionId,
+          })
+        }
+        return Promise.reject(new Error("transient peer refresh error"))
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function PeerApprovalErrorPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    render(
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <QueryClientProvider client={queryClient}>
+          <PeerApprovalErrorPane />
+        </QueryClientProvider>
+      </WorkspaceIdProvider>
+    )
+
+    const peerCard = within(
+      await screen.findByTestId("approval-card-peer-call-err")
+    )
+    fireEvent.click(peerCard.getByRole("button", { name: "Approve" }))
+
+    await waitFor(() =>
+      expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+    )
+    const [sent] = mockUseVercelChatResult.sendMessage.mock.calls[0]
+    expect(sent.parts[0].data.decisions).toEqual([
+      { tool_call_id: "peer-call-err", action: "approve" },
+    ])
+  })
+
+  it("still submits a live peer approval when peer recovery is paused (query disabled)", async () => {
+    const peerSessionId = "7c8e9a1b-2d3f-4e5a-8b9c-0d1e2f3a4b5c"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-paused",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-paused",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "running",
+            },
+          } as never,
+        ],
+      },
+    ]
+
+    const store = new SubagentStreamStore()
+    mockUseVercelChatResult.status = "streaming"
+    mockUseVercelChatResult.messages = rootMessages
+    mockUseVercelChatResult.subagentStore = store
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        return Promise.reject({ status: 404 })
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function PeerApprovalPausedPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    try {
+      const view = render(
+        <WorkspaceIdProvider workspaceId="workspace-1">
+          <QueryClientProvider client={queryClient}>
+            <PeerApprovalPausedPane />
+          </QueryClientProvider>
+        </WorkspaceIdProvider>
+      )
+
+      const liveApprovalChunks: UIMessageChunk[] = [
+        { type: "start", messageId: peerSessionId },
+        {
+          type: "data-approval-request",
+          data: [
+            {
+              tool_call_id: "peer-call-paused",
+              tool_name: TOOL,
+              args: {},
+              status: "pending",
+            },
+          ],
+        } as unknown as UIMessageChunk,
+      ]
+      act(() => {
+        liveApprovalChunks.forEach((chunk, index) => {
+          store.ingest({
+            session_id: peerSessionId,
+            event_id: "paused-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        })
+      })
+
+      await screen.findByTestId("approval-card-peer-call-paused")
+
+      // Parent settles while peer history returns 404 -> recovery pauses and
+      // disables the peer query, while the live approval card stays visible.
+      await act(async () => {
+        await store.complete()
+        mockUseVercelChatResult.status = "ready"
+        view.rerender(
+          <WorkspaceIdProvider workspaceId="workspace-1">
+            <QueryClientProvider client={queryClient}>
+              <PeerApprovalPausedPane />
+            </QueryClientProvider>
+          </WorkspaceIdProvider>
+        )
+      })
+
+      await waitFor(() => {
+        const peerQuery = queryClient.getQueryCache().find({
+          queryKey: ["chat", peerSessionId, "workspace-1", "vercel"],
+          exact: true,
+        })
+        expect(peerQuery?.isDisabled()).toBe(true)
+      })
+
+      const peerCard = within(
+        screen.getByTestId("approval-card-peer-call-paused")
+      )
+      fireEvent.click(peerCard.getByRole("button", { name: "Approve" }))
+
+      await waitFor(() =>
+        expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+      )
+      const [sent] = mockUseVercelChatResult.sendMessage.mock.calls[0]
+      expect(sent.parts[0].data.decisions).toEqual([
+        { tool_call_id: "peer-call-paused", action: "approve" },
+      ])
+    } finally {
+      mockUseVercelChatResult.subagentStore = undefined
+      store.dispose()
+      queryClient.clear()
+    }
+  })
+
+  it("snapshots unbaselined historical peer history before sending a follow-up turn", async () => {
+    const peerSessionId = "9d8c7b6a-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-hist",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-hist",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "completed",
+            },
+          } as never,
+        ],
+      },
+    ]
+    const peerMessages: UIMessage[] = [
+      {
+        id: "peer-turn1-done",
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+      },
+    ]
+
+    const store = new SubagentStreamStore()
+    let baselineAtSend: { texts: number } | null = null
+    mockUseVercelChatResult.status = "ready"
+    mockUseVercelChatResult.messages = rootMessages
+    mockUseVercelChatResult.subagentStore = store
+    mockUseVercelChatResult.sendMessage.mockImplementation(() => {
+      baselineAtSend = { texts: store.getBaseline(peerSessionId).texts }
+    })
+
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        return Promise.resolve({
+          ...serverChat(peerMessages),
+          id: peerSessionId,
+        })
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function CollapsedPeerFollowUpPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    try {
+      render(
+        <WorkspaceIdProvider workspaceId="workspace-1">
+          <QueryClientProvider client={queryClient}>
+            <CollapsedPeerFollowUpPane />
+          </QueryClientProvider>
+        </WorkspaceIdProvider>
+      )
+
+      const textarea = await screen.findByPlaceholderText("Ask Tracecat...")
+      // Simulate a collapsed historical peer card whose baseline has not been
+      // recorded in the store while idle.
+      store.dispose()
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+
+      fireEvent.change(textarea, { target: { value: "Follow up on alerts" } })
+      fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+
+      await waitFor(() =>
+        expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+      )
+      expect(baselineAtSend).toEqual({ texts: 1 })
+      expect(store.hasBaseline(peerSessionId)).toBe(true)
+    } finally {
+      mockUseVercelChatResult.subagentStore = undefined
+      mockUseVercelChatResult.sendMessage.mockReset()
+      store.dispose()
+      queryClient.clear()
+    }
+  })
+
+  it("still submits a follow-up turn without fabricating a baseline when pre-turn capture fails", async () => {
+    const peerSessionId = "1a2b3c4d-5e6f-4789-8abc-def012345678"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-fail",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-fail",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "completed",
+            },
+          } as never,
+        ],
+      },
+    ]
+
+    const store = new SubagentStreamStore()
+    let baselineAtSend = -1
+    let hasExactBaselineAtSend = true
+    mockUseVercelChatResult.status = "ready"
+    mockUseVercelChatResult.messages = rootMessages
+    mockUseVercelChatResult.subagentStore = store
+    mockUseVercelChatResult.sendMessage.mockImplementation(() => {
+      baselineAtSend = store.getBaseline(peerSessionId).texts
+      hasExactBaselineAtSend = store.hasBaseline(peerSessionId)
+    })
+
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        return Promise.reject(new Error("peer fetch unavailable"))
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function CollapsedPeerFailPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    try {
+      render(
+        <WorkspaceIdProvider workspaceId="workspace-1">
+          <QueryClientProvider client={queryClient}>
+            <CollapsedPeerFailPane />
+          </QueryClientProvider>
+        </WorkspaceIdProvider>
+      )
+
+      const textarea = await screen.findByPlaceholderText("Ask Tracecat...")
+      store.dispose()
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+
+      fireEvent.change(textarea, { target: { value: "Follow up again" } })
+      fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+
+      await waitFor(() =>
+        expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+      )
+      expect(baselineAtSend).toBe(0)
+      expect(hasExactBaselineAtSend).toBe(false)
+    } finally {
+      mockUseVercelChatResult.subagentStore = undefined
+      mockUseVercelChatResult.sendMessage.mockReset()
+      store.dispose()
+      queryClient.clear()
+    }
+  })
+
+  it("ignores late-resolving pre-turn peer baseline fetches after timeout", async () => {
+    jest.useFakeTimers()
+    const peerSessionId = "2b3c4d5e-6f7a-4890-9bcd-ef0123456789"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-timeout",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-timeout",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "completed",
+            },
+          } as never,
+        ],
+      },
+    ]
+
+    const store = new SubagentStreamStore()
+    mockUseVercelChatResult.status = "ready"
+    mockUseVercelChatResult.messages = rootMessages
+    mockUseVercelChatResult.subagentStore = store
+
+    let resolveLatePeerFetch: ((value: unknown) => void) | undefined
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        return new Promise((resolve) => {
+          resolveLatePeerFetch = resolve
+        })
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function CollapsedPeerTimeoutPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    try {
+      render(
+        <WorkspaceIdProvider workspaceId="workspace-1">
+          <QueryClientProvider client={queryClient}>
+            <CollapsedPeerTimeoutPane />
+          </QueryClientProvider>
+        </WorkspaceIdProvider>
+      )
+
+      const textarea = await screen.findByPlaceholderText("Ask Tracecat...")
+      store.dispose()
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+
+      fireEvent.change(textarea, { target: { value: "Follow up slowly" } })
+      fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1_600)
+      })
+      await waitFor(() =>
+        expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+      )
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+
+      // Late response after Turn 2 already started must NOT mutate the baseline.
+      await act(async () => {
+        resolveLatePeerFetch?.(
+          serverChat([
+            {
+              id: "late-1",
+              role: "assistant",
+              parts: [{ type: "text", text: "Turn 1" }],
+            },
+            {
+              id: "late-2",
+              role: "assistant",
+              parts: [{ type: "text", text: "Turn 2 already landed" }],
+            },
+          ])
+        )
+        await Promise.resolve()
+      })
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+      expect(store.getBaseline(peerSessionId).texts).toBe(0)
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+      mockUseVercelChatResult.subagentStore = undefined
+      mockUseVercelChatResult.sendMessage.mockReset()
+      store.dispose()
+      queryClient.clear()
+    }
   })
 
   it("refreshes a batch in which another surface decided one approval", async () => {

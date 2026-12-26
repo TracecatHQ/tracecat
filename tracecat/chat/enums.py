@@ -29,3 +29,9 @@ class MessageKind(StrEnum):
     CANCELLED = (
         "cancelled"  # Marker shown where the user stopped an in-flight agent turn
     )
+    PEER_MESSAGE = (
+        "peer-message"  # Agent-to-agent message delivered between peers in a tree
+    )
+    PEER_NOTICE = (
+        "peer-notice"  # Compact completion notice emitted when an agent peer settles
+    )
