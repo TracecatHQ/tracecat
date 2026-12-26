@@ -9,9 +9,9 @@ Installed packages can register async hooks under the
 Each entry point must resolve to an async callable with signature
 ``async def hook(session: AsyncSession, workspace_id: WorkspaceID) -> None``.
 Hooks may optionally accept a ``dry_run: bool = False`` keyword argument; when
-called with ``dry_run=True`` (for example, during multi-workspace organization
-deletion preflight), the hook checks whether the workspace can be deleted
-without mutating external state and raises a user-facing refusal error if not.
+called with ``dry_run=True`` (during workspace and organization deletion
+preflight), the hook checks whether the workspace can be deleted without
+mutating external state and raises a user-facing refusal error if not.
 """
 
 from __future__ import annotations
@@ -50,9 +50,16 @@ _REFUSAL_EXCEPTIONS = (
 class WorkspaceDeleteHook(Protocol):
     """An async hook invoked inside a workspace-deletion transaction.
 
-    Hooks run before the workspace row is deleted and before the transaction
-    commits, sharing the caller's ``AsyncSession`` so extension writes (such as
-    tombstones) commit or roll back atomically with the workspace deletion.
+    Hooks run after the workspace row deletion (and dependent teardown) has
+    been flushed and right before the transaction commits, sharing the caller's
+    ``AsyncSession`` so extension writes (such as tombstones) commit or roll
+    back atomically with the workspace deletion while earlier failures leave
+    external extension state untouched.
+
+    Because the workspace row is already deleted and flushed in ``session``
+    when the hook executes, any refusal checks that inspect live workspace
+    state should be implemented via ``dry_run=True`` so they run during
+    preflight before teardown starts.
 
     Hooks must not commit or roll back ``session`` directly; the caller owns
     the transaction boundary. Raising any exception aborts the workspace delete
@@ -141,9 +148,9 @@ async def check_workspace_delete_hooks(
     Hooks that do not declare a ``dry_run`` parameter are skipped during
     preflight and still run in ``run_workspace_delete_hooks``. User-facing
     refusal errors are collected as ``WorkspaceDeleteRefusal`` entries so
-    multi-workspace deletes can log hook names and report blocked workspaces
-    before mutating anything; unexpected errors and session transaction
-    violations propagate immediately.
+    callers can log hook names and refuse blocked deletes before mutating
+    anything; unexpected errors and session transaction violations propagate
+    immediately.
 
     Args:
         session: Active database session for the deletion transaction.
@@ -183,10 +190,11 @@ async def run_workspace_delete_hooks(
     """Run all installed workspace-delete hooks inside the active transaction.
 
     Hooks execute in deterministic sorted order by entry-point name using the
-    caller's ``session`` before the workspace row is deleted. Any exception
-    raised by a hook (or by hook discovery) propagates to the caller, aborting
-    the workspace deletion and rolling back the transaction. When no hooks are
-    installed, this returns immediately without touching ``session``.
+    caller's ``session`` after the workspace row deletion has been flushed and
+    right before the transaction commits. Any exception raised by a hook (or by
+    hook discovery) propagates to the caller, aborting the workspace deletion
+    and rolling back the transaction. When no hooks are installed, this returns
+    immediately without touching ``session``.
 
     Args:
         session: Active database session for the workspace-deletion transaction.
