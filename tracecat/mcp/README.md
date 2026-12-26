@@ -135,8 +135,9 @@ Tracecat API, and responses list field names only. Workload identity keys store
 federation settings and no secret, so MCP creates them and replaces their
 settings in place; the create response names the issuer and subject the
 provider must trust. A binding created with `provider` and no `key_id` blocks
-the organization's default credentials for that provider on its target; delete
-it to allow them again. Reads need `agent:read`; writes need organization-level
+the organization's default credentials for that provider on its target, so
+agents there running catalog models need a bound key; delete it to allow them
+again. Models not selected from the catalog never use the default credentials. Reads need `agent:read`; writes need organization-level
 `agent:update`. Deleting a preset removes its bindings. There is no delete-key
 tool.
 

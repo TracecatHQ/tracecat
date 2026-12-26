@@ -300,7 +300,9 @@ async def test_call_litellm_forwards_max_tokens_and_extracts_reasoning_response(
 
 
 @pytest.mark.anyio
-async def test_resolve_default_model_target_and_complete_with_target() -> None:
+async def test_resolve_default_model_target_and_complete_with_target(
+    provider_credentials: AsyncMock,
+) -> None:
     role = Role(
         type="service",
         service_id="tracecat-api",
@@ -316,7 +318,8 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
 
     mgmt_svc = AsyncMock()
     mgmt_svc.get_default_model_selection = AsyncMock(return_value=selection)
-    mgmt_svc.get_catalog_credentials = AsyncMock(return_value={"api_key": "sk-secret"})
+    resolve = provider_credentials
+    resolve.return_value = {"api_key": "sk-secret"}
     catalog_svc = AsyncMock()
     catalog_svc.resolve_model_replacement = AsyncMock(return_value=None)
 
@@ -336,6 +339,7 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
         catalog_id=catalog_id,
         passthrough=False,
     )
+    resolve.assert_awaited_once_with("openai", preset_id=None, catalog_id=catalog_id)
 
     call_litellm = AsyncMock(return_value=' "Triage login failures" ')
     agent_session_id = uuid.uuid4()
@@ -374,7 +378,9 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
 
 
 @pytest.mark.anyio
-async def test_resolve_default_model_target_applies_model_replacement() -> None:
+async def test_resolve_default_model_target_applies_model_replacement(
+    provider_credentials: AsyncMock,
+) -> None:
     role = Role(
         type="service",
         service_id="tracecat-api",
@@ -396,7 +402,8 @@ async def test_resolve_default_model_target_applies_model_replacement() -> None:
 
     mgmt_svc = AsyncMock()
     mgmt_svc.get_default_model_selection = AsyncMock(return_value=selection)
-    mgmt_svc.get_catalog_credentials = AsyncMock(return_value={"api_key": "sk-new"})
+    resolve = provider_credentials
+    resolve.return_value = {"api_key": "sk-new"}
     catalog_svc = AsyncMock()
     catalog_svc.resolve_model_replacement = AsyncMock(return_value=replacement)
 
@@ -410,7 +417,9 @@ async def test_resolve_default_model_target_applies_model_replacement() -> None:
     ):
         target = await resolve_default_model_target(session=AsyncMock(), role=role)
 
-    mgmt_svc.get_catalog_credentials.assert_awaited_once_with(replacement_catalog_id)
+    resolve.assert_awaited_once_with(
+        "anthropic", preset_id=None, catalog_id=replacement_catalog_id
+    )
     assert target == ResolvedCompletionTarget(
         model_name="claude-haiku-4-5",
         model_provider="anthropic",

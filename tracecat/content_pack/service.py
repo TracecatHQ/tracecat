@@ -16,7 +16,8 @@ from temporalio.service import RPCError, RPCStatusCode
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.preset.types import SkillBindingSpec
-from tracecat.agent.service import AgentManagementService
+from tracecat.agent.provider_key import resolution
+from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
 from tracecat.content_pack.connection_test import run_connection_test
@@ -74,6 +75,7 @@ from tracecat.db.session_events import AfterCommitQueue
 from tracecat.db.soft_delete import with_deleted
 from tracecat.db.tenant_rls import RLS_BYPASS_ON, RLS_BYPASS_VAR
 from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -291,10 +293,19 @@ class ContentPackService(BaseWorkspaceService):
         reason: ModelUnavailableReason | None = None
         if models.default_catalog_id is None:
             reason = ModelUnavailableReason.NOT_ENABLED
-        elif not await AgentManagementService(
-            self.session, role=self.role
-        ).get_catalog_credentials(models.default_catalog_id):
-            reason = ModelUnavailableReason.NO_CREDENTIALS
+        else:
+            try:
+                # Builtin agents bind no preset key.
+                await resolution.resolve_provider_credentials(
+                    self.session,
+                    role=self.role,
+                    provider=None,
+                    preset_id=None,
+                    catalog_id=models.default_catalog_id,
+                    checks=CredentialChecks(),
+                )
+            except AgentProviderCredentialsNotFoundError:
+                reason = ModelUnavailableReason.NO_CREDENTIALS
         return ModelStatusRead(
             ready=reason is None,
             reason=reason,

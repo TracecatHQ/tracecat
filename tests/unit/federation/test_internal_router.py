@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -17,6 +18,7 @@ from tests.unit.federation.conftest import (
     ORG_ID,
     decode_assertion,
     gateway_role,
+    resolved_credentials,
 )
 from tracecat.agent.exceptions import ProviderTokenExchangeError
 from tracecat.agent.federation import exchange as exchange_module
@@ -26,8 +28,14 @@ from tracecat.agent.federation.schemas import (
     FederatedCredentialsRequest,
     FederatedErrorDetail,
 )
+from tracecat.agent.provider.types import ResolvedProviderCredentials
 from tracecat.auth.types import Role
-from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
+from tracecat.exceptions import (
+    AgentModelNotEnabledError,
+    AgentProviderCredentialsNotConfiguredError,
+    AgentProviderKeyRequiredError,
+    TracecatValidationError,
+)
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -45,22 +53,33 @@ def _patch_catalog(
     error: Exception | None = None,
     seen_providers: list[str | None] | None = None,
 ) -> None:
-    class _CatalogService:
-        async def get_catalog_credentials(
-            self, _: uuid.UUID, *, expected_provider: str | None = None
-        ) -> dict[str, str] | None:
-            if seen_providers is not None:
-                seen_providers.append(expected_provider)
-            if error is not None:
-                raise error
-            return dict(credentials) if credentials is not None else None
+    async def resolve(
+        _session: object, *, provider: str, **_: object
+    ) -> ResolvedProviderCredentials:
+        if seen_providers is not None:
+            seen_providers.append(provider)
+        if error is not None:
+            raise error
+        if credentials is None:
+            raise AgentProviderCredentialsNotConfiguredError("Not configured")
+        return resolved_credentials(provider, credentials)
 
+    _patch_resolution(monkeypatch, resolve)
+
+
+def _patch_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+    resolve: Callable[..., Awaitable[ResolvedProviderCredentials]],
+) -> None:
     @asynccontextmanager
-    async def with_session(**_: object) -> AsyncIterator[_CatalogService]:
-        yield _CatalogService()
+    async def with_session(**_: object) -> AsyncIterator[SimpleNamespace]:
+        yield SimpleNamespace(session=None)
 
     monkeypatch.setattr(
         internal_router.AgentManagementService, "with_session", with_session
+    )
+    monkeypatch.setattr(
+        internal_router.resolution, "resolve_provider_credentials", resolve
     )
 
 
@@ -129,6 +148,13 @@ async def test_internal_exchange_returns_token_fields_and_expires_in(
         (
             gateway_role(),
             None,
+            AgentProviderKeyRequiredError("No key is bound"),
+            404,
+            "credentials_not_found",
+        ),
+        (
+            gateway_role(),
+            None,
             AgentModelNotEnabledError("Catalog row is not enabled"),
             403,
             "model_not_enabled",
@@ -179,3 +205,25 @@ async def test_internal_exchange_maps_unified_error_details(
         if expected_kind == "provider_exchange_failed":
             assert detail.provider == "OpenAI"
             assert detail.retryable is False
+
+
+@pytest.mark.anyio
+async def test_internal_exchange_rejects_credentials_for_another_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A catalog row for another provider resolves its own; the exchange refuses it."""
+
+    async def resolve(*_: object, **__: object) -> ResolvedProviderCredentials:
+        return resolved_credentials("anthropic", OPENAI_FEDERATED)
+
+    _patch_resolution(monkeypatch, resolve)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await internal_router.exchange_federated_credentials(
+            _internal_request(),
+            gateway_role(),
+            FederatedCredentialsRequest(provider="openai", catalog_id=uuid.uuid4()),
+        )
+    assert exc_info.value.status_code == 400
+    detail = FederatedErrorDetail.model_validate(exc_info.value.detail)
+    assert detail.kind == "invalid_settings"

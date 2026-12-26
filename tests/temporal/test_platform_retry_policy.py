@@ -1703,6 +1703,7 @@ def _install_secret_store_failure(
 def _patch_prepare_to_resolve_external_secret(
     monkeypatch: pytest.MonkeyPatch,
     ref: ExternalSecretReference,
+    provider_credentials: AsyncMock,
 ) -> None:
     class _Ctx:
         def __init__(self, value: object) -> None:
@@ -1714,26 +1715,23 @@ def _patch_prepare_to_resolve_external_secret(
         async def __aexit__(self, *_exc: object) -> None:
             return None
 
-    class _PresetCtx:
-        async def __aenter__(self) -> AgentConfig:
-            await resolve_external_references([ref])
-            return AgentConfig(
-                model_name="claude-3-5-sonnet-20241022",
-                model_provider="anthropic",
-                actions=["core.http_request"],
-            )
+    async def _resolve_agent_preset_config(**_kwargs: object) -> AgentConfig:
+        await resolve_external_references([ref])
+        return AgentConfig(
+            model_name="claude-3-5-sonnet-20241022",
+            model_provider="anthropic",
+            actions=["core.http_request"],
+        )
 
-        async def __aexit__(self, *_exc: object) -> None:
-            return None
-
-    mgmt_service = SimpleNamespace(
+    preset_service = SimpleNamespace(
         session=object(),
-        with_preset_config=lambda **_kwargs: _PresetCtx(),
+        resolve_agent_preset_config=_resolve_agent_preset_config,
     )
     monkeypatch.setattr(
-        "tracecat.agent.preset.activities.AgentManagementService.with_session",
-        lambda **_kwargs: _Ctx(mgmt_service),
+        "tracecat.agent.preset.activities.AgentPresetService.with_session",
+        lambda **_kwargs: _Ctx(preset_service),
     )
+    provider_credentials.return_value = {"ANTHROPIC_API_KEY": "synthetic"}
     monkeypatch.setattr(
         "tracecat.agent.preset.activities.load_session_metadata",
         AsyncMock(return_value=LoadSessionResult(found=False)),
@@ -1831,6 +1829,7 @@ def _patch_prepare_to_resolve_external_secret(
     ],
 )
 async def test_uncapped_prep_stops_on_secret_store_config_and_bounded_errors(
+    provider_credentials: AsyncMock,
     time_skipping_env: WorkflowEnvironment,
     monkeypatch: pytest.MonkeyPatch,
     case: str,
@@ -1846,7 +1845,7 @@ async def test_uncapped_prep_stops_on_secret_store_config_and_bounded_errors(
     monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", queue)
 
     ref = _install_secret_store_failure(monkeypatch, case)
-    _patch_prepare_to_resolve_external_secret(monkeypatch, ref)
+    _patch_prepare_to_resolve_external_secret(monkeypatch, ref, provider_credentials)
 
     attempts = 0
 
@@ -1913,6 +1912,7 @@ async def test_uncapped_prep_stops_on_secret_store_config_and_bounded_errors(
     ],
 )
 async def test_uncapped_prep_recovers_from_transient_secret_store_outages(
+    provider_credentials: AsyncMock,
     time_skipping_env: WorkflowEnvironment,
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
@@ -1941,7 +1941,7 @@ async def test_uncapped_prep_recovers_from_transient_secret_store_outages(
         return err
 
     ref = _install_azure_vault_error(monkeypatch, _make_error)
-    _patch_prepare_to_resolve_external_secret(monkeypatch, ref)
+    _patch_prepare_to_resolve_external_secret(monkeypatch, ref, provider_credentials)
 
     attempts = 0
 

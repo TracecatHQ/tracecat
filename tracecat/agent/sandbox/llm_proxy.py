@@ -72,6 +72,7 @@ from tracecat.agent.error_policy import (
 )
 from tracecat.agent.gateway_providers import (
     CUSTOM_MODEL_PROVIDER_SLUG,
+    GatewayProviderRuntimeConfig,
     resolve_gateway_provider_config,
 )
 from tracecat.agent.llm_routing import (
@@ -81,6 +82,8 @@ from tracecat.agent.llm_routing import (
 )
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
+from tracecat.agent.provider_key import resolution
+from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.sandbox.llm_reasoning import (
     with_gateway_reasoning_level,
     with_reasoning_level,
@@ -114,7 +117,9 @@ from tracecat.runtime.errors import RuntimeErrorClassification, RuntimeErrorKind
 if TYPE_CHECKING:
     import urllib.request
 
-    from tracecat.agent.service import AgentManagementService
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from tracecat.auth.types import Role
 
 # Strip a trailing "/vN" segment (with optional trailing slash) from a
 # passthrough upstream URL. The contract for stored ``base_url`` is the
@@ -652,6 +657,7 @@ class LLMRoute:
             passthrough auth behavior.
         catalog_id: Optional provider catalog row used to resolve direct
             route credentials.
+        preset_id: Preset whose bound provider key a direct route uses.
         authorization: Optional materialized Authorization header value. Hidden
             from repr so credentials are not logged through dataclass rendering.
         local_provider_cleanup: Whether this route can safely apply
@@ -665,6 +671,7 @@ class LLMRoute:
     upstream_model_name: str | None = None
     mode: Literal["managed", "direct"] = "direct"
     catalog_id: uuid.UUID | None = None
+    preset_id: uuid.UUID | None = None
     authorization: str | None = field(default=None, repr=False)
     local_provider_cleanup: bool = True
 
@@ -685,41 +692,39 @@ class LLMRoute:
         """
         return self.mode == "direct"
 
-    async def resolve_api_key(self, svc: AgentManagementService) -> str | None:
-        """Resolve the API key needed by this route.
+    async def resolve_upstream(
+        self, session: AsyncSession, *, role: Role
+    ) -> GatewayProviderRuntimeConfig | None:
+        """Resolve this direct route's provider key and endpoint together.
 
-        Managed routes use the sandbox's existing managed gateway token and do
-        not resolve a route-level credential. Direct routes resolve the
-        provider API key from their catalog entry or the legacy workspace
-        secret.
-
-        Args:
-            svc: Agent management service scoped to the execution role.
+        Resolves as the managed gateway does: without a catalog row, never the
+        organization's credentials. A bound key never falls back.
 
         Returns:
-            API key for direct passthrough routes, or None when no route-level
-            key is needed or available.
+            None for a managed route or a provider without a gateway endpoint.
+
+        Raises:
+            AgentProviderCredentialsNotFoundError: The credentials do not resolve.
+            AgentSandboxValidationError: The model is not available to the
+                workspace.
         """
         if not self.is_direct:
             return None
         provider = self.model_provider or CUSTOM_MODEL_PROVIDER_SLUG
-        if self.catalog_id is not None:
-            try:
-                creds = await svc.get_catalog_credentials(self.catalog_id)
-            except TracecatAuthorizationError as exc:
-                raise AgentSandboxValidationError(
-                    f"Model provider {provider} is not available for this workspace."
-                ) from exc
-        else:
-            creds = await svc.get_runtime_provider_credentials(provider)
-            if creds is None:
-                creds = await svc.get_workspace_provider_credentials(provider)
-        if creds is None:
-            return None
-        runtime = resolve_gateway_provider_config(provider, creds)
-        if runtime is None:
-            return None
-        return runtime.api_key
+        try:
+            resolved = await resolution.resolve_provider_credentials(
+                session,
+                role=role,
+                provider=provider,
+                preset_id=self.preset_id,
+                catalog_id=self.catalog_id,
+                checks=CredentialChecks(),
+            )
+        except TracecatAuthorizationError as exc:
+            raise AgentSandboxValidationError(
+                f"Model provider {provider} is not available for this workspace."
+            ) from exc
+        return resolve_gateway_provider_config(provider, resolved.values)
 
     def forward_url(self, path: str) -> str:
         """Build the upstream URL for a sandbox request path.
@@ -1091,6 +1096,7 @@ def _direct_passthrough_routes(
             config.base_url,
             model_provider=config.model_provider,
             catalog_id=config.catalog_id,
+            preset_id=config.preset_id,
         )
 
     for subagent in subagents:
@@ -1103,6 +1109,7 @@ def _direct_passthrough_routes(
             subagent_config.base_url,
             model_provider=subagent_config.model_provider,
             catalog_id=subagent_config.catalog_id,
+            preset_id=subagent_config.preset_id,
             upstream_model_name=subagent_config.model_name,
         )
     return routes
@@ -1113,6 +1120,7 @@ def _direct_passthrough_route(
     *,
     model_provider: str,
     catalog_id: uuid.UUID | None,
+    preset_id: uuid.UUID | None,
     upstream_model_name: str | None = None,
 ) -> LLMRoute:
     """Create one direct passthrough route.
@@ -1121,6 +1129,7 @@ def _direct_passthrough_route(
         base_url: Resolved provider base URL.
         model_provider: Provider behind the direct route.
         catalog_id: Optional provider catalog row for credentials.
+        preset_id: Preset whose bound provider key the route uses.
         upstream_model_name: Optional model name to send to the upstream.
 
     Returns:
@@ -1138,6 +1147,7 @@ def _direct_passthrough_route(
         base_url=base_url,
         model_provider=model_provider,
         catalog_id=catalog_id,
+        preset_id=preset_id,
         upstream_model_name=upstream_model_name,
     )
 
