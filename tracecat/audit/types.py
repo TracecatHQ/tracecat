@@ -87,6 +87,8 @@ AuditResourceType = Literal[
     "agent_custom_provider",
     "agent_model_access",
     "agent_preset",
+    "agent_provider_key",
+    "agent_provider_key_binding",
     "agent_session",
     "agent_peer_group",
     "agent_peer_group_member",

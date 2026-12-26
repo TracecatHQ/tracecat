@@ -5633,6 +5633,305 @@ export const $AgentPresetWorkflowReference = {
     "A workflow whose draft runs a preset through `ai.preset_agent`.",
 } as const
 
+export const $AgentProviderKeyBindingCreate = {
+  properties: {
+    key_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key Id",
+      description:
+        "The key to bind. Omit it, with provider set, to block the organization's default credentials for that provider.",
+    },
+    provider: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider",
+      description:
+        "Required without key_id. With key_id, must be the key's provider.",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+      description: "The workspace to bind, or the preset's workspace.",
+    },
+    preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Preset Id",
+      description: "Bind to this agent preset instead of the whole workspace.",
+    },
+  },
+  type: "object",
+  required: ["workspace_id"],
+  title: "AgentProviderKeyBindingCreate",
+  description: `Bind a provider key to a workspace, or to one agent preset in it.
+
+Without a key, the binding blocks the organization's default credentials
+for \`\`provider\`\` there.`,
+} as const
+
+export const $AgentProviderKeyBindingRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    key_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Key Id",
+      description:
+        "None when the binding blocks the organization's default credentials.",
+    },
+    provider: {
+      type: "string",
+      title: "Provider",
+    },
+    preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Preset Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+      description: "The bound workspace, or the bound preset's workspace.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "key_id",
+    "provider",
+    "preset_id",
+    "workspace_id",
+    "created_at",
+  ],
+  title: "AgentProviderKeyBindingRead",
+  description:
+    "A provider key's binding to a workspace, or to one agent preset in it.",
+} as const
+
+export const $AgentProviderKeyCreate = {
+  properties: {
+    provider: {
+      type: "string",
+      maxLength: 100,
+      minLength: 1,
+      title: "Provider",
+    },
+    name: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Name",
+    },
+    auth_method: {
+      $ref: "#/components/schemas/ProviderKeyAuthMethod",
+      description:
+        "workload_identity stores the provider's federation settings instead of a secret. Only providers that support workload identity accept it.",
+      default: "api_key",
+    },
+    credentials: {
+      additionalProperties: {
+        type: "string",
+        format: "password",
+        writeOnly: true,
+      },
+      type: "object",
+      title: "Credentials",
+      description:
+        "Values keyed by the provider's credential field keys. Write-only.",
+    },
+  },
+  type: "object",
+  required: ["provider", "name", "credentials"],
+  title: "AgentProviderKeyCreate",
+  description: "Create a named provider key.",
+} as const
+
+export const $AgentProviderKeyRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    provider: {
+      type: "string",
+      title: "Provider",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    auth_method: {
+      $ref: "#/components/schemas/ProviderKeyAuthMethod",
+    },
+    credential_keys: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Credential Keys",
+      description: "Names of the stored credential fields.",
+    },
+    is_corrupted: {
+      type: "boolean",
+      title: "Is Corrupted",
+      description:
+        "The stored values cannot be decrypted. Re-enter every value to repair.",
+      default: false,
+    },
+    workload_identity: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentProviderKeyWorkloadIdentityRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Set for workload identity keys.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "provider",
+    "name",
+    "auth_method",
+    "credential_keys",
+    "created_at",
+    "updated_at",
+  ],
+  title: "AgentProviderKeyRead",
+  description: "A provider key without its values.",
+} as const
+
+export const $AgentProviderKeyUpdate = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    auth_method: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ProviderKeyAuthMethod",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Switch the key's auth method. Requires credentials for that method.",
+    },
+    credentials: {
+      anyOf: [
+        {
+          additionalProperties: {
+            type: "string",
+            format: "password",
+            writeOnly: true,
+          },
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Credentials",
+      description:
+        "The full set of credential fields to store. A blank value keeps the stored value; omitted fields are removed. Write-only.",
+    },
+  },
+  type: "object",
+  title: "AgentProviderKeyUpdate",
+  description: "Rename a provider key or replace its values in place.",
+} as const
+
+export const $AgentProviderKeyWorkloadIdentityRead = {
+  properties: {
+    issuer_url: {
+      type: "string",
+      title: "Issuer Url",
+    },
+    subject: {
+      type: "string",
+      title: "Subject",
+    },
+  },
+  type: "object",
+  required: ["issuer_url", "subject"],
+  title: "AgentProviderKeyWorkloadIdentityRead",
+  description:
+    "What the provider's trust rule for a workload identity key must match.",
+} as const
+
 export const $AgentSessionArtifactsRead = {
   properties: {
     artifacts: {
@@ -37440,6 +37739,84 @@ export const $Page_AgentPeerGroupRead_ = {
   title: "Page[AgentPeerGroupRead]",
 } as const
 
+export const $Page_AgentProviderKeyBindingRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentProviderKeyBindingRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[AgentProviderKeyBindingRead]",
+} as const
+
+export const $Page_AgentProviderKeyRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentProviderKeyRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[AgentProviderKeyRead]",
+} as const
+
 export const $Page_CaseExportJobRead_ = {
   properties: {
     items: {
@@ -39158,6 +39535,13 @@ export const $ProviderCredentialField = {
   required: ["key", "label", "type", "description"],
   title: "ProviderCredentialField",
   description: "Model for defining credential fields required by a provider.",
+} as const
+
+export const $ProviderKeyAuthMethod = {
+  type: "string",
+  enum: ["api_key", "workload_identity"],
+  title: "ProviderKeyAuthMethod",
+  description: "How a provider key authenticates with its provider.",
 } as const
 
 export const $ProviderMetadata = {
