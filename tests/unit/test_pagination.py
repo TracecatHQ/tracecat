@@ -26,6 +26,7 @@ from tracecat.pagination import (
     _normalize_ordering,
     _query_fingerprint,
     _seek_predicate,
+    cursor_seek,
     paginate,
     read_cursor_anchor,
 )
@@ -1247,6 +1248,7 @@ def test_query_fingerprint_handles_bigint_jsonb_filters() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("pagination_signing_secret")
 async def test_paginate_fingerprint_statement_allows_equivalent_execution_plans(
     session: AsyncSession,
 ) -> None:
@@ -1301,3 +1303,71 @@ async def test_paginate_fingerprint_statement_allows_equivalent_execution_plans(
             fingerprint_statement=canonical,
             fingerprint_order_by=(items.c.id.desc(),),
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("pagination_signing_secret")
+async def test_cursor_seek_handles_forward_backward_ties_and_invalid_cursors(
+    session: AsyncSession,
+) -> None:
+    """cursor_seek returns forward/reversed seek predicates and rejects bad cursors."""
+    metadata = sa.MetaData()
+    items = sa.Table(
+        "cursor_seek_items",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("ts", sa.Integer, nullable=False),
+        prefixes=["TEMPORARY"],
+    )
+    connection = await session.connection()
+    await connection.run_sync(metadata.create_all)
+    # Include ties on ts across page boundaries.
+    await session.execute(
+        items.insert(),
+        [
+            {"id": 6, "ts": 20},
+            {"id": 5, "ts": 20},
+            {"id": 4, "ts": 20},
+            {"id": 3, "ts": 10},
+            {"id": 2, "ts": 10},
+            {"id": 1, "ts": 10},
+        ],
+    )
+
+    ordering = (items.c.ts.desc(), items.c.id.desc())
+    stmt = sa.select(items.c.id)
+
+    page1 = await paginate(session, stmt, page=PageParams(limit=2), order_by=ordering)
+    assert page1.items == [6, 5]
+    assert page1.next_cursor is not None
+
+    seek_fwd, ord_fwd = cursor_seek(page1.next_cursor, ordering)
+    fwd_rows = list(
+        (await session.scalars(stmt.where(seek_fwd).order_by(*ord_fwd))).all()
+    )
+    assert fwd_rows == [4, 3, 2, 1]
+
+    page2 = await paginate(
+        session,
+        stmt,
+        page=PageParams(limit=2, cursor=page1.next_cursor),
+        order_by=ordering,
+    )
+    assert page2.items == [4, 3]
+    assert page2.prev_cursor is not None
+
+    seek_back, ord_back = cursor_seek(page2.prev_cursor, ordering)
+    back_rows = list(
+        (await session.scalars(stmt.where(seek_back).order_by(*ord_back))).all()
+    )
+    # Reversed ordering walks backward from row 4 -> [5, 6].
+    assert back_rows == [5, 6]
+
+    with pytest.raises(PaginationError) as bad_exc:
+        cursor_seek("not-a-valid-cursor", ordering)
+    assert bad_exc.value.code == PaginationErrorCode.INVALID_CURSOR
+
+    # Wrong number of ordering keys raises INVALID_CURSOR rather than ValueError.
+    with pytest.raises(PaginationError) as wrong_arity:
+        cursor_seek(page1.next_cursor, (items.c.id.desc(),))
+    assert wrong_arity.value.code == PaginationErrorCode.INVALID_CURSOR

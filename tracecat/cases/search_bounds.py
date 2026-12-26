@@ -53,6 +53,15 @@ RECENT_PAGE_PROBE_LIMIT = 2_000
 # Hash Join driven by the GIN/trigram view scan.
 DIRECT_JOIN_HASH_PLAN: Mapping[str, str] = {"enable_nestloop": "off"}
 
+# Planner settings for a filtered view-to-case ID collection or capped status
+# count: disabling hash and merge joins keeps PostgreSQL on a nested loop that
+# can drive from whichever side (selective case filter or GIN/trgm view) is
+# narrower and stop at the LIMIT without materializing the broad side.
+_FILTERED_VIEW_JOIN_PLAN: Mapping[str, str] = {
+    "enable_hashjoin": "off",
+    "enable_mergejoin": "off",
+}
+
 # Planner settings for a keyword statement with a LIMIT or OFFSET. PostgreSQL
 # then favours plans that read the table, or ix_case_cursor_pagination, in
 # order and stop early. Its row estimates for keyword predicates are
@@ -113,6 +122,32 @@ async def fetch_view_match_ids(
             rows = tuple((await session.scalars(stmt)).all())
     else:
         rows = tuple((await session.scalars(stmt)).all())
+    if len(rows) > cap:
+        return len(rows), None
+    return len(rows), rows
+
+
+async def fetch_filtered_view_match_ids(
+    session: AsyncSession,
+    *,
+    case_filters: Sequence[ColumnElement[bool]],
+    view_filter: CaseViewFilter,
+    limit: int | None = None,
+) -> tuple[int, tuple[uuid.UUID, ...] | None]:
+    """Collect filtered matching IDs from ``Case`` joined to ``case_search_source``.
+
+    Stops at ``limit + 1`` under ``_FILTERED_VIEW_JOIN_PLAN`` so PostgreSQL can
+    drive from either a selective case filter or the text view and stop early.
+    """
+    cap = VIEW_MATERIALIZE_LIMIT if limit is None else limit
+    stmt, _ = build_view_joined_case_select(
+        Case.id,
+        case_filters=case_filters,
+        view_filter=view_filter,
+        use_matched_ids=False,
+    )
+    async with transaction_settings(session, _FILTERED_VIEW_JOIN_PLAN):
+        rows = tuple((await session.scalars(stmt.limit(cap + 1))).all())
     if len(rows) > cap:
         return len(rows), None
     return len(rows), rows
@@ -187,30 +222,29 @@ def build_view_joined_case_select(
 async def ordered_probe_fills_page(
     session: AsyncSession,
     *,
-    case_filters: Sequence[ColumnElement[bool]],
-    view_filter: CaseViewFilter,
+    workspace_id: uuid.UUID,
+    bounds: Sequence[ColumnElement[bool]],
+    filters: Sequence[ColumnElement[bool]],
     ordering: Sequence[ColumnElement[Any]],
     page_limit: int,
 ) -> bool:
     """Return whether the first RECENT_PAGE_PROBE_LIMIT ordered rows fill a page."""
     probe = (
-        select(view_filter.row_predicate.label("matches"))
+        select(sa.and_(*filters).label("matches"))
         .select_from(Case)
-        .where(*case_filters)
+        .where(Case.workspace_id == workspace_id, *bounds)
         .order_by(*ordering)
         .limit(RECENT_PAGE_PROBE_LIMIT)
         .subquery()
     )
-    hits = await session.scalar(
-        select(func.count()).select_from(
-            select(sa.literal(1))
-            .select_from(probe)
-            .where(probe.c.matches)
-            .limit(page_limit + 1)
-            .subquery()
-        )
+    has_overflow = await session.scalar(
+        select(sa.literal(1))
+        .select_from(probe)
+        .where(probe.c.matches)
+        .offset(page_limit)
+        .limit(1)
     )
-    return int(hits or 0) > page_limit
+    return has_overflow is not None
 
 
 def ranks_newest_matches(request: CaseSearchRequest) -> bool:
@@ -328,23 +362,16 @@ async def matches_more_than_cap(
 ) -> bool:
     """Whether more than SEARCH_MATCH_CAP cases match, reading at most one more."""
     if view_filter is not None:
-        # When the view count already stopped within SEARCH_MATCH_CAP (or when
-        # VIEW_MATERIALIZE_LIMIT >= SEARCH_MATCH_CAP and no extra case filters
-        # narrow the result), we already know whether matches exceed the cap.
+        # Step C collects filtered IDs whenever extra case filters are present
+        # on full-text searches, so view_match_count reflects the full match
+        # population both with and without extra filters.
         if (
             view_filter.view_match_count <= SEARCH_MATCH_CAP
             and view_filter.matched_ids is not None
         ):
             return False
-        if (
-            not has_extra_case_filters
-            and view_filter.view_match_count > SEARCH_MATCH_CAP
-        ):
+        if view_filter.view_match_count > SEARCH_MATCH_CAP:
             return True
-    # When view_filter is present here, fetch_view_match_ids already proved the
-    # text predicate is broad (> SEARCH_MATCH_CAP) and extra case filters are
-    # present. Leave index and sequential scans enabled so PostgreSQL can drive
-    # the join from a selective extra filter (e.g. tag or assignee) and ix_case_id.
     planner_settings = {} if view_filter is not None else _TEXT_INDEX_ONLY
     async with transaction_settings(session, planner_settings):
         matches = (
@@ -382,10 +409,15 @@ async def capped_status_counts(
                 total=SEARCH_MATCH_CAP, status_groups=None, capped=True
             )
     matches = _matches_up_to_cap(Case.status, filters, view_filter=view_filter)
-    # With view_filter, either matched_ids is populated (needs ix_case_id) or
-    # the text predicate is already known to be broad with extra case filters
-    # (needs selective filter indexes and ix_case_id).
-    planner_settings = {} if view_filter is not None else _TEXT_INDEX_ONLY
+    # With view_filter, disable hash/merge joins so a capped filtered join stops
+    # at SEARCH_MATCH_CAP + 1 from whichever side is narrower. On the direct
+    # owner path (view_filter is None), leave planner settings clear when extra
+    # filters are present so selective filter indexes (e.g. tags) stay usable.
+    planner_settings: Mapping[str, str] = (
+        _FILTERED_VIEW_JOIN_PLAN
+        if view_filter is not None
+        else ({} if has_extra_case_filters else _TEXT_INDEX_ONLY)
+    )
     async with transaction_settings(session, planner_settings):
         row = (
             await session.execute(select(*status_count_columns(matches.c.status)))

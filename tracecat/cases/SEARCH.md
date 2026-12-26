@@ -97,18 +97,36 @@ exact behavior unless they opt in. The code is in
   exact count would have to read every match to give. The UI shows
   "10,000+ cases" and loaded counts per status group.
 - `include_count`'s `total_estimate` stays exact.
-- Column-ordered keyword pages (newest first and the rest) collect up to
-  10,000 matching IDs from `case_search_source` and look them up on `"case"`
-  via `id = ANY(...)` (using `ix_case_id`). When more than 10,000 rows match
-  the view, the page joins `case_search_source` directly to `"case"` under row
-  security. On a date-sorted first page without extra filters, search checks a
-  bounded 2,000-row slice of the date index first (< 1 ms when matches are
-  spread across time); if that slice does not fill a page (for example, when
-  all 10,001+ matches are old), it disables nested loops (`enable_nestloop =
-  off`) so PostgreSQL uses a Hash Join driven by the GIN/trigram view scan
-  instead of walking the whole workspace through the self-join. Planner
-  settings are not part of the cursor fingerprint, so this can change from
-  page to page safely.
+- Date-ordered keyword pages (`created_at` and `updated_at`, both logins,
+  except when an exact-ID promotion is active) first check whether the next
+  2,000 rows in sort order (bounded by the request's own date range and
+  `cursor_seek`) hold more than `limit` matches. When they do, the page reads
+  `"case"` directly with `enable_sort = off` without touching the search views
+  (unless `include_count` is requested on an RLS-active login).
+- When `row_security_active('public."case"')` is false (table owner without
+  `FORCE ROW LEVEL SECURITY`, or a `BYPASSRLS` role), PostgreSQL already pushes
+  search operators into GIN and trigram indexes on `"case"`, so pages and
+  counts query `"case"` directly. Column sorts disable plain index scans
+  (`enable_indexscan = off`, keeping the `matches_more_than_cap` exception for
+  non-date capped column sorts), and capped filtered counts run without planner
+  overrides.
+- When `row_security_active('public."case"')` is true (non-owner roles with
+  `app.rls_bypass` off or on, or table owners with `FORCE ROW LEVEL SECURITY`),
+  keyword pages collect up to 10,000 matching IDs first: unfiltered searches
+  read `case_search_source`, and filtered searches with usable text indexes
+  join `"case"` and `case_search_source` with `enable_hashjoin = off` and
+  `enable_mergejoin = off`. At or below 10,000 IDs, the page looks them up on
+  `"case"` via `id = ANY(...)` with `enable_indexscan = off` (favoring bitmap
+  scans on `ix_case_id`). Above 10,000 IDs, the page joins `case_search_source`
+  directly to `"case"`, disabling nested loops (`enable_nestloop = off`) on
+  date-sorted searches whose 2,000-row check did not fill. Unfiltered uncapped
+  counts read status directly from `case_search_source` in one query; filtered
+  counts skip the ID probe and run one view-joined count (with
+  `enable_hashjoin = off` and `enable_mergejoin = off` when capped).
+- Cursor fingerprints always hash the canonical direct-join view SQL shape on
+  every path, and planner settings are excluded from the fingerprint, so
+  cursors stay valid when match counts cross 10,000 or when logins switch
+  between owner and non-owner mid-search.
 
 The first page finds the cutoff in up to three steps:
 
@@ -231,13 +249,16 @@ other writes are unaffected.
 A fifth migration creates two read-only, workspace-scoped views owned by the
 table owner: `public.case_search_source` (over `public."case"`) and
 `public.case_search_vocabulary` (over `public.case_search_word`). Under
-PostgreSQL row-level security for a non-owner application login, non-leakproof
-search operators (`@@`, `&&`, `%>>`, `LIKE`) cannot be pushed into GIN or
-trigram `Index Cond` predicates directly on the underlying tables. The views
-enforce the same workspace isolation predicate (`app.rls_bypass` /
-`app.current_workspace_id`) without `security_barrier` or `security_invoker`,
-so search keeps full GIN/trigram index pushdown while `"case"` reads remain
-under RLS.
+PostgreSQL row-level security for a non-owner application login (even when
+`app.rls_bypass` is `on`), non-leakproof search operators (`@@`, `&&`, `%>>`,
+`LIKE`) cannot be pushed into GIN or trigram `Index Cond` predicates directly
+on the underlying tables. Search checks `row_security_active('public."case"')`
+once per keyword query: when active, it routes through the views (which enforce
+the same `app.rls_bypass` / `app.current_workspace_id` predicate without
+`security_barrier` or `security_invoker`, keeping GIN/trigram index pushdown
+while `"case"` reads remain under RLS); when inactive (table owner without
+`FORCE`, or `BYPASSRLS` role), it searches `"case"` and `case_search_word`
+directly.
 
 The immutable safe-vector helper returns a NULL sentinel above 8,192 source
 bytes or for conversion-unsafe tokens. A stored NULL keeps that meaning. Token

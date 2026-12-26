@@ -652,6 +652,31 @@ def _seek_predicate(
     return sa.or_(*branches)
 
 
+def cursor_seek(
+    cursor: str, order_by: tuple[ColumnElement[Any], ...]
+) -> tuple[ColumnElement[bool], tuple[ColumnElement[Any], ...]]:
+    """Return the seek predicate and effective ordering for a pagination cursor.
+
+    Reverses the ordering for backward (previous-page) cursors. Does not verify
+    that the cursor belongs to the query; ``paginate`` enforces fingerprint and
+    anchor validation.
+    """
+    payload = _read_cursor_payload(cursor, secret=get_signing_secret().encode())
+    if payload.version != _CURSOR_VERSION:
+        raise PaginationError(
+            "Unsupported pagination cursor version",
+            code=PaginationErrorCode.UNSUPPORTED_CURSOR_VERSION,
+        )
+    ordering = _normalize_ordering(order_by)
+    values = _deserialize_cursor_values(payload.values, ordering)
+    if payload.direction is _Direction.BACKWARD:
+        ordering = tuple(key.reversed() for key in ordering)
+    return (
+        _seek_predicate(ordering, values, boundary=payload.boundary),
+        tuple(key.clause() for key in ordering),
+    )
+
+
 def _apply_seek_predicate(
     statement: Select[Any],
     predicate: ColumnElement[bool],

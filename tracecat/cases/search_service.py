@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import uuid
 from collections.abc import Mapping, Sequence
@@ -60,7 +61,9 @@ from tracecat.cases.search_bounds import (
     aggregate_read,
     build_view_joined_case_select,
     capped_status_counts,
+    fetch_filtered_view_match_ids,
     fetch_view_match_ids,
+    matches_more_than_cap,
     ordered_probe_fills_page,
     ranks_newest_matches,
     relevance_window_start,
@@ -91,7 +94,13 @@ from tracecat.cases.text_search import (
 )
 from tracecat.db.models import Case, CaseDropdownValue, CaseTableRow, CaseTag, CaseTask
 from tracecat.exceptions import TracecatValidationError
-from tracecat.pagination import CursorPaginatedResponse, PageParams, paginate
+from tracecat.pagination import (
+    CursorPaginatedResponse,
+    PageParams,
+    PaginationError,
+    cursor_seek,
+    paginate,
+)
 from tracecat.query.compiler import compile_filter
 from tracecat.query.execution import transaction_settings
 from tracecat.query.filters import Filter
@@ -190,6 +199,50 @@ def _may_occur_in_short_id(term: str) -> bool:
         term.upper() in _SHORT_ID_PREFIX
         or _SHORT_ID_FRAGMENT.fullmatch(term) is not None
     )
+
+
+async def _is_case_row_security_active(session: AsyncSession) -> bool:
+    """Return whether PostgreSQL enforces row-level security on public.\"case\".
+
+    When false (table owner without FORCE ROW LEVEL SECURITY, or a BYPASSRLS
+    role), PostgreSQL already pushes non-leakproof text operators into GIN and
+    trigram indexes directly on ``"case"``. Non-owner roles always have row
+    security active even when ``app.rls_bypass`` is ``on``, so they route
+    through the search views.
+    """
+    return bool(
+        await session.scalar(sa.text("SELECT row_security_active('public.\"case\"')"))
+    )
+
+
+def _date_range_bounds(
+    request: CaseSearchRequest,
+    *,
+    sort_column: str,
+) -> list[ColumnElement[bool]]:
+    """Return only the request's own bounds on the date sort column."""
+    if sort_column == "created_at":
+        date_col = Case.created_at
+        lower, upper, within = (
+            request.start_time,
+            request.end_time,
+            request.created_within,
+        )
+    else:
+        date_col = Case.updated_at
+        lower, upper, within = (
+            request.updated_after,
+            request.updated_before,
+            request.updated_within,
+        )
+    bounds: list[ColumnElement[bool]] = []
+    if lower is not None:
+        bounds.append(date_col >= lower)
+    if upper is not None:
+        bounds.append(date_col <= upper)
+    if within is not None:
+        bounds.append(date_col.between(relative_window_start(within), func.now()))
+    return bounds
 
 
 def _use_text_index_only_for_view_match_ids(
@@ -471,12 +524,14 @@ class CaseSearchService(BaseWorkspaceService):
         query: CaseQuery,
         *,
         lexical: CaseTextQuery | None,
+        collect: bool = True,
+        use_vocabulary_view: bool = True,
     ) -> tuple[
         CaseViewFilter | None,
         CaseTextExpressions | None,
         CaseTextExpressions | None,
     ]:
-        """Collect matches in ``case_search_source`` up to limit + 1."""
+        """Build view/row text predicates, optionally collecting matching IDs."""
         if lexical is not None:
             text_expressions = build_case_text_expressions(
                 lexical, self.workspace_id, use_views=True
@@ -485,7 +540,7 @@ class CaseSearchService(BaseWorkspaceService):
                 lexical,
                 self.workspace_id,
                 use_views=False,
-                use_vocabulary_view=True,
+                use_vocabulary_view=use_vocabulary_view,
             )
             view_predicate = text_expressions.predicate
             row_predicate = row_expressions.predicate
@@ -504,6 +559,9 @@ class CaseSearchService(BaseWorkspaceService):
         if query.match_none:
             view_match_count = 0
             matched_ids: tuple[uuid.UUID, ...] | None = ()
+        elif not collect:
+            view_match_count = -1
+            matched_ids = None
         else:
             view_match_count, matched_ids = await fetch_view_match_ids(
                 self.session,
@@ -621,6 +679,13 @@ class CaseSearchService(BaseWorkspaceService):
         if request.match_none:
             case_filters.append(sa.false())
         has_extra_case_filters = len(case_filters) > 1
+        has_text_search = lexical is not None or bool(request.search_term)
+        rls_active = (
+            await _is_case_row_security_active(self.session)
+            if has_text_search
+            else True
+        )
+        owner_direct = has_text_search and not rls_active
 
         promote_allowed = request.promote_exact_match and not any(
             (
@@ -639,7 +704,10 @@ class CaseSearchService(BaseWorkspaceService):
         ) = await self._prepare_view_filter(
             request,
             lexical=lexical,
+            collect=False,
+            use_vocabulary_view=rls_active,
         )
+        canonical_view_filter = view_filter
         exact_match = None
         if promote_allowed:
             exact_check_filters = (
@@ -653,6 +721,94 @@ class CaseSearchService(BaseWorkspaceService):
                 search_term=request.search_term,
                 filters=exact_check_filters,
             )
+
+        # Determine sort column and direction
+        sort_column = request.order_by or (
+            "relevance" if request.search_mode == SearchMode.FULL_TEXT else "created_at"
+        )
+        sort_direction = request.sort or "desc"
+
+        # Map computed properties to their underlying columns
+        if sort_column == "short_id":
+            sort_column = "case_number"
+
+        # Step A: for date-sorted keyword pages without an exact-ID promotion,
+        # check whether the first RECENT_PAGE_PROBE_LIMIT rows in sort order
+        # (bounded by the request's date range and cursor seek) fill the page.
+        # Runs for both logins before any view ID collection.
+        date_probe_ran = False
+        date_probe_fills = False
+        if (
+            view_filter is not None
+            and sort_column in ("created_at", "updated_at")
+            and exact_match is None
+            and not request.match_none
+        ):
+            date_col = (
+                Case.created_at if sort_column == "created_at" else Case.updated_at
+            )
+            probe_ordering: tuple[ColumnElement[Any], ...] = (
+                (date_col.asc(), Case.id.asc())
+                if sort_direction == "asc"
+                else (date_col.desc(), Case.id.desc())
+            )
+            probe_bounds = _date_range_bounds(request, sort_column=sort_column)
+            probe_cursor_valid = True
+            if request.cursor is not None:
+                try:
+                    seek_predicate, probe_ordering = cursor_seek(
+                        request.cursor, probe_ordering
+                    )
+                    probe_bounds.append(seek_predicate)
+                except PaginationError:
+                    # Skip the probe on malformed or mismatched cursors so
+                    # paginate() raises the exact PaginationError.
+                    probe_cursor_valid = False
+            if probe_cursor_valid:
+                date_probe_ran = True
+                date_probe_fills = await ordered_probe_fills_page(
+                    self.session,
+                    workspace_id=self.workspace_id,
+                    bounds=probe_bounds,
+                    filters=[*case_filters, view_filter.row_predicate],
+                    ordering=probe_ordering,
+                    page_limit=request.limit,
+                )
+
+        # Step B (owner login) / Step A fills (both logins without app count):
+        # query "case" directly without touching the search views. Otherwise
+        # proceed to Step C (app login view ID collection).
+        canonical_case_filters = case_filters
+        use_text_index = (
+            _use_text_index_only_for_view_match_ids(request, lexical=lexical)
+            if view_filter is not None
+            else False
+        )
+        if view_filter is not None and (
+            owner_direct or (date_probe_fills and not request.include_count)
+        ):
+            case_filters = [*case_filters, view_filter.row_predicate]
+            view_filter = None
+        elif view_filter is not None and not request.match_none:
+            if has_extra_case_filters and use_text_index:
+                view_match_count, matched_ids = await fetch_filtered_view_match_ids(
+                    self.session,
+                    case_filters=case_filters,
+                    view_filter=view_filter,
+                )
+            else:
+                view_match_count, matched_ids = await fetch_view_match_ids(
+                    self.session,
+                    workspace_id=self.workspace_id,
+                    view_predicate=view_filter.view_predicate,
+                    use_text_index_only=use_text_index,
+                )
+            view_filter = dataclasses.replace(
+                view_filter,
+                view_match_count=view_match_count,
+                matched_ids=matched_ids,
+            )
+
         # Scoring is the expensive part of relevance order, and it grows with
         # every match; a capped search ranks only the newest matches.
         window_start = (
@@ -694,20 +850,35 @@ class CaseSearchService(BaseWorkspaceService):
             raiseload("*"),
         )
 
-        # Determine sort column and direction
-        sort_column = request.order_by or (
-            "relevance" if request.search_mode == SearchMode.FULL_TEXT else "created_at"
-        )
-        sort_direction = request.sort or "desc"
-
-        # Map computed properties to their underlying columns
-        if sort_column == "short_id":
-            sort_column = "case_number"
-
         def _build_page_select(
             *, use_matched_ids: bool
         ) -> tuple[sa.Select[Any], ColumnElement[int] | None]:
-            if view_filter is not None:
+            if (
+                canonical_view_filter is not None
+                and view_filter is None
+                and not use_matched_ids
+            ):
+                canonical_ordinary_filters = (
+                    canonical_case_filters
+                    if window_start is None
+                    else [*canonical_case_filters, Case.created_at >= window_start]
+                )
+                built, joined_score = build_view_joined_case_select(
+                    Case,
+                    case_filters=canonical_ordinary_filters,
+                    view_filter=canonical_view_filter,
+                    use_matched_ids=False,
+                    score_expr=(
+                        text_expressions.score
+                        if sort_column == "relevance" and text_expressions is not None
+                        else None
+                    ),
+                    row_score_expr=None,
+                    exact_match_predicate=(
+                        exact_match.predicate if exact_match is not None else None
+                    ),
+                )
+            elif view_filter is not None:
                 built, joined_score = build_view_joined_case_select(
                     Case,
                     case_filters=ordinary_case_filters,
@@ -735,7 +906,11 @@ class CaseSearchService(BaseWorkspaceService):
                         sa.or_(sa.and_(*ordinary_case_filters), exact_match.predicate),
                     ]
                 built = select(Case).where(*result_filters)
-                joined_score = None
+                joined_score = (
+                    row_expressions.score
+                    if row_expressions is not None and sort_column == "relevance"
+                    else None
+                )
             built = built.options(*page_options)
             if lexical is not None:
                 built = built.execution_options(
@@ -748,11 +923,13 @@ class CaseSearchService(BaseWorkspaceService):
             return built, joined_score
 
         stmt, page_score_expr = _build_page_select(use_matched_ids=True)
-        # Cursor fingerprints always hash the canonical direct-join SQL shape
-        # so paging stays valid when match counts cross VIEW_MATERIALIZE_LIMIT.
+        # Cursor fingerprints always hash the canonical direct-join view SQL
+        # shape across all execution paths (owner direct, date-probe walk,
+        # materialized IDs, and direct view join), so cursors remain valid when
+        # match counts cross VIEW_MATERIALIZE_LIMIT or logins change mid-search.
         fingerprint_stmt: sa.Select[Any] | None = None
         fingerprint_score_expr: ColumnElement[int] | None = None
-        if view_filter is not None:
+        if canonical_view_filter is not None:
             fingerprint_stmt, fingerprint_score_expr = _build_page_select(
                 use_matched_ids=False
             )
@@ -865,30 +1042,40 @@ class CaseSearchService(BaseWorkspaceService):
             else None
         )
 
-        # When matched_ids is populated (<= VIEW_MATERIALIZE_LIMIT view matches),
-        # the page looks up those IDs via Case.id = ANY(...) and uses ix_case_id.
-        # In the direct-join branch (> limit) on a date-sorted first page without
-        # extra filters, walking the date B-tree fills a page in a few ms when
-        # matches are spread across time, but walks hundreds of thousands of
-        # self-join rows when all 10,001+ matches are old. Probe a bounded slice
-        # of the date index first; if it does not fill a page, disable nested
-        # loops so PostgreSQL uses a Hash Join driven by the GIN/trgm view scan.
+        # Step A fills (both logins) -> keep the ordered date-index scan with
+        # enable_sort=off. Step B (owner direct) -> disable plain index scans on
+        # column sorts so PostgreSQL prefers bitmap GIN/trigram scans, keeping
+        # the matches_more_than_cap exception for non-date capped column sorts.
+        # Step D (app login) -> disable plain index scans when matched_ids is
+        # populated (so Case.id = ANY(...) uses a bitmap scan on ix_case_id
+        # instead of walking the date index over old matches), and disable
+        # nested loops when a broad date-sorted direct join failed the Step A
+        # recency check.
         index_plan: Mapping[str, str] = {}
-        if (
+        if canonical_view_filter is not None and view_filter is None:
+            if date_probe_fills:
+                index_plan = {"enable_sort": "off"}
+            elif sort_column != "relevance":
+                index_plan = {"enable_indexscan": "off"}
+                if (
+                    not date_probe_ran
+                    and request.cap_broad_matches
+                    and request.search_mode is not None
+                    and await matches_more_than_cap(
+                        self.session,
+                        case_filters,
+                        has_extra_case_filters=has_extra_case_filters,
+                    )
+                ):
+                    index_plan = {}
+        elif view_filter is not None and view_filter.matched_ids is not None:
+            index_plan = {"enable_indexscan": "off"}
+        elif (
             view_filter is not None
             and view_filter.matched_ids is None
-            and not has_extra_case_filters
-            and sort_column in ("created_at", "updated_at")
-            and request.cursor is None
-            and exact_match is None
-            and _use_text_index_only_for_view_match_ids(request, lexical=lexical)
-            and not await ordered_probe_fills_page(
-                self.session,
-                case_filters=ordinary_case_filters,
-                view_filter=view_filter,
-                ordering=ordering,
-                page_limit=request.limit,
-            )
+            and date_probe_ran
+            and not date_probe_fills
+            and use_text_index
         ):
             index_plan = DIRECT_JOIN_HASH_PLAN
         async with transaction_settings(self.session, index_plan):
@@ -1056,32 +1243,43 @@ class CaseSearchService(BaseWorkspaceService):
 
         if lexical is not None and text_expressions is not None and case_items:
             selected_ids = [item.id for item in case_items]
-            matches = (
-                (
-                    await self.session.execute(
-                        select(
-                            CASE_SEARCH_SOURCE.c.id,
-                            text_expressions.score.label("case_search_score"),
-                            text_expressions.summary_match.label(
-                                "case_search_summary_match"
-                            ),
-                            text_expressions.description_match.label(
-                                "case_search_description_match"
-                            ),
-                            text_expressions.identifier_match.label(
-                                "case_search_identifier_match"
-                            ),
-                        )
-                        .select_from(CASE_SEARCH_SOURCE)
-                        .where(
-                            CASE_SEARCH_SOURCE.c.workspace_id == self.workspace_id,
-                            CASE_SEARCH_SOURCE.c.id.in_(selected_ids),
-                        )
+            if owner_direct and row_expressions is not None:
+                match_stmt = select(
+                    Case.id,
+                    row_expressions.score.label("case_search_score"),
+                    row_expressions.summary_match.label("case_search_summary_match"),
+                    row_expressions.description_match.label(
+                        "case_search_description_match"
+                    ),
+                    row_expressions.identifier_match.label(
+                        "case_search_identifier_match"
+                    ),
+                ).where(
+                    Case.workspace_id == self.workspace_id,
+                    Case.id.in_(selected_ids),
+                )
+            else:
+                match_stmt = (
+                    select(
+                        CASE_SEARCH_SOURCE.c.id,
+                        text_expressions.score.label("case_search_score"),
+                        text_expressions.summary_match.label(
+                            "case_search_summary_match"
+                        ),
+                        text_expressions.description_match.label(
+                            "case_search_description_match"
+                        ),
+                        text_expressions.identifier_match.label(
+                            "case_search_identifier_match"
+                        ),
+                    )
+                    .select_from(CASE_SEARCH_SOURCE)
+                    .where(
+                        CASE_SEARCH_SOURCE.c.workspace_id == self.workspace_id,
+                        CASE_SEARCH_SOURCE.c.id.in_(selected_ids),
                     )
                 )
-                .tuples()
-                .all()
-            )
+            matches = (await self.session.execute(match_stmt)).tuples().all()
             excerpts = await get_case_search_excerpts(
                 self.session,
                 workspace_id=self.workspace_id,
@@ -1238,6 +1436,27 @@ class CaseSearchService(BaseWorkspaceService):
         has_extra_case_filters = len(case_filters) > 1
         has_text_search = lexical is not None or bool(query.search_term)
         is_capped = lexical is not None and query.cap_broad_matches
+        if has_text_search and not await _is_case_row_security_active(self.session):
+            owner_view_filter, _, _ = await self._prepare_view_filter(
+                query,
+                lexical=lexical,
+                collect=False,
+                use_vocabulary_view=False,
+            )
+            assert owner_view_filter is not None
+            owner_filters = [*case_filters, owner_view_filter.row_predicate]
+            if is_capped:
+                return await capped_status_counts(
+                    self.session,
+                    owner_filters,
+                    has_extra_case_filters=has_extra_case_filters,
+                )
+            row = (
+                await self.session.execute(
+                    select(*status_count_columns(Case.status)).where(*owner_filters)
+                )
+            ).one()
+            return aggregate_read(row)
         if has_text_search and not is_capped and not has_extra_case_filters:
             # Uncapped, unfiltered text counts read status straight from the
             # view in one query instead of probing matching IDs first.
@@ -1260,7 +1479,11 @@ class CaseSearchService(BaseWorkspaceService):
             )
             row = (await self.session.execute(agg_stmt)).one()
             return aggregate_read(row)
-        view_filter, _, _ = await self._prepare_view_filter(query, lexical=lexical)
+        view_filter, _, _ = await self._prepare_view_filter(
+            query,
+            lexical=lexical,
+            collect=not has_extra_case_filters,
+        )
         if is_capped:
             return await capped_status_counts(
                 self.session,

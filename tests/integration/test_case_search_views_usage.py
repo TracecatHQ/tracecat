@@ -42,7 +42,12 @@ from tracecat.cases import search_bounds
 from tracecat.cases.enums import CasePriority, CaseStatus
 from tracecat.cases.hierarchy import CaseHierarchyService
 from tracecat.cases.router import cases_router
-from tracecat.cases.search_schemas import CaseQuery, CaseSearchRequest
+from tracecat.cases.search_schemas import (
+    CaseQuery,
+    CaseSearchRequest,
+    RelativeTimeUnit,
+    RelativeTimeWindow,
+)
 from tracecat.cases.search_service import (
     CaseSearchService,
     _use_text_index_only_for_view_match_ids,
@@ -826,31 +831,32 @@ async def test_all_session_entrypoints_and_tx_boundaries_set_view_rls_context(
 
 
 async def test_uncapped_exact_aggregates_over_limit_reads_view_alone_unless_filtered(
-    aggregate_service: CasesService,
+    rls_explain_database: tuple[Engine, str, uuid.UUID, uuid.UUID, uuid.UUID],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Uncapped unfiltered aggregates skip fetch_view_match_ids and read the view in one query."""
-    await provision_case_search(aggregate_service.session)
+    """Owner counts read \"case\" directly; RLS-active counts skip the ID probe."""
+    admin_engine, app_role, org_id, ws_a, _ws_b = rls_explain_database
     monkeypatch.setattr(search_bounds, "VIEW_MATERIALIZE_LIMIT", 3)
 
-    statuses_and_priorities = [
-        (CaseStatus.NEW, CasePriority.HIGH),
-        (CaseStatus.NEW, CasePriority.LOW),
-        (CaseStatus.IN_PROGRESS, CasePriority.HIGH),
-        (CaseStatus.ON_HOLD, CasePriority.LOW),
-        (CaseStatus.RESOLVED, CasePriority.HIGH),
-        (CaseStatus.CLOSED, CasePriority.LOW),
-    ]
-    for idx, (status, priority) in enumerate(statuses_and_priorities):
-        case = await _add_text_case(
-            aggregate_service,
-            summary=f"security incident {idx}",
-            description="broad match body",
-            status=status,
-        )
-        case.priority = priority
-    await aggregate_service.session.flush()
+    role = Role(
+        type="user",
+        workspace_id=ws_a,
+        organization_id=org_id,
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+    )
 
+    owner_eng = create_async_engine(
+        admin_engine.url.set(drivername="postgresql+asyncpg"), poolclass=NullPool
+    )
+    app_eng = create_async_engine(
+        admin_engine.url.set(
+            drivername="postgresql+asyncpg",
+            username=app_role,
+            password="synthetic_rls_password",
+        ),
+        poolclass=NullPool,
+    )
     captured: list[str] = []
 
     def record(
@@ -868,69 +874,121 @@ async def test_uncapped_exact_aggregates_over_limit_reads_view_alone_unless_filt
         ):
             captured.append(statement)
 
-    sync_engine = aggregate_service.session.get_bind()
-    event.listen(sync_engine, "before_cursor_execute", record)
+    event.listen(owner_eng.sync_engine, "before_cursor_execute", record)
+    event.listen(app_eng.sync_engine, "before_cursor_execute", record)
     try:
-        # Uncapped, no extra filters -> single view-only query (no LIMIT ID probe, no JOIN)
-        unfiltered = await aggregate_service.query_case_aggregates(
-            CaseQuery(
-                search_term="security",
-                search_mode=SearchMode.FULL_TEXT,
-                cap_broad_matches=False,
-            )
-        )
-        assert unfiltered.total == 6
-        assert unfiltered.capped is False
-        assert unfiltered.status_groups is not None
-        assert unfiltered.status_groups.new == 2
-        assert unfiltered.status_groups.in_progress == 1
-        assert unfiltered.status_groups.on_hold == 1
-        assert unfiltered.status_groups.resolved == 1
-        assert unfiltered.status_groups.closed == 1
-        assert len(captured) == 1
-        assert "count(" in captured[0].lower()
-        assert "JOIN" not in captured[0].upper()
+        # 1. Owner login (row_security_active = false): skips case_search_source.
+        async with AsyncSession(owner_eng, expire_on_commit=False) as s:
+            async with s.begin():
+                await s.execute(
+                    sa.text("SELECT set_config('app.rls_bypass', 'on', true)")
+                )
+                svc = CaseSearchService(
+                    s,
+                    role,
+                    fields=CaseFieldsService(s, role),
+                    hierarchy=CaseHierarchyService(s, role),
+                )
+                owner_unfiltered = await svc.query_aggregates(
+                    CaseQuery(
+                        search_term="okta",
+                        search_mode=SearchMode.FULL_TEXT,
+                        cap_broad_matches=False,
+                    ),
+                    case_addons_enabled=False,
+                )
+                assert owner_unfiltered.total == 5
+                assert captured == []
 
-        captured.clear()
+        # 2. Non-owner login (row_security_active = true):
+        async with AsyncSession(app_eng, expire_on_commit=False) as s:
+            async with s.begin():
+                await s.execute(
+                    sa.text("SELECT set_config('app.rls_bypass', 'off', true)")
+                )
+                await s.execute(
+                    sa.text("SELECT set_config('app.current_workspace_id', :w, true)"),
+                    {"w": str(ws_a)},
+                )
+                svc = CaseSearchService(
+                    s,
+                    role,
+                    fields=CaseFieldsService(s, role),
+                    hierarchy=CaseHierarchyService(s, role),
+                )
 
-        # Uncapped literal, no extra filters -> also single view-only query
-        literal_unfiltered = await aggregate_service.query_case_aggregates(
-            CaseQuery(
-                search_term="security",
-                search_mode=SearchMode.LITERAL,
-                cap_broad_matches=False,
-            )
-        )
-        assert literal_unfiltered.total == 6
-        assert len(captured) == 1
-        assert "count(" in captured[0].lower()
-        assert "JOIN" not in captured[0].upper()
+                # Uncapped, no extra filters -> single view-only query (no LIMIT ID probe, no JOIN)
+                unfiltered = await svc.query_aggregates(
+                    CaseQuery(
+                        search_term="okta",
+                        search_mode=SearchMode.FULL_TEXT,
+                        cap_broad_matches=False,
+                    ),
+                    case_addons_enabled=False,
+                )
+                assert unfiltered.total == 5
+                assert unfiltered.capped is False
+                assert unfiltered.status_groups is not None
+                assert unfiltered.status_groups.new == 5
+                assert len(captured) == 1
+                assert "count(" in captured[0].lower()
+                assert "JOIN" not in captured[0].upper()
 
-        captured.clear()
+                captured.clear()
 
-        # Uncapped, with extra filter -> probes IDs and keeps join to "case"
-        filtered = await aggregate_service.query_case_aggregates(
-            CaseQuery(
-                search_term="security",
-                search_mode=SearchMode.FULL_TEXT,
-                cap_broad_matches=False,
-                priority=[CasePriority.HIGH],
-            )
-        )
-        assert filtered.total == 3
-        assert filtered.capped is False
-        assert filtered.status_groups is not None
-        assert filtered.status_groups.new == 1
-        assert filtered.status_groups.in_progress == 1
-        assert filtered.status_groups.on_hold == 0
-        assert filtered.status_groups.resolved == 1
-        assert filtered.status_groups.closed == 0
-        assert len(captured) == 2
-        count_stmts = [s for s in captured if "count(" in s.lower()]
-        assert len(count_stmts) == 1
-        assert "JOIN" in count_stmts[0].upper()
+                # Uncapped literal, no extra filters -> also single view-only query
+                literal_unfiltered = await svc.query_aggregates(
+                    CaseQuery(
+                        search_term="alert-code-7741",
+                        search_mode=SearchMode.LITERAL,
+                        cap_broad_matches=False,
+                    ),
+                    case_addons_enabled=False,
+                )
+                assert literal_unfiltered.total == 5
+                assert len(captured) == 1
+                assert "count(" in captured[0].lower()
+                assert "JOIN" not in captured[0].upper()
+
+                captured.clear()
+
+                # Uncapped, with extra filter -> Step C runs the join directly (no ID probe).
+                filtered = await svc.query_aggregates(
+                    CaseQuery(
+                        search_term="okta",
+                        search_mode=SearchMode.FULL_TEXT,
+                        cap_broad_matches=False,
+                        priority=[CasePriority.MEDIUM],
+                    ),
+                    case_addons_enabled=False,
+                )
+                assert filtered.total == 5
+                assert filtered.capped is False
+                assert len(captured) == 1
+                assert "count(" in captured[0].lower()
+                assert "JOIN" in captured[0].upper()
+
+                captured.clear()
+
+                # Capped, with extra filter -> Step C runs the capped join once (no ID probe).
+                capped_filtered = await svc.query_aggregates(
+                    CaseQuery(
+                        search_term="okta",
+                        search_mode=SearchMode.FULL_TEXT,
+                        cap_broad_matches=True,
+                        priority=[CasePriority.MEDIUM],
+                    ),
+                    case_addons_enabled=False,
+                )
+                assert capped_filtered.total == 5
+                assert capped_filtered.capped is False
+                assert len(captured) == 1
+                assert "JOIN" in captured[0].upper()
     finally:
-        event.remove(sync_engine, "before_cursor_execute", record)
+        event.remove(owner_eng.sync_engine, "before_cursor_execute", record)
+        event.remove(app_eng.sync_engine, "before_cursor_execute", record)
+        await owner_eng.dispose()
+        await app_eng.dispose()
 
 
 @pytest.mark.parametrize(
@@ -998,3 +1056,650 @@ async def test_fetch_view_match_ids_scopes_text_index_only_to_single_statement(
     # Immediately restored so the very next statement keeps index scans.
     assert await session.scalar(sa.text("SHOW enable_indexscan")) == "on"
     assert await session.scalar(sa.text("SHOW enable_seqscan")) == "on"
+
+
+async def test_row_security_active_selects_direct_or_view_path_across_logins(
+    rls_explain_database: tuple[Engine, str, uuid.UUID, uuid.UUID, uuid.UUID],
+) -> None:
+    """row_security_active (never app.rls_bypass) selects direct vs view search.
+
+    Covers:
+    - table owner -> direct (no case_search_source queries)
+    - BYPASSRLS non-owner role -> direct
+    - table owner with FORCE ROW LEVEL SECURITY -> views
+    - non-owner NOBYPASSRLS with app.rls_bypass='off' -> views
+    - non-owner NOBYPASSRLS with app.rls_bypass='on' -> views
+    All five return ws_a's 5 matching rows and 0 rows from ws_b.
+    """
+    admin_engine, app_role, org_id, ws_a, _ws_b = rls_explain_database
+    owner_role = f"owner_rls_{uuid.uuid4().hex[:12]}"
+    owner_password = "synthetic_owner_password"
+    bypass_role = f"bypass_rls_{uuid.uuid4().hex[:12]}"
+    bypass_password = "synthetic_bypass_password"
+    sys_engine = sa.create_engine(
+        TEST_DB_CONFIG.sys_url_sync, isolation_level="AUTOCOMMIT", poolclass=NullPool
+    )
+    try:
+        with sys_engine.connect() as conn:
+            conn.execute(
+                sa.text(
+                    f"CREATE ROLE \"{owner_role}\" LOGIN PASSWORD '{owner_password}' "
+                    "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    f"CREATE ROLE \"{bypass_role}\" LOGIN PASSWORD '{bypass_password}' "
+                    "NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS"
+                )
+            )
+        with admin_engine.begin() as conn:
+            for rname in (owner_role, bypass_role):
+                conn.execute(sa.text(f'GRANT USAGE ON SCHEMA public TO "{rname}"'))
+                conn.execute(
+                    sa.text(f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{rname}"')
+                )
+                conn.execute(
+                    sa.text(
+                        f'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO "{rname}"'
+                    )
+                )
+            # Make owner_role a real NOSUPERUSER table owner of public."case" and
+            # public.case_search_word so FORCE ROW LEVEL SECURITY activates
+            # row_security_active('public."case"') for it (superusers bypass FORCE).
+            conn.execute(sa.text(f'ALTER TABLE public."case" OWNER TO "{owner_role}"'))
+            conn.execute(
+                sa.text(f'ALTER TABLE public.case_search_word OWNER TO "{owner_role}"')
+            )
+
+        role = Role(
+            type="user",
+            workspace_id=ws_a,
+            organization_id=org_id,
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+        )
+
+        cases_to_check: list[tuple[str, sa.URL, str, str, bool, bool]] = [
+            # (label, url, bypass_guc, ws_guc, force_rls, expect_views)
+            (
+                "owner",
+                admin_engine.url.set(
+                    drivername="postgresql+asyncpg",
+                    username=owner_role,
+                    password=owner_password,
+                ),
+                "on",
+                "",
+                False,
+                False,
+            ),
+            (
+                "bypassrls_role",
+                admin_engine.url.set(
+                    drivername="postgresql+asyncpg",
+                    username=bypass_role,
+                    password=bypass_password,
+                ),
+                "on",
+                "",
+                False,
+                False,
+            ),
+            (
+                "owner_with_force_rls",
+                admin_engine.url.set(
+                    drivername="postgresql+asyncpg",
+                    username=owner_role,
+                    password=owner_password,
+                ),
+                "off",
+                str(ws_a),
+                True,
+                True,
+            ),
+            (
+                "non_owner_bypass_off",
+                admin_engine.url.set(
+                    drivername="postgresql+asyncpg",
+                    username=app_role,
+                    password="synthetic_rls_password",
+                ),
+                "off",
+                str(ws_a),
+                False,
+                True,
+            ),
+            (
+                "non_owner_bypass_on",
+                admin_engine.url.set(
+                    drivername="postgresql+asyncpg",
+                    username=app_role,
+                    password="synthetic_rls_password",
+                ),
+                "on",
+                "",
+                False,
+                True,
+            ),
+        ]
+
+        for label, url, bypass_guc, ws_guc, force_rls, expect_views in cases_to_check:
+            if force_rls:
+                with admin_engine.begin() as conn:
+                    conn.execute(
+                        sa.text('ALTER TABLE public."case" FORCE ROW LEVEL SECURITY')
+                    )
+            eng = create_async_engine(url, poolclass=NullPool)
+            view_queries: list[str] = []
+
+            def record(
+                conn: Any,
+                cursor: Any,
+                statement: str,
+                parameters: Any,
+                context: Any,
+                executemany: bool,
+                *,
+                _out: list[str] = view_queries,
+            ) -> None:
+                if (
+                    "case_search_source" in statement
+                    and "pg_class" not in statement
+                    and "pg_attribute" not in statement
+                ):
+                    _out.append(statement)
+
+            event.listen(eng.sync_engine, "before_cursor_execute", record)
+            try:
+                async with AsyncSession(eng, expire_on_commit=False) as s:
+                    async with s.begin():
+                        await s.execute(
+                            sa.text("SELECT set_config('app.rls_bypass', :b, true)"),
+                            {"b": bypass_guc},
+                        )
+                        await s.execute(
+                            sa.text(
+                                "SELECT set_config('app.current_workspace_id', :w, true)"
+                            ),
+                            {"w": ws_guc},
+                        )
+                        rls_active = await s.scalar(
+                            sa.text("SELECT row_security_active('public.\"case\"')")
+                        )
+                        assert bool(rls_active) is expect_views, label
+
+                        svc = CaseSearchService(
+                            s,
+                            role,
+                            fields=CaseFieldsService(s, role),
+                            hierarchy=CaseHierarchyService(s, role),
+                        )
+                        # Relevance search (hits view path on RLS, direct on owner/BYPASSRLS)
+                        res = await svc.query_cases(
+                            CaseSearchRequest(
+                                search_term="okta",
+                                search_mode=SearchMode.FULL_TEXT,
+                                include_count=False,
+                            ),
+                            case_addons_enabled=False,
+                        )
+                        assert len(res.items) == 5, label
+                        assert all(
+                            "okta" in (item.summary or "").lower() for item in res.items
+                        ), label
+                        assert bool(view_queries) is expect_views, (label, view_queries)
+
+                        # Other workspace's keyword returns 0 rows on every login
+                        other = await svc.query_cases(
+                            CaseSearchRequest(
+                                search_term="vanguard",
+                                search_mode=SearchMode.FULL_TEXT,
+                                include_count=False,
+                            ),
+                            case_addons_enabled=False,
+                        )
+                        assert len(other.items) == 0, label
+
+                        # Exact & capped counts
+                        view_queries.clear()
+                        exact_agg = await svc.query_aggregates(
+                            CaseQuery(
+                                search_term="okta",
+                                search_mode=SearchMode.FULL_TEXT,
+                                cap_broad_matches=False,
+                            ),
+                            case_addons_enabled=False,
+                        )
+                        assert exact_agg.total == 5, label
+                        assert bool(view_queries) is expect_views, (label, view_queries)
+
+                        view_queries.clear()
+                        capped_agg = await svc.query_aggregates(
+                            CaseQuery(
+                                search_term="okta",
+                                search_mode=SearchMode.FULL_TEXT,
+                                status=[CaseStatus.NEW],
+                                cap_broad_matches=True,
+                            ),
+                            case_addons_enabled=False,
+                        )
+                        assert capped_agg.total == 5, label
+                        assert bool(view_queries) is expect_views, (label, view_queries)
+            finally:
+                event.remove(eng.sync_engine, "before_cursor_execute", record)
+                await eng.dispose()
+                if force_rls:
+                    with admin_engine.begin() as conn:
+                        conn.execute(
+                            sa.text(
+                                'ALTER TABLE public."case" NO FORCE ROW LEVEL SECURITY'
+                            )
+                        )
+    finally:
+        with admin_engine.begin() as conn:
+            conn.execute(sa.text('ALTER TABLE public."case" OWNER TO postgres'))
+            conn.execute(
+                sa.text("ALTER TABLE public.case_search_word OWNER TO postgres")
+            )
+            for rname in (owner_role, bypass_role):
+                conn.execute(
+                    sa.text(f'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "{rname}"')
+                )
+                conn.execute(
+                    sa.text(
+                        f'REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM "{rname}"'
+                    )
+                )
+                conn.execute(sa.text(f'REVOKE USAGE ON SCHEMA public FROM "{rname}"'))
+        with sys_engine.connect() as conn:
+            conn.execute(sa.text(f'DROP ROLE IF EXISTS "{owner_role}"'))
+            conn.execute(sa.text(f'DROP ROLE IF EXISTS "{bypass_role}"'))
+        sys_engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("search_mode", "order_by", "search_term"),
+    [
+        (SearchMode.FULL_TEXT, "relevance", "okta"),
+        (SearchMode.FULL_TEXT, "created_at", "okta"),
+        (SearchMode.FULL_TEXT, "updated_at", "okta"),
+        (SearchMode.LITERAL, "created_at", "alert-code-7741"),
+        (None, "created_at", "okta"),
+    ],
+)
+async def test_cursor_switches_login_between_owner_and_app_mid_search(
+    rls_explain_database: tuple[Engine, str, uuid.UUID, uuid.UUID, uuid.UUID],
+    search_mode: SearchMode | None,
+    order_by: Literal["relevance", "created_at", "updated_at"],
+    search_term: str,
+) -> None:
+    """Cursors stay valid when alternating between app (RLS) and owner logins."""
+    admin_engine, app_role, org_id, ws_a, _ws_b = rls_explain_database
+    owner_eng = create_async_engine(
+        admin_engine.url.set(drivername="postgresql+asyncpg"), poolclass=NullPool
+    )
+    app_eng = create_async_engine(
+        admin_engine.url.set(
+            drivername="postgresql+asyncpg",
+            username=app_role,
+            password="synthetic_rls_password",
+        ),
+        poolclass=NullPool,
+    )
+    role = Role(
+        type="user",
+        workspace_id=ws_a,
+        organization_id=org_id,
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+    )
+
+    async def run_page(as_owner: bool, req: CaseSearchRequest) -> Any:
+        eng = owner_eng if as_owner else app_eng
+        async with AsyncSession(eng, expire_on_commit=False) as s:
+            async with s.begin():
+                if as_owner:
+                    await s.execute(
+                        sa.text("SELECT set_config('app.rls_bypass', 'on', true)")
+                    )
+                else:
+                    await s.execute(
+                        sa.text("SELECT set_config('app.rls_bypass', 'off', true)")
+                    )
+                    await s.execute(
+                        sa.text(
+                            "SELECT set_config('app.current_workspace_id', :w, true)"
+                        ),
+                        {"w": str(ws_a)},
+                    )
+                svc = CaseSearchService(
+                    s,
+                    role,
+                    fields=CaseFieldsService(s, role),
+                    hierarchy=CaseHierarchyService(s, role),
+                )
+                return await svc.query_cases(req, case_addons_enabled=False)
+
+    try:
+        base_req = CaseSearchRequest(
+            search_term=search_term,
+            search_mode=search_mode,
+            order_by=order_by,
+            sort="desc",
+            limit=2,
+            include_count=False,
+        )
+        full_owner = await run_page(True, base_req.model_copy(update={"limit": 20}))
+        full_app = await run_page(False, base_req.model_copy(update={"limit": 20}))
+        expected_ids = [item.id for item in full_owner.items]
+        assert len(expected_ids) == 5
+        assert [item.id for item in full_app.items] == expected_ids
+
+        # Page 1 (app) -> Page 2 (owner) -> Page 3 (app)
+        p1 = await run_page(False, base_req)
+        assert p1.next_cursor is not None
+        p2 = await run_page(
+            True, base_req.model_copy(update={"cursor": p1.next_cursor})
+        )
+        assert p2.next_cursor is not None
+        assert p2.prev_cursor is not None
+        p3 = await run_page(
+            False, base_req.model_copy(update={"cursor": p2.next_cursor})
+        )
+        assert p3.next_cursor is None
+        assert p3.prev_cursor is not None
+
+        assert [item.id for page in (p1, p2, p3) for item in page.items] == expected_ids
+
+        # Backward across logins: Page 3's prev_cursor (issued by app) -> owner -> app
+        back_to_p2 = await run_page(
+            True, base_req.model_copy(update={"cursor": p3.prev_cursor})
+        )
+        assert [item.id for item in back_to_p2.items] == [item.id for item in p2.items]
+        assert back_to_p2.prev_cursor is not None
+
+        back_to_p1 = await run_page(
+            False, base_req.model_copy(update={"cursor": back_to_p2.prev_cursor})
+        )
+        assert [item.id for item in back_to_p1.items] == [item.id for item in p1.items]
+
+        # Also start on owner and continue on app
+        op1 = await run_page(True, base_req)
+        assert op1.next_cursor is not None
+        ap2 = await run_page(
+            False, base_req.model_copy(update={"cursor": op1.next_cursor})
+        )
+        assert [item.id for item in op1.items] + [
+            item.id for item in ap2.items
+        ] == expected_ids[:4]
+    finally:
+        await owner_eng.dispose()
+        await app_eng.dispose()
+
+
+async def test_date_probe_forward_backward_ranges_ties_and_exact_match(
+    aggregate_service: CasesService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise Step A date probe with prev_cursor, ranges, ties, bad cursors, and exact match."""
+    await provision_case_search(aggregate_service.session)
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    # Build 12 cases with explicit ties on both created_at and updated_at, plus
+    # non-matching filler rows between them so both probe-fills and probe-misses
+    # can be exercised cleanly.
+    tie_ts_new = now - timedelta(hours=2)
+    tie_ts_mid = now - timedelta(days=5)
+    tie_ts_old = now - timedelta(days=20)
+    created_cases: list[Case] = []
+    specs = [
+        # (summary, status, created_at, updated_at, id_num)
+        ("beacon match 0", CaseStatus.NEW, tie_ts_new, tie_ts_old, 2001),
+        ("beacon match 1", CaseStatus.NEW, tie_ts_new, tie_ts_mid, 2002),
+        ("beacon match 2", CaseStatus.NEW, tie_ts_new, tie_ts_new, 2003),
+        ("filler 1", CaseStatus.NEW, tie_ts_new, tie_ts_new, 2004),
+        ("beacon match 3", CaseStatus.CLOSED, tie_ts_mid, tie_ts_new, 2005),
+        ("beacon match 4", CaseStatus.NEW, tie_ts_mid, tie_ts_mid, 2006),
+        ("beacon match 5", CaseStatus.NEW, tie_ts_mid, tie_ts_mid, 2007),
+        ("filler 2", CaseStatus.NEW, tie_ts_mid, tie_ts_mid, 2008),
+        ("beacon match 6", CaseStatus.NEW, tie_ts_old, tie_ts_new, 2009),
+        ("beacon match 7", CaseStatus.NEW, tie_ts_old, tie_ts_old, 2010),
+        ("beacon match 8", CaseStatus.CLOSED, tie_ts_old, tie_ts_old, 2011),
+        (
+            "unrelated exact target",
+            CaseStatus.CLOSED,
+            tie_ts_old - timedelta(days=10),
+            tie_ts_old - timedelta(days=10),
+            2012,
+        ),
+    ]
+    for summary, status, c_at, u_at, id_num in specs:
+        c = await _add_text_case(
+            aggregate_service,
+            summary=summary,
+            description="body",
+            status=status,
+            created_at=c_at,
+        )
+        c.id = uuid.UUID(int=id_num)
+        c.updated_at = u_at
+        created_cases.append(c)
+    await aggregate_service.session.flush()
+
+    probe_calls: list[dict[str, Any]] = []
+    real_probe = search_bounds.ordered_probe_fills_page
+
+    async def spy_probe(*args: Any, **kwargs: Any) -> bool:
+        fills = await real_probe(*args, **kwargs)
+        probe_calls.append({"fills": fills, "bounds": len(kwargs["bounds"])})
+        return fills
+
+    monkeypatch.setattr(
+        "tracecat.cases.search_service.ordered_probe_fills_page", spy_probe
+    )
+
+    # 1. Forward and backward paging with ties across created_at and updated_at
+    # (both desc and asc), comparing probe-fills (limit=2000) vs probe-misses (limit=1).
+    for sort_col in ("created_at", "updated_at"):
+        for sort_dir in ("desc", "asc"):
+            base_req = CaseSearchRequest(
+                search_term="beacon",
+                search_mode=SearchMode.FULL_TEXT,
+                order_by=sort_col,  # type: ignore[arg-type]
+                sort=sort_dir,  # type: ignore[arg-type]
+                limit=2,
+                include_count=False,
+            )
+            full = await aggregate_service.query_cases(
+                base_req.model_copy(update={"limit": 20})
+            )
+            expected = [item.id for item in full.items]
+            assert len(expected) == 9
+
+            for probe_limit in (2_000, 1):
+                monkeypatch.setattr(
+                    search_bounds, "RECENT_PAGE_PROBE_LIMIT", probe_limit
+                )
+                probe_calls.clear()
+                pages = []
+                cursor: str | None = None
+                while True:
+                    page = await aggregate_service.query_cases(
+                        base_req.model_copy(update={"cursor": cursor})
+                    )
+                    pages.append(page)
+                    if page.next_cursor is None:
+                        break
+                    cursor = page.next_cursor
+
+                assert [item.id for p in pages for item in p.items] == expected
+                assert len(probe_calls) == len(pages)
+                if probe_limit == 2_000:
+                    # First 3 pages have > 2 remaining matches -> Step A fills!
+                    assert probe_calls[0]["fills"] is True
+                    assert probe_calls[1]["fills"] is True
+                    # Page 2 included the cursor seek bound.
+                    assert probe_calls[1]["bounds"] >= 1
+
+                # Walk backward using prev_cursor from page 4 -> page 3 -> page 2 -> page 1!
+                probe_calls.clear()
+                back_pages = []
+                back_cursor = pages[-1].prev_cursor
+                assert back_cursor is not None
+                while back_cursor is not None:
+                    bp = await aggregate_service.query_cases(
+                        base_req.model_copy(update={"cursor": back_cursor})
+                    )
+                    back_pages.append(bp)
+                    back_cursor = bp.prev_cursor
+
+                assert len(probe_calls) == len(back_pages)
+                assert all(call["bounds"] >= 1 for call in probe_calls)
+                if probe_limit == 2_000:
+                    # Going back from page 5 (1 item) -> page 4 has 8 earlier items (> 2 -> fills!)
+                    assert probe_calls[0]["fills"] is True
+                    # Going back to page 1 has only 2 earlier items (not > 2 -> falls back cleanly!)
+                    assert probe_calls[-1]["fills"] is False
+                # Reconstruct all pages before the last page in forward order.
+                reconstructed = [
+                    item.id for p in reversed(back_pages) for item in p.items
+                ]
+                assert reconstructed == expected[: len(reconstructed)]
+
+    # 2. Date ranges on created_at (start_time/end_time & created_within) and
+    #    updated_at (updated_after/updated_before & updated_within), including page 2.
+    monkeypatch.setattr(search_bounds, "RECENT_PAGE_PROBE_LIMIT", 2_000)
+    range_reqs = [
+        CaseSearchRequest(
+            search_term="beacon",
+            search_mode=SearchMode.FULL_TEXT,
+            order_by="created_at",
+            sort="desc",
+            start_time=tie_ts_mid - timedelta(hours=1),
+            end_time=tie_ts_new + timedelta(hours=1),
+            limit=2,
+            include_count=False,
+        ),
+        CaseSearchRequest(
+            search_term="beacon",
+            search_mode=SearchMode.FULL_TEXT,
+            order_by="created_at",
+            sort="desc",
+            created_within=RelativeTimeWindow(amount=7, unit=RelativeTimeUnit.DAY),
+            limit=2,
+            include_count=False,
+        ),
+        CaseSearchRequest(
+            search_term="beacon",
+            search_mode=SearchMode.FULL_TEXT,
+            order_by="updated_at",
+            sort="desc",
+            updated_after=tie_ts_mid - timedelta(hours=1),
+            updated_before=tie_ts_new + timedelta(hours=1),
+            limit=2,
+            include_count=False,
+        ),
+        CaseSearchRequest(
+            search_term="beacon",
+            search_mode=SearchMode.FULL_TEXT,
+            order_by="updated_at",
+            sort="desc",
+            updated_within=RelativeTimeWindow(amount=7, unit=RelativeTimeUnit.DAY),
+            limit=2,
+            include_count=False,
+        ),
+    ]
+    for rreq in range_reqs:
+        probe_calls.clear()
+        full_r = await aggregate_service.query_cases(
+            rreq.model_copy(update={"limit": 20})
+        )
+        p1 = await aggregate_service.query_cases(rreq)
+        assert p1.next_cursor is not None
+        p2 = await aggregate_service.query_cases(
+            rreq.model_copy(update={"cursor": p1.next_cursor})
+        )
+        assert [item.id for item in p1.items] + [item.id for item in p2.items] == [
+            item.id for item in full_r.items[: len(p1.items) + len(p2.items)]
+        ]
+        # Page 1 had the date bound; Page 2 had both the date bound and cursor seek.
+        assert probe_calls[-2]["bounds"] >= 1
+        assert probe_calls[-1]["bounds"] >= 2
+
+    # 3. Exact short_id promotion skips the date check; ordinary word with
+    #    promote_exact_match=True still runs it.
+    exact_target = created_cases[-1]
+    probe_calls.clear()
+    promoted = await aggregate_service.query_cases(
+        CaseSearchRequest(
+            search_term=f"CASE-{exact_target.case_number}",
+            search_mode=SearchMode.FULL_TEXT,
+            order_by="created_at",
+            sort="desc",
+            status=[CaseStatus.NEW],
+            promote_exact_match=True,
+            limit=5,
+            include_count=False,
+        )
+    )
+    assert probe_calls == []
+    assert promoted.items and promoted.items[0].id == exact_target.id
+
+    probe_calls.clear()
+    ordinary_with_promote = await aggregate_service.query_cases(
+        CaseSearchRequest(
+            search_term="beacon",
+            search_mode=SearchMode.FULL_TEXT,
+            order_by="created_at",
+            sort="desc",
+            promote_exact_match=True,
+            limit=2,
+            include_count=False,
+        )
+    )
+    assert len(probe_calls) == 1
+    assert len(ordinary_with_promote.items) == 2
+
+    # 4. Bad / mismatched cursors raise exact PaginationError codes and skip the probe.
+    probe_calls.clear()
+    with pytest.raises(PaginationError) as invalid_exc:
+        await aggregate_service.query_cases(
+            CaseSearchRequest(
+                search_term="beacon",
+                search_mode=SearchMode.FULL_TEXT,
+                order_by="created_at",
+                sort="desc",
+                cursor="corrupt-cursor",
+                limit=2,
+                include_count=False,
+            )
+        )
+    assert invalid_exc.value.code == PaginationErrorCode.INVALID_CURSOR
+    assert probe_calls == []
+
+    # Cursor from relevance sort passed to created_at sort raises CURSOR_MISMATCH.
+    rel_page = await aggregate_service.query_cases(
+        CaseSearchRequest(
+            search_term="beacon",
+            search_mode=SearchMode.FULL_TEXT,
+            order_by="relevance",
+            limit=2,
+            include_count=False,
+        )
+    )
+    assert rel_page.next_cursor is not None
+    probe_calls.clear()
+    with pytest.raises(PaginationError) as mismatch_exc:
+        await aggregate_service.query_cases(
+            CaseSearchRequest(
+                search_term="beacon",
+                search_mode=SearchMode.FULL_TEXT,
+                order_by="created_at",
+                sort="desc",
+                cursor=rel_page.next_cursor,
+                limit=2,
+                include_count=False,
+            )
+        )
+    assert mismatch_exc.value.code == PaginationErrorCode.CURSOR_MISMATCH
