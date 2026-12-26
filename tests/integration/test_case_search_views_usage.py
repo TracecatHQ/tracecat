@@ -1501,13 +1501,18 @@ async def test_date_probe_forward_backward_ranges_ties_and_exact_match(
 
     # 1. Forward and backward paging with ties across created_at and updated_at
     # (both desc and asc), comparing probe-fills (limit=2000) vs probe-misses (limit=1).
-    for sort_col in ("created_at", "updated_at"):
-        for sort_dir in ("desc", "asc"):
+    sort_columns: tuple[Literal["created_at", "updated_at"], ...] = (
+        "created_at",
+        "updated_at",
+    )
+    sort_directions: tuple[Literal["desc", "asc"], ...] = ("desc", "asc")
+    for sort_col in sort_columns:
+        for sort_dir in sort_directions:
             base_req = CaseSearchRequest(
                 search_term="beacon",
                 search_mode=SearchMode.FULL_TEXT,
-                order_by=sort_col,  # type: ignore[arg-type]
-                sort=sort_dir,  # type: ignore[arg-type]
+                order_by=sort_col,
+                sort=sort_dir,
                 limit=2,
                 include_count=False,
             )
