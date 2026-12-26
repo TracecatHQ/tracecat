@@ -158,6 +158,7 @@ def change_match(
         .where(
             *conditions,
             CaseEvent.workspace_id == workspace_id,
+            CaseEvent.case_id == case_id,
             # Bound by the event's time, which matches report, as event
             # anchors are.
             CaseEvent.created_at >= lower_bound,
