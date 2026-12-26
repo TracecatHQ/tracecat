@@ -1,0 +1,92 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_remove_network_indicator
+definition:
+  title: Endpoint Response — Falcon Remove Network Indicator
+  description: Undo for Endpoint Response — Falcon Detect Network Indicator. Deletes only the IP or domain IOC that the original
+    run created, by its ID, then looks again to confirm it is gone. Runs as Revert. Refuses if someone changed the IOC's action
+    since. Rolls back D3FEND D3-NTA / D3-DNSTA.
+  entrypoint:
+    expects:
+      ioc_id:
+        type: str
+        description: 'ID of the IOC that the original run created. Revert mapping: RUN.result.ioc_id.'
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Written in the delete comment.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      indicator_type:
+        enum:
+        - ipv4
+        - ipv6
+        - domain
+        type: str
+        description: 'Type from the original run. Revert mapping: RUN.result.indicator_type.'
+      indicator_value:
+        type: str
+        description: 'Value from the original run. Revert mapping: RUN.result.indicator_value.'
+      original_changed:
+        type: bool
+        description: 'Whether the original run created the IOC. Revert mapping: RUN.result.changed.'
+    expects_order:
+    - indicator_type
+    - indicator_value
+    - ioc_id
+    - original_changed
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop unless the original run created the IOC and the type, value and ID are exact. This prevents removing
+      someone else's indicator.
+    args:
+      conditions:
+      - ${{ TRIGGER.original_changed == True }}
+      - ${{ TRIGGER.indicator_type == 'ipv4' || TRIGGER.indicator_type == 'ipv6' || TRIGGER.indicator_type == 'domain' }}
+      - ${{ FN.regex_match('^[0-9a-z.:-]+$', TRIGGER.indicator_value) }}
+      - ${{ FN.regex_match('^[0-9a-f]{64}$', TRIGGER.ioc_id) }}
+      raise_error: true
+      require_all: true
+  - ref: read_before
+    action: tools.crowdstrike.list_iocs
+    description: Look for the Falcon custom IOC for this value.
+    depends_on:
+    - check_target
+    args:
+      filter: type:'${{ TRIGGER.indicator_type }}'+value:'${{ TRIGGER.indicator_value }}'
+  - ref: apply_change
+    action: tools.crowdstrike.delete_iocs
+    description: Delete the IOC by its ID, once. Skipped unless it is the one the original run created and its action is still
+      detect.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.status_code == 200 && ACTIONS.read_before.result.body.resources[0].id == TRIGGER.ioc_id
+      && ACTIONS.read_before.result.body.resources[0].action == 'detect' }}
+    args:
+      ids:
+      - ${{ TRIGGER.ioc_id }}
+      comment: Undo by Tracecat response action for case ${{ TRIGGER.case_id }}.
+  - ref: verify_state
+    action: tools.crowdstrike.list_iocs
+    description: Wait 2 seconds, then look for the IOC again.
+    depends_on:
+    - apply_change
+    start_delay: 2.0
+    args:
+      filter: type:'${{ TRIGGER.indicator_type }}'+value:'${{ TRIGGER.indicator_value }}'
+  returns:
+    after: ${{ ACTIONS.verify_state.result.body.resources[0].action }}
+    before: ${{ ACTIONS.read_before.result.body.resources[0].action }}
+    ioc_id: ${{ TRIGGER.ioc_id }}
+    status: ${{ 'failed' if ACTIONS.read_before.result.status_code != 200 else ('already_in_state' if ACTIONS.read_before.result.body.resources[0].id
+      != TRIGGER.ioc_id else ('refused' if ACTIONS.read_before.result.body.resources[0].action != 'detect' else ('failed'
+      if ACTIONS.apply_change.result.status_code != 200 else ('verified' if (ACTIONS.verify_state.result.status_code == 200
+      && ACTIONS.verify_state.result.body.resources[0].id != TRIGGER.ioc_id) else 'unverified')))) }}
+    changed: ${{ ACTIONS.apply_change.result.status_code == 200 }}
+    indicator_type: ${{ TRIGGER.indicator_type }}
+    indicator_value: ${{ TRIGGER.indicator_value }}

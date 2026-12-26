@@ -1,0 +1,21 @@
+version: 1
+type: response_action
+ref: tc_falcon_detect_ip
+title: Endpoint Response — Falcon Detect IP Address
+description: 'Adds a Falcon custom IOC for one public IP address in detect mode: any host that connects to it raises an alert.
+  Falcon cannot block IPs with custom IOCs. Set indicator_type to ipv6 for an IPv6 address. Refuses private, loopback, link-local
+  and multicast IPs. Revert removes only the IOC this run created. D3FEND D3-NTA.'
+workflow_alias: tc_crowdstrike_detect_ip_address
+args:
+  indicator_type: ipv4
+classification:
+  defend:
+  - D3-NTA
+revert:
+  workflow_alias: tc_crowdstrike_remove_network_indicator
+  args:
+    ioc_id: ${{ RUN.result.ioc_id }}
+    case_id: ${{ TRIGGER.case_id }}
+    indicator_type: ${{ RUN.result.indicator_type }}
+    indicator_value: ${{ RUN.result.indicator_value }}
+    original_changed: ${{ RUN.result.changed }}

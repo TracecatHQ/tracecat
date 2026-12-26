@@ -14792,12 +14792,11 @@ class MCPContentPackStatus(BaseModel):
     version: str
     categories: list[CategoryRead]
     connections: list[dict[str, Any]] = Field(
-        description="Per vendor: `id`, `name`, `category`, `status` "
-        "(`connected`|`incomplete`|`not_connected`), `auth` alternatives "
-        "(`id`, `kind` `secret`|`oauth`, `secret`, `keys`, `provider_id`, "
-        "`satisfied`, `missing_keys`), `settings_variable`, `settings` "
-        "(`key`, `required`, `is_set`), `unlocks_skills`, `unlocks_workflows`, "
-        "`last_test`."
+        description="`id`/`name`/`category`/`namespace`/`status`; auth "
+        "alternatives (`id`, `kind`, `secret`, `keys`, `provider_id`, "
+        "`satisfied`, `missing_keys`); `settings_variable`, settings "
+        "(`key`, `required`, `is_set`); unlocks (`skills`, `workflows`, "
+        "`response_actions`); `last_test`."
     )
     skills: list[dict[str, Any]] = Field(
         description="`slug`, `category`, `connection`, `tools`, `active`."
@@ -14811,6 +14810,11 @@ class MCPContentPackStatus(BaseModel):
         description="`alias`, `installed`, `active`, `ready`, `online`, "
         "`requires`, `missing_connections`, `writes_tables`, `schedules` "
         "(`id`, `status`, `cron`, `every_seconds`)."
+    )
+    response_actions: list[dict[str, Any]] = Field(
+        description="`ref`, title/description, workflow/revert aliases, "
+        "classification, `installed`/`active`/`ready`, `requires`, "
+        "`missing_connections`."
     )
     tables: list[dict[str, Any]] = Field(
         description="`name`, `columns`, `filled_by` (workflows)."
@@ -14835,6 +14839,7 @@ def _content_pack_status(status: ContentPackRead) -> MCPContentPackStatus:
         skills=dump(status.skills),
         agents=dump(status.agents),
         workflows=dump(status.workflows),
+        response_actions=dump(status.response_actions),
         tables=dump(status.tables),
         model=status.model,
         install=status.install,
@@ -14843,16 +14848,14 @@ def _content_pack_status(status: ContentPackRead) -> MCPContentPackStatus:
 
 @mcp.tool(annotations=_READ_ONLY)
 async def get_content_pack_status(workspace_id: uuid.UUID) -> MCPContentPackStatus:
-    """Get the built-in SOC content pack's status: what is connected, installed and ready.
+    """Get built-in SOC pack status.
 
-    Use it to find which vendor connections still need credentials (in the
-    `default` environment; `status` is separate from the advisory
-    `last_test`), which built-in agents and workflows are ready, and the IDs
-    of installed resources (`install.*_ids`, keyed by slug, alias or name).
-    `install.installed_version` is the lowest deployed pack version and
-    `has_managed_target` marks a workspace owned by managed rollouts.
-    Requires `agent:read`; refused unless the built-in content pack is
-    enabled (single-tenant with the `builtin-content-pack` feature flag).
+    Shows default-environment connection readiness (`status` differs from
+    advisory `last_test`), ready agents/workflows/response actions, installed
+    IDs (`install.*_ids`, keyed by slug, alias, or name), lowest deployed
+    version (`install.installed_version`), and managed-rollout status
+    (`has_managed_target`). Requires `agent:read` and the single-tenant
+    `builtin-content-pack` flag.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -14876,7 +14879,7 @@ async def install_content_pack(
     """Install or upgrade the built-in SOC content pack and return the installed resource IDs.
 
     Creates the built-in skills, agents, workflows (default schedules start
-    paused) and tables atomically as Tracecat-managed resources. Running it
+    paused), response actions, and tables atomically as Tracecat-managed resources. Running it
     again upgrades pack-owned rows to a newer pack version and keeps
     customer-added skill bindings and user-enabled schedules. A name collision
     with a non-pack resource fails with nothing written. Built-in agents use

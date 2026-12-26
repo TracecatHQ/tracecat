@@ -14,6 +14,7 @@ from tracecat.content_pack.types import (
     ModelUnavailableReason,
     WorkflowScheduleStatus,
 )
+from tracecat.response_actions.schemas import ResponseActionClassification
 
 
 class ConnectionTestOutcome(StrEnum):
@@ -101,6 +102,7 @@ class ConnectionRead(BaseModel):
     settings: list[ConnectionSettingRead] = Field(default_factory=list)
     unlocks_skills: list[str] = Field(default_factory=list)
     unlocks_workflows: list[str] = Field(default_factory=list)
+    unlocks_response_actions: list[str] = Field(default_factory=list)
     last_test: ConnectionTestRead | None = Field(default=None)
 
 
@@ -159,6 +161,22 @@ class WorkflowStatusRead(BaseModel):
     online: bool = Field(default=False)
 
 
+class ResponseActionStatusRead(BaseModel):
+    """One builtin response action and its target workflow availability."""
+
+    ref: str
+    title: str | None = Field(default=None)
+    description: str | None = Field(default=None)
+    workflow_alias: str
+    revert_workflow_alias: str | None = Field(default=None)
+    classification: ResponseActionClassification | None = Field(default=None)
+    installed: bool = Field(default=False)
+    active: bool = Field(default=False)
+    ready: bool = Field(default=False)
+    requires: list[str] = Field(default_factory=list)
+    missing_connections: list[str] = Field(default_factory=list)
+
+
 class TableStatusRead(BaseModel):
     name: str
     description: str
@@ -180,7 +198,7 @@ class InstallStatusRead(BaseModel):
     """Which builtin resources exist in the workspace."""
 
     installed: bool
-    """Every builtin skill, agent and table exists as managed content-pack rows."""
+    """Every builtin resource exists as a managed content-pack row."""
     installed_version: str | None = Field(default=None)
     """Lowest deployed content-pack version across installed pack rows, or None."""
     available_version: str | None = Field(default=None)
@@ -190,6 +208,7 @@ class InstallStatusRead(BaseModel):
     agent_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     skill_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     workflow_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
+    response_action_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     table_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
 
 
@@ -202,6 +221,7 @@ class ContentPackRead(BaseModel):
     skills: list[SkillStatusRead]
     agents: list[AgentStatusRead]
     workflows: list[WorkflowStatusRead]
+    response_actions: list[ResponseActionStatusRead] = Field(default_factory=list)
     tables: list[TableStatusRead]
     model: ModelStatusRead
     install: InstallStatusRead

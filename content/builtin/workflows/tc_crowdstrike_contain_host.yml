@@ -1,0 +1,72 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_contain_host
+definition:
+  title: Endpoint Response — Falcon Contain Host
+  description: 'Network-contains one Falcon host, then reads it again to confirm. Makes no change if the host is already contained.
+    An offline host returns pending. Undo: Endpoint Response — Falcon Lift Containment, set as Revert. D3FEND D3-NI.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      crowdstrike_aid:
+        type: str
+        description: Falcon host ID (AID), 32 lowercase hex characters. Filled from the case field crowdstrike_aid.
+    expects_order:
+    - crowdstrike_aid
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the ID is an exact Falcon AID.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[0-9a-f]{32}$', TRIGGER.crowdstrike_aid) }}
+  - ref: read_before
+    action: tools.crowdstrike.get_hosts
+    description: Read the host from Falcon.
+    depends_on:
+    - check_target
+    args:
+      ids:
+      - ${{ TRIGGER.crowdstrike_aid }}
+  - ref: apply_change
+    action: tools.crowdstrike.contain_hosts
+    description: Contain the host once. Skipped unless Falcon returned this exact host with status normal.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.status_code == 200 && ACTIONS.read_before.result.body.resources[0].device_id ==
+      TRIGGER.crowdstrike_aid && ACTIONS.read_before.result.body.resources[0].status == 'normal' }}
+    args:
+      ids:
+      - ${{ TRIGGER.crowdstrike_aid }}
+  - ref: verify_state
+    action: tools.crowdstrike.get_hosts
+    description: Wait 90 seconds, then read the same host again. Falcon took about 1 to 1.5 minutes to apply containment in
+      lab testing.
+    depends_on:
+    - apply_change
+    start_delay: 90.0
+    args:
+      ids:
+      - ${{ TRIGGER.crowdstrike_aid }}
+  returns:
+    after: ${{ ACTIONS.verify_state.result.body.resources[0].status }}
+    before: ${{ ACTIONS.read_before.result.body.resources[0].status }}
+    status: ${{ 'refused' if ACTIONS.read_before.result == None else ('failed' if (ACTIONS.read_before.result.status_code
+      != 200 || ACTIONS.read_before.result.body.resources[0].device_id != TRIGGER.crowdstrike_aid) else ('already_in_state'
+      if ACTIONS.read_before.result.body.resources[0].status == 'contained' else ('pending' if ACTIONS.read_before.result.body.resources[0].status
+      == 'containment_pending' else ('refused' if ACTIONS.read_before.result.body.resources[0].status != 'normal' else ('failed'
+      if (ACTIONS.apply_change.result.status_code != 200 && ACTIONS.apply_change.result.status_code != 202) else ('verified'
+      if ACTIONS.verify_state.result.body.resources[0].status == 'contained' else ('pending' if ACTIONS.verify_state.result.body.resources[0].status
+      == 'containment_pending' else 'unverified'))))))) }}
+    changed: ${{ ACTIONS.apply_change.result.status_code == 200 || ACTIONS.apply_change.result.status_code == 202 }}
+    hostname: ${{ ACTIONS.read_before.result.body.resources[0].hostname }}
+    crowdstrike_aid: ${{ TRIGGER.crowdstrike_aid }}

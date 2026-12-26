@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_gcp_armor_block_ip
+workflow_alias: tc_gcp_cloud_armor_block_ip
+classification:
+  defend:
+  - D3-ITF
+revert:
+  workflow_alias: tc_gcp_cloud_armor_unblock_ip
+  args:
+    gcp_project: ${{ TRIGGER.gcp_project }}
+    original_rule: ${{ RUN.result.rule }}
+    security_policy: ${{ TRIGGER.security_policy }}
+    original_changed: ${{ RUN.result.changed }}

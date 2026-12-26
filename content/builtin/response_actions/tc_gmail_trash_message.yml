@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_gmail_trash_message
+workflow_alias: tc_gmail_trash_message
+classification:
+  defend:
+  - D3-ER
+revert:
+  workflow_alias: tc_gmail_restore_message
+  args:
+    gws_user_email: ${{ TRIGGER.gws_user_email }}
+    original_labels: ${{ RUN.result.before }}
+    gmail_message_id: ${{ TRIGGER.gmail_message_id }}
+    original_changed: ${{ RUN.result.changed }}
