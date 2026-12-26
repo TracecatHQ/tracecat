@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.db.models import (
+    AgentPreset,
     CaseTrigger,
     EventOutbox,
     Table,
@@ -45,13 +46,28 @@ from tracecat.triggers.dispatch_types import (
     StartOutcome,
     Target,
 )
-from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    TableTriggerOperation,
+    TriggerKind,
+    TriggerStatus,
+    TriggerTargetType,
+)
 from tracecat.triggers.exceptions import TriggerError
 from tracecat.triggers.extensions import execute_scope_for, load_trigger_extensions
 from tracecat.triggers.handlers import TRIGGER_HANDLERS
 from tracecat.triggers.handlers import webhook as webhook_handler
 from tracecat.triggers.handlers.base import OUTBOX_TARGET_COLUMNS, build_outbox_targets
 from tracecat.triggers.handlers.webhook import WebhookEvent
+from tracecat.triggers.schemas import (
+    AwsSnsSourceConfig,
+    EventSourceCreate,
+    EventSourceUpdate,
+    ObjectStorageTriggerConfig,
+    TableTriggerConfig,
+    TriggerCreate,
+    TriggerUpdate,
+)
 from tracecat.triggers.service import TriggersService, select_bindings
 from tracecat.triggers.start import trigger_exec_id
 from tracecat.webhooks import service as webhook_service
@@ -1803,3 +1819,334 @@ async def test_cross_workspace_extension_target_logs_warning_and_skips(
         assert _read_skip_counts(reader) == {("workspace_mismatch", "dispatch"): 1}
     finally:
         provider.shutdown()
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.anyio
+async def test_update_trigger_checks_chained_extension_target_execute_scopes(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Turning on or editing a trigger that feeds an extension target checks
+    one level of that target trigger's online bindings, ignoring the target
+    trigger's own status and skipping when ``builtin_targets_only`` is set."""
+    dispatcher = FakeTargetDispatcher("ext_sink", execute_scope="workflow:execute")
+    _install(
+        monkeypatch,
+        _entry("sample_ext", lambda: FakeTriggerExtension(dispatchers=[dispatcher])),
+    )
+    monkeypatch.setattr(
+        TriggersService, "has_entitlement", AsyncMock(return_value=True)
+    )
+
+    ws = svc_workspace.id
+    tbl = Table(workspace_id=ws, name=f"rows_{uuid.uuid4().hex[:8]}")
+    preset = AgentPreset(
+        workspace_id=ws,
+        name="Chained Agent",
+        slug=f"chained-agent-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    src = Trigger(
+        workspace_id=ws,
+        kind=TriggerKind.TABLE.value,
+        name="Table source",
+        status=TriggerStatus.OFFLINE.value,
+    )
+    # Target trigger is offline on purpose: its own status is ignored.
+    chained = Trigger(
+        workspace_id=ws,
+        kind="ext_custom",
+        name="Chained sink",
+        status=TriggerStatus.OFFLINE.value,
+    )
+    outbox.add_all([tbl, preset, src, chained])
+    await outbox.flush()
+    link_binding = TriggerBinding(
+        workspace_id=ws,
+        trigger_id=src.id,
+        target_type="ext_sink",
+        target_trigger_id=chained.id,
+        status=TriggerStatus.ONLINE.value,
+    )
+    agent_binding = TriggerBinding(
+        workspace_id=ws,
+        trigger_id=chained.id,
+        target_type=TriggerTargetType.AGENT.value,
+        agent_preset_id=preset.id,
+        instruction="handle event",
+        status=TriggerStatus.ONLINE.value,
+    )
+    outbox.add_all(
+        [
+            TableTrigger(
+                trigger_id=src.id,
+                workspace_id=ws,
+                table_id=tbl.id,
+                operations=[TableTriggerOperation.INSERT.value],
+            ),
+            link_binding,
+            agent_binding,
+        ]
+    )
+    await outbox.commit()
+
+    def _service_with(scopes: frozenset[str]) -> TriggersService:
+        role = Role(
+            type="user",
+            workspace_id=ws,
+            organization_id=svc_workspace.organization_id,
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+            scopes=scopes,
+        )
+        return TriggersService(session=outbox, role=role)
+
+    without_agent_exec = _service_with(
+        frozenset({"trigger:read", "trigger:update", "table:read", "workflow:execute"})
+    )
+    with_agent_exec = _service_with(
+        frozenset(
+            {
+                "trigger:read",
+                "trigger:update",
+                "table:read",
+                "workflow:execute",
+                "agent:execute",
+            }
+        )
+    )
+
+    # Without agent:execute, turning the trigger online is refused even though
+    # the caller holds the extension binding's own execute_scope and the
+    # chained trigger itself is offline.
+    with pytest.raises(ScopeDeniedError) as exc_info:
+        await without_agent_exec.update_trigger(
+            src.id, TriggerUpdate(status=TriggerStatus.ONLINE)
+        )
+    assert exc_info.value.missing_scopes == ["agent:execute"]
+
+    # builtin_targets_only skips extension bindings and their chained targets.
+    await without_agent_exec._check_can_run_bound([src.id], builtin_targets_only=True)
+
+    # Renaming does not make the trigger live, so it stays allowed.
+    await without_agent_exec.update_trigger(src.id, TriggerUpdate(name="Renamed"))
+
+    # With agent:execute, turning the trigger online succeeds.
+    updated = await with_agent_exec.update_trigger(
+        src.id, TriggerUpdate(status=TriggerStatus.ONLINE)
+    )
+    assert updated.status == TriggerStatus.ONLINE.value
+
+    # Changing config while online also requires the chained target's scope.
+    new_config = TableTriggerConfig(
+        kind=TriggerKind.TABLE,
+        table_id=tbl.id,
+        operations=[TableTriggerOperation.INSERT, TableTriggerOperation.UPDATE],
+    )
+    with pytest.raises(ScopeDeniedError) as exc_info:
+        await without_agent_exec.update_trigger(
+            src.id, TriggerUpdate(config=new_config)
+        )
+    assert exc_info.value.missing_scopes == ["agent:execute"]
+    await with_agent_exec.update_trigger(src.id, TriggerUpdate(config=new_config))
+
+    # Turning off stays open without agent:execute.
+    await without_agent_exec.update_trigger(
+        src.id, TriggerUpdate(status=TriggerStatus.OFFLINE)
+    )
+
+    # Offline chained binding is not required.
+    agent_binding.status = TriggerStatus.OFFLINE.value
+    await outbox.commit()
+    await without_agent_exec.update_trigger(
+        src.id, TriggerUpdate(status=TriggerStatus.ONLINE)
+    )
+    await without_agent_exec.update_trigger(
+        src.id, TriggerUpdate(status=TriggerStatus.OFFLINE)
+    )
+
+    # Offline direct link binding does not pull in chained bindings either.
+    agent_binding.status = TriggerStatus.ONLINE.value
+    link_binding.status = TriggerStatus.OFFLINE.value
+    await outbox.commit()
+    await without_agent_exec.update_trigger(
+        src.id, TriggerUpdate(status=TriggerStatus.ONLINE)
+    )
+    await without_agent_exec.update_trigger(
+        src.id, TriggerUpdate(status=TriggerStatus.OFFLINE)
+    )
+
+    # Chaining stops after one level: src -> mid -> leaf -> agent does not
+    # require agent:execute on src.
+    mid = Trigger(
+        workspace_id=ws,
+        kind="ext_custom",
+        name="Mid sink",
+        status=TriggerStatus.ONLINE.value,
+    )
+    leaf = Trigger(
+        workspace_id=ws,
+        kind="ext_custom",
+        name="Leaf sink",
+        status=TriggerStatus.ONLINE.value,
+    )
+    outbox.add_all([mid, leaf])
+    await outbox.flush()
+    outbox.add_all(
+        [
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=src.id,
+                target_type="ext_sink",
+                target_trigger_id=mid.id,
+                status=TriggerStatus.ONLINE.value,
+            ),
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=mid.id,
+                target_type="ext_sink",
+                target_trigger_id=leaf.id,
+                status=TriggerStatus.ONLINE.value,
+            ),
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=leaf.id,
+                target_type=TriggerTargetType.AGENT.value,
+                agent_preset_id=preset.id,
+                instruction="two hops away",
+                status=TriggerStatus.ONLINE.value,
+            ),
+        ]
+    )
+    await outbox.commit()
+    await without_agent_exec.update_trigger(
+        src.id, TriggerUpdate(status=TriggerStatus.ONLINE)
+    )
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.anyio
+async def test_update_event_source_checks_chained_extension_target_execute_scopes(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Turning on or modifying an event source checks chained execute scopes
+    reached through online triggers reading from that source."""
+    dispatcher = FakeTargetDispatcher("ext_sink", execute_scope="workflow:execute")
+    _install(
+        monkeypatch,
+        _entry("sample_ext", lambda: FakeTriggerExtension(dispatchers=[dispatcher])),
+    )
+    monkeypatch.setattr(
+        TriggersService, "has_entitlement", AsyncMock(return_value=True)
+    )
+
+    ws = svc_workspace.id
+    admin_svc = TriggersService(session=outbox, role=svc_role)
+    topic_a = f"arn:aws:sns:us-east-1:123456789012:src-{uuid.uuid4().hex[:8]}"
+    topic_b = f"arn:aws:sns:us-east-1:123456789012:src-{uuid.uuid4().hex[:8]}"
+    source = await admin_svc.create_event_source(
+        EventSourceCreate(
+            name="Uploads",
+            config=AwsSnsSourceConfig(kind=EventSourceKind.AWS_SNS, topic_arn=topic_a),
+            status=TriggerStatus.OFFLINE,
+        )
+    )
+    trigger = await admin_svc.create_trigger(
+        TriggerCreate(
+            name="On upload",
+            status=TriggerStatus.ONLINE,
+            config=ObjectStorageTriggerConfig(
+                kind=TriggerKind.OBJECT_STORAGE, source_id=source.id
+            ),
+        )
+    )
+    preset = AgentPreset(
+        workspace_id=ws,
+        name="Source Chained Agent",
+        slug=f"src-chained-agent-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    # Target trigger is offline on purpose: its own status is ignored.
+    chained = Trigger(
+        workspace_id=ws,
+        kind="ext_custom",
+        name="Chained sink",
+        status=TriggerStatus.OFFLINE.value,
+    )
+    outbox.add_all([preset, chained])
+    await outbox.flush()
+    outbox.add_all(
+        [
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=trigger.id,
+                target_type="ext_sink",
+                target_trigger_id=chained.id,
+                status=TriggerStatus.ONLINE.value,
+            ),
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=chained.id,
+                target_type=TriggerTargetType.AGENT.value,
+                agent_preset_id=preset.id,
+                instruction="triage upload",
+                status=TriggerStatus.ONLINE.value,
+            ),
+        ]
+    )
+    await outbox.commit()
+
+    def _service_with(scopes: frozenset[str]) -> TriggersService:
+        role = Role(
+            type="user",
+            workspace_id=ws,
+            organization_id=svc_workspace.organization_id,
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+            scopes=scopes,
+        )
+        return TriggersService(session=outbox, role=role)
+
+    without_agent_exec = _service_with(
+        frozenset({"trigger:read", "trigger:update", "workflow:execute"})
+    )
+    with_agent_exec = _service_with(
+        frozenset(
+            {"trigger:read", "trigger:update", "workflow:execute", "agent:execute"}
+        )
+    )
+
+    with pytest.raises(ScopeDeniedError) as exc_info:
+        await without_agent_exec.update_event_source(
+            source.id, EventSourceUpdate(status=TriggerStatus.ONLINE)
+        )
+    assert exc_info.value.missing_scopes == ["agent:execute"]
+
+    online_source = await with_agent_exec.update_event_source(
+        source.id, EventSourceUpdate(status=TriggerStatus.ONLINE)
+    )
+    assert online_source.status == TriggerStatus.ONLINE.value
+
+    moved_config = AwsSnsSourceConfig(kind=EventSourceKind.AWS_SNS, topic_arn=topic_b)
+    with pytest.raises(ScopeDeniedError) as exc_info:
+        await without_agent_exec.update_event_source(
+            source.id, EventSourceUpdate(config=moved_config)
+        )
+    assert exc_info.value.missing_scopes == ["agent:execute"]
+
+    moved_source = await with_agent_exec.update_event_source(
+        source.id, EventSourceUpdate(config=moved_config)
+    )
+    assert moved_source.config["topic_arn"] == topic_b
+
+    offline_source = await without_agent_exec.update_event_source(
+        source.id, EventSourceUpdate(status=TriggerStatus.OFFLINE)
+    )
+    assert offline_source.status == TriggerStatus.OFFLINE.value
