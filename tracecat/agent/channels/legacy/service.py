@@ -31,9 +31,14 @@ from tracecat.agent.channels.legacy.schemas import (
 from tracecat.auth.secrets import get_db_encryption_key, get_signing_secret
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import AgentChannelToken, AgentPreset
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.secrets.encryption import decrypt_value, encrypt_value
 from tracecat.service import BaseWorkspaceService
+from tracecat.tiers.enums import Entitlement
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -459,7 +464,15 @@ class AgentChannelService(BaseWorkspaceService):
                 f"Agent preset with ID '{preset_id}' not found in workspace"
             )
 
+    async def _require_no_agent_channels_preview(self) -> None:
+        if await self.has_entitlement(Entitlement.AGENT_CHANNELS_PREVIEW):
+            raise TracecatConflictError(
+                "Legacy channel tokens cannot be created or reconfigured while "
+                "channel bots preview is enabled; configure a channel bot instead."
+            )
+
     async def create_token(self, params: AgentChannelTokenCreate) -> AgentChannelToken:
+        await self._require_no_agent_channels_preview()
         validated_config = self._validate_channel_config(
             params.channel_type, params.config
         )
@@ -589,6 +602,8 @@ class AgentChannelService(BaseWorkspaceService):
     async def update_token(
         self, token: AgentChannelToken, params: AgentChannelTokenUpdate
     ) -> AgentChannelToken:
+        if params.config is not None:
+            await self._require_no_agent_channels_preview()
         set_fields = params.model_dump(exclude_unset=True)
         validated_config: SlackChannelTokenConfig | None = None
         next_config: dict[str, Any] | None = None

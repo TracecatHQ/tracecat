@@ -25511,7 +25511,7 @@ export const $EffectiveEntitlements = {
       type: "boolean",
       title: "Agent channels preview",
       description:
-        "Whether the organization uses the channel bot API in place of legacy agent channels",
+        "Whether the channel bot API is enabled; existing legacy channel tokens keep working until deactivated",
       default: false,
     },
     object_triggers: {
@@ -25837,7 +25837,7 @@ export const $EntitlementsDict = {
       type: "boolean",
       title: "Agent channels preview",
       description:
-        "Whether the organization uses the channel bot API in place of legacy agent channels",
+        "Whether the channel bot API is enabled; existing legacy channel tokens keep working until deactivated",
     },
     object_triggers: {
       type: "boolean",

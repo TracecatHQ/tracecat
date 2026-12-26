@@ -2,24 +2,49 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import get_args
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
+from tracecat.agent.channels.legacy import (
+    dependencies as legacy_dependencies,
+)
+from tracecat.agent.channels.legacy import (
+    management_router,
+)
+from tracecat.agent.channels.legacy import (
+    router as legacy_router,
+)
+from tracecat.agent.channels.legacy.dependencies import has_legacy_channels_access
 from tracecat.agent.channels.legacy.management_router import (
     start_slack_oauth,
     update_channel_token,
 )
-from tracecat.agent.channels.legacy.router import handle_slack_oauth_callback
+from tracecat.agent.channels.legacy.router import (
+    _is_workspace_on_legacy_channels,
+    handle_channel_event,
+    handle_slack_oauth_callback,
+)
 from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenUpdate,
+    ChannelType,
     SlackChannelTokenConfig,
     SlackOAuthStartRequest,
+    ValidatedChannelToken,
 )
+from tracecat.api.app import entitlement_exception_handler
+from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.auth.types import Role
-from tracecat.exceptions import TracecatNotFoundError
+from tracecat.db.engine import get_async_session
+from tracecat.exceptions import (
+    EntitlementRequired,
+    TracecatConflictError,
+    TracecatNotFoundError,
+)
 from tracecat.tiers.enums import Entitlement
 
 
@@ -219,6 +244,54 @@ async def test_slack_oauth_callback_rejects_soft_deleted_preset_before_exchange(
 
 
 @pytest.mark.anyio
+async def test_slack_oauth_callback_redirects_with_error_on_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = MagicMock(
+        get_token=AsyncMock(
+            return_value=SimpleNamespace(channel_type="slack", config={})
+        ),
+        require_active_preset_for_token=AsyncMock(),
+        parse_stored_channel_config=MagicMock(
+            return_value=SimpleNamespace(
+                slack_client_id="cid",
+                slack_client_secret="csec",
+                slack_signing_secret="ssec",
+            )
+        ),
+        exchange_slack_oauth_code=AsyncMock(return_value="xoxb-token"),
+        update_token=AsyncMock(side_effect=TracecatConflictError("preview conflict")),
+    )
+    service_cls = MagicMock(return_value=service)
+    service_cls.parse_slack_oauth_state.return_value = {
+        "token_id": str(uuid.uuid4()),
+        "workspace_id": str(uuid.uuid4()),
+        "return_url": "https://app.tracecat.com/settings",
+    }
+    monkeypatch.setattr(legacy_router, "AgentChannelService", service_cls)
+    monkeypatch.setattr(
+        legacy_router,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(AsyncMock()),
+    )
+    monkeypatch.setattr(
+        legacy_router,
+        "_resolve_service_role_for_workspace",
+        AsyncMock(return_value=_role()),
+    )
+    monkeypatch.setattr(
+        legacy_router.config, "TRACECAT__PUBLIC_APP_URL", "https://app.tracecat.com"
+    )
+
+    response = await handle_slack_oauth_callback(
+        code="code", state="state", error=None, error_description=None
+    )
+
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    assert query == {"slack_connect": ["error"], "slack_message": ["preview conflict"]}
+
+
+@pytest.mark.anyio
 async def test_update_channel_token_returns_404_for_soft_deleted_preset() -> None:
     """Channel token updates surface soft-deleted presets as not found."""
     role = _role()
@@ -254,12 +327,6 @@ async def test_update_channel_token_returns_404_for_soft_deleted_preset() -> Non
 
 @pytest.mark.anyio
 async def test_handle_channel_event_ignores_events_without_agent_channels() -> None:
-    from tracecat.agent.channels.legacy.router import handle_channel_event
-    from tracecat.agent.channels.legacy.schemas import (
-        ChannelType,
-        ValidatedChannelToken,
-    )
-
     validated_token = MagicMock(spec=ValidatedChannelToken)
     validated_token.workspace_id = uuid.uuid4()
     background_tasks = MagicMock()
@@ -288,33 +355,148 @@ async def test_handle_channel_event_ignores_events_without_agent_channels() -> N
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("granted", "on_legacy"),
+    ("granted", "allowed"),
     [
-        ({Entitlement.AGENT_CHANNELS}, True),
-        ({Entitlement.AGENT_CHANNELS, Entitlement.AGENT_CHANNELS_PREVIEW}, False),
-        ({Entitlement.AGENT_CHANNELS_PREVIEW}, False),
         (set(), False),
+        ({Entitlement.AGENT_CHANNELS}, True),
+        ({Entitlement.AGENT_CHANNELS_PREVIEW}, True),
+        ({Entitlement.AGENT_CHANNELS, Entitlement.AGENT_CHANNELS_PREVIEW}, True),
     ],
-    ids=["legacy", "preview-takes-over", "preview-only", "neither"],
+    ids=["none", "legacy-only", "preview-only", "both"],
 )
-async def test_legacy_channels_serve_only_without_the_preview(
-    granted: set[Entitlement], on_legacy: bool
+async def test_has_legacy_channels_access_entitlement_matrix(
+    monkeypatch: pytest.MonkeyPatch,
+    granted: set[Entitlement],
+    allowed: bool,
 ) -> None:
-    from tracecat.agent.channels.legacy.router import _is_workspace_on_legacy_channels
+    seen: list[Entitlement] = []
 
-    async def is_org_entitled(
-        _session: object, _org: uuid.UUID, entitlement: Entitlement
+    async def fake_is_org_entitled(
+        _session: object,
+        _org: uuid.UUID,
+        entitlement: Entitlement,
     ) -> bool:
+        seen.append(entitlement)
         return entitlement in granted
 
+    monkeypatch.setattr(legacy_dependencies, "is_org_entitled", fake_is_org_entitled)
+
+    result = await has_legacy_channels_access(AsyncMock(), uuid.uuid4())
+
+    assert result is allowed
+    if Entitlement.AGENT_CHANNELS_PREVIEW in granted:
+        assert seen == [Entitlement.AGENT_CHANNELS_PREVIEW]
+
+
+@pytest.mark.anyio
+async def test_is_workspace_on_legacy_channels_returns_false_for_missing_workspace() -> (
+    None
+):
     session = AsyncMock()
     session.execute.return_value = MagicMock(
-        scalar_one_or_none=MagicMock(return_value=uuid.uuid4())
+        scalar_one_or_none=MagicMock(return_value=None)
     )
+    helper = AsyncMock(return_value=True)
+
     with patch(
-        "tracecat.agent.channels.legacy.router.is_org_entitled", is_org_entitled
+        "tracecat.agent.channels.legacy.router.has_legacy_channels_access", helper
     ):
         assert (
             await _is_workspace_on_legacy_channels(session, workspace_id=uuid.uuid4())
-            is on_legacy
+            is False
         )
+
+    helper.assert_not_awaited()
+
+
+def _make_management_client(role: Role) -> TestClient:
+    app = FastAPI()
+    app.include_router(management_router.router)
+    app.add_exception_handler(EntitlementRequired, entitlement_exception_handler)
+    role_dependency = get_args(WorkspaceActorRouteRole)[1].dependency
+    app.dependency_overrides[role_dependency] = lambda: role
+    app.dependency_overrides[get_async_session] = lambda: AsyncMock()
+    return TestClient(app)
+
+
+def _user_role() -> Role:
+    return Role(
+        type="user",
+        service_id="tracecat-api",
+        user_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
+
+
+@pytest.mark.parametrize(
+    ("granted", "expected_status"),
+    [
+        (set(), 403),
+        ({Entitlement.AGENT_CHANNELS_PREVIEW}, 200),
+    ],
+    ids=["none", "preview-only"],
+)
+def test_management_gate_admits_preview_only_and_rejects_none(
+    monkeypatch: pytest.MonkeyPatch,
+    granted: set[Entitlement],
+    expected_status: int,
+) -> None:
+    async def fake_is_org_entitled(
+        _session: object,
+        _org_id: uuid.UUID,
+        entitlement: Entitlement,
+    ) -> bool:
+        return entitlement in granted
+
+    monkeypatch.setattr(legacy_dependencies, "is_org_entitled", fake_is_org_entitled)
+    mock_service = MagicMock(list_tokens=AsyncMock(return_value=[]))
+    service_ctor = MagicMock(return_value=mock_service)
+    monkeypatch.setattr(management_router, "AgentChannelService", service_ctor)
+
+    response = _make_management_client(_user_role()).get("/agent/channels/tokens")
+
+    assert response.status_code == expected_status
+    if expected_status == 403:
+        body = response.json()
+        assert body["type"] == "EntitlementRequired"
+        assert body["detail"]["entitlement"] == Entitlement.AGENT_CHANNELS.value
+        service_ctor.assert_not_called()
+    else:
+        assert response.json() == []
+        service_ctor.assert_called_once()
+
+
+def test_create_channel_token_maps_conflict_to_409(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        management_router,
+        "has_legacy_channels_access",
+        AsyncMock(return_value=True),
+    )
+    mock_service = MagicMock(
+        create_token=AsyncMock(
+            side_effect=TracecatConflictError("preview blocks legacy token creation")
+        )
+    )
+    monkeypatch.setattr(
+        management_router, "AgentChannelService", MagicMock(return_value=mock_service)
+    )
+
+    response = _make_management_client(_user_role()).post(
+        "/agent/channels/tokens",
+        json={
+            "agent_preset_id": str(uuid.uuid4()),
+            "channel_type": "slack",
+            "config": {
+                "slack_bot_token": "xoxb-token",
+                "slack_signing_secret": "signing-secret",
+            },
+            "is_active": True,
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "preview blocks legacy token creation"}

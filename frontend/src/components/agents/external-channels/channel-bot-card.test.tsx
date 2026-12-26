@@ -7,6 +7,7 @@ import {
   reservedSlackBot,
   serveBots,
   serveEntitlements,
+  serveLegacyTokens,
   slackBot,
 } from "@/components/agents/external-channels/channel-bot-fixtures"
 import {
@@ -48,6 +49,7 @@ beforeEach(() => {
   mockUseScopeCheck.mockReturnValue(true)
   serveEntitlements()
   serveBots([])
+  serveLegacyTokens([])
 })
 
 function confirmation(): HTMLElement {

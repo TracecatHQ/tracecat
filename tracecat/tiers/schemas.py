@@ -154,8 +154,8 @@ class EffectiveEntitlements(Schema):
     agent_channels_preview: bool = Field(
         default=False,
         title="Agent channels preview",
-        description="Whether the organization uses the channel bot API in place"
-        " of legacy agent channels",
+        description="Whether the channel bot API is enabled; existing legacy"
+        " channel tokens keep working until deactivated",
     )
     object_triggers: bool = Field(
         default=False,
