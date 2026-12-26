@@ -1,3 +1,7 @@
+# Shared Python base image for both the host runtime and sandbox rootfs so
+# host-verified precompiled bytecode (minimal_runner.pyc) stays ABI-aligned.
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+
 # ====================
 # Stage 1: Build nsjail from source
 # ====================
@@ -29,19 +33,25 @@ RUN git clone https://github.com/google/nsjail.git /tmp/nsjail && \
     rm -rf /tmp/nsjail
 
 COPY docker/loop-device-sync.cc /tmp/loop-device-sync.cc
+COPY docker/workload-launcher.cc /tmp/workload-launcher.cc
 
 RUN g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wformat=2 \
         -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE -pie \
         -Wl,-z,relro,-z,now \
         /tmp/loop-device-sync.cc -o /usr/local/bin/tracecat-loop-device-sync && \
     strip /usr/local/bin/tracecat-loop-device-sync && \
-    rm /tmp/loop-device-sync.cc
+    g++ -std=c++20 -O2 -Wall -Wextra -Werror -Wformat=2 \
+        -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE -pie \
+        -Wl,-z,relro,-z,now \
+        /tmp/workload-launcher.cc -o /usr/local/bin/tracecat-workload-launcher && \
+    strip /usr/local/bin/tracecat-workload-launcher && \
+    rm /tmp/loop-device-sync.cc /tmp/workload-launcher.cc
 
 # ====================
 # Stage 2: Create minimal sandbox rootfs
 # ====================
 FROM node:22.23.4-slim AS node-bin
-FROM python:3.12-slim-bookworm AS sandbox-rootfs
+FROM ${PYTHON_IMAGE} AS sandbox-rootfs
 
 ARG TARGETARCH
 ARG DUCKDB_VERSION=2.0.0
@@ -276,6 +286,7 @@ RUN set -eu; \
     python -m compileall -q -j0 --invalidation-mode checked-hash \
         "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
     python -c 'import meteorjson, orjson; assert orjson is meteorjson and orjson.__version__ == "3.13.0"'
+COPY --from=nsjail-builder /usr/local/bin/tracecat-workload-launcher /usr/local/bin/tracecat-workload-launcher
 COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-bin /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
@@ -290,7 +301,7 @@ ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # ====================
 # Stage 3: Shared base with runtime dependencies
 # ====================
-FROM python:3.12-slim-bookworm AS base
+FROM ${PYTHON_IMAGE} AS base
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /uvx /usr/local/bin/
 
 ENV HOST=0.0.0.0 PORT=8000
@@ -352,6 +363,14 @@ RUN if [ -d /var/lib/tracecat/sandbox-rootfs/lib64 ] || [ "$(uname -m)" = "x86_6
         cp -a /lib64/. /var/lib/tracecat/sandbox-rootfs/lib64/ 2>/dev/null || true; \
     fi
 
+# Verify native workload launcher is present and host/rootfs Python versions
+# and bytecode magic numbers match before downstream stages rely on them.
+RUN set -eu; \
+    test -x /var/lib/tracecat/sandbox-rootfs/usr/local/bin/tracecat-workload-launcher; \
+    host_py="$(/usr/local/bin/python3 -I -c 'import importlib.util, sys; print(sys.version_info[:2], importlib.util.MAGIC_NUMBER.hex())')"; \
+    rootfs_py="$(PYTHONHOME=/var/lib/tracecat/sandbox-rootfs/usr/local LD_LIBRARY_PATH=/var/lib/tracecat/sandbox-rootfs/usr/local/lib /var/lib/tracecat/sandbox-rootfs/usr/local/bin/python3 -I -c 'import importlib.util, sys; print(sys.version_info[:2], importlib.util.MAGIC_NUMBER.hex())')"; \
+    test "${host_py}" = "${rootfs_py}"
+
 # Create sandbox directories
 RUN mkdir -p /var/lib/tracecat/sandbox-rootfs/tmp \
     /var/lib/tracecat/sandbox-rootfs/proc \
@@ -360,6 +379,7 @@ RUN mkdir -p /var/lib/tracecat/sandbox-rootfs/tmp \
     /var/lib/tracecat/sandbox-rootfs/cache \
     /var/lib/tracecat/sandbox-rootfs/packages \
     /var/lib/tracecat/sandbox-rootfs/home/sandbox \
+    /var/lib/tracecat/sandbox-rootfs/usr/local/lib/tracecat \
     /var/lib/tracecat/sandbox-cache/packages \
     /var/lib/tracecat/sandbox-cache/uv-cache && \
     chown -R 1000:1000 /var/lib/tracecat/sandbox-rootfs/work \
@@ -512,6 +532,19 @@ FROM development-app AS development-registry-manifest
 RUN /app/.venv/bin/python -m tracecat.registry.sync.prebuild
 
 # ====================
+# Precompile minimal_runner.py with the sandbox rootfs Python
+# ====================
+# Kept in a separate stage branching off sandbox-rootfs (not inside
+# sandbox-rootfs itself) so edits to minimal_runner.py never invalidate base
+# or uv sync layers, while compiling with the exact sandbox Python interpreter
+# and PEP 552 checked-hash invalidation.
+FROM sandbox-rootfs AS minimal-runner-pyc
+
+COPY tracecat/executor/minimal_runner.py /tmp/minimal_runner.py
+RUN python3 -c 'import py_compile; py_compile.compile("/tmp/minimal_runner.py", cfile="/tmp/minimal_runner.pyc", dfile="/usr/local/lib/tracecat/minimal_runner.py", doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)' && \
+    rm /tmp/minimal_runner.py
+
+# ====================
 # Stage 8: Development target
 # ====================
 FROM development-app AS development
@@ -519,6 +552,7 @@ FROM development-app AS development
 # Carry only the generated builtin registry metadata in dev images too, so local
 # cluster startup can update the DB without rediscovering actions on the hot path.
 COPY --from=development-registry-manifest --chown=apiuser:apiuser /app/.registry-artifacts /app/.registry-artifacts
+COPY --from=minimal-runner-pyc --chmod=644 /tmp/minimal_runner.pyc /var/lib/tracecat/sandbox-rootfs/usr/local/lib/tracecat/minimal_runner.pyc
 
 # ====================
 # Stage 9: Test target (development + pytest)
@@ -590,6 +624,7 @@ FROM production-app AS production
 # Carry only the generated builtin registry metadata in the image so platform
 # registry startup can update the DB without rediscovering actions on the hot path.
 COPY --from=registry-manifest --chown=apiuser:apiuser /app/.registry-artifacts /app/.registry-artifacts
+COPY --from=minimal-runner-pyc --chmod=644 /tmp/minimal_runner.pyc /var/lib/tracecat/sandbox-rootfs/usr/local/lib/tracecat/minimal_runner.pyc
 
 # Prebuild the OpenAPI schema so production API pods serve /openapi.json from disk
 # without running FastAPI's in-process schema builder (eliminating permanent RSS
@@ -608,7 +643,9 @@ RUN --network=none \
     /app/.venv/bin/python -m tracecat.api.openapi_spec /app/openapi.json
 
 # Verification
-RUN nsjail --help > /dev/null 2>&1 && echo "nsjail available"
+RUN nsjail --help > /dev/null 2>&1 && echo "nsjail available" && \
+    test -x /var/lib/tracecat/sandbox-rootfs/usr/local/bin/tracecat-workload-launcher && \
+    /app/.venv/bin/python -c 'import importlib.util, marshal, pathlib, struct; pyc = pathlib.Path("/var/lib/tracecat/sandbox-rootfs/usr/local/lib/tracecat/minimal_runner.pyc").read_bytes(); src = pathlib.Path("/app/tracecat/executor/minimal_runner.py").read_bytes(); assert pyc[:4] == importlib.util.MAGIC_NUMBER; assert struct.unpack("<I", pyc[4:8])[0] & 0b01; assert pyc[8:16] == importlib.util.source_hash(src); marshal.loads(pyc[16:])'
 
 # Build metadata exposed to authenticated callers and platform admins. Declared
 # last so a new commit only rebuilds this metadata layer.

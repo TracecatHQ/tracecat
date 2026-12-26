@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import errno
 import io
+import py_compile
+import re
 import threading
 from pathlib import Path
 from typing import Any, BinaryIO, NoReturn, cast
@@ -21,11 +23,16 @@ from tracecat.sandbox.exceptions import (
     SandboxTimeoutError,
 )
 from tracecat.sandbox.executor import (
+    _BAKED_MINIMAL_RUNNER_REL_PATH,
+    _WORKLOAD_LAUNCHER_JAIL_PATH,
     _WORKLOAD_LAUNCHER_NAME,
+    _WORKLOAD_LAUNCHER_REL_PATH,
     _WORKLOAD_LAUNCHER_SCRIPT,
     _WORKLOAD_STARTED_MARKER,
     ActionSandboxConfig,
     NsjailExecutor,
+    _has_native_workload_launcher,
+    has_valid_baked_minimal_runner,
 )
 from tracecat.sandbox.nsjail_protocol import (
     NsjailCompletedProcess,
@@ -188,6 +195,71 @@ async def test_invocation_marker_attributes_exit_255_for_every_phase(
         assert expected_script in config_text
         assert kwargs["workload_launcher_name"] == _WORKLOAD_LAUNCHER_NAME
         assert kwargs["workload_launcher_script"] == _WORKLOAD_LAUNCHER_SCRIPT
+        assert kwargs["workload_started_marker"] == _WORKLOAD_STARTED_MARKER
+        return NsjailCompletedProcess(
+            returncode=0xFF,
+            stdout=b"",
+            stderr=b"",
+            workload_started=workload_started,
+            nsjail_log=b"",
+            nsjail_signaled=False,
+        )
+
+    monkeypatch.setattr(executor_module, "invoke_nsjail", fake_invoke_nsjail)
+    result = await _run_phase(tmp_path, job_dir, phase)
+
+    assert result.success is False
+    assert result.error_code is expected_code
+
+
+@pytest.mark.parametrize(
+    ("phase", "expected_script"),
+    [
+        pytest.param("install", "/work/install.py", id="install"),
+        pytest.param("execute", "/work/wrapper.py", id="script"),
+        pytest.param("action", "/work/minimal_runner.py", id="action"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("workload_started", "expected_code"),
+    [
+        pytest.param(
+            False,
+            SandboxErrorCode.INFRASTRUCTURE_FAILURE,
+            id="launch-failure-before-workload-start",
+        ),
+        pytest.param(
+            True,
+            SandboxErrorCode.WORKLOAD_FAILURE,
+            id="workload-exit-255-after-start",
+        ),
+    ],
+)
+@pytest.mark.anyio
+async def test_invocation_marker_attributes_exit_255_with_native_launcher(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+    expected_script: str,
+    workload_started: bool,
+    expected_code: SandboxErrorCode,
+) -> None:
+    """When the native C++ launcher is executable in rootfs, no Python shim is written."""
+    launcher = tmp_path / "rootfs" / _WORKLOAD_LAUNCHER_REL_PATH
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    launcher.write_bytes(b"#!/bin/sh\n")
+    launcher.chmod(0o755)
+
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+
+    async def fake_invoke_nsjail(**kwargs: object) -> NsjailCompletedProcess:
+        config_text = cast(str, kwargs["config_text"])
+        assert _WORKLOAD_LAUNCHER_JAIL_PATH in config_text
+        assert _WORKLOAD_LAUNCHER_NAME not in config_text
+        assert expected_script in config_text
+        assert kwargs["workload_launcher_name"] is None
+        assert kwargs["workload_launcher_script"] is None
         assert kwargs["workload_started_marker"] == _WORKLOAD_STARTED_MARKER
         return NsjailCompletedProcess(
             returncode=0xFF,
@@ -888,3 +960,139 @@ async def test_nsjail_executor_cancel_during_result_decode_rejoins_worker(
             await task
 
     assert decode_finished.is_set()
+
+
+def test_native_launcher_probe_caches_and_warns_once_on_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing or non-executable native launcher caches False and warns once per rootfs."""
+    warnings: list[tuple[str, dict[str, Any]]] = []
+
+    def record_warning(message: str, **kwargs: Any) -> None:
+        warnings.append((message, kwargs))
+
+    monkeypatch.setattr(executor_module.logger, "warning", record_warning)
+    _has_native_workload_launcher.cache_clear()
+
+    missing_rootfs = tmp_path / "missing-rootfs"
+    assert _has_native_workload_launcher(missing_rootfs) is False
+    assert _has_native_workload_launcher(missing_rootfs) is False
+    assert len(warnings) == 1
+
+    non_exec_rootfs = tmp_path / "non-exec-rootfs"
+    non_exec = non_exec_rootfs / _WORKLOAD_LAUNCHER_REL_PATH
+    non_exec.parent.mkdir(parents=True, exist_ok=True)
+    non_exec.write_bytes(b"stub")
+    non_exec.chmod(0o644)
+    assert _has_native_workload_launcher(non_exec_rootfs) is False
+    assert len(warnings) == 2
+
+    valid_rootfs = tmp_path / "valid-rootfs"
+    valid = valid_rootfs / _WORKLOAD_LAUNCHER_REL_PATH
+    valid.parent.mkdir(parents=True, exist_ok=True)
+    valid.write_bytes(b"stub")
+    valid.chmod(0o755)
+    assert _has_native_workload_launcher(valid_rootfs) is True
+    assert len(warnings) == 2
+
+
+def test_baked_minimal_runner_verification_and_header_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Baked minimal_runner.pyc is accepted only on exact checked-hash header match."""
+    warnings: list[tuple[str, dict[str, Any]]] = []
+
+    def record_warning(message: str, **kwargs: Any) -> None:
+        warnings.append((message, kwargs))
+
+    monkeypatch.setattr(executor_module.logger, "warning", record_warning)
+    has_valid_baked_minimal_runner.cache_clear()
+
+    source = tmp_path / "minimal_runner.py"
+    source.write_text("print('runner v1')\n", encoding="utf-8")
+
+    # 1. Valid CHECKED_HASH .pyc matches and is cached.
+    valid_rootfs = tmp_path / "valid-rootfs"
+    valid_pyc = valid_rootfs / _BAKED_MINIMAL_RUNNER_REL_PATH
+    valid_pyc.parent.mkdir(parents=True, exist_ok=True)
+    py_compile.compile(
+        str(source),
+        cfile=str(valid_pyc),
+        dfile="/usr/local/lib/tracecat/minimal_runner.py",
+        doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH,
+    )
+    assert has_valid_baked_minimal_runner(valid_rootfs, source) is True
+    assert has_valid_baked_minimal_runner(valid_rootfs, source) is True
+    assert len(warnings) == 0
+
+    # 2. Missing baked .pyc falls back and warns once.
+    missing_rootfs = tmp_path / "missing-rootfs"
+    assert has_valid_baked_minimal_runner(missing_rootfs, source) is False
+    assert has_valid_baked_minimal_runner(missing_rootfs, source) is False
+    assert len(warnings) == 1
+
+    # 3. Mismatched Python magic number falls back.
+    bad_magic_rootfs = tmp_path / "bad-magic-rootfs"
+    bad_magic_pyc = bad_magic_rootfs / _BAKED_MINIMAL_RUNNER_REL_PATH
+    bad_magic_pyc.parent.mkdir(parents=True, exist_ok=True)
+    valid_bytes = valid_pyc.read_bytes()
+    bad_magic_pyc.write_bytes(b"\x00\x00\x00\x00" + valid_bytes[4:])
+    assert has_valid_baked_minimal_runner(bad_magic_rootfs, source) is False
+    assert len(warnings) == 2
+
+    # 4. Mismatched source hash (e.g. edited bind-mounted minimal_runner.py) falls back.
+    edited_source = tmp_path / "minimal_runner_edited.py"
+    edited_source.write_text("print('runner v2')\n", encoding="utf-8")
+    assert has_valid_baked_minimal_runner(valid_rootfs, edited_source) is False
+    assert len(warnings) == 3
+
+    # 5. Timestamp-based .pyc (non-checked-hash) falls back.
+    ts_rootfs = tmp_path / "timestamp-rootfs"
+    ts_pyc = ts_rootfs / _BAKED_MINIMAL_RUNNER_REL_PATH
+    ts_pyc.parent.mkdir(parents=True, exist_ok=True)
+    py_compile.compile(
+        str(source),
+        cfile=str(ts_pyc),
+        doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+    )
+    assert has_valid_baked_minimal_runner(ts_rootfs, source) is False
+    assert len(warnings) == 4
+
+    # 6. Truncated header falls back.
+    trunc_rootfs = tmp_path / "truncated-rootfs"
+    trunc_pyc = trunc_rootfs / _BAKED_MINIMAL_RUNNER_REL_PATH
+    trunc_pyc.parent.mkdir(parents=True, exist_ok=True)
+    trunc_pyc.write_bytes(valid_bytes[:8])
+    assert has_valid_baked_minimal_runner(trunc_rootfs, source) is False
+    assert len(warnings) == 5
+
+
+def test_dockerfile_shares_python_image_and_guards_launcher_and_baked_pyc() -> None:
+    """Dockerfile aligns host/rootfs Python and bakes minimal_runner.pyc outside sandbox-rootfs."""
+    repo_root = Path(__file__).resolve().parents[2]
+    dockerfile = (repo_root / "Dockerfile").read_text(encoding="utf-8")
+    py_version = (repo_root / ".python-version").read_text(encoding="utf-8").strip()
+
+    assert f"ARG PYTHON_IMAGE=python:{py_version}-slim-bookworm" in dockerfile
+    assert "FROM ${PYTHON_IMAGE} AS sandbox-rootfs" in dockerfile
+    assert "FROM ${PYTHON_IMAGE} AS base" in dockerfile
+    assert (
+        "test -x /var/lib/tracecat/sandbox-rootfs/usr/local/bin/tracecat-workload-launcher"
+        in dockerfile
+    )
+    assert "MAGIC_NUMBER" in dockerfile
+    assert "PycInvalidationMode.CHECKED_HASH" in dockerfile
+
+    # Ensure minimal_runner.py is NOT copied into the sandbox-rootfs stage itself,
+    # which would bust base and uv sync caches on every runner edit.
+    stage_match = re.search(
+        r"FROM \$\{PYTHON_IMAGE\} AS sandbox-rootfs(?P<body>.*?)FROM \$\{PYTHON_IMAGE\} AS base",
+        dockerfile,
+        re.DOTALL,
+    )
+    assert stage_match is not None
+    assert "minimal_runner.py" not in stage_match.group("body")

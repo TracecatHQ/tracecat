@@ -20,8 +20,11 @@ from tracecat.agent.sandbox.config import (
     build_agent_nsjail_config,
 )
 from tracecat.sandbox.executor import (
+    _BAKED_MINIMAL_RUNNER_JAIL_PATH,
     _NSJAIL_LAUNCH_FAILURE_EXIT_CODE,
+    _WORKLOAD_LAUNCHER_JAIL_PATH,
     _WORKLOAD_LAUNCHER_NAME,
+    _WORKLOAD_LAUNCHER_REL_PATH,
     _WORKLOAD_LAUNCHER_SCRIPT,
     _WORKLOAD_STARTED_MARKER,
     ActionSandboxConfig,
@@ -271,11 +274,49 @@ def _exec_bin_argv(config_text: str) -> list[str]:
     return [match["path"], *re.findall(r'arg: "([^"]*)"', match["args"])]
 
 
-def _host_argv(argv: list[str], *, jail_dir: str, host_dir: Path) -> list[str]:
-    """Map a jailed argv onto the host interpreter and job directory."""
+_LAUNCHER_CPP_SOURCE = (
+    Path(__file__).resolve().parents[2] / "docker" / "workload-launcher.cc"
+)
+
+
+@pytest.fixture(scope="module")
+def compiled_workload_launcher(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Compile docker/workload-launcher.cc against the host Python for unit tests."""
+    compiler = shutil.which("g++") or shutil.which("clang++")
+    if compiler is None:
+        pytest.skip("C++ compiler unavailable to build workload-launcher.cc")
+    out = tmp_path_factory.mktemp("launcher") / "tracecat-workload-launcher"
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++20",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            f'-DTRACECAT_WORKLOAD_PYTHON_PATH="{_HOST_PYTHON}"',
+            str(_LAUNCHER_CPP_SOURCE),
+            "-o",
+            str(out),
+        ],
+        check=True,
+    )
+    return out
+
+
+def _host_argv(
+    argv: list[str],
+    *,
+    jail_dir: str,
+    host_dir: Path,
+    launcher_binary: Path | None = None,
+) -> list[str]:
+    """Map a jailed argv onto the host interpreter/launcher and job directory."""
     host_argv: list[str] = []
     for arg in argv:
-        if arg == _JAIL_PYTHON:
+        if arg == _WORKLOAD_LAUNCHER_JAIL_PATH and launcher_binary is not None:
+            host_argv.append(str(launcher_binary))
+        elif arg == _JAIL_PYTHON:
             host_argv.append(_HOST_PYTHON)
         elif arg.startswith(f"{jail_dir}/"):
             host_argv.append(str(host_dir / arg.removeprefix(f"{jail_dir}/")))
@@ -312,11 +353,25 @@ def _hostile_env(tmp_path: Path, *, nproc: str) -> dict[str, str]:
     return {"PYTHONPATH": str(packages), "HOME": str(home), NPROC_ENV_VAR: nproc}
 
 
+def _install_native_launcher(rootfs: Path, binary: Path) -> Path:
+    """Place an executable native launcher at its expected rootfs location."""
+    dest = rootfs / _WORKLOAD_LAUNCHER_REL_PATH
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(binary, dest)
+    return dest
+
+
 def _launcher_config(
-    tmp_path: Path, phase: Literal["execute", "install", "action"]
+    tmp_path: Path,
+    phase: Literal["execute", "install", "action"],
+    *,
+    launcher_binary: Path | None = None,
 ) -> tuple[str, str]:
     """Return a phase's nsjail config and the workload script it launches."""
-    executor = NsjailExecutor(rootfs_path=str(tmp_path / "rootfs"))
+    rootfs = tmp_path / "rootfs"
+    if launcher_binary is not None:
+        _install_native_launcher(rootfs, launcher_binary)
+    executor = NsjailExecutor(rootfs_path=str(rootfs))
     job_dir = tmp_path / "job"
     if phase == "action":
         config_text = executor._build_action_config(
@@ -338,51 +393,136 @@ def _launcher_config(
 
 
 def _run_launcher(
-    tmp_path: Path, phase: Literal["execute", "install", "action"], *, nproc: str
+    tmp_path: Path,
+    phase: Literal["execute", "install", "action"],
+    *,
+    nproc: str,
+    launcher_binary: Path | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Start a phase's launcher as its nsjail config does, outside the jail."""
-    config_text, script_name = _launcher_config(tmp_path, phase)
+    config_text, script_name = _launcher_config(
+        tmp_path, phase, launcher_binary=launcher_binary
+    )
     env = _hostile_env(tmp_path, nproc=nproc)
     work = tmp_path / "work"
     work.mkdir()
-    (work / _WORKLOAD_LAUNCHER_NAME).write_text(
-        _WORKLOAD_LAUNCHER_SCRIPT.replace(_JAIL_PYTHON, _HOST_PYTHON)
-    )
+    if launcher_binary is None:
+        (work / _WORKLOAD_LAUNCHER_NAME).write_text(
+            _WORKLOAD_LAUNCHER_SCRIPT.replace(_JAIL_PYTHON, _HOST_PYTHON)
+        )
     (work / script_name).write_text("import pkgmod\n")
-    argv = _host_argv(_exec_bin_argv(config_text), jail_dir="/work", host_dir=work)
+    argv = _host_argv(
+        _exec_bin_argv(config_text),
+        jail_dir="/work",
+        host_dir=work,
+        launcher_binary=launcher_binary,
+    )
     return subprocess.run(
         argv, cwd=work, env=env, capture_output=True, timeout=60, check=False
     )
 
 
+@pytest.mark.parametrize("launcher_mode", ["python_fallback", "native_cpp"])
 @pytest.mark.parametrize("phase", ["execute", "install", "action"])
 def test_launcher_caps_processes_before_package_code_runs(
-    tmp_path: Path, phase: Literal["execute", "install", "action"]
+    tmp_path: Path,
+    phase: Literal["execute", "install", "action"],
+    launcher_mode: Literal["python_fallback", "native_cpp"],
+    compiled_workload_launcher: Path,
 ) -> None:
     """No PYTHONPATH or user-site module runs before the cap and start marker.
 
     PYTHONPATH sits ahead of the stdlib, so a package could ship a
-    sitecustomize or shadow ``resource``; the user site lives under HOME. The
-    launcher sees none of them, and the workload it execs still imports from
-    PYTHONPATH once the cap is in place.
+    sitecustomize or shadow ``resource``; the user site lives under HOME. Both
+    the native C++ launcher and the Python fallback see none of them, and the
+    workload they exec still imports from PYTHONPATH once the cap is in place.
     """
-    proc = _run_launcher(tmp_path, phase, nproc="4096")
+    binary = compiled_workload_launcher if launcher_mode == "native_cpp" else None
+    proc = _run_launcher(tmp_path, phase, nproc="4096", launcher_binary=binary)
 
     assert proc.returncode == 0, proc.stderr
     assert proc.stderr.startswith(_WORKLOAD_STARTED_MARKER), proc.stderr
     assert b"PKGMOD" in proc.stderr
 
 
+@pytest.mark.parametrize("launcher_mode", ["python_fallback", "native_cpp"])
 @pytest.mark.parametrize("phase", ["execute", "install", "action"])
 def test_launcher_exits_255_without_marker_when_cap_fails(
-    tmp_path: Path, phase: Literal["execute", "install", "action"]
+    tmp_path: Path,
+    phase: Literal["execute", "install", "action"],
+    launcher_mode: Literal["python_fallback", "native_cpp"],
+    compiled_workload_launcher: Path,
 ) -> None:
     """A cap the launcher cannot enforce stops it before any package code runs."""
-    proc = _run_launcher(tmp_path, phase, nproc="-5")
+    binary = compiled_workload_launcher if launcher_mode == "native_cpp" else None
+    proc = _run_launcher(tmp_path, phase, nproc="-5", launcher_binary=binary)
 
     assert proc.returncode == _NSJAIL_LAUNCH_FAILURE_EXIT_CODE, proc.stderr
     assert _WORKLOAD_STARTED_MARKER not in proc.stderr
     assert b"HOSTILE" not in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "invalid_cap",
+    ["0", "abc", "64x", "99999999999999999999999"],
+)
+def test_native_launcher_rejects_malformed_and_overflow_caps(
+    tmp_path: Path,
+    invalid_cap: str,
+    compiled_workload_launcher: Path,
+) -> None:
+    """Native C++ launcher fails closed with 255 and no marker on bad caps."""
+    proc = _run_launcher(
+        tmp_path,
+        "action",
+        nproc=invalid_cap,
+        launcher_binary=compiled_workload_launcher,
+    )
+
+    assert proc.returncode == _NSJAIL_LAUNCH_FAILURE_EXIT_CODE, proc.stderr
+    assert _WORKLOAD_STARTED_MARKER not in proc.stderr
+    assert b"HOSTILE" not in proc.stderr
+
+
+@pytest.mark.parametrize("use_baked_runner", [False, True])
+@pytest.mark.parametrize("with_native_launcher", [False, True])
+def test_action_config_selects_launcher_and_runner_paths(
+    tmp_path: Path,
+    use_baked_runner: bool,
+    with_native_launcher: bool,
+    compiled_workload_launcher: Path,
+) -> None:
+    """Action nsjail config pairs native/fallback launcher with baked/copied runner."""
+    rootfs = tmp_path / "rootfs"
+    if with_native_launcher:
+        _install_native_launcher(rootfs, compiled_workload_launcher)
+    executor = NsjailExecutor(rootfs_path=str(rootfs))
+    config_text = executor._build_action_config(
+        job_dir=tmp_path / "job",
+        config=ActionSandboxConfig(
+            registry_paths=[tmp_path / "registry"],
+            tracecat_app_dir=tmp_path / "app",
+            use_baked_runner=use_baked_runner,
+        ),
+    )
+    argv = _exec_bin_argv(config_text)
+    expected_runner = (
+        _BAKED_MINIMAL_RUNNER_JAIL_PATH
+        if use_baked_runner
+        else "/work/minimal_runner.py"
+    )
+    if with_native_launcher:
+        assert argv == [_WORKLOAD_LAUNCHER_JAIL_PATH, expected_runner]
+    else:
+        assert argv == [
+            _JAIL_PYTHON,
+            "-I",
+            "-S",
+            "-B",
+            "-u",
+            f"/work/{_WORKLOAD_LAUNCHER_NAME}",
+            expected_runner,
+        ]
 
 
 def test_agent_shim_caps_processes_before_package_code_runs(tmp_path: Path) -> None:

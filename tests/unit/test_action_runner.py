@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import py_compile
 import shutil
 import tempfile
 import threading
@@ -39,6 +40,10 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.sandbox import utils as sandbox_utils
 from tracecat.sandbox.exceptions import SandboxError, SandboxWorkloadError
+from tracecat.sandbox.executor import (
+    _BAKED_MINIMAL_RUNNER_REL_PATH,
+    has_valid_baked_minimal_runner,
+)
 from tracecat.sandbox.types import SandboxErrorCode, SandboxResult
 
 
@@ -1498,3 +1503,141 @@ class TestActionRunner:
         assert result == {"ok": True}
         assert len(seen_job_dirs) == 1
         assert not seen_job_dirs[0].exists()
+
+    @pytest.mark.anyio
+    async def test_execute_sandboxed_uses_baked_pyc_when_header_matches(
+        self,
+        tmp_path: Path,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        delegated_cgroup: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Valid checked-hash minimal_runner.pyc skips copying minimal_runner.py into job_dir."""
+        del delegated_cgroup
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        rootfs = tmp_path / "rootfs"
+        baked_pyc = rootfs / _BAKED_MINIMAL_RUNNER_REL_PATH
+        baked_pyc.parent.mkdir(parents=True, exist_ok=True)
+        minimal_runner_src = Path(action_runner.__file__).with_name("minimal_runner.py")
+        py_compile.compile(
+            str(minimal_runner_src),
+            cfile=str(baked_pyc),
+            dfile="/usr/local/lib/tracecat/minimal_runner.py",
+            doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH,
+        )
+        has_valid_baked_minimal_runner.cache_clear()
+        monkeypatch.setattr(config, "TRACECAT__SANDBOX_ROOTFS_PATH", str(rootfs))
+
+        observed: list[tuple[bool, bool]] = []
+
+        async def fake_execute_action(
+            executor_self: action_runner.NsjailExecutor,
+            job_dir: Path,
+            sandbox_cfg: action_runner.ActionSandboxConfig,
+        ) -> SandboxResult:
+            assert executor_self.rootfs == rootfs
+            observed.append(
+                (sandbox_cfg.use_baked_runner, (job_dir / "minimal_runner.py").exists())
+            )
+            return SandboxResult(success=True, output={"ok": True})
+
+        monkeypatch.setattr(
+            action_runner.NsjailExecutor, "execute_action", fake_execute_action
+        )
+        resolved_context = ResolvedContext(
+            action_impl=ActionImplementation(
+                type="udf",
+                action_name="core.http_request",
+                module="tracecat_registry.core.http",
+                name="http_request",
+            ),
+            evaluated_args={"url": "https://example.com"},
+            workspace_id=str(mock_role.workspace_id),
+            workflow_id=str(mock_run_action_input.run_context.wf_id),
+            run_id=str(mock_run_action_input.run_context.wf_run_id),
+            executor_token="token",
+        )
+
+        result = await runner._execute_sandboxed(
+            input=mock_run_action_input,
+            role=mock_role,
+            registry_paths=[],
+            secret_projection=_empty_secret_projection(),
+            resolved_context=resolved_context,
+        )
+
+        assert result == {"ok": True}
+        assert observed == [(True, False)]
+
+    @pytest.mark.anyio
+    async def test_execute_sandboxed_falls_back_to_py_on_baked_pyc_mismatch(
+        self,
+        tmp_path: Path,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        delegated_cgroup: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Header mismatch on baked minimal_runner.pyc falls back to copying minimal_runner.py."""
+        del delegated_cgroup
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        rootfs = tmp_path / "rootfs"
+        baked_pyc = rootfs / _BAKED_MINIMAL_RUNNER_REL_PATH
+        baked_pyc.parent.mkdir(parents=True, exist_ok=True)
+        minimal_runner_src = Path(action_runner.__file__).with_name("minimal_runner.py")
+        py_compile.compile(
+            str(minimal_runner_src),
+            cfile=str(baked_pyc),
+            doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH,
+        )
+        # Corrupt magic number to simulate host/rootfs Python minor-version skew.
+        raw = baked_pyc.read_bytes()
+        baked_pyc.write_bytes(b"\xff\xff\xff\xff" + raw[4:])
+        has_valid_baked_minimal_runner.cache_clear()
+        monkeypatch.setattr(config, "TRACECAT__SANDBOX_ROOTFS_PATH", str(rootfs))
+
+        observed: list[tuple[bool, bool]] = []
+
+        async def fake_execute_action(
+            executor_self: action_runner.NsjailExecutor,
+            job_dir: Path,
+            sandbox_cfg: action_runner.ActionSandboxConfig,
+        ) -> SandboxResult:
+            assert executor_self.rootfs == rootfs
+            observed.append(
+                (sandbox_cfg.use_baked_runner, (job_dir / "minimal_runner.py").exists())
+            )
+            return SandboxResult(success=True, output={"ok": True})
+
+        monkeypatch.setattr(
+            action_runner.NsjailExecutor, "execute_action", fake_execute_action
+        )
+        resolved_context = ResolvedContext(
+            action_impl=ActionImplementation(
+                type="udf",
+                action_name="core.http_request",
+                module="tracecat_registry.core.http",
+                name="http_request",
+            ),
+            evaluated_args={"url": "https://example.com"},
+            workspace_id=str(mock_role.workspace_id),
+            workflow_id=str(mock_run_action_input.run_context.wf_id),
+            run_id=str(mock_run_action_input.run_context.wf_run_id),
+            executor_token="token",
+        )
+
+        result = await runner._execute_sandboxed(
+            input=mock_run_action_input,
+            role=mock_role,
+            registry_paths=[],
+            secret_projection=_empty_secret_projection(),
+            resolved_context=resolved_context,
+        )
+
+        assert result == {"ok": True}
+        assert observed == [(False, True)]
