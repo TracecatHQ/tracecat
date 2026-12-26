@@ -1,0 +1,27 @@
+type: action
+definition:
+  title: Check IP address or domain
+  description: >-
+    Check an IPv4 address or a domain against the NetAPI compromised lists. Calls GET
+    /api-json/?method=compromised-check directly. Returns whether the value is listed now,
+    whether it was ever listed, first and last seen, and the reason. No API key needed.
+  display_group: NetAPI
+  doc_url: https://netapi.com/help/api/
+  namespace: tools.netapi
+  name: check_indicator
+  expects:
+    value:
+      type: str
+      description: IPv4 address or domain to check. A subdomain is matched through its parent domains.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://netapi.com/api-json/
+        method: GET
+        headers:
+          Accept: application/json
+        params:
+          method: compromised-check
+          value: ${{ inputs.value }}
+  returns: ${{ steps.request.result.data }}
