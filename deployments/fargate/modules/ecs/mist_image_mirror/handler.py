@@ -33,6 +33,7 @@ ACCEPTED_MEDIA_TYPES = sorted(
 # ECR requires parts of at least 5 MiB (except the last) and at most 20 MiB.
 PART_SIZE = 10 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 120
+SOURCE_CREDENTIAL_KEYS = ("aws_access_key_id", "aws_secret_access_key")
 
 
 def error_code(error: ClientError) -> str:
@@ -170,14 +171,37 @@ class MistImageMirror:
         logger.info("Copied %s (%d bytes) to %s", digest, offset, destination_repo)
 
 
+def parse_source_credentials(
+    secret_string: str | None, secret_arn: str
+) -> dict[str, str]:
+    """Return the source access key pair; errors name keys, never values."""
+    shape = ", ".join(f'"{key}": "..."' for key in SOURCE_CREDENTIAL_KEYS)
+    expected = f"Secret {secret_arn} must be a JSON object {{{shape}}}"
+    if secret_string is None:
+        raise ValueError(f"{expected}; it has no SecretString")
+    try:
+        credentials = json.loads(secret_string)
+    except json.JSONDecodeError:
+        raise ValueError(f"{expected}; its SecretString is not JSON") from None
+    if not isinstance(credentials, dict):
+        raise ValueError(f"{expected}; its SecretString is not a JSON object")
+    invalid = [
+        key
+        for key in SOURCE_CREDENTIAL_KEYS
+        if not isinstance(credentials.get(key), str) or not credentials[key]
+    ]
+    if invalid:
+        raise ValueError(f"{expected}; missing or empty keys: {', '.join(invalid)}")
+    return {key: credentials[key] for key in SOURCE_CREDENTIAL_KEYS}
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
     version = event["version"]
     # Terraform validates the host as <account>.dkr.ecr.<region>.<suffix>.
     registry_id, _, _, region = event["source_registry"].split(".")[:4]
-    secret = boto3.client("secretsmanager").get_secret_value(
-        SecretId=event["source_credentials_secret_arn"]
-    )
-    credentials = json.loads(secret["SecretString"])
+    secret_arn = event["source_credentials_secret_arn"]
+    secret = boto3.client("secretsmanager").get_secret_value(SecretId=secret_arn)
+    credentials = parse_source_credentials(secret.get("SecretString"), secret_arn)
     source = boto3.client(
         "ecr",
         region_name=region,

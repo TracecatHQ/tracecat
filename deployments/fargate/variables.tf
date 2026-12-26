@@ -145,11 +145,12 @@ variable "tracecat_migrations_image_tag" {
 
 variable "mist" {
   type = object({
-    version                       = string
-    source_registry               = string
-    source_credentials_secret_arn = string
+    version                        = string
+    source_registry                = string
+    source_credentials_secret_arn  = string
+    source_credentials_kms_key_arn = optional(string)
   })
-  description = "Run mist from Tracecat's private ECR registry. The module mirrors the tracecat/mist-api and tracecat/mist-ui images into this account and runs them on every Tracecat service instead of tracecat_image and tracecat_ui_image. version is the image tag to copy (for example \"1.2.3\"), source_registry is the registry host Tracecat provides (<account>.dkr.ecr.<region>.amazonaws.com), and source_credentials_secret_arn is a Secrets Manager secret whose JSON holds the aws_access_key_id and aws_secret_access_key of the read-only key Tracecat provides."
+  description = "Run mist from Tracecat's private ECR registry. The module mirrors the tracecat/mist-api and tracecat/mist-ui images into this account and runs them on every Tracecat service instead of tracecat_image and tracecat_ui_image. version is the image tag to copy (for example \"1.2.3\"), source_registry is the registry host Tracecat provides (<account>.dkr.ecr.<region>.amazonaws.com), and source_credentials_secret_arn is a Secrets Manager secret in this deployment's region whose JSON holds the aws_access_key_id and aws_secret_access_key of the read-only key Tracecat provides. source_credentials_kms_key_arn is the customer-managed KMS key that encrypts that secret, if any; leave it unset for the default aws/secretsmanager key."
   default     = null
 
   validation {
@@ -159,12 +160,17 @@ variable "mist" {
 
   validation {
     condition     = var.mist == null ? true : can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?$", var.mist.source_registry))
-    error_message = "mist.source_registry must look like <account>.dkr.ecr.<region>.amazonaws.com."
+    error_message = "mist.source_registry must look like <account>.dkr.ecr.<region>.amazonaws.com or <account>.dkr.ecr.<region>.amazonaws.com.cn."
   }
 
   validation {
     condition     = var.mist == null ? true : can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.mist.source_credentials_secret_arn))
     error_message = "mist.source_credentials_secret_arn must be a Secrets Manager secret ARN."
+  }
+
+  validation {
+    condition     = try(var.mist.source_credentials_kms_key_arn, null) == null ? true : can(regex("^arn:[a-z0-9-]+:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", var.mist.source_credentials_kms_key_arn))
+    error_message = "mist.source_credentials_kms_key_arn must be a KMS key ARN such as arn:<partition>:kms:<region>:<account>:key/<key-id>."
   }
 }
 
