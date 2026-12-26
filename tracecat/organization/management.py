@@ -351,9 +351,6 @@ async def delete_organization_with_cleanup(
     )
 
     for workspace in workspaces:
-        await run_workspace_delete_hooks(session, workspace.id)
-
-    for workspace in workspaces:
         bootstrap_role = Role(
             type="service",
             user_id=operator_user_id,
@@ -418,6 +415,13 @@ async def delete_organization_with_cleanup(
     )
 
     await session.delete(organization)
+    await session.flush()
+
+    # Run extension delete hooks last inside the transaction, right before the
+    # caller commits, so earlier teardown or flush errors leave external
+    # extension state untouched.
+    for workspace_id in workspace_ids:
+        await run_workspace_delete_hooks(session, workspace_id)
     await session.flush()
 
 

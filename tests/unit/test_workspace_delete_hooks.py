@@ -16,6 +16,7 @@ from tests.support.membership import grant_workspace_membership
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases.service import CaseFieldsService
 from tracecat.db.models import (
     AccessToken,
     Membership,
@@ -244,12 +245,47 @@ class TestWorkspaceDeleteHookTransactions:
         target_id, survivor_id, service = await self._create_two_workspaces(
             session, svc_organization
         )
+        external_active: dict[uuid.UUID, bool] = {target_id: True}
+        steps: list[str] = []
         seen: list[uuid.UUID] = []
 
+        orig_drop = CaseFieldsService.drop_workspace_schema
+
+        async def traced_drop(svc: CaseFieldsService) -> None:
+            steps.append("drop_schema")
+            await orig_drop(svc)
+
+        monkeypatch.setattr(
+            "tracecat.workspaces.service.CaseFieldsService.drop_workspace_schema",
+            traced_drop,
+        )
+
         async def record_tombstone(
-            tx_session: AsyncSession, workspace_id: uuid.UUID
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
         ) -> None:
+            if dry_run:
+                steps.append("check")
+                # Workspace row still exists during preflight.
+                assert (
+                    await tx_session.scalar(
+                        select(Workspace.id).where(Workspace.id == workspace_id)
+                    )
+                    == workspace_id
+                )
+                return
+            steps.append("run")
+            # Workspace deletion is already flushed before non-dry-run hooks run.
+            assert (
+                await tx_session.scalar(
+                    select(Workspace.id).where(Workspace.id == workspace_id)
+                )
+                is None
+            )
             seen.append(workspace_id)
+            external_active[workspace_id] = False
             # Mutate a surviving row in the same transaction to prove atomicity.
             await tx_session.execute(
                 update(Workspace)
@@ -261,7 +297,9 @@ class TestWorkspaceDeleteHookTransactions:
 
         await service.delete_workspace(target_id)
 
+        assert steps == ["check", "drop_schema", "run"]
         assert seen == [target_id]
+        assert external_active == {target_id: False}
         assert (
             await session.scalar(select(Workspace).where(Workspace.id == target_id))
             is None
@@ -312,7 +350,7 @@ class TestWorkspaceDeleteHookTransactions:
         )
         assert survivor_name == "survivor-workspace"
 
-    async def test_hook_write_rolls_back_when_workspace_drop_fails(
+    async def test_schema_drop_failure_skips_delete_hooks_and_preserves_external_state(
         self,
         monkeypatch: pytest.MonkeyPatch,
         session: AsyncSession,
@@ -321,17 +359,28 @@ class TestWorkspaceDeleteHookTransactions:
         target_id, survivor_id, service = await self._create_two_workspaces(
             session, svc_organization
         )
+        external_active: dict[uuid.UUID, bool] = {target_id: True}
+        checked: list[uuid.UUID] = []
+        mutated: list[uuid.UUID] = []
 
-        async def write_tombstone(
-            tx_session: AsyncSession, workspace_id: uuid.UUID
+        async def disable_external_resources(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
         ) -> None:
+            if dry_run:
+                checked.append(workspace_id)
+                return
+            mutated.append(workspace_id)
+            external_active[workspace_id] = False
             await tx_session.execute(
                 update(Workspace)
                 .where(Workspace.id == survivor_id)
                 .values(name=f"tombstone:{workspace_id}")
             )
 
-        _install(monkeypatch, _entry("tombstone", write_tombstone))
+        _install(monkeypatch, _entry("tombstone", disable_external_resources))
         monkeypatch.setattr(
             "tracecat.workspaces.service.CaseFieldsService.drop_workspace_schema",
             AsyncMock(side_effect=RuntimeError("schema drop failed")),
@@ -340,6 +389,9 @@ class TestWorkspaceDeleteHookTransactions:
         with pytest.raises(RuntimeError, match="schema drop failed"):
             await service.delete_workspace(target_id)
 
+        assert checked == [target_id]
+        assert mutated == []
+        assert external_active == {target_id: True}
         assert (
             await session.scalar(select(Workspace).where(Workspace.id == target_id))
             is not None
@@ -348,6 +400,93 @@ class TestWorkspaceDeleteHookTransactions:
             select(Workspace.name).where(Workspace.id == survivor_id)
         )
         assert survivor_name == "survivor-workspace"
+
+    async def test_delete_workspace_preflight_refuses_before_teardown_or_hooks(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+        svc_organization: Organization,
+    ) -> None:
+        target_id, _, service = await self._create_two_workspaces(
+            session, svc_organization
+        )
+        member_id = uuid.uuid4()
+        member = User(
+            id=member_id,
+            email=f"preflight-member-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="hashed",
+            role=UserRole.BASIC,
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
+        )
+        session.add(member)
+        await session.flush()
+        await grant_workspace_membership(
+            session,
+            user_id=member_id,
+            organization_id=svc_organization.id,
+            workspace_id=target_id,
+        )
+        await session.commit()
+
+        external_active: dict[uuid.UUID, bool] = {target_id: True}
+        mutated: list[uuid.UUID] = []
+
+        async def alpha_external(
+            tx_session: AsyncSession, workspace_id: uuid.UUID
+        ) -> None:
+            _ = tx_session
+            mutated.append(workspace_id)
+            external_active[workspace_id] = False
+
+        async def beta_guard(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = (tx_session, workspace_id)
+            if dry_run:
+                raise TracecatValidationError("active external source")
+            mutated.append(workspace_id)
+
+        _install(
+            monkeypatch,
+            _entry("alpha_external", alpha_external),
+            _entry("beta_guard", beta_guard),
+        )
+        schedule_list_mock = AsyncMock(return_value=[])
+        drop_schema_mock = AsyncMock()
+        monkeypatch.setattr(
+            "tracecat.workspaces.service.WorkflowSchedulesService.list_schedules",
+            schedule_list_mock,
+        )
+        monkeypatch.setattr(
+            "tracecat.workspaces.service.CaseFieldsService.drop_workspace_schema",
+            drop_schema_mock,
+        )
+
+        with pytest.raises(TracecatManagementError, match="active external source"):
+            await service.delete_workspace(target_id)
+
+        schedule_list_mock.assert_not_called()
+        drop_schema_mock.assert_not_called()
+        assert mutated == []
+        assert external_active == {target_id: True}
+        assert (
+            await session.scalar(select(Workspace).where(Workspace.id == target_id))
+            is not None
+        )
+        assert (
+            await session.scalar(
+                select(Membership).where(
+                    Membership.workspace_id == target_id,
+                    Membership.user_id == member_id,
+                )
+            )
+            is not None
+        )
 
     async def test_raising_hook_aborts_delete_and_preserves_memberships(
         self,
@@ -383,16 +522,10 @@ class TestWorkspaceDeleteHookTransactions:
             raise RuntimeError("refused by extension")
 
         _install(monkeypatch, _entry("guard", refuse))
-        schedule_list_mock = AsyncMock(return_value=[])
-        monkeypatch.setattr(
-            "tracecat.workspaces.service.WorkflowSchedulesService.list_schedules",
-            schedule_list_mock,
-        )
 
         with pytest.raises(RuntimeError, match="refused by extension"):
             await service.delete_workspace(target_id)
 
-        schedule_list_mock.assert_not_called()
         assert (
             await session.scalar(select(Workspace).where(Workspace.id == target_id))
             is not None
@@ -423,11 +556,41 @@ class TestWorkspaceDeleteHookTransactions:
         session.add_all([org, ws1, ws2])
         await session.commit()
 
+        ws1_id = ws1.id
+        ws2_id = ws2.id
+        org_id = org.id
+        external_active: dict[uuid.UUID, bool] = {ws1_id: True, ws2_id: True}
+        steps: list[str] = []
         seen: list[uuid.UUID] = []
 
+        orig_drop = CaseFieldsService.drop_workspace_schema
+
+        async def traced_drop(svc: CaseFieldsService) -> None:
+            steps.append("drop_schema")
+            await orig_drop(svc)
+
+        monkeypatch.setattr(
+            "tracecat.organization.management.CaseFieldsService.drop_workspace_schema",
+            traced_drop,
+        )
+
         async def record(tx_session: AsyncSession, workspace_id: uuid.UUID) -> None:
-            _ = tx_session
+            steps.append("run")
+            # Both workspace and organization deletions are flushed before hooks run.
+            assert (
+                await tx_session.scalar(
+                    select(Workspace.id).where(Workspace.id == workspace_id)
+                )
+                is None
+            )
+            assert (
+                await tx_session.scalar(
+                    select(Organization.id).where(Organization.id == org_id)
+                )
+                is None
+            )
             seen.append(workspace_id)
+            external_active[workspace_id] = False
 
         _install(monkeypatch, _entry("recorder", record))
 
@@ -436,11 +599,132 @@ class TestWorkspaceDeleteHookTransactions:
         )
         await session.commit()
 
-        assert set(seen) == {ws1.id, ws2.id}
+        assert steps == ["drop_schema", "drop_schema", "run", "run"]
+        assert set(seen) == {ws1_id, ws2_id}
+        assert external_active == {ws1_id: False, ws2_id: False}
         assert (
-            await session.scalar(select(Organization).where(Organization.id == org.id))
+            await session.scalar(select(Organization).where(Organization.id == org_id))
             is None
         )
+
+    async def test_delete_organization_schema_drop_failure_skips_delete_hooks(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+    ) -> None:
+        org = Organization(
+            id=uuid.uuid4(),
+            name="Failing schema drop org",
+            slug=f"failing-drop-org-{uuid.uuid4().hex[:8]}",
+            is_active=True,
+        )
+        ws_ids = sorted(uuid.uuid4() for _ in range(2))
+        ws1 = Workspace(id=ws_ids[0], name="ws-1", organization_id=org.id)
+        ws2 = Workspace(id=ws_ids[1], name="ws-2", organization_id=org.id)
+        session.add_all([org, ws1, ws2])
+        await session.commit()
+
+        org_id = org.id
+        ws1_id, ws2_id = ws_ids
+        external_active: dict[uuid.UUID, bool] = {ws1_id: True, ws2_id: True}
+        checked: list[uuid.UUID] = []
+        mutated: list[uuid.UUID] = []
+
+        orig_drop = CaseFieldsService.drop_workspace_schema
+        drop_calls = 0
+
+        async def fail_on_second_drop(svc: CaseFieldsService) -> None:
+            nonlocal drop_calls
+            drop_calls += 1
+            if drop_calls == 2:
+                raise RuntimeError("schema drop failed on second workspace")
+            await orig_drop(svc)
+
+        monkeypatch.setattr(
+            "tracecat.organization.management.CaseFieldsService.drop_workspace_schema",
+            fail_on_second_drop,
+        )
+
+        async def disable_external(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = tx_session
+            if dry_run:
+                checked.append(workspace_id)
+                return
+            mutated.append(workspace_id)
+            external_active[workspace_id] = False
+
+        _install(monkeypatch, _entry("external", disable_external))
+
+        with pytest.raises(
+            RuntimeError, match="schema drop failed on second workspace"
+        ):
+            await delete_organization_with_cleanup(
+                session, organization=org, operator_user_id=uuid.uuid4()
+            )
+
+        assert checked == [ws1_id, ws2_id]
+        assert mutated == []
+        assert external_active == {ws1_id: True, ws2_id: True}
+
+        await session.rollback()
+        assert (
+            await session.scalar(select(Organization).where(Organization.id == org_id))
+            is not None
+        )
+        remaining_ws_ids = list(
+            await session.scalars(
+                select(Workspace.id).where(Workspace.organization_id == org_id)
+            )
+        )
+        assert set(remaining_ws_ids) == {ws1_id, ws2_id}
+
+    async def test_delete_organization_hook_failure_after_flush_rolls_back(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+    ) -> None:
+        org = Organization(
+            id=uuid.uuid4(),
+            name="Hook fail after flush org",
+            slug=f"hook-fail-org-{uuid.uuid4().hex[:8]}",
+            is_active=True,
+        )
+        ws1 = Workspace(name="ws-1", organization_id=org.id)
+        ws2 = Workspace(name="ws-2", organization_id=org.id)
+        session.add_all([org, ws1, ws2])
+        await session.commit()
+
+        org_id = org.id
+        ws1_id = ws1.id
+        ws2_id = ws2.id
+
+        async def fail_hook(tx_session: AsyncSession, workspace_id: uuid.UUID) -> None:
+            _ = (tx_session, workspace_id)
+            raise RuntimeError("hook failed after flush")
+
+        _install(monkeypatch, _entry("failing", fail_hook))
+
+        with pytest.raises(RuntimeError, match="hook failed after flush"):
+            await delete_organization_with_cleanup(
+                session, organization=org, operator_user_id=uuid.uuid4()
+            )
+
+        await session.rollback()
+        assert (
+            await session.scalar(select(Organization).where(Organization.id == org_id))
+            is not None
+        )
+        remaining_ws_ids = list(
+            await session.scalars(
+                select(Workspace.id).where(Workspace.organization_id == org_id)
+            )
+        )
+        assert set(remaining_ws_ids) == {ws1_id, ws2_id}
 
     async def test_delete_organization_preflight_refuses_before_mutating_earlier_workspaces(
         self,
@@ -507,6 +791,16 @@ class TestWorkspaceDeleteHookTransactions:
             _entry("guarded", guarded_hook),
             _entry("legacy", legacy_hook),
         )
+        schedule_list_mock = AsyncMock(return_value=[])
+        drop_schema_mock = AsyncMock()
+        monkeypatch.setattr(
+            "tracecat.organization.management.WorkflowSchedulesService.list_schedules",
+            schedule_list_mock,
+        )
+        monkeypatch.setattr(
+            "tracecat.organization.management.CaseFieldsService.drop_workspace_schema",
+            drop_schema_mock,
+        )
 
         with pytest.raises(TracecatValidationError) as exc_info:
             await delete_organization_with_cleanup(
@@ -515,6 +809,9 @@ class TestWorkspaceDeleteHookTransactions:
                 operator_user_id=uuid.uuid4(),
                 include_workspace_details=True,
             )
+
+        schedule_list_mock.assert_not_called()
+        drop_schema_mock.assert_not_called()
 
         message = str(exc_info.value)
         assert f"ws-third ({ws3.id})" in message
@@ -854,6 +1151,35 @@ class TestWorkspaceDeleteHookTransactions:
             await tx_session.commit()
 
         _install(monkeypatch, _entry("bad_commit", bad_committing_hook))
+
+        with pytest.raises(RuntimeError, match="must not commit or roll back"):
+            await service.delete_workspace(target_id)
+
+        assert (
+            await session.scalar(select(Workspace).where(Workspace.id == target_id))
+            is None
+        )
+
+    async def test_check_hook_committing_session_raises_and_aborts_workspace_delete(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+        svc_organization: Organization,
+    ) -> None:
+        target_id, _, service = await self._create_two_workspaces(
+            session, svc_organization
+        )
+
+        async def bad_preflight_hook(
+            tx_session: AsyncSession,
+            workspace_id: uuid.UUID,
+            *,
+            dry_run: bool = False,
+        ) -> None:
+            _ = (workspace_id, dry_run)
+            await tx_session.commit()
+
+        _install(monkeypatch, _entry("bad_commit", bad_preflight_hook))
 
         with pytest.raises(RuntimeError, match="must not commit or roll back"):
             await service.delete_workspace(target_id)

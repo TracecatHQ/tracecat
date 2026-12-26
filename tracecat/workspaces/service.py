@@ -40,7 +40,10 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.views.schemas import ViewVisibility
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
-from tracecat.workspaces.delete_hooks import run_workspace_delete_hooks
+from tracecat.workspaces.delete_hooks import (
+    check_workspace_delete_hooks,
+    run_workspace_delete_hooks,
+)
 from tracecat.workspaces.schemas import (
     WorkspaceSearch,
     WorkspaceUpdate,
@@ -408,7 +411,8 @@ class WorkspaceService(BaseOrgService):
         result = await self.session.execute(statement)
         workspace = result.scalar_one()
 
-        if await has_managed_sns_sources(self.session, [workspace.id]):
+        target_workspace_id = workspace.id
+        if await has_managed_sns_sources(self.session, [target_workspace_id]):
             raise TracecatManagementError(
                 "Cannot delete this workspace while managed SNS event sources"
                 " still exist or are tearing down. Delete them and wait for"
@@ -418,14 +422,23 @@ class WorkspaceService(BaseOrgService):
             type="service",
             service_id="tracecat-service",
             organization_id=self.organization_id,
-            workspace_id=workspace.id,
+            workspace_id=target_workspace_id,
             scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-service"],
         )
 
         try:
-            # Run extension delete hooks inside the workspace-deletion transaction
-            # before irreversible external cleanup (Temporal schedules) or row deletion.
-            await run_workspace_delete_hooks(self.session, workspace.id)
+            refusals = await check_workspace_delete_hooks(
+                self.session, target_workspace_id
+            )
+            if refusals:
+                self.logger.warning(
+                    "Workspace deletion refused by workspace delete hooks",
+                    workspace_id=str(target_workspace_id),
+                    hooks=[refusal.hook_name for refusal in refusals],
+                )
+                raise TracecatManagementError(
+                    "; ".join(dict.fromkeys(refusal.reason for refusal in refusals))
+                )
 
             # Delete Temporal schedules before workspace deletion
             schedule_service = WorkflowSchedulesService(
@@ -443,6 +456,11 @@ class WorkspaceService(BaseOrgService):
             )
             await case_fields_service.drop_workspace_schema()
             await self.session.delete(workspace)
+            await self.session.flush()
+            # Run extension delete hooks last inside the transaction, right
+            # before commit, so earlier teardown or flush errors leave external
+            # extension state untouched.
+            await run_workspace_delete_hooks(self.session, target_workspace_id)
             await self.session.commit()
         except Exception:
             await self.session.rollback()
