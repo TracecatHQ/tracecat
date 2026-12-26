@@ -157,6 +157,7 @@ from tracecat.auth.dependencies import (
 from tracecat.auth.discovery import router as auth_discovery_router
 from tracecat.auth.enums import AuthType
 from tracecat.auth.mfa.router import router as mfa_router
+from tracecat.auth.oauth_login import get_oauth_login_router
 from tracecat.auth.oidc import create_platform_oauth_client, oidc_auth_type_enabled
 from tracecat.auth.router import router as users_router
 from tracecat.auth.saml import router as saml_router
@@ -1347,13 +1348,9 @@ def create_app(**kwargs) -> FastAPI:
         redirect_url = f"{config.TRACECAT__PUBLIC_APP_URL}/auth/oauth/callback"
         logger.info("OAuth redirect URL", url=redirect_url)
         app.include_router(
-            fastapi_users.get_oauth_router(
+            get_oauth_login_router(
                 oauth_client,
-                auth_backend,
-                get_user_auth_secret(),
-                # XXX(security): See https://fastapi-users.github.io/fastapi-users/13.0/configuration/oauth/#existing-account-association
-                associate_by_email=True,
-                is_verified_by_default=True,
+                state_secret=get_user_auth_secret(),
                 # Points the user back to the login page
                 redirect_url=redirect_url,
             ),

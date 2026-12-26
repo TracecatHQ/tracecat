@@ -30983,6 +30983,10 @@ export type $OpenApiTs = {
          * Validation Error
          */
         422: HTTPValidationError
+        /**
+         * Bad Gateway
+         */
+        502: ErrorModel
       }
     }
   }

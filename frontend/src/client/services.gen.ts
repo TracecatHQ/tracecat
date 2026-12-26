@@ -7927,6 +7927,7 @@ export const authOauthOidcDatabaseCallback = (
     errors: {
       400: "Bad Request",
       422: "Validation Error",
+      502: "Bad Gateway",
     },
   })
 }

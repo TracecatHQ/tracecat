@@ -26,3 +26,10 @@ class AuthErrorCode(StrEnum):
     """Machine-readable codes for login failures surfaced to the sign-in UI."""
 
     SAML_ENFORCED = "saml_enforced"
+
+
+class OAuthLoginErrorCode(StrEnum):
+    """Why an OAuth login failed at the provider, returned as the error detail."""
+
+    SIGN_IN_FAILED = "OAUTH_SIGN_IN_FAILED"
+    PROVIDER_UNAVAILABLE = "OAUTH_PROVIDER_UNAVAILABLE"
