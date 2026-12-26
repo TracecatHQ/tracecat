@@ -1242,16 +1242,42 @@ class TriggersService(BaseWorkspaceService):
         *,
         builtin_targets_only: bool = False,
     ) -> None:
-        """Require the right to run every target online-bound to these triggers."""
-        stmt = select(TriggerBinding.target_type).where(
+        """Require the right to run every target online-bound to these triggers.
+
+        Unless ``builtin_targets_only`` is set, also follows each online
+        binding's ``target_trigger_id`` one level and requires the execute
+        scopes of that trigger's online bindings, ignoring that trigger's own
+        status.
+        """
+        stmt = select(
+            TriggerBinding.target_type, TriggerBinding.target_trigger_id
+        ).where(
             TriggerBinding.workspace_id == self.workspace_id,
             TriggerBinding.trigger_id.in_(trigger_ids),
             TriggerBinding.status == TriggerStatus.ONLINE.value,
         )
         if builtin_targets_only:
             stmt = stmt.where(TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES))
-        target_types = await self.session.scalars(stmt.distinct())
-        for target_type in target_types:
+        rows = (await self.session.execute(stmt.distinct())).tuples().all()
+        target_types = {target_type for target_type, _ in rows}
+        if not builtin_targets_only:
+            chained_trigger_ids = {
+                target_trigger_id
+                for _, target_trigger_id in rows
+                if target_trigger_id is not None
+            }
+            if chained_trigger_ids:
+                chained_types = await self.session.scalars(
+                    select(TriggerBinding.target_type)
+                    .where(
+                        TriggerBinding.workspace_id == self.workspace_id,
+                        TriggerBinding.trigger_id.in_(chained_trigger_ids),
+                        TriggerBinding.status == TriggerStatus.ONLINE.value,
+                    )
+                    .distinct()
+                )
+                target_types.update(chained_types)
+        for target_type in sorted(target_types):
             if (scope := execute_scope_for(target_type)) is not None:
                 check_scopes(self.role, scope)
 
