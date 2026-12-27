@@ -41,10 +41,6 @@ You must have the "Organization Admin" role to add and manage the custom registr
     Go to Settings > Organization > Custom registry > Repository, click "Add SSH key" in the SSH key section, and paste the private key.
     The name is fixed to `github-ssh-key` and the environment to `default`. Tracecat looks the registry key up by this exact name, whichever Git host you use.
     To rotate the key, click "Replace SSH key" in the same section.
-
-    <Frame>
-      ![SSH key dialog](/img/custom-actions/github-ssh-key.png)
-    </Frame>
   </Step>
   <Step title="Add registry to Tracecat">
     Go to Settings > Organization > Custom registry > Repository.
@@ -63,10 +59,6 @@ You must have the "Organization Admin" role to add and manage the custom registr
 
     Click "Sync from remote" in the page header and confirm to sync `HEAD`.
     If the page shows an SSH error, check that the SSH key section on the Repository page lists `github-ssh-key` and that its public key is installed on the repository.
-
-    <Frame>
-      ![Sync from remote](/img/custom-actions/sync-from-remote.png)
-    </Frame>
   </Step>
 </Steps>
 
@@ -91,10 +83,6 @@ Each sync creates a version pinned to its source commit.
 On the Versions page, every row shows the commit, its message and author, its status (`Current`, `Synced`, or `Not synced`), and when you last synced it.
 
 Open the row menu to act on a version.
-
-<Frame>
-  ![Version actions](/img/custom-actions/change-commit.png)
-</Frame>
 
 - "Sync this commit" syncs a commit you have not synced yet.
 - "Promote" makes an already-synced version the current one. Promote an earlier version to roll back.

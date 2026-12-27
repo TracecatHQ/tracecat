@@ -33,7 +33,7 @@ Viewers cannot sync.
     Open `Settings`, then `Git providers` under `Organization` (`/organization/vcs`).
 
     <Frame>
-      ![Organization Git providers with GitHub, GitLab, and Bitbucket connections](/img/manage-platform/git-sync-settings.png)
+      ![Git providers settings page](/img/manage-platform/git-sync-settings.png)
     </Frame>
   </Step>
   <Step title="Connect your provider">
@@ -83,13 +83,13 @@ Viewers cannot sync.
 <Steps>
   <Step title="Open workspace Git sync">
     Open `Git sync` in the workspace sidebar, then choose a `Provider` configured by your organization admin.
+
+    <Frame>
+      ![Git sync page](/img/manage-platform/git-sync-page.png)
+    </Frame>
   </Step>
   <Step title="Connect the repository">
     Paste the repository's SSH clone URL and click `Connect`. For GitHub, you can also choose a repository from the GitHub App installation list.
-
-    <Frame>
-      ![Connect a repository with a GitLab provider and SSH clone URL](/img/manage-platform/git-sync-connect.png)
-    </Frame>
 
     | Provider | Accepted URL |
     | --- | --- |
@@ -110,10 +110,6 @@ Click `Edit` beside the repository name.
 - `Branch` sets the base branch for new exports and the commit list for pulls. A stored URL ending in `@branch` pins that branch; without the suffix, Tracecat uses the repository default.
 - `Change` edits the SSH URL. Click `Save` to apply it. Changing the repository or pinned branch clears the current previews.
 - `Disconnect` stops push and pull until you connect a repository again. It preserves workspace and repository content.
-
-<Frame>
-  ![Repository connection editor with an SSH URL, branch selector, and disconnect action](/img/manage-platform/git-sync-edit-repository.png)
-</Frame>
 
 ## What an export contains
 

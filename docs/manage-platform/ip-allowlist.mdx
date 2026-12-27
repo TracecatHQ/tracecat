@@ -22,8 +22,6 @@ Select `Create allowlist`. The dialog takes:
 - `Description`: optional. Record the owner and purpose so you can retire the entry later.
 - `Allowed IP ranges`: one or more IPv4 or IPv6 addresses or CIDR ranges, one per line. Tracecat canonicalizes each range, so `10.0.0.5/8` becomes `10.0.0.0/8`, and drops duplicates.
 
-![Create IP allowlist dialog](/img/manage-platform/ip-allowlist-create.png)
-
 An organization holds up to 100 allowlists with up to 50 ranges each. Edit or delete an allowlist from its row. Changes apply to new requests within 30 seconds on every API replica.
 
 ## Enforce the allowlist

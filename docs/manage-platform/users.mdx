@@ -27,8 +27,6 @@ A password must be at least `TRACECAT__AUTH_MIN_PASSWORD_LENGTH` characters long
 
 Registration and SSO create the account without an organization membership. Until an invitation or a superadmin grants one, the user sees `No organization access yet` after sign-in. That screen lists any pending invitations for their email and a `Sign out` button.
 
-![No organization access screen](/img/manage-platform/users-no-org-access.png)
-
 In a single-tenant deployment, a superadmin account joins the default organization as `organization-owner` at registration. With `TRACECAT__EE_MULTI_TENANT=true`, no account joins an organization automatically at registration. In both modes, registering through an invitation link joins that invitation's organization.
 
 ## Invite a member
@@ -41,10 +39,6 @@ Inviting requires `org:member:invite`, which `organization-owner` and `organizat
   </Step>
   <Step title="Enter the email and role grants">
     Enter the invitee's `Email`. Under `Role grants`, pick a scope and a role for each row. The scope is `Organization-wide` or one workspace. Click `Add grant` for another scope.
-
-    <Frame>
-      ![Invite member dialog with an email, a group, and two role grants](/img/manage-platform/users-invitations.png)
-    </Frame>
 
     An invitation needs at least one role grant and takes one grant per scope. A workspace scope offers workspace roles only. `Groups` appears with [custom roles and groups](/manage-platform/custom-roles#invite-a-member-into-groups).
   </Step>

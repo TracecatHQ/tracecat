@@ -10,6 +10,8 @@ icon: "lock"
 
 SCIM lets your identity provider (IdP) create, update, and remove Tracecat users and sync group membership. You manage it in Settings > Organization > SCIM.
 
+![SCIM settings page](/img/authentication/scim/settings.png)
+
 SCIM provisioning requires the access control add-on and the `org:scim:manage` scope. Organization owners and admins hold this scope by default. Only organization owners can generate or rotate the SCIM token, which requires the owner-only `org:scim:token` scope.
 
 ## How provisioning works
@@ -29,8 +31,6 @@ In Settings > Organization > SCIM, select `Generate token`. The `Copy SCIM crede
 - `Bearer token`: shown once. Copy it before you close the dialog.
 
 Your IdP sends the token as `Authorization: Bearer <token>` on every request. If your organization enforces an [IP allowlist](/manage-platform/ip-allowlist), add your IdP's egress addresses to it; Tracecat rejects SCIM requests from other addresses with `403`.
-
-![Copy SCIM credentials dialog with the bearer token hidden](/img/authentication/scim/credentials.png)
 
 ### Okta
 
@@ -111,8 +111,6 @@ The `Group mappings` table lists pushed IdP groups, with an arrow pointing to ea
 
 You can map several IdP groups to the same Tracecat group. Their memberships combine. An unmapped IdP group grants no group access.
 
-![Pending SCIM connection with three draft mappings and one unmapped IdP group](/img/authentication/scim/draft-mappings.png)
-
 Drafts remain on the current page until you apply or discard them. Reloading or leaving the page discards unapplied changes.
 
 When a mapping applies, your IdP takes over membership of the Tracecat group:
@@ -138,19 +136,13 @@ While the status is `Pending`, select `Review and activate` at the bottom of the
     Activation removes existing organization members that your IdP pushed as inactive, including their direct roles and manual group memberships in this organization.
 </Warning>
 
-![SCIM activation review showing organization removals and combined group membership changes](/img/authentication/scim/activation-review.png)
-
 The status changes to `Active`. Subsequent IdP pushes apply as they arrive.
-
-![Active SCIM connection with applied group mappings](/img/authentication/scim/active.png)
 
 ## Change active mappings
 
 Use the same group dropdowns to add or remove mappings. Changes stay as drafts until you select `Review changes` below the table.
 
 Check who loses access and each Tracecat group's added and removed member counts, then select `Apply N changes`. Select `Cancel` to return to your drafts.
-
-![Review of active mapping changes showing access removal and conversion to manual membership](/img/authentication/scim/mapping-review.png)
 
 ## Deprovisioning
 

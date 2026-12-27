@@ -15,10 +15,6 @@ Use the `Push` tab to push the full workspace configuration.
 <Steps>
   <Step title="Choose a branch and commit message">
     On the `Push` tab, use the branch picker beside `Into` to choose an existing branch or enter a new branch name and click `Create`. Enter a commit message. New branches start from the base branch. Tracecat blocks direct pushes to both the base branch and the repository default branch.
-
-    <Frame>
-      ![Git sync Push tab with grouped resource changes, target branch, and commit message](/img/manage-platform/git-sync-workspace-push.png)
-    </Frame>
   </Step>
   <Step title="Preview changes">
     Click `Preview` to compare with the target branch, or the base branch when creating a branch. Expand a resource group to review its file changes. Use `Preview again` after making more edits.
@@ -29,10 +25,6 @@ Use the `Push` tab to push the full workspace configuration.
     - Tracecat commits only changed files and deletes stale files.
     - Tracecat reuses an open pull request on the same branch.
     - The pull request body names the workspace and the publishing user's email.
-
-    <Frame>
-      ![Git sync push complete with a link to the new merge request](/img/manage-platform/git-sync-push-complete.png)
-    </Frame>
   </Step>
   <Step title="Review the pull request">
     Open the link to review the change in your provider. Each resource is a readable file, so reviewers see workflow definitions, scripts, and schemas as ordinary diffs. See [What an export contains](/gitops/workspace-git-sync#what-an-export-contains) for the folder layout.
@@ -56,31 +48,9 @@ Use the `Push` tab to push the full workspace configuration.
 
 Each resource list page has its own `Push` button, which exports that resource type plus everything it references onto its own branch.
 
-<Tabs>
-  <Tab title="Tables">
-    <Frame>
-      ![Push tables dialog showing the source, target branch, and resulting pull request](/img/manage-platform/git-sync-resource-push-tables.png)
-    </Frame>
-  </Tab>
-  <Tab title="Case fields">
-    <Frame>
-      ![Push case custom fields dialog showing the source, target branch, and resulting pull request](/img/manage-platform/git-sync-resource-push-case-fields.png)
-    </Frame>
-  </Tab>
-  <Tab title="Skills">
-    <Frame>
-      ![Push skills dialog showing the source, target branch, and resulting pull request](/img/manage-platform/git-sync-resource-push-skills.png)
-    </Frame>
-  </Tab>
-</Tabs>
-
 ### Push a single workflow
 
 From the workflow builder's `Publish` dropdown, choose `Open PR` or `Push directly`; a direct push commits to the selected branch with no pull request.
-
-<Frame>
-  ![Workflow builder Publish dropdown with Open PR and Push directly options](/img/manage-platform/git-sync-workflow-publish.png)
-</Frame>
 
 ## Pull a commit
 
@@ -89,17 +59,9 @@ A merged pull request changes nothing in a workspace until you or your pipeline 
 <Steps>
   <Step title="Choose a commit">
     On the `Pull` tab, use the commit picker beside `From` to choose a commit from the base branch.
-
-    <Frame>
-      ![Git sync Pull tab with grouped changes, commit selector, and schedule-overwrite control](/img/manage-platform/git-sync-workspace-pull.png)
-    </Frame>
   </Step>
   <Step title="Preview changes">
     Click `Preview` to dry-run the pull. If Tracecat cannot resolve a model, MCP integration, or secret store, choose its target in the matching dialog, then click `Save and preview again`. Use `Choose matches` to reopen unresolved choices. Resolve any validation errors before pulling.
-
-    <Frame>
-      ![Match model and MCP references before pulling a commit](/img/manage-platform/git-sync-manual-matching.jpg)
-    </Frame>
   </Step>
   <Step title="Apply">
     Click `Pull into <workspace>`; the button includes the change count after a preview. Tracecat enables it only after a successful preview for the same commit and options. A pull updates matching workspace resources and leaves schedules untouched unless you check `Overwrite schedules`. Changing the commit, schedule option, or reference matches requires another preview.

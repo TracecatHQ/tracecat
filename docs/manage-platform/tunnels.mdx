@@ -189,17 +189,9 @@ These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Creat
 <Steps>
   <Step title="Create the tunnel">
     Open **Settings** from the sidebar, select **Tunnels** under **Workspace** and select **Create tunnel**. Enter a name, such as `onprem-splunk`, and list one target per line as `host:port`, or `host:port,port` for several ports. Use the exact hostname your workflows will call; wildcards and CIDR ranges are rejected. Select **Create tunnel**.
-
-    <Frame>
-      <img src="/img/manage-platform/tunnels-create.png" alt="Create a tunnel with splunk.internal:8089 as the target" />
-    </Frame>
   </Step>
   <Step title="Copy the site connector credentials">
     Tracecat shows the site connector command once. It contains the site ID, the site secret, and the Pangolin endpoint. Copy it, and store the secret in your secrets manager.
-
-    <Frame>
-      <img src="/img/manage-platform/tunnels-install-command.png" alt="One-time site connector command" />
-    </Frame>
   </Step>
   <Step title="Run the site connector on your host">
     On the host inside your network, run the connector (Newt) with the values from the command. With Docker:
@@ -216,10 +208,6 @@ These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Creat
   </Step>
   <Step title="Check the tunnel status">
     Back on the **Tunnels** page, the tunnel shows **Site online** once the connector connects and **Gateway ready** once Tracecat's gateway for the tunnel is running. Both must be green before actions can use the tunnel.
-
-    <Frame>
-      <img src="/img/manage-platform/tunnels-status.png" alt="Tunnel status on the Tunnels page" />
-    </Frame>
   </Step>
   <Step title="Add your internal CA">
     If an internal CA signs the service's certificate, open **Secrets**, select **Create secret**, name it `ca_cert`, set **Type** to **CA certificate**, and paste the PEM certificate. See [Use TLS with private services](#use-tls-with-private-services).
@@ -227,19 +215,10 @@ These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Creat
   <Step title="Call the internal URL from a workflow">
     In a workflow, add a **HTTP request** (`core.http_request`) action. Set **URL** to the internal URL, such as `https://splunk.internal:8089/services/server/info?output_mode=json`, and **Method** to `GET`. In the action's **Control flow** tab, set **Tunnel** to `onprem-splunk`.
 
-    <Frame>
-      <img src="/img/manage-platform/tunnels-action-tunnel.png" alt="Tunnel selected in the action's Control flow tab" />
-    </Frame>
-
     To route every action in the workflow, set **Default tunnel** in the workflow settings instead. An action's own **Tunnel** overrides the default.
-
-    <Frame>
-      <img src="/img/manage-platform/tunnels-workflow-default.png" alt="Default tunnel in the workflow settings" />
-    </Frame>
   </Step>
   <Step title="Run the workflow">
     Save, then run the workflow. The action's result shows the response from the internal service.
-
   </Step>
 </Steps>
 
@@ -256,7 +235,6 @@ Integration actions that make HTTP requests, such as **Splunk: Search events** (
   </Step>
   <Step title="Run the workflow">
     The action returns the search results.
-
   </Step>
 </Steps>
 
@@ -394,9 +372,6 @@ Nothing else changes. Agents, tools, and MCP servers without a tunnel keep conne
   </Step>
   <Step title="Pick the tunnel">
     Set **Server URI** to the server's private URL. Under **Use tunnel (optional)**, pick your tunnel. Click **Test** to check the connection, then click **Connect** for a new server or **Update** for an existing one.
-    <Frame>
-      <img src="/img/manage-platform/tunnels-mcp-server.png" alt="Use tunnel (optional) set to onprem in the Edit MCP server dialog" />
-    </Frame>
     If the server's host and port aren't an allowed target of the tunnel, Tracecat rejects the save.
   </Step>
   <Step title="Use the server in an agent">
@@ -418,9 +393,6 @@ Only **URL (HTTP/SSE)** servers can use a tunnel.
   </Step>
   <Step title="Pick a tunnel next to the tool">
     Each tool has a tunnel menu between its name and its approval setting (**Auto** or **Needs approval**). Open the menu and pick your tunnel. To go back to connecting directly, pick **No tunnel**.
-    <Frame>
-      <img src="/img/manage-platform/tunnels-agent-tool-tunnel.png" alt="Tunnel menu next to a Sublime tool, with No tunnel and onprem options" />
-    </Frame>
   </Step>
   <Step title="Save the agent">
     Click **Save version**. New runs and chats with the agent use the tunnel for that tool.
@@ -454,9 +426,6 @@ Only the listed tools use a tunnel. An action's `tunnel` field and the workflow'
   </Step>
   <Step title="Remove the tunnel where it's used">
     If the tunnel is still in use, Tracecat lists every MCP server, agent, and workflow that uses it, and **Delete** stays disabled. For each agent and workflow, the list also shows which tool or action uses the tunnel. Click each one to open it, then remove the tunnel or pick another one.
-    <Frame>
-      <img src="/img/manage-platform/tunnels-delete-in-use.png" alt="Delete dialog listing an MCP server, an agent, and a workflow that use the tunnel" />
-    </Frame>
   </Step>
   <Step title="Delete it">
     Once nothing uses the tunnel, open its menu again and click **Delete**.
@@ -482,10 +451,6 @@ If an internal CA signs the certificate, add the CA to the workspace:
 <Steps>
   <Step title="Create a CA certificate credential">
     In the workspace, open **Secrets** and select **Create secret**. Name the secret `ca_cert`, set **Type** to **CA certificate**, paste the PEM-encoded CA certificate, and select **Create secret**. Tracecat stores it as the `CA_CERTIFICATE` key.
-
-    <Frame>
-      <img src="/img/manage-platform/tunnels-ca-certificate.png" alt="Create a CA certificate credential" />
-    </Frame>
   </Step>
   <Step title="Keep certificate verification on">
     `core.http_request`, `core.http_poll`, and `core.http_paginate` load the `ca_cert` credential automatically. Leave `verify_ssl` set to `true`; requests then fail if the certificate does not chain to your CA or does not match the hostname.

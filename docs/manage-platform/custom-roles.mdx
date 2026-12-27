@@ -25,10 +25,6 @@ Creating a role requires `org:rbac:create`.
   <Step title="Name the role and set permissions">
     Enter a `Role name` and an optional `Description`. Set a level for each category under `Permissions`, or expand a category to select individual scopes.
 
-    <Frame>
-      ![Create role dialog with read access to workflows and write access to cases](/img/manage-platform/rbac-create-role.png)
-    </Frame>
-
     | Category | Levels |
     | --- | --- |
     | Workflows, Forms, Agents | None, Read, Write, Execute, Admin, Custom |
@@ -42,7 +38,7 @@ Creating a role requires `org:rbac:create`.
     Click `Create role`. The role appears in the list with its scope count and description. Expand a row to see its scopes.
 
     <Frame>
-      ![Roles tab with a custom role expanded to show its scopes](/img/manage-platform/rbac-roles.png)
+      ![Roles view on the Members page](/img/manage-platform/rbac-roles.png)
     </Frame>
   </Step>
 </Steps>
@@ -69,15 +65,11 @@ Tracecat refuses deleting a role that is in use:
     Click the group's row. It expands to a `Members` section and a `Roles` section.
 
     <Frame>
-      ![Groups tab with a group expanded to show its members and roles](/img/manage-platform/rbac-groups.png)
+      ![Groups view on the Members page](/img/manage-platform/rbac-groups.png)
     </Frame>
   </Step>
   <Step title="Add members">
     Click `Add members`. Search by email or name, tick the members to add, then click `Add N members`. The header checkbox selects every listed member.
-
-    <Frame>
-      ![Add members dialog with two members selected](/img/manage-platform/rbac-group-add-members.png)
-    </Frame>
 
     The dialog lists organization members who are not in the group. Pending invitations are not listed. When some members fail, the dialog stays open with those members selected.
 
@@ -106,10 +98,6 @@ The invite dialog shows `Groups` when you hold `org:rbac:update` and `org:rbac:r
   </Step>
   <Step title="Select groups">
     Open `Groups` and tick each group the invitee joins.
-
-    <Frame>
-      ![Invite member dialog with a group selected above the role grants](/img/manage-platform/users-invitations.png)
-    </Frame>
   </Step>
   <Step title="Add role grants and send">
     Add at least one row under `Role grants`, then click `Send invitation`.

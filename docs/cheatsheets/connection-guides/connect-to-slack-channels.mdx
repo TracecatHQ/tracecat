@@ -35,8 +35,6 @@ You need a [saved preset](/agents/ai-preset-agent#configure-a-preset) with `Use 
 2. Under `Agent for DMs and unlisted channels`, choose an agent. The list shows agents with `Use in chat` on. This agent answers direct messages, so anyone in your Slack workspace can use its tools.
 3. Click `Continue in Slack`. In the same browser, select your Slack workspace and click `Allow`. Tracecat lists `Tracecat for Slack` on the Channels page.
 
-![Add Tracecat sheet](/img/connection-guides/slack-channels/slack-add-tracecat.png)
-
 Run `/invite @Tracecat` in a channel whose members should have access to the agent's tools and approvals, then send `@Tracecat What can you help me with?`. Mention the bot in the thread to continue.
 
 <Accordion title="Can't install the app?">
@@ -53,15 +51,11 @@ Run `/invite @Tracecat` in a channel whose members should have access to the age
 - To add a channel the bot isn't in yet, click `Add channel to Tracecat for Slack`, pick the channel, choose the agent, and click `Add channel`. Then run `/invite @Tracecat` in that channel.
 - To return a channel to the default agent, click its delete icon.
 
-![Channels table with per-channel agents](/img/connection-guides/slack-channels/slack-channel-routing.png)
-
 New threads use the new agent. Threads already started keep their agent.
 
 ## Manage a bot
 
 Click `Manage` on a bot to change its default agent, who can use it, and its connection.
-
-![Manage bot sheet](/img/connection-guides/slack-channels/slack-bot-manage.png)
 
 `Who can use this bot` applies to every agent the bot serves. Members link their Slack account by signing in to Tracecat.
 
@@ -89,7 +83,6 @@ Each custom bot is its own Slack app and counts toward [Slack's installation lim
 4. Click `Connect to Slack` and approve. In Slack, invite the bot by name with `/invite`, then mention it to start a thread.
 
 <div style={{ marginBottom: "0.75rem" }}>
-  ![Custom Slack app dialog](/img/connection-guides/slack-channels/slack-custom-bot.png)
 </div>
 
 <Accordion title="Socket Mode tokens and manual app setup">
@@ -130,7 +123,6 @@ Set `TRACECAT__PUBLIC_API_URL` on the API service before creating the app, for e
 3. Click `Save`. The card shows `Ready`.
 
 <div style={{ marginBottom: "0.75rem" }}>
-  ![Platform Slack app credentials](/img/connection-guides/slack-channels/platform-slack-app-credentials.png)
 </div>
 
 <Accordion title="Manual app setup">
@@ -146,8 +138,6 @@ Skip this unless Slack workspaces other than the one where you created the app n
 1. Click `Open Manage Distribution`. In Slack, complete the checklist and click `Activate Public Distribution`.
 2. Return to Tracecat and tick `Turn on public distribution (optional)`.
 3. Optional: click `Download logo`, upload it in Slack under `Display Information`, and tick that step.
-
-![Public distribution and icon steps](/img/connection-guides/slack-channels/platform-slack-app-distribution.png)
 
 Slack Marketplace listings require HTTP. See [Slack's distribution requirements](https://docs.slack.dev/app-management/distribution/), [Socket Mode limitations](https://docs.slack.dev/apis/events-api/using-socket-mode/), and [API rate limits](https://docs.slack.dev/apis/web-api/rate-limits/).
 
