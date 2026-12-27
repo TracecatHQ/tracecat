@@ -21,9 +21,8 @@ A table trigger starts its workflows and agents for each row inserted into or up
 Every target receives the table's rows, so each change also needs `table:read`:
 
 - Create a table trigger: `trigger:create` and `table:read`.
-- Change its settings: `trigger:update` and `table:read`.
+- Change its settings or put it online or offline: `trigger:update` and `table:read`.
 - Add a target or put one online: `trigger:update`, `table:read`, and that target's `workflow:execute` or `agent:execute`.
-- Put the trigger online, or change the settings of an online trigger: `trigger:update` and the `workflow:execute` or `agent:execute` scope of each online target.
 
 ## Column conditions
 

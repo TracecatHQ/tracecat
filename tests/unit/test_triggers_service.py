@@ -1106,12 +1106,15 @@ async def test_making_a_binding_live_needs_the_right_to_run_its_target(
     assert off.instruction == "i"
 
 
-async def test_turning_on_or_repointing_what_runs_a_target_needs_its_scope(
+async def test_updating_trigger_or_source_with_connected_agent_needs_only_trigger_update(
     service: TriggersService,
     session: AsyncSession,
     svc_role: Role,
     preset: AgentPreset,
 ) -> None:
+    """Once a target is connected, switching the trigger or source on or
+    editing it needs only ``trigger:update`` — not the target's execute scope.
+    Connecting a target or turning a binding on still requires it."""
     source = await service.create_event_source(
         EventSourceCreate(name="bucket", config=_sns(), status=TriggerStatus.ONLINE)
     )
@@ -1127,6 +1130,26 @@ async def test_turning_on_or_repointing_what_runs_a_target_needs_its_scope(
             )
         ),
     )
+    offline_agent_preset = AgentPreset(
+        workspace_id=svc_role.workspace_id,
+        name="Other",
+        slug=f"other-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    session.add(offline_agent_preset)
+    await session.commit()
+    offline_binding = await service.create_binding(
+        trigger.id,
+        TriggerBindingCreate(
+            target=AgentBindingTarget(
+                type=TriggerTargetType.AGENT,
+                agent_preset_id=offline_agent_preset.id,
+                instruction="i",
+            ),
+            status=TriggerStatus.OFFLINE,
+        ),
+    )
     configurer = TriggersService(
         session,
         svc_role.model_copy(
@@ -1138,60 +1161,74 @@ async def test_turning_on_or_repointing_what_runs_a_target_needs_its_scope(
         ),
     )
 
-    # The trigger is offline with a live agent binding: turning it on runs the agent.
-    with pytest.raises(ScopeDeniedError):
-        await configurer.update_trigger(
-            trigger.id, TriggerUpdate(status=TriggerStatus.ONLINE)
-        )
-    # Renaming needs nothing more.
-    await configurer.update_trigger(trigger.id, TriggerUpdate(name="renamed"))
-
-    await service.update_trigger(trigger.id, TriggerUpdate(status=TriggerStatus.ONLINE))
-    # Changing which events an online trigger matches, or pointing its source at
-    # another topic, decides what the agent runs on.
-    with pytest.raises(ScopeDeniedError):
-        await configurer.update_trigger(
-            trigger.id,
-            TriggerUpdate(config=config.model_copy(update={"key_prefix": "x/"})),
-        )
-    with pytest.raises(ScopeDeniedError):
-        await configurer.update_event_source(
-            source.id, EventSourceUpdate(config=_sns(f"{TOPIC}-attacker"))
-        )
-    # Setting or clearing the bucket pin changes which events reach the agent.
-    with pytest.raises(ScopeDeniedError):
-        await configurer.update_event_source(
-            source.id, EventSourceUpdate(config=_sns(bucket="my-bucket"))
-        )
-    # Saving the config unchanged does not.
-    await configurer.update_event_source(source.id, EventSourceUpdate(config=_sns()))
-    await service.update_event_source(
-        source.id, EventSourceUpdate(config=_sns(bucket="my-bucket"))
+    # Switching the trigger online and editing it works without agent:execute.
+    online = await configurer.update_trigger(
+        trigger.id, TriggerUpdate(status=TriggerStatus.ONLINE)
     )
-    with pytest.raises(ScopeDeniedError):
-        await configurer.update_event_source(
-            source.id, EventSourceUpdate(config=_sns())
-        )
-    await service.update_event_source(source.id, EventSourceUpdate(config=_sns()))
-    await service.update_event_source(
+    assert online.status == TriggerStatus.ONLINE
+    edited = await configurer.update_trigger(
+        trigger.id,
+        TriggerUpdate(
+            name="renamed",
+            config=config.model_copy(update={"key_prefix": "x/"}),
+        ),
+    )
+    assert edited.name == "renamed"
+
+    # Editing or toggling the source works without agent:execute too.
+    await configurer.update_event_source(
+        source.id, EventSourceUpdate(config=_sns(f"{TOPIC}-2", bucket="my-bucket"))
+    )
+    await configurer.update_event_source(
+        source.id, EventSourceUpdate(config=_sns(f"{TOPIC}-2"))
+    )
+    await configurer.update_event_source(
         source.id, EventSourceUpdate(status=TriggerStatus.OFFLINE)
     )
+    reopened = await configurer.update_event_source(
+        source.id, EventSourceUpdate(status=TriggerStatus.ONLINE)
+    )
+    assert reopened.status == TriggerStatus.ONLINE
+
+    # Connecting an agent or turning an agent binding online is still refused.
+    third_preset = AgentPreset(
+        workspace_id=svc_role.workspace_id,
+        name="Third",
+        slug=f"third-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    session.add(third_preset)
+    await session.commit()
     with pytest.raises(ScopeDeniedError):
-        await configurer.update_event_source(
-            source.id, EventSourceUpdate(status=TriggerStatus.ONLINE)
+        await configurer.create_binding(
+            trigger.id,
+            TriggerBindingCreate(
+                target=AgentBindingTarget(
+                    type=TriggerTargetType.AGENT,
+                    agent_preset_id=third_preset.id,
+                    instruction="i",
+                )
+            ),
+        )
+    with pytest.raises(ScopeDeniedError):
+        await configurer.update_binding(
+            trigger.id,
+            offline_binding.id,
+            TriggerBindingUpdate(status=TriggerStatus.ONLINE),
+        )
+    with pytest.raises(ScopeDeniedError):
+        await configurer.update_binding(
+            trigger.id,
+            offline_binding.id,
+            TriggerBindingUpdate(instruction="changed"),
         )
 
-    # Switching things off stays open to trigger:update alone.
+    # Switching the trigger off stays open to trigger:update alone.
     off = await configurer.update_trigger(
         trigger.id, TriggerUpdate(status=TriggerStatus.OFFLINE)
     )
     assert off.status == TriggerStatus.OFFLINE
-    # With no online trigger on it, the source can be turned on and moved.
-    moved = await configurer.update_event_source(
-        source.id,
-        EventSourceUpdate(config=_sns(f"{TOPIC}-2"), status=TriggerStatus.ONLINE),
-    )
-    assert moved.status == TriggerStatus.ONLINE
 
 
 def test_long_topic_names_are_accepted() -> None:
@@ -1228,7 +1265,7 @@ async def test_gated_writes_take_the_workspace_config_lock(
     workflow: Workflow,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Writes whose scope check reads other rows serialize on one lock."""
+    """Trigger config writes serialize on one workspace lock."""
     trigger_id = await _trigger(service)
     source_id = _os((await service.get_trigger(trigger_id)).config).source_id
     keys: list[int] = []

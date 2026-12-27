@@ -333,7 +333,7 @@
 <ResponseField name="update_event_source" type="tool">
   Rename an event source, replace its config, or take it online or offline.
 
-  Requires `trigger:update` and the `object_triggers` plan feature; turning a source online, or changing the config of one that is or becomes online, also needs `workflow:execute` or `agent:execute` for the targets its online triggers start. Omitted arguments keep their saved values. There is no delete tool: take a source offline instead. Changing an `aws_sns` topic ARN resets the subscription to pending; changing `bucket` does not. For `aws_sns_managed`, `region` cannot change; a new `bucket` or `aws_account_id` sets `provisioning_status` back to `pending`, and sending the same config to a `failed` source retries provisioning. Returns the source as `get_event_source` does.
+  Requires `trigger:update` and the `object_triggers` plan feature. Omitted arguments keep their saved values. There is no delete tool: take a source offline instead. Changing an `aws_sns` topic ARN resets the subscription to pending; changing `bucket` does not. For `aws_sns_managed`, `region` cannot change; a new `bucket` or `aws_account_id` sets `provisioning_status` back to `pending`, and sending the same config to a `failed` source retries provisioning. Returns the source as `get_event_source` does.
 </ResponseField>
 
 <ResponseField name="list_triggers" type="tool">
@@ -382,7 +382,7 @@
 <ResponseField name="update_trigger" type="tool">
   Rename a trigger, replace its config, or take it online or offline.
 
-  Requires `trigger:update`; omitted arguments keep their saved values. There is no delete tool: take a trigger offline instead. Turning a trigger online, or changing an online trigger's config, also needs `workflow:execute` or `agent:execute` for the targets of its online bindings. Returns the trigger as `get_trigger` does. Per kind:
+  Requires `trigger:update`; omitted arguments keep their saved values. There is no delete tool: take a trigger offline instead. Returns the trigger as `get_trigger` does. Per kind:
   -> `schedule`: written through its schedule, so any change also needs `schedule:update`. A config replaces every schedule setting.
   -> `webhook`, `case_trigger`: written through the workflow's webhook or case trigger, so any change also needs `workflow:update` (`case_trigger` also the `case_addons` plan feature). A config sets only the settings it names. Turning `awaitable` off needs the `trigger_targets` plan feature and is refused for a managed workflow; turning it on needs the webhook's own workflow to be its only target. A case trigger with no workflow of its own needs `workflow:read` instead, and to go online `trigger_targets` and an event type.
   -> `table`: a config replaces its operations and filter. Also needs `table:read` and the `table_triggers` plan feature.

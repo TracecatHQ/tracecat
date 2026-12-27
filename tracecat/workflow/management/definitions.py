@@ -29,7 +29,6 @@ from tracecat.temporal.errors import (
     activity_error_boundary,
     raise_application_error_from_classification,
 )
-from tracecat.webhooks import service as webhook_service
 from tracecat.workflow.management.schemas import (
     GetWorkflowDefinitionActivityInputs,
     ResolveRegistryLockActivityInputs,
@@ -120,8 +119,6 @@ class WorkflowDefinitionsService(BaseWorkspaceService):
         latest_version = result.scalar_one()
         if require_initial and latest_version is not None:
             raise TracecatValidationError("Initial workflow definition already exists")
-        if latest_version is None:
-            await self._authorize_first_definition(workflow_id)
 
         version = latest_version + 1 if latest_version is not None else 1
         content = dsl.model_dump(exclude_unset=True)
@@ -143,25 +140,6 @@ class WorkflowDefinitionsService(BaseWorkspaceService):
             await self.session.flush()
         await self.session.refresh(defn)
         return defn
-
-    async def _authorize_first_definition(self, workflow_id: WorkflowID) -> None:
-        """A workflow's first definition lets its webhook take requests.
-
-        A webhook answers 404 until its own workflow has a definition, so the
-        first one (a publish, a Git sync or import, a workflow made from a
-        file) lets requests reach the webhook's other targets: the same check
-        as turning the webhook on (``authorize_webhook_reach``). Every
-        definition is created here, so no path skips it. No webhook row lock:
-        this writes no webhook row, and taking it after the workflow could
-        deadlock with a workflow delete, which removes the webhook first.
-        """
-        webhook = await webhook_service.get_webhook(
-            self.session, self.workspace_id, workflow_id
-        )
-        if webhook is not None:
-            await webhook_service.authorize_webhook_reach(
-                self.session, self.role, webhook, lock=False, only_if_online=True
-            )
 
     @require_scope("workflow:update")
     async def create_workflow_definition(

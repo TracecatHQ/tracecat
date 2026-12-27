@@ -7858,16 +7858,14 @@ async def update_event_source(
 ) -> _EventSourceResult:
     """Rename an event source, replace its config, or take it online or offline.
 
-    Requires `trigger:update` and the `object_triggers` plan feature; turning
-    a source online, or changing the config of one that is or becomes online,
-    also needs `workflow:execute` or `agent:execute` for the targets its
-    online triggers start. Omitted arguments keep their saved values. There
-    is no delete tool: take a source offline instead. Changing an `aws_sns`
-    topic ARN resets the subscription to pending; changing `bucket` does not.
-    For `aws_sns_managed`, `region` cannot change; a new `bucket` or
-    `aws_account_id` sets `provisioning_status` back to `pending`, and
-    sending the same config to a `failed` source retries provisioning.
-    Returns the source as `get_event_source` does.
+    Requires `trigger:update` and the `object_triggers` plan feature. Omitted
+    arguments keep their saved values. There is no delete tool: take a source
+    offline instead. Changing an `aws_sns` topic ARN resets the subscription
+    to pending; changing `bucket` does not. For `aws_sns_managed`, `region`
+    cannot change; a new `bucket` or `aws_account_id` sets
+    `provisioning_status` back to `pending`, and sending the same config to a
+    `failed` source retries provisioning. Returns the source as
+    `get_event_source` does.
     """
     async with _triggers_service(
         workspace_id, "update event source", "trigger:update", event_sources=True
@@ -8175,10 +8173,8 @@ async def update_trigger(
     """Rename a trigger, replace its config, or take it online or offline.
 
     Requires `trigger:update`; omitted arguments keep their saved values.
-    There is no delete tool: take a trigger offline instead. Turning a
-    trigger online, or changing an online trigger's config, also needs
-    `workflow:execute` or `agent:execute` for the targets of its online
-    bindings. Returns the trigger as `get_trigger` does. Per kind:
+    There is no delete tool: take a trigger offline instead. Returns the
+    trigger as `get_trigger` does. Per kind:
     - `schedule`: written through its schedule, so any change also needs
       `schedule:update`. A config replaces every schedule setting.
     - `webhook`, `case_trigger`: written through the workflow's webhook or

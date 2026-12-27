@@ -2,8 +2,8 @@
 
 Reads and writes go through :class:`~tracecat.triggers.service.TriggersService`,
 the service behind the Triggers tab and the MCP tools, so a pull runs the same
-checks: managed SNS enabled and the region allowed, the per-workspace cap, one
-source per SNS topic, and the right to run what an online source feeds.
+checks: managed SNS enabled and the region allowed, the per-workspace cap, and
+one source per SNS topic.
 
 A file holds what the user chose: the kind, name, status, and the topic or
 bucket. What each workspace makes for itself stays out of Git: the endpoint

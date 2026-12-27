@@ -212,14 +212,16 @@ summaries: `get_event_source` adds `endpoint_url`, `subscription_ref`,
 Results of these tools leave null fields out.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
-`create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
-`workflow:execute` or `agent:execute` for that target (and `table:read` for a
-`table` trigger's binding, since each row reaches the target): creating a binding,
-turning a binding, trigger or source online, changing an agent binding's
-instruction, or changing what an online trigger or source matches. Switching
-things off and renaming need only `trigger:update`, except for kinds written
-through their own resource (`schedule`, `webhook`, `case_trigger`), which also
-need that resource's update scope, and `table` triggers, which need
+`create_trigger_binding` need `trigger:update`. Connecting or arming a target
+also needs `workflow:execute` or `agent:execute` for that target (and
+`table:read` for a `table` trigger's binding, or `case:read` for a
+`case_trigger` binding, since each event reaches the target): creating a
+binding, turning a binding online, or changing an agent binding's instruction.
+Updating a trigger or event source (including switching it online or offline)
+needs only `trigger:update`, except for kinds written through their own
+resource (`schedule`, `webhook`, `case_trigger`), which also need that
+resource's update scope (and `case:read` when turning online or widening a
+`case_trigger` with extra targets), and `table` triggers, which need
 `table:read` for any change. `endpoint_url` is absent
 for callers without `trigger:update`.
 An `aws_sns` source config may carry `bucket` (a bucket name or ARN, stored as
@@ -324,9 +326,7 @@ online binding, workflows and agents alike, `/wait` and `/draft` answer 409,
 and the response lists each target's run (`started`, `queued` for a start
 the dispatcher retries, or `dropped`). A workflow gets the same input as a
 webhook run today; an agent gets the request body only, as data. Turning wait
-mode back on needs the own workflow to be the only binding. Turning a webhook
-on or changing an online webhook's config also needs `workflow:execute` or
-`agent:execute` for its other online targets, as for any trigger. The own
+mode back on needs the own workflow to be the only binding. The own
 workflow's binding cannot be changed or removed. Wait mode is set only here,
 not through `update_webhook`, and `get_webhook` shows it.
 

@@ -38,7 +38,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.dsl.common import DSLInput
-from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
+from tracecat.exceptions import EntitlementRequired
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams
 from tracecat.tiers.enums import Entitlement
@@ -851,10 +851,11 @@ async def test_targets_are_matched_once_per_request(
     assert len({c.kwargs["wf_exec_id"] for c in starts.workflow.await_args_list}) == 10
 
 
-async def test_the_workflow_page_turns_a_webhook_on_only_with_the_right_to_run_its_targets(
+async def test_the_workflow_page_turns_a_webhook_on_without_target_execute_scope(
     session: AsyncSession, svc_role: Role, triggers: TriggersService, plan: Plan
 ) -> None:
-    """As the Triggers tab: turning it on makes its online agent target live."""
+    """Once an agent target is connected, switching the webhook on or editing
+    it from the workflow page does not require ``agent:execute``."""
     setup = await _webhook_with_targets(session, triggers, plan)
     await triggers.update_trigger(
         setup.trigger_id, TriggerUpdate(status=TriggerStatus.OFFLINE)
@@ -863,30 +864,21 @@ async def test_the_workflow_page_turns_a_webhook_on_only_with_the_right_to_run_i
         update={"scopes": frozenset(svc_role.scopes or ()) - {"agent:execute"}}
     )
 
-    with pytest.raises(ScopeDeniedError):
-        await webhook_service.update_webhook(
-            role=no_agent,
-            session=session,
-            workflow_id=WorkflowUUID.new(setup.own),
-            params=WebhookUpdate.model_validate({"status": "online"}),
-        )
-
     webhook = await webhook_service.update_webhook(
-        role=svc_role,
+        role=no_agent,
         session=session,
         workflow_id=WorkflowUUID.new(setup.own),
         params=WebhookUpdate.model_validate({"status": "online"}),
     )
     assert webhook.status == "online"
 
-    # Opening an online webhook to more requests needs the same right.
-    with pytest.raises(ScopeDeniedError):
-        await webhook_service.update_webhook(
-            role=no_agent,
-            session=session,
-            workflow_id=WorkflowUUID.new(setup.own),
-            params=WebhookUpdate.model_validate({"allowlisted_cidrs": []}),
-        )
+    updated = await webhook_service.update_webhook(
+        role=no_agent,
+        session=session,
+        workflow_id=WorkflowUUID.new(setup.own),
+        params=WebhookUpdate.model_validate({"allowlisted_cidrs": []}),
+    )
+    assert updated.allowlisted_cidrs == []
 
 
 async def test_a_body_with_an_escaped_nul_is_queued_and_started(
