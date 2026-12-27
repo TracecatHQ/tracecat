@@ -318,8 +318,8 @@ class TriggerAdapter(FlatManifestAdapter):
                 kept: list[TriggerBindingRead] = []
             else:
                 current = await service.get_trigger(trigger_id)
-                # Disarm bindings first: turning the trigger online checks
-                # every binding still online.
+                # Disarm bindings before updating the trigger so dropped or
+                # offline targets are removed first.
                 kept = await _disarm_bindings(
                     service, trigger_id, current.bindings, wanted
                 )

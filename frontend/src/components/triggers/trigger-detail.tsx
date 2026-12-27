@@ -179,36 +179,6 @@ function TriggerDetailBody({
       </p>
     )
   }
-  const canRunTarget = useCanRunTarget()
-  // Putting the trigger online makes every online target live. The built-in
-  // API enforces execute scopes for built-in targets; extension target
-  // `executeScope` checks here mirror the extension backend's authorization.
-  let onlineBlockedReason: string | undefined
-  if (trigger.status === "offline") {
-    for (const binding of trigger.bindings) {
-      if (binding.status !== "online") {
-        continue
-      }
-      if (
-        binding.target_type === "workflow" ||
-        binding.target_type === "agent"
-      ) {
-        if (canRunTarget(binding.target_type) !== true) {
-          onlineBlockedReason = `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this trigger online.`
-          break
-        }
-      } else {
-        const extTarget = findExtensionTargetType(binding.target_type)
-        if (
-          extTarget?.executeScope &&
-          hasScopes([extTarget.executeScope]) !== true
-        ) {
-          onlineBlockedReason = `You need permission (${extTarget.executeScope}) to put this trigger online.`
-          break
-        }
-      }
-    }
-  }
 
   function selectTab(next: string) {
     const params = new URLSearchParams(searchParams?.toString())
@@ -274,18 +244,12 @@ function TriggerDetailBody({
         </div>
         <div className="flex items-center gap-3">
           <TriggerStatusLabel status={trigger.status} />
-          <span title={onlineBlockedReason}>
-            <Switch
-              aria-label={`${trigger.name} online`}
-              checked={trigger.status === "online"}
-              disabled={
-                canUpdate !== true ||
-                updateTrigger.isPending ||
-                onlineBlockedReason !== undefined
-              }
-              onCheckedChange={setOnline}
-            />
-          </span>
+          <Switch
+            aria-label={`${trigger.name} online`}
+            checked={trigger.status === "online"}
+            disabled={canUpdate !== true || updateTrigger.isPending}
+            onCheckedChange={setOnline}
+          />
           {canDelete === true ? (
             <Button
               variant="ghost"

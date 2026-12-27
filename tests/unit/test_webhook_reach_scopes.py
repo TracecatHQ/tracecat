@@ -1,15 +1,9 @@
-"""Every path that lets requests reach a webhook's other targets checks scopes.
+"""Webhook updates do not re-check execute scopes of already-connected targets.
 
-A webhook with wait mode off starts every online target on each request. Any
-write that lets a request through that would not have got through before
-(turning the webhook on, loosening its request rules, a new or deleted API
-key, a Git sync, the own workflow's first publish) must need the right to run
-those targets, as adding them does. A webhook with only its own workflow is
-unchanged: ``workflow:update`` alone still does all of it.
-
-Each case runs twice: against a webhook with an extra agent target, refused
-for a caller without ``agent:execute``; and against a webhook with only its
-own workflow, allowed for that same caller.
+Once a target is connected to a webhook, turning the webhook on, editing its
+request rules, managing its API key, syncing it from Git, or publishing its
+own workflow needs no execute scope for the connected target. Connecting a
+target or turning a binding online still requires that target's execute scope.
 """
 
 from __future__ import annotations
@@ -275,32 +269,46 @@ def _without(role: Role, *scopes: str) -> Role:
 @pytest.mark.parametrize(
     ("path", "offline", "call"), PATHS, ids=[path for path, _, _ in PATHS]
 )
-async def test_a_path_that_lets_requests_reach_other_targets_needs_their_scope(
+async def test_webhook_reach_paths_succeed_without_connected_target_execute_scope(
     session: AsyncSession,
     svc_role: Role,
     path: str,
     offline: bool,
     call: Callable[..., Awaitable[object]],
 ) -> None:
+    """A caller without ``agent:execute`` can update a webhook that already has
+    an agent target connected."""
     del path
     hook = await _hook(session, svc_role, extra=True, offline=offline)
 
-    with pytest.raises(ScopeDeniedError):
-        await call(session, _without(svc_role, "agent:execute"), svc_role, hook)
+    await call(session, _without(svc_role, "agent:execute"), svc_role, hook)
 
 
-@pytest.mark.parametrize(
-    ("path", "offline", "call"), PATHS, ids=[path for path, _, _ in PATHS]
-)
-async def test_a_webhook_with_only_its_own_workflow_is_unchanged(
+async def test_connecting_an_agent_target_to_a_webhook_still_needs_agent_execute(
     session: AsyncSession,
     svc_role: Role,
-    path: str,
-    offline: bool,
-    call: Callable[..., Awaitable[object]],
 ) -> None:
-    """The same caller, without ``agent:execute``, does all of it, as today."""
-    del path
-    hook = await _hook(session, svc_role, extra=False, offline=offline)
+    hook = await _hook(session, svc_role, extra=True, offline=False)
+    preset = AgentPreset(
+        workspace_id=svc_role.workspace_id,
+        name="Second",
+        slug=f"second-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    session.add(preset)
+    await session.commit()
 
-    await call(session, _without(svc_role, "agent:execute"), svc_role, hook)
+    with pytest.raises(ScopeDeniedError):
+        await TriggersService(
+            session, _without(svc_role, "agent:execute")
+        ).create_binding(
+            hook.trigger_id,
+            TriggerBindingCreate(
+                target=AgentBindingTarget(
+                    type=TriggerTargetType.AGENT,
+                    agent_preset_id=preset.id,
+                    instruction="Triage.",
+                )
+            ),
+        )

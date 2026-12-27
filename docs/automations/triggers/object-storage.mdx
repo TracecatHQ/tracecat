@@ -39,7 +39,7 @@ Tracecat creates one standard SNS topic per event source, in your bucket's regio
 
 The bucket and account ID can change later; the source shows `Provisioning pending` while Tracecat updates the topic policy, and the topic ARN stays the same. The region can't change: create another source for a bucket in another region. If provisioning fails, the panel shows the error; fix the bucket or account ID and save, or press `Retry`.
 
-Events sent while the source is offline are dropped: a managed topic has no dead-letter queue, so Tracecat ignores uploads until you turn the source online again. Turning a source online when it already has online workflow or agent triggers needs the `workflow:execute` or `agent:execute` scope for their targets. Deleting the source deletes its topic. A workspace holds up to 25 managed sources by default.
+Events sent while the source is offline are dropped: a managed topic has no dead-letter queue, so Tracecat ignores uploads until you turn the source online again. Deleting the source deletes its topic. A workspace holds up to 25 managed sources by default.
 
 Each event's `account` field is the AWS account ID you entered, because S3 messages carry no account ID. The topic policy only lets that account's bucket publish.
 
@@ -60,7 +60,7 @@ To recover from a change made too early, restore the previous `TRACECAT__MANAGED
 
 ## Set up your own topic
 
-1. Create an SNS event source in Tracecat with your topic ARN, such as `arn:aws:sns:us-east-1:123456789012:bucket-events`. Tracecat accepts messages from that topic only. Optionally pin the source to your bucket: enter the bucket name or ARN (`arn:aws:s3:::your-bucket`), and Tracecat refuses events for any other bucket that arrive after you save the pin. Events Tracecat stored before then still start your triggers. Changing or clearing the pin later on a source with online triggers also needs the `workflow:execute` or `agent:execute` scope for their targets.
+1. Create an SNS event source in Tracecat with your topic ARN, such as `arn:aws:sns:us-east-1:123456789012:bucket-events`. Tracecat accepts messages from that topic only. Optionally pin the source to your bucket: enter the bucket name or ARN (`arn:aws:s3:::your-bucket`), and Tracecat refuses events for any other bucket that arrive after you save the pin. Events Tracecat stored before then still start your triggers.
 2. Copy the source's endpoint URL from the source panel. It is your Tracecat public API URL followed by `/ingest/sns/<token>`. On Tracecat Cloud and on the default Docker Compose, Fargate and Kubernetes deployments, the public API URL ends in `/api`, so the endpoint is `https://<your-tracecat-domain>/api/ingest/sns/<token>`. Only members with the `trigger:update` scope see it; for others the field is empty. Treat the URL as a secret: anyone who holds it can send events to the source.
 3. Allow only your bucket to publish to the topic. Add this statement to the topic's access policy, with your topic ARN, bucket name and account ID:
 
@@ -86,7 +86,7 @@ To recover from a change made too early, restore the previous `TRACECAT__MANAGED
 
 Tracecat confirms the subscription by itself through the SNS `ConfirmSubscription` API. The source shows the subscription as `confirmed` when it is done.
 
-A source created from the Triggers tab starts online, so it queues events as soon as the subscription is confirmed. A source created through the API or the MCP server starts offline unless you create it online; turn it online to start queuing events. Turning a source online when it already has online workflow or agent triggers also needs the `workflow:execute` or `agent:execute` scope for their targets.
+A source created from the Triggers tab starts online, so it queues events as soon as the subscription is confirmed. A source created through the API or the MCP server starts offline unless you create it online; turn it online to start queuing events.
 
 `confirmed` reflects the last confirmation message SNS sent to Tracecat. It is not a live check of the subscription. If you delete the subscription in AWS, SNS may not notify Tracecat, and the source keeps showing `confirmed` until a new subscription is confirmed.
 

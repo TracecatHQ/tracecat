@@ -15924,10 +15924,10 @@ async def test_execute_scope_denials_from_the_service_reach_the_client(
     _patch_triggers(
         monkeypatch,
         create_binding=AsyncMock(side_effect=denied),
-        update_trigger=AsyncMock(side_effect=denied),
+        update_binding=AsyncMock(side_effect=denied),
     )
 
-    for tool_name in ("create_trigger_binding", "update_trigger"):
+    for tool_name in ("create_trigger_binding", "update_trigger_binding"):
         with pytest.raises(
             ToolError, match="^Missing required scope: workflow:execute$"
         ):

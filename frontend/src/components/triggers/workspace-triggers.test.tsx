@@ -21,6 +21,7 @@ import {
   triggersListEventSources,
   triggersListTriggers,
   triggersUpdateEventSource,
+  triggersUpdateTrigger,
   triggersUpdateTriggerBinding,
   type WebhookRead,
 } from "@/client"
@@ -63,6 +64,7 @@ jest.mock("@/client", () => ({
   triggersListEventSources: jest.fn(),
   triggersListTriggers: jest.fn(),
   triggersUpdateEventSource: jest.fn(),
+  triggersUpdateTrigger: jest.fn(),
   triggersUpdateTriggerBinding: jest.fn(),
   // The detail page's Recent runs and Stopped events (trigger-runs.test.tsx).
   triggersListTriggerRuns: jest.fn(async () => ({
@@ -1347,18 +1349,29 @@ describe("TriggerDetail", () => {
     )
   })
 
-  it("keeps the trigger offline without the execute scope of an online target", async () => {
+  it("allows putting the trigger online without the execute scope of an online target", async () => {
+    const user = userEvent.setup()
     scopes = { ...scopes, "workflow:execute": true, "workflow:read": true }
+    jest.mocked(triggersUpdateTrigger).mockResolvedValue({
+      ...TRIGGER,
+      status: "online",
+    })
 
     renderWithClient(<TriggerDetail triggerId="trigger-1" />)
 
     const triggerSwitch = await screen.findByRole("switch", {
       name: "New uploads online",
     })
-    expect(triggerSwitch).toBeDisabled()
-    expect(triggerSwitch.parentElement).toHaveAttribute(
-      "title",
-      "You need permission to run agents (agent:execute) to put this trigger online."
+    expect(triggerSwitch).toBeEnabled()
+
+    await user.click(triggerSwitch)
+
+    await waitFor(() =>
+      expect(triggersUpdateTrigger).toHaveBeenCalledWith({
+        workspaceId: "workspace-1",
+        triggerId: "trigger-1",
+        requestBody: { status: "online" },
+      })
     )
   })
 

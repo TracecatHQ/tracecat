@@ -927,8 +927,8 @@ async def test_pull_removes_a_binding_whose_target_left_the_commit(
 async def test_pull_disarms_bindings_before_turning_the_trigger_online(
     session: AsyncSession, svc_role: Role, keep_offline: bool
 ) -> None:
-    """Turning a trigger online checks the bindings still online; one the file
-    drops or turns off needs no right to run its target."""
+    """Dropping or disabling a binding while turning a trigger online works
+    without the target's execute scope."""
     table = await _table(session, svc_role)
     preset = await _preset(session, svc_role, "triage")
     service = TriggersService(session, svc_role)

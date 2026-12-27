@@ -1621,15 +1621,15 @@ class TestScopes:
             trigger_id, _bind(other)
         )
 
-    async def test_workflow_page_cannot_put_an_agent_target_live_without_its_scope(
+    async def test_workflow_page_can_turn_on_case_trigger_with_connected_agent_without_execute_scope(
         self,
         session: AsyncSession,
         svc_role: Role,
         entitlements: _Entitlements,
     ) -> None:
-        """Turning a case trigger on from the workflow page makes its other
-        targets live, so it needs the right to run them, as the Triggers tab
-        does."""
+        """Once an agent target is connected, turning the case trigger on from
+        the workflow page does not require ``agent:execute`` (still needs
+        ``case:read`` and ``workflow:update``)."""
         entitlements.trigger_targets = True
         trigger = await _add_case_trigger(session, svc_role)
         await _bind_agent(session, svc_role, trigger)
@@ -1642,25 +1642,15 @@ class TestScopes:
         )
         online = CaseTriggerUpdate(status="online")
 
-        with (
-            patch.object(
-                CaseTriggersService,
-                "_ensure_workflow_has_runnable_definition",
-                AsyncMock(),
-            ),
+        with patch.object(
+            CaseTriggersService,
+            "_ensure_workflow_has_runnable_definition",
+            AsyncMock(),
         ):
-            with pytest.raises(ScopeDeniedError):
-                await CaseTriggersService(
-                    session, no_agent_execute
-                ).update_case_trigger(workflow_id, online)
-            await session.rollback()
-            # Taking it offline needs nothing more.
-            await CaseTriggersService(session, no_agent_execute).update_case_trigger(
-                workflow_id, CaseTriggerUpdate(status="offline")
-            )
-            await CaseTriggersService(session, svc_role).update_case_trigger(
-                workflow_id, online
-            )
+            updated = await CaseTriggersService(
+                session, no_agent_execute
+            ).update_case_trigger(workflow_id, online)
+            assert updated.status == "online"
 
 
 class TestActivationScopes:

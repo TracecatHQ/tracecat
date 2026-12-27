@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, cast
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import (
@@ -29,7 +29,7 @@ from tracecat.audit.logger import (
     audit_log,
 )
 from tracecat.auth.types import Role
-from tracecat.authz.controls import check_scopes, require_scope
+from tracecat.authz.controls import require_scope
 from tracecat.db.models import Trigger, TriggerBinding, Webhook, Workflow
 from tracecat.exceptions import (
     EntitlementRequired,
@@ -46,7 +46,6 @@ from tracecat.managed_resources.guard import (
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
-from tracecat.triggers.extensions import execute_scope_for
 from tracecat.webhooks.schemas import (
     WebhookCreate,
     WebhookTriggerUpdate,
@@ -248,67 +247,6 @@ async def _check_wait_mode_change(
         raise TracecatConflictError(WAIT_MODE_NEEDS_ONE_TARGET)
 
 
-async def authorize_webhook_reach(
-    session: AsyncSession,
-    role: Role,
-    webhook: Webhook,
-    *,
-    lock: bool = True,
-    only_if_online: bool = False,
-) -> None:
-    """The one check for a change that lets requests reach a webhook's targets.
-
-    Every write that can let a request through to a webhook that it would
-    not have reached before, and so start the webhook's other targets, calls
-    this first: turning the webhook on, loosening its methods, allowlist or
-    headers, creating, rotating or deleting its API key, a Git sync that
-    turns it on, and the first publish of its own workflow. The caller needs
-    the right to run each of the webhook's other online targets, as adding
-    or turning on those targets in the Triggers tab needs.
-
-    The webhook's own workflow is left out: the workflow page has always
-    turned it on with ``workflow:update`` alone. A webhook with wait mode on
-    has no other live target, so it is not queried and today's path is
-    unchanged.
-
-    Args:
-        lock: Re-read the webhook row ``FOR UPDATE`` first, the lock a wait
-            mode change and a target add take, so a concurrent change is
-            seen. Off only for a caller that already holds that lock, or that
-            writes no webhook row (a publish; see its comment).
-        only_if_online: Skip an offline webhook, which takes no requests;
-            turning it on checks again.
-
-    Raises:
-        ScopeDeniedError: Without ``workflow:execute``, ``agent:execute``, or
-            an installed trigger extension's declared ``execute_scope`` for a
-            bound target of that type, or if an extension target type has no
-            loaded dispatcher.
-    """
-    if lock:
-        await session.refresh(webhook, with_for_update=True)
-    if only_if_online and webhook.status != TriggerStatus.ONLINE:
-        return
-    if webhook.awaitable is not False or webhook.trigger_id is None:
-        return
-    target_types = await session.scalars(
-        select(TriggerBinding.target_type)
-        .where(
-            TriggerBinding.workspace_id == webhook.workspace_id,
-            TriggerBinding.trigger_id == webhook.trigger_id,
-            TriggerBinding.status == TriggerStatus.ONLINE.value,
-            or_(
-                TriggerBinding.workflow_id.is_(None),
-                TriggerBinding.workflow_id != webhook.workflow_id,
-            ),
-        )
-        .distinct()
-    )
-    for target_type in target_types:
-        if (scope := execute_scope_for(target_type)) is not None:
-            check_scopes(role, scope)
-
-
 async def lock_trigger_webhook(
     session: AsyncSession, workspace_id: uuid.UUID, trigger_id: uuid.UUID
 ) -> Webhook | None:
@@ -343,17 +281,6 @@ async def _write_webhook(
     ``role``'s plan.
     """
     webhook = locked.webhook
-    goes_online = (
-        params.status == TriggerStatus.ONLINE and webhook.status != TriggerStatus.ONLINE
-    )
-    # As the Triggers tab: changing which requests an online webhook takes
-    # (methods, allowlist, ...) is a change to what its targets run on.
-    changes_online = webhook.status == TriggerStatus.ONLINE and bool(
-        params.model_fields_set - {"status"}
-    )
-    if role is not None and (goes_online or changes_online):
-        # The caller holds the webhook row lock (``lock_webhook``).
-        await authorize_webhook_reach(session, role, webhook, lock=False)
     if isinstance(params, WebhookTriggerUpdate) and params.awaitable is not None:
         if role is None:
             raise TracecatAuthorizationError("A wait mode change needs a role")

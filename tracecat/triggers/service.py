@@ -61,7 +61,7 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
-from tracecat.triggers.extensions import execute_scope_for, extension_kind_read_access
+from tracecat.triggers.extensions import extension_kind_read_access
 from tracecat.triggers.handlers import TRIGGER_HANDLERS, HandlerContext, get_handler
 from tracecat.triggers.handlers.base import (
     KNOWN_TRIGGER_KINDS,
@@ -411,13 +411,9 @@ class TriggersService(BaseWorkspaceService):
         ``commit=False`` works as in ``create_event_source``.
 
         Changing where events come from resets the subscription: the new feed
-        has to confirm again. Turning an online source's feed on, pointing it
-        elsewhere or changing its pin changes what the online triggers on it
-        run, so it needs the right to run their online bindings' targets.
+        has to confirm again.
 
         Raises:
-            ScopeDeniedError: If the change needs the right to run a bound
-                target and the caller lacks it.
             TriggerError: ``not_found``, ``invalid`` if the config changes
                 kind, or ``conflict`` as for create.
         """
@@ -427,19 +423,9 @@ class TriggersService(BaseWorkspaceService):
         moves_feed = params.config is not None and _source_identity(
             params.config
         ) != _source_identity(current)
-        # Clearing or changing a pin changes which events reach the online
-        # triggers, as a new feed does, but the subscription stays.
         changes_events = params.config is not None and not _source_input_equal(
             params.config, current
         )
-        if _makes_live(source.status, params.status, changed=changes_events):
-            await self._check_can_run_bound(
-                select(Trigger.id).where(
-                    Trigger.workspace_id == self.workspace_id,
-                    Trigger.status == TriggerStatus.ONLINE.value,
-                    _source_filter(source.id),
-                )
-            )
         if params.name is not None:
             source.name = params.name
         if params.status is not None:
@@ -779,15 +765,14 @@ class TriggersService(BaseWorkspaceService):
     ) -> Trigger:
         """Rename a trigger, replace its config, or take it online or offline.
 
-        Turning a trigger online, or changing which events an online trigger
-        matches, needs the right to run its online bindings' targets, as
-        making a binding live does. Kind-specific persistence is delegated to
-        ``get_handler(kind)``. ``commit=False`` works as in ``create_trigger``.
+        Kind-specific persistence is delegated to ``get_handler(kind)``.
+        ``commit=False`` works as in ``create_trigger``.
 
         Raises:
             EntitlementRequired: If the plan lacks the kind's feature.
-            ScopeDeniedError: If the change needs the right to run a bound
-                target and the caller lacks it.
+            ScopeDeniedError: Without the kind's read or update scope (such as
+                ``schedule:update``, ``workflow:update``, or ``table:read``),
+                or ``case:read`` for a ``case_trigger`` with extra targets.
             TriggerError: ``not_found``, or ``invalid`` if the config is of
                 another kind, names a source that cannot feed it, moves a
                 schedule, webhook or case trigger to another workflow, or
@@ -801,14 +786,6 @@ class TriggersService(BaseWorkspaceService):
         if params.config is not None and params.config.kind != trigger.kind:
             raise TriggerError(
                 TriggerErrorCode.INVALID, "A trigger's kind cannot change"
-            )
-        if _makes_live(
-            trigger.status, params.status, changed=params.config is not None
-        ):
-            await self._check_can_run_bound(
-                [trigger.id],
-                builtin_targets_only=kind
-                in (TriggerKind.CASE_TRIGGER, TriggerKind.SCHEDULE),
             )
         try:
             return await get_handler(kind).update(
@@ -1229,31 +1206,11 @@ class TriggersService(BaseWorkspaceService):
     async def _lock_config(self) -> None:
         """Serialize this workspace's trigger config writes until commit.
 
-        Whether a write needs the execute scope depends on the state of the
-        source, trigger and bindings behind it. Every write that checks or
-        changes that state takes this lock before reading, so the check never
-        runs against a state another request is about to change.
+        Every write that reads or updates source, trigger, or binding state
+        takes this lock first so concurrent requests cannot race on caps,
+        deletions, or target hooks.
         """
         await lock_trigger_config(self.session, self.workspace_id)
-
-    async def _check_can_run_bound(
-        self,
-        trigger_ids: Select[Any] | Sequence[uuid.UUID],
-        *,
-        builtin_targets_only: bool = False,
-    ) -> None:
-        """Require the right to run every target online-bound to these triggers."""
-        stmt = select(TriggerBinding.target_type).where(
-            TriggerBinding.workspace_id == self.workspace_id,
-            TriggerBinding.trigger_id.in_(trigger_ids),
-            TriggerBinding.status == TriggerStatus.ONLINE.value,
-        )
-        if builtin_targets_only:
-            stmt = stmt.where(TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES))
-        target_types = await self.session.scalars(stmt.distinct())
-        for target_type in target_types:
-            if (scope := execute_scope_for(target_type)) is not None:
-                check_scopes(self.role, scope)
 
     async def _read_triggers(self, triggers: Sequence[Trigger]) -> list[TriggerRead]:
         if not triggers:
@@ -1423,15 +1380,6 @@ def _check_caller_commit(kind: TriggerKind, commit: bool) -> None:
     """
     if not commit and kind not in _CALLER_COMMIT_KINDS:
         raise ValueError(f"{kind.value!r} triggers always commit their own writes")
-
-
-def _makes_live(
-    current: str, requested: TriggerStatus | None, *, changed: bool
-) -> bool:
-    """Whether an update turns a row on, or changes what an online row matches."""
-    will_be_online = (requested or TriggerStatus(current)) == TriggerStatus.ONLINE
-    turned_on = requested == TriggerStatus.ONLINE and current != TriggerStatus.ONLINE
-    return will_be_online and (turned_on or changed)
 
 
 def _check_can_receive(role: Role, kind: TriggerKind) -> None:

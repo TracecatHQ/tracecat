@@ -53,7 +53,7 @@ from tracecat.managed_resources.guard import ensure_unmanaged
 from tracecat.service import BaseWorkspaceService, requires_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
-from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET, KNOWN_TARGET_TYPES
+from tracecat.triggers.types import KNOWN_TARGET_TYPES
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig, CaseTriggerUpdate
 from tracecat.workflow.events.enums import WorkflowUpdateSection
 from tracecat.workflow.events.service import WorkflowEventsService
@@ -302,8 +302,8 @@ class CaseTriggersService(BaseWorkspaceService):
     ) -> CaseTrigger:
         """Apply case-trigger config from sync without checking entitlements.
 
-        The repository is the source of truth, so neither are the rights to
-        run the trigger's other targets checked.
+        The repository is the source of truth, so ``case:read`` for extra
+        targets is not checked either.
         """
         return await self._upsert_case_trigger(
             workflow_id,
@@ -407,8 +407,8 @@ class CaseTriggersService(BaseWorkspaceService):
         that has a row gets its status, name and timestamp written with it.
 
         Args:
-            check_targets: Require the rights to put the trigger's other
-                online targets to work (``_check_can_run_other_targets``) when
+            check_targets: Require ``case:read`` for the trigger's other
+                online targets (``_check_can_receive_other_targets``) when
                 the update puts it online or changes what an online one
                 matches. On by default; only Git sync turns it off.
         """
@@ -459,7 +459,7 @@ class CaseTriggersService(BaseWorkspaceService):
                 or "tag_filters" in updates
             )
             if check_targets and makes_live:
-                await self._check_can_run_other_targets(case_trigger)
+                await self._check_can_receive_other_targets(case_trigger)
 
             case_trigger.status = status
             case_trigger.event_types = (
@@ -482,28 +482,31 @@ class CaseTriggersService(BaseWorkspaceService):
             await self.session.flush()
         return case_trigger
 
-    async def _check_can_run_other_targets(self, case_trigger: CaseTrigger) -> None:
-        """Require the rights to put the trigger's other online targets to work.
+    async def _check_can_receive_other_targets(self, case_trigger: CaseTrigger) -> None:
+        """Require ``case:read`` when the trigger has other online targets.
 
         Each target besides the own workflow gets every matching case event,
-        so it needs the right to run it and ``case:read``, as binding it does
-        (``TriggersService.create_binding``). A trigger whose only target is
-        its own workflow needs nothing more than it always has, and neither
-        does an organization without ``trigger_targets``: dispatch starts only
-        own workflows then.
+        so turning the trigger online or widening its filters needs
+        ``case:read``, as binding it does (``TriggersService.create_binding``).
+        A trigger whose only target is its own workflow needs nothing more
+        than it always has, and neither does an organization without
+        ``trigger_targets``: dispatch starts only own workflows then.
 
         Raises:
-            ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
-                for such a target, or without ``case:read``.
+            ScopeDeniedError: Without ``case:read``.
         """
         if case_trigger.trigger_id is None:
             return
-        stmt = select(TriggerBinding.target_type).where(
-            TriggerBinding.workspace_id == self.workspace_id,
-            TriggerBinding.trigger_id == case_trigger.trigger_id,
-            TriggerBinding.status == TriggerStatus.ONLINE.value,
-            # Case events start built-in targets only.
-            TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES),
+        stmt = (
+            select(TriggerBinding.id)
+            .where(
+                TriggerBinding.workspace_id == self.workspace_id,
+                TriggerBinding.trigger_id == case_trigger.trigger_id,
+                TriggerBinding.status == TriggerStatus.ONLINE.value,
+                # Case events start built-in targets only.
+                TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES),
+            )
+            .limit(1)
         )
         if case_trigger.workflow_id is not None:
             stmt = stmt.where(
@@ -512,15 +515,11 @@ class CaseTriggersService(BaseWorkspaceService):
                     TriggerBinding.workflow_id != case_trigger.workflow_id,
                 )
             )
-        target_types = list((await self.session.scalars(stmt.distinct())).all())
-        if not target_types or not await self.has_entitlement(
+        has_other_target = (await self.session.scalar(stmt)) is not None
+        if not has_other_target or not await self.has_entitlement(
             Entitlement.TRIGGER_TARGETS
         ):
             return
-        for target_type in target_types:
-            check_scopes(
-                self.role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
-            )
         check_scopes(self.role, "case:read")
 
     async def _write_trigger_row(
@@ -858,7 +857,7 @@ class CaseTriggersService(BaseWorkspaceService):
         )
         # Checked before anything is written, so a refusal leaves no change.
         if makes_live:
-            await self._check_can_run_other_targets(case_trigger)
+            await self._check_can_receive_other_targets(case_trigger)
         case_trigger.status = status
         if event_types is not None:
             case_trigger.event_types = [CaseEventType(evt).value for evt in event_types]

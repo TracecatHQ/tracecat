@@ -1112,10 +1112,6 @@ async def generate_webhook_api_key(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found"
         )
-    # A new key lets requests through again, to every target of the webhook.
-    await webhook_service.authorize_webhook_reach(
-        session, role, webhook, only_if_online=True
-    )
     now = datetime.now(UTC)
     generated = generate_api_key()
     preview = generated.preview()
@@ -1128,6 +1124,7 @@ async def generate_webhook_api_key(
             salt=generated.salt_b64,
             preview=preview,
         )
+        webhook.api_key = api_key
     else:
         api_key.workspace_id = role.workspace_id
         api_key.hashed = generated.hashed
@@ -1221,10 +1218,6 @@ async def delete_webhook_api_key(
     api_key = webhook.api_key
     if api_key is None:
         return
-    # Without a key the webhook takes requests with none, revoked key or not.
-    await webhook_service.authorize_webhook_reach(
-        session, role, webhook, only_if_online=True
-    )
     await session.delete(api_key)
     webhook.api_key = None
     await session.commit()
