@@ -67,8 +67,39 @@ class TestBuiltinSkillsConstant:
             assert (root / name / "SKILL.md").is_file()
 
 
+REPO_SKILLS_ROOT = Path(__file__).parents[2] / "content" / "copilot-skills"
+REPO_SKILLS = (
+    "tracecat-automation-best-practices",
+    "tracecat-slackbot-best-practices",
+)
+
+
+class TestRepoSkillContent:
+    """Content checks against the built-in skills kept in this repository."""
+
+    def test_repo_skills_are_in_platform_catalog(self):
+        assert {path.name for path in REPO_SKILLS_ROOT.iterdir()} == set(REPO_SKILLS)
+        assert set(REPO_SKILLS) < {skill.asset_name for skill in PLATFORM_SKILLS}
+
+    @pytest.mark.parametrize("name", REPO_SKILLS)
+    def test_frontmatter_and_links(self, name: str):
+        skill_root = REPO_SKILLS_ROOT / name
+        parsed = parse_skill_markdown(
+            (skill_root / "SKILL.md").read_text(encoding="utf-8")
+        )
+        assert parsed is not None
+        assert parsed.name == name
+        for markdown in skill_root.rglob("*.md"):
+            content = markdown.read_text(encoding="utf-8")
+            assert "TODO:" not in content
+            for target in re.findall(r"\]\(([^)#?:]+\.md)\)", content):
+                assert (markdown.parent / target).is_file(), (
+                    f"Broken reference link {target!r} in {markdown}"
+                )
+
+
 class TestVendoredSkillContent:
-    """Content checks against the skills vendored from tracecat-plugins."""
+    """Content checks against the assembled image skill directory."""
 
     def test_frontmatter_name_matches_directory(self):
         from tracecat.agent.skill.builtin import BUILTIN_WORKSPACE_CHAT_SKILLS

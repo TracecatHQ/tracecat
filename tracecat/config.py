@@ -305,8 +305,8 @@ TRACECAT__AGENT_SKILL_CACHE_DIR = os.environ.get(
 TRACECAT__COPILOT_SKILLS_DIR = (
     os.environ.get("TRACECAT__COPILOT_SKILLS_DIR") or "/var/lib/tracecat/copilot-skills"
 )
-"""Directory holding the built-in workspace-chat skills vendored from the public
-`tracecat-plugins` repository at image build time.
+"""Directory holding the built-in workspace-chat skills, assembled at image build
+time from `content/copilot-skills` and the public `tracecat-plugins` repository.
 
 Deliberately outside the Python package tree. These are markdown the agent reads,
 not code that gets imported, and keeping them out of `packages/` means neither the

@@ -637,7 +637,7 @@ Notes:
 - The staged flow is the only skill upload path: call `prepare_skill_upload`, send raw HTTP PUTs to the returned short-lived URLs, then call `complete_skill_upload`. Inline base64 skill uploads are not supported.
 - Skill reads are draft-only. `get_skill` returns the draft manifest with the tables and cases declared in `metadata.resources`, and with a `path` it returns small UTF-8 text inline and otherwise a short-lived presigned download URL.
 - Declare a skill's tables and cases in SKILL.md frontmatter `metadata.resources` as `{tables: [{name, access}], cases: [{id, access}]}`: tables by name, cases by UUID, `access` `read` (default) or `write`, at most 16 of each.
-- For whole-directory hydration, call `prepare_skill_download` and pass its presigned GET plan to the local helper, which streams files to disk and verifies SHA-256 without putting file contents in model context.
+- For whole-directory hydration, call `prepare_skill_download` and fetch each presigned GET URL over HTTP (for example with `curl`), verifying SHA-256, so file contents stay out of model context.
 
 ## Tunnel tools
 
