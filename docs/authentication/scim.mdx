@@ -8,7 +8,7 @@ icon: "lock"
 
 ## Overview
 
-SCIM lets your identity provider (IdP) create, update, and remove Tracecat users and sync group membership. You manage it in Organization settings > SCIM.
+SCIM lets your identity provider (IdP) create, update, and remove Tracecat users and sync group membership. You manage it in Settings > Organization > SCIM.
 
 SCIM provisioning requires the access control add-on and the `org:scim:manage` scope. Organization owners and admins hold this scope by default. Only organization owners can generate or rotate the SCIM token, which requires the owner-only `org:scim:token` scope.
 
@@ -23,7 +23,7 @@ After activation, Tracecat applies IdP changes as they arrive. Mapping changes s
 
 ## Connect your identity provider
 
-In Organization settings > SCIM, select `Generate token`. The `Copy SCIM credentials` dialog shows two values:
+In Settings > Organization > SCIM, select `Generate token`. The `Copy SCIM credentials` dialog shows two values:
 
 - `SCIM base URL`: `https://<your-tracecat-instance>/api/scim/v2`
 - `Bearer token`: shown once. Copy it before you close the dialog.

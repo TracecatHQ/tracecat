@@ -140,7 +140,7 @@ Choose one credential. The `google_admin` integration is the default for workflo
 
 | | `Google Workspace Admin (Service account)` integration | `google_api` credential |
 | --- | --- | --- |
-| Where | `Integrations` | `Credentials` |
+| Where | `Integrations`, `OAuth` tab | `Integrations`, `API` tab |
 | Subject | One `Assume User` email per integration | `GOOGLE_API_SUBJECT`, or `subject` per call on `tools.google_api.call_api` |
 | Scopes | The integration's `OAuth scopes`, used for every action | Each action requests its own scope |
 | Secret expression | `${{ SECRETS.google_admin_oauth.GOOGLE_ADMIN_SERVICE_TOKEN }}` | `${{ SECRETS.google_api.GOOGLE_API_CREDENTIALS }}` |
@@ -151,7 +151,7 @@ The `Google Cloud (Service account)` integration (`google`) defaults to the `clo
 
 <Steps>
   <Step title="Open the integration">
-    Go to `Integrations`, search for `Google Workspace Admin`, and open `Google Workspace Admin (Service account)`.
+    Go to `Integrations`, open `Google`, select the `OAuth` tab, and click `Connect` next to `Google Workspace Admin (Service account)`.
 
     ![Google Workspace Admin integrations](/img/connection-guides/google-workspace/integrations-search.png)
   </Step>
@@ -174,7 +174,7 @@ The `Google Cloud (Service account)` integration (`google`) defaults to the `clo
 
 ### google_api credential
 
-Go to `Credentials`, search for `google_api`, and click `Configure`. Under `Keys`, enter:
+Go to `Integrations`, open `Google`, select the `API` tab, and click `Configure` in the `google_api` row menu. Under `Keys`, enter:
 
 - `GOOGLE_API_CREDENTIALS`: the full contents of the JSON key.
 - `GOOGLE_API_SUBJECT`: the bot user's email.

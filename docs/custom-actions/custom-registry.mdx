@@ -38,7 +38,7 @@ You must have the "Organization Admin" role to add and manage the custom registr
       The custom registry only supports Ed25519 SSH keys. Tracecat rejects RSA, ECDSA, and other key types.
     </Note>
 
-    Go to Organization settings -> Custom registry -> Repository, click "Add SSH key" in the SSH key section, and paste the private key.
+    Go to Settings > Organization > Custom registry > Repository, click "Add SSH key" in the SSH key section, and paste the private key.
     The name is fixed to `github-ssh-key` and the environment to `default`. Tracecat looks the registry key up by this exact name, whichever Git host you use.
     To rotate the key, click "Replace SSH key" in the same section.
 
@@ -47,7 +47,7 @@ You must have the "Organization Admin" role to add and manage the custom registr
     </Frame>
   </Step>
   <Step title="Add registry to Tracecat">
-    Go to Organization settings -> Custom registry -> Repository.
+    Go to Settings > Organization > Custom registry > Repository.
 
     Set the remote repository URL, repository package name, and allowed Git domains, then click "Save repository settings".
     The remote repository URL is a pip URL of the form `git+ssh://git@github.com/your-org/your-repo.git`.
@@ -58,7 +58,7 @@ You must have the "Organization Admin" role to add and manage the custom registr
     </Frame>
   </Step>
   <Step title="Sync the registry">
-    Go to Organization settings -> Custom registry -> Versions.
+    Go to Settings > Organization > Custom registry > Versions.
     The table lists the commits on the branch named by the repository URL's `@ref` suffix (`main` when absent), newest first, with a `HEAD` badge on the latest.
 
     Click "Sync from remote" in the page header and confirm to sync `HEAD`.

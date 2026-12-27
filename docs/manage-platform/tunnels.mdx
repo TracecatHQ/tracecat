@@ -39,7 +39,7 @@ When the tunnel server is enabled, **Create tunnel** creates native tunnels.
 
 <Steps>
   <Step title="Create the tunnel">
-    In the workspace sidebar, open **Tunnels** and select **Create tunnel**. Enter a name and list one target per line as `host:port`, or `host:port,port` for several ports. With the API, send the same fields to `POST /tunnels/native`:
+    Open **Settings** from the sidebar, select **Tunnels** under **Workspace** and select **Create tunnel**. Enter a name and list one target per line as `host:port`, or `host:port,port` for several ports. With the API, send the same fields to `POST /tunnels/native`:
 
     ```bash
     curl -X POST "https://<tracecat-host>/api/tunnels/native?workspace_id=<workspace_id>" \
@@ -188,7 +188,7 @@ These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Creat
 
 <Steps>
   <Step title="Create the tunnel">
-    In the workspace sidebar, open **Tunnels** and select **Create tunnel**. Enter a name, such as `onprem-splunk`, and list one target per line as `host:port`, or `host:port,port` for several ports. Use the exact hostname your workflows will call; wildcards and CIDR ranges are rejected. Select **Create tunnel**.
+    Open **Settings** from the sidebar, select **Tunnels** under **Workspace** and select **Create tunnel**. Enter a name, such as `onprem-splunk`, and list one target per line as `host:port`, or `host:port,port` for several ports. Use the exact hostname your workflows will call; wildcards and CIDR ranges are rejected. Select **Create tunnel**.
 
     <Frame>
       <img src="/img/manage-platform/tunnels-create.png" alt="Create a tunnel with splunk.internal:8089 as the target" />
@@ -222,7 +222,7 @@ These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Creat
     </Frame>
   </Step>
   <Step title="Add your internal CA">
-    If an internal CA signs the service's certificate, open **Credentials**, select **Add credential**, name it `ca_cert`, set **Type** to **CA certificate**, and paste the PEM certificate. See [Use TLS with private services](#use-tls-with-private-services).
+    If an internal CA signs the service's certificate, open **Secrets**, select **Create secret**, name it `ca_cert`, set **Type** to **CA certificate**, and paste the PEM certificate. See [Use TLS with private services](#use-tls-with-private-services).
   </Step>
   <Step title="Call the internal URL from a workflow">
     In a workflow, add a **HTTP request** (`core.http_request`) action. Set **URL** to the internal URL, such as `https://splunk.internal:8089/services/server/info?output_mode=json`, and **Method** to `GET`. In the action's **Control flow** tab, set **Tunnel** to `onprem-splunk`.
@@ -240,9 +240,6 @@ These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Creat
   <Step title="Run the workflow">
     Save, then run the workflow. The action's result shows the response from the internal service.
 
-    <Frame>
-      <img src="/img/manage-platform/tunnels-http-result.png" alt="Successful HTTP request through the tunnel" />
-    </Frame>
   </Step>
 </Steps>
 
@@ -252,7 +249,7 @@ Integration actions that make HTTP requests, such as **Splunk: Search events** (
 
 <Steps>
   <Step title="Add the Splunk credential">
-    In **Credentials**, add a credential named `splunk` with the key `SPLUNK_API_KEY` set to a Splunk authentication token.
+    In **Integrations**, open **Splunk** and configure the `splunk` credential on the **API** tab with the key `SPLUNK_API_KEY` set to a Splunk authentication token.
   </Step>
   <Step title="Add the search action">
     Add **Splunk: Search events**. Set `base_url` to `https://splunk.internal:8089`, `query` to a search that starts with `search`, such as `search index=main | head 10`, and the start and end times. In the **Control flow** tab, set **Tunnel** to `onprem-splunk`, or rely on the workflow's **Default tunnel**.
@@ -260,9 +257,6 @@ Integration actions that make HTTP requests, such as **Splunk: Search events** (
   <Step title="Run the workflow">
     The action returns the search results.
 
-    <Frame>
-      <img src="/img/manage-platform/tunnels-splunk-result.png" alt="Splunk search results through the tunnel" />
-    </Frame>
   </Step>
 </Steps>
 
@@ -396,7 +390,7 @@ Nothing else changes. Agents, tools, and MCP servers without a tunnel keep conne
 
 <Steps>
   <Step title="Open the MCP server">
-    Go to **MCP servers** in the sidebar. Click **Add MCP server** for a new server, or click **Configure** on an existing one.
+    Go to **Integrations**. Click **Add integration** > **Custom MCP server** for a new server, or open an existing server and click **Configure**.
   </Step>
   <Step title="Pick the tunnel">
     Set **Server URI** to the server's private URL. Under **Use tunnel (optional)**, pick your tunnel. Click **Test** to check the connection, then click **Connect** for a new server or **Update** for an existing one.
@@ -421,9 +415,6 @@ Only **URL (HTTP/SSE)** servers can use a tunnel.
   </Step>
   <Step title="Open the tool's integration">
     In the right-hand panel, click the **Tools** tab. Under **Tools**, click the integration that has the tool, for example **Sublime**.
-    <Frame>
-      <img src="/img/manage-platform/tunnels-agent-tools-list.png" alt="Tools tab of an agent with the Sublime integration highlighted" />
-    </Frame>
   </Step>
   <Step title="Pick a tunnel next to the tool">
     Each tool has a tunnel menu between its name and its approval setting (**Auto** or **Needs approval**). Open the menu and pick your tunnel. To go back to connecting directly, pick **No tunnel**.
@@ -490,7 +481,7 @@ If an internal CA signs the certificate, add the CA to the workspace:
 
 <Steps>
   <Step title="Create a CA certificate credential">
-    In the workspace, open **Credentials** and select **Add credential**. Name the secret `ca_cert`, set **Type** to **CA certificate**, paste the PEM-encoded CA certificate, and select **Create secret**. Tracecat stores it as the `CA_CERTIFICATE` key.
+    In the workspace, open **Secrets** and select **Create secret**. Name the secret `ca_cert`, set **Type** to **CA certificate**, paste the PEM-encoded CA certificate, and select **Create secret**. Tracecat stores it as the `CA_CERTIFICATE` key.
 
     <Frame>
       <img src="/img/manage-platform/tunnels-ca-certificate.png" alt="Create a CA certificate credential" />

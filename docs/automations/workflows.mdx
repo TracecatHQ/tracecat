@@ -11,13 +11,13 @@ import CoreActionsPointer from "/snippets/core-actions-pointer.mdx";
 
 View and create workflows in the Tracecat UI under the `/workflows` page.
 
-![Create new workflow](/img/automations/workflows/create-new-workflow.png)
+![Create new workflow](/img/automations/workflows/workflows-list.png)
 
 ## Run workflows manually
 
 You can run a workflow manually by clicking the `Run` button in the top right corner of the workflow builder.
 
-![Run workflow manually](/img/automations/workflows/run-workflow-manually.png)
+![Run workflow manually](/img/automations/workflows/workflow-builder.png)
 
 ## Triggers
 
@@ -42,39 +42,15 @@ There are three views for workflow runs:
 - Runs view: all runs for a specific workflow
 - <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise</Badge> History view: all runs across all workflows
 
-<br />
-
-<Frame caption="Events panel" hint="We only show runs that you triggered manually or by a trigger. This allows other users to work on the same workflow without seeing your runs.">
-  ![Workflow events panel](/img/automations/workflows/workflow-events-panel.png)
-</Frame>
-
-<br />
-
-<Frame caption="Runs view">
-  ![Workflow runs view](/img/automations/workflows/workflow-runs-view.png)
-</Frame>
-
-<br />
-
-<Frame caption="History view">
-  ![Workflow runs history](/img/automations/workflows/workflow-runs-history.png)
-</Frame>
-
 ## Tag workflow
 
 Right click on a workflow in the workflows table then hover over the "Tags" menu item.
-
-![Tag workflow](/img/automations/workflows/tag-workflow.png)
 
 ## Rename workflow
 
 Right click on a workflow in the workflows table then select the "Rename workflow" menu item.
 
-![Rename workflow](/img/automations/workflows/rename-workflow.png)
-
 You can also rename a workflow from the builder. Double click the workflow name in the breadcrumb, or click the pencil icon beside it. Press `Enter` or click away to save, or press `Escape` to cancel.
-
-![Rename workflow in the builder](/img/automations/workflows/rename-workflow-builder.png)
 
 Names must be between 3 and 100 characters.
 
@@ -88,13 +64,9 @@ You can run draft workflows manually by clicking the `Run` button in the top rig
 To deploy a workflow, you must publish it.
 Webhooks, schedules, subflows, and other workflow triggers always run the latest published workflow version.
 
-![Publish workflow](/img/automations/workflows/publish-workflow.png)
-
 ## Workflow settings
 
 Click on the workflow canvas to open the workflow settings panel.
-
-![Workflow settings](/img/automations/workflows/workflow-settings.png)
 
 ### Workflow alias
 
@@ -168,13 +140,9 @@ Actions without an environment override will use the default environment to pull
 
 <Badge icon="github" color="gray" size="lg" shape="pill">Open Source</Badge> users can export and import workflows directly from the Tracecat UI.
 Exported workflows are called workflow definitions and are saved as YAML files.
-Right click on a workflow in the `/workflows` page to export the draft or published workflow definition:
-
-![Workflow export / import](/img/automations/workflows/workflow-export.png)
+Right click on a workflow in the `/workflows` page to export the draft or published workflow definition.
 
 Exported workflows can be imported via the "Create new" button in the `/workflows` page:
-
-![Workflow import](/img/automations/workflows/workflow-import.png)
 
 ## Cancel / terminate / reset runs
 
@@ -203,8 +171,6 @@ The Temporal UI exposes all your workflow runs. Do not expose it to the public i
 
 <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise</Badge> You can view, cancel, terminate, and reset all workflow runs directly from the Tracecat UI under the `/runs` page.
 
-![Reset terminate cancel runs](/img/automations/workflows/reset-terminate-cancel-runs.png)
-
 ## Copy actions to clipboard
 
 Hover over any action in the events panel or runs view.
@@ -212,11 +178,7 @@ You'll see two icons: <Badge icon="link" size="lg" shape="pill">Link</Badge> and
 
 The link icon copies the JSONPath reference to the action result. For example, `${{ ACTIONS.first_action.result }}`.
 
-![Copy action reference](/img/automations/workflows/copy-action-reference.png)
-
 The copy icon copies the value of the action result itself.
-
-![Copy action result](/img/automations/workflows/copy-action-result.png)
 
 When an action uses `mask_output`, the workflow execution UI keeps object and array structure but shows `[REDACTED]` for each individual value. You can still copy JSONPath references from the displayed shape, and downstream actions still receive the original result.
 

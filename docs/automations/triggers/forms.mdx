@@ -19,7 +19,6 @@ The Input schema sets each field's name, type, and default. A field is required 
   <Step title="Create the form">
     Open `Forms` in the workspace sidebar, click `New form`, and pick the workflow. New forms start offline.
 
-    ![Forms list](/img/triggers/forms-list.png)
   </Step>
   <Step title="Lay out the form">
     Edit the YAML on the form's `Config` tab. The `Preview` pane updates as you type, and the editor marks each problem on its line. See [Form config](#form-config) for every key.
@@ -37,7 +36,6 @@ The Input schema sets each field's name, type, and default. A field is required 
 <Tip>
   To create a form from the workflow builder, open the trigger panel, go to the `Form` tab, and turn on `Enable form`. The tab shows the `Requester link` and an `Edit in Forms` link to the config.
 
-  ![Form tab in the trigger panel](/img/triggers/builder-form-tab.png)
 </Tip>
 
 An online form reads the published Input schema and starts the published workflow definition. Before the first publish, the form reads the draft Input schema so you can prepare it offline. When a publish removes or retypes an input the config uses, the form stops accepting submissions until you fix the config.
@@ -50,23 +48,17 @@ An online form reads the published Input schema and starts the published workflo
 
 1. Open `/forms` to see the online forms you can fill in, grouped by workspace, or open a shared form link.
 
-   ![Forms catalog for requesters](/img/triggers/requester-catalog.png)
-
 2. Fill in the fields and click `Submit`.
 
    ![Requester form](/img/triggers/form-fill-in.png)
 
 3. Note the reference, such as `FRM-8F3C2A1C`, shown with the form's `success_message`. Find past submissions on the `My submissions` tab of `/forms`.
 
-   ![Submitted form](/img/triggers/form-submitted.png)
-
 A member without `form:submit` sees the form read-only. An offline form shows `This form isn't accepting requests`. A member who holds `form:read` and no `workspace:read` lands on `/forms` when they open Tracecat.
 
 ## Activity
 
 The `Activity` tab of a form shows `Views` and `Submissions` counts and lists submissions newest first. Each row shows the submitter, the reference, the run status, and a `Run` link. Expand a submission to read its answers. Tracecat counts one view per user per form every five minutes.
-
-![Form activity](/img/triggers/form-activity.png)
 
 Tracecat keeps submissions until you delete them. Deleting a submission removes its stored answers and files and leaves the workflow run and its inputs in place. To delete old submissions on a [schedule](/automations/triggers/schedules), list them with `core.forms.list_submissions` and `submitted_before`, then delete each with `core.forms.delete_submission`. See [Forms actions](/automations/core-actions/form-actions/forms).
 

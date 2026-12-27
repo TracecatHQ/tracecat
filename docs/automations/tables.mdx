@@ -84,8 +84,6 @@ The `limit` ceiling is 200 and larger values raise an error; page with `paginate
 You'll often need to deduplicate data or require all values in a column to be unique.
 You can do that by creating an index and then using `core.table.insert_row` with `upsert: true`.
 
-![Create unique index](/img/tables/create-unique-index.png)
-
 For example:
 - One row per hostname
 - One row per email address
@@ -163,7 +161,6 @@ On plans without vector search, the status badge and the `Enable vector search` 
   <Step title="Enable vector search on a column">
     Open the table, click the arrow in a `TEXT` column header, and select `Enable vector search`.
 
-    ![Enable vector search](/img/tables/enable-vector-search.png)
   </Step>
   <Step title="Confirm">
     The dialog names the provider and embedding model that receive the column's text. Click `Enable vector search`.
@@ -174,7 +171,6 @@ On plans without vector search, the status badge and the `Enable vector search` 
     The status badge in the page header reads `Indexing` while Tracecat indexes the rows, then `Ready`.
     Hover over the badge to see the embedding model and how many rows are ready, pending, failed, or empty.
 
-    ![Vector search status](/img/tables/vector-search-status.png)
   </Step>
   <Step title="Search by meaning">
     Call `core.table.search` from a workflow. Each result holds the `row_id`, a similarity `score`, and the matching excerpt.
