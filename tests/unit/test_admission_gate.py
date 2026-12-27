@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -634,7 +635,9 @@ async def test_stale_limit_is_served_for_one_more_ttl_then_deferred(
         clock.now += 45  # Expired, inside the one-TTL grace.
         with patch.object(limits, "logger") as log:
             assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+            await asyncio.gather(*limits._in_flight.values(), return_exceptions=True)
             assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+            await asyncio.gather(*limits._in_flight.values(), return_exceptions=True)
         # Warned once per outage, not once per admission.
         assert log.warning.call_count == 1
 
@@ -665,10 +668,13 @@ async def test_lookup_failure_without_a_cached_limit_is_unavailable(
 
 
 @pytest.mark.anyio
-async def test_stale_grace_is_judged_when_the_lookup_fails(clock: FakeClock) -> None:
-    """A lookup that starts inside the grace but fails after it must not serve stale."""
+async def test_failed_background_refresh_does_not_extend_stale_age(
+    clock: FakeClock,
+) -> None:
+    """A soft-stale refresh that fails must not extend the 2 * TTL expiry."""
+    initial_fetched_at = clock.now - 59.9
     limits._cache[ORG_ID] = limits._CachedLimits(
-        limits=_effective(10), fetched_at=clock.now - 59.9
+        limits=_effective(10), fetched_at=initial_fetched_at
     )
 
     async def slow_failure(org_id: uuid.UUID) -> EffectiveLimits:
@@ -676,11 +682,14 @@ async def test_stale_grace_is_judged_when_the_lookup_fails(clock: FakeClock) -> 
         clock.now += 1.1  # Now 61 s old: past two TTLs.
         raise RuntimeError("db down")
 
-    with (
-        patch.object(limits, "_read", new=slow_failure),
-        pytest.raises(LimitUnavailableError),
-    ):
-        await limits.resolve_limit(ORG_ID, ACTIONS)
+    with patch.object(limits, "_read", new=slow_failure):
+        # At 59.9 s (< 2 * TTL), caller gets the soft-stale value immediately.
+        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 10
+        await asyncio.gather(*limits._in_flight.values(), return_exceptions=True)
+        # The failed refresh did not extend fetched_at; once past 2 * TTL, fail closed.
+        assert limits._cache[ORG_ID].fetched_at == initial_fetched_at
+        with pytest.raises(LimitUnavailableError):
+            await limits.resolve_limit(ORG_ID, ACTIONS)
 
 
 @pytest.mark.anyio
@@ -899,12 +908,159 @@ async def test_cancelled_cold_caller_leaves_shared_read_running() -> None:
 
 
 @pytest.mark.anyio
-async def test_warm_cache_slow_read_serves_stale_after_lookup_timeout(
+async def test_soft_stale_returns_immediately_and_deduplicates_background_refresh(
     clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When a usable stale value exists, callers still time out at LOOKUP_TIMEOUT_SECONDS."""
-    monkeypatch.setattr(limits, "LOOKUP_TIMEOUT_SECONDS", 0.05)
+    """Soft-stale calls return without blocking, start one refresh per org, and keep a strong ref."""
+    monkeypatch.setattr(limits, "LOOKUP_TIMEOUT_SECONDS", 5.0)
     monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 5.0)
+    other_org = uuid.UUID("00000000-0000-4000-8000-000000000333")
+    limits._cache[ORG_ID] = limits._CachedLimits(
+        limits=_effective(4), fetched_at=clock.now - 45
+    )
+    limits._cache[other_org] = limits._CachedLimits(
+        limits=_effective(6), fetched_at=clock.now - 45
+    )
+    release = asyncio.Event()
+    started_orgs: list[uuid.UUID] = []
+
+    async def slow_refresh(org_id: uuid.UUID) -> EffectiveLimits:
+        started_orgs.append(org_id)
+        await release.wait()
+        return _effective(2 if org_id == ORG_ID else 3)
+
+    read = AsyncMock(side_effect=slow_refresh)
+    with _patch_tier_read(read), patch.object(limits, "logger") as log:
+        async with asyncio.timeout(0.2):
+            results = await asyncio.gather(
+                *(limits.resolve_limit(ORG_ID, ACTIONS) for _ in range(10))
+            )
+            assert await limits.resolve_limit(other_org, ACTIONS) == 6
+        assert results == [4] * 10
+        log.warning.assert_not_called()
+
+        # Let the scheduled tasks start, then collect garbage with no local ref.
+        await asyncio.sleep(0)
+        gc.collect()
+        assert started_orgs == [ORG_ID, other_org]
+        assert not limits._in_flight[ORG_ID].done()
+        assert not limits._in_flight[other_org].done()
+
+        release.set()
+        await asyncio.gather(*list(limits._in_flight.values()))
+        # Lowered limit is observed on the next call once the refresh lands.
+        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 2
+        assert await limits.resolve_limit(other_org, ACTIONS) == 3
+
+    assert read.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_soft_stale_background_refresh_failure_logs_without_unhandled_task_error(
+    clock: FakeClock,
+) -> None:
+    """A failing background refresh logs, never raises unhandled, and turns unavailable at 2*TTL."""
+    initial_fetched_at = clock.now
+    limits._cache[ORG_ID] = limits._CachedLimits(
+        limits=_effective(4), fetched_at=initial_fetched_at
+    )
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+    loop_exceptions: list[dict[str, Any]] = []
+    loop.set_exception_handler(lambda _loop, ctx: loop_exceptions.append(ctx))
+
+    fail_now = asyncio.Event()
+
+    async def failing_read(org_id: uuid.UUID) -> EffectiveLimits:
+        del org_id
+        await fail_now.wait()
+        raise RuntimeError("db down")
+
+    try:
+        with (
+            _patch_tier_read(AsyncMock(side_effect=failing_read)),
+            patch.object(limits, "logger") as log,
+        ):
+            clock.now += 45  # Soft-stale: 30 <= 45 < 60.
+            async with asyncio.timeout(0.2):
+                assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+            assert ORG_ID in limits._in_flight
+            fail_now.set()
+            # Let the background task fail and its done callback run without awaiting it.
+            while ORG_ID in limits._in_flight:
+                await asyncio.sleep(0)
+            gc.collect()
+
+            assert loop_exceptions == []
+            assert limits._cache[ORG_ID].fetched_at == initial_fetched_at
+            log.info.assert_called_once()
+            assert log.info.call_args.args[0] == "concurrency.limits_read"
+            assert log.info.call_args.kwargs["cold"] is False
+            assert log.info.call_args.kwargs["outcome"] == "error"
+            assert log.info.call_args.kwargs["waiters"] == 0
+            log.warning.assert_called_once()
+            assert log.warning.call_args.args[0] == "concurrency.stale_limit"
+            assert log.warning.call_args.kwargs["org_id"] == str(ORG_ID)
+            assert "db down" in log.warning.call_args.kwargs["error"]
+
+            # Still soft-stale: another failure does not extend age or spam warnings.
+            clock.now += 10  # 55 s old.
+            assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+            while ORG_ID in limits._in_flight:
+                await asyncio.sleep(0)
+            gc.collect()
+            assert loop_exceptions == []
+            assert log.warning.call_count == 1
+            assert limits._cache[ORG_ID].fetched_at == initial_fetched_at
+
+            # At 2 * TTL (60 s), the failed refreshes did not extend age: fail closed.
+            clock.now += 5  # 60 s old.
+            with pytest.raises(LimitUnavailableError):
+                await limits.resolve_limit(ORG_ID, ACTIONS)
+    finally:
+        loop.set_exception_handler(previous_handler)
+
+
+@pytest.mark.anyio
+async def test_soft_stale_with_timeout_seconds_returns_immediately_while_cold_waits(
+    clock: FakeClock,
+) -> None:
+    """Callers passing timeout_seconds skip waiting when soft-stale, but still cap cold/expired."""
+    hang = asyncio.Event()
+
+    async def hung_read(org_id: uuid.UUID) -> EffectiveLimits:
+        del org_id
+        await hang.wait()
+        return _effective(2)
+
+    with _patch_tier_read(AsyncMock(side_effect=hung_read)):
+        # Cold call still enforces explicit timeout_seconds.
+        with pytest.raises(LimitUnavailableError):
+            await limits.resolve_limit(ORG_ID, ACTIONS, timeout_seconds=0.02)
+        limits.clear_limits_cache()
+
+        # Soft-stale call returns immediately without spending timeout_seconds.
+        limits._cache[ORG_ID] = limits._CachedLimits(
+            limits=_effective(4), fetched_at=clock.now - 45
+        )
+        async with asyncio.timeout(0.2):
+            assert await limits.resolve_limit(ORG_ID, ACTIONS, timeout_seconds=5.0) == 4
+        assert ORG_ID in limits._in_flight
+
+        # Hard-expired (2 * TTL) still enforces explicit timeout_seconds.
+        clock.now += 15  # Now 60 s old.
+        with pytest.raises(LimitUnavailableError):
+            await limits.resolve_limit(ORG_ID, ACTIONS, timeout_seconds=0.02)
+
+        hang.set()
+        await asyncio.gather(*list(limits._in_flight.values()))
+
+
+@pytest.mark.anyio
+async def test_get_effective_limits_never_serves_soft_stale_and_shares_refresh(
+    clock: FakeClock,
+) -> None:
+    """get_effective_limits still blocks on soft-stale and shares an in-flight refresh."""
     limits._cache[ORG_ID] = limits._CachedLimits(
         limits=_effective(4), fetched_at=clock.now - 45
     )
@@ -916,26 +1072,47 @@ async def test_warm_cache_slow_read_serves_stale_after_lookup_timeout(
         return _effective(2)
 
     read = AsyncMock(side_effect=slow_refresh)
-    with _patch_tier_read(read), patch.object(limits, "logger") as log:
-        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
-        assert log.warning.call_count == 1
-        assert log.warning.call_args.args[0] == "concurrency.stale_limit"
-        # Returned on LOOKUP_TIMEOUT_SECONDS while the shared refresh kept running.
-        in_flight = limits._in_flight[ORG_ID]
-        assert not in_flight.done()
+    with _patch_tier_read(read) as (_, _, service):
+        # Soft-stale resolve_limit starts the shared background refresh.
+        async with asyncio.timeout(0.2):
+            assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+        strict_waiter = asyncio.create_task(limits.get_effective_limits(ORG_ID))
+        await asyncio.sleep(0)
+        assert not strict_waiter.done()
         release.set()
-        await in_flight
-        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 2
+        assert (await strict_waiter).max_concurrent_actions == 2
+        read.assert_awaited_once_with(ORG_ID)
 
-    read.assert_awaited_once_with(ORG_ID)
+        # On a DB failure while soft-stale, get_effective_limits still raises.
+        clock.now += 45
+        service.get_effective_limits = AsyncMock(side_effect=RuntimeError("db down"))
+        with pytest.raises(RuntimeError, match="db down"):
+            await limits.get_effective_limits(ORG_ID)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("age_seconds", [59.5, 65.0], ids=["stale-tail", "past-stale"])
+@pytest.mark.parametrize("ttl", [0, -1])
+async def test_non_positive_ttl_never_serves_stale(
+    clock: FakeClock, monkeypatch: pytest.MonkeyPatch, ttl: int
+) -> None:
+    """TTL <= 0 disables both fresh and soft-stale caching."""
+    monkeypatch.setattr(config, "TRACECAT__TIER_LIMITS_CACHE_TTL_SECONDS", ttl)
+    limits._cache[ORG_ID] = limits._CachedLimits(
+        limits=_effective(4), fetched_at=clock.now
+    )
+    with (
+        _patch_tier_read(AsyncMock(side_effect=RuntimeError("db down"))),
+        pytest.raises(LimitUnavailableError),
+    ):
+        await limits.resolve_limit(ORG_ID, ACTIONS)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("age_seconds", [60.0, 65.0], ids=["at-two-ttls", "past-stale"])
 async def test_cache_without_usable_fallback_waits_for_fresh_read(
     clock: FakeClock, age_seconds: float
 ) -> None:
-    """Without a stale value that survives LOOKUP_TIMEOUT_SECONDS, callers wait for DB."""
+    """At or past two TTLs, callers have no usable fallback and wait for DB."""
     limits._cache[ORG_ID] = limits._CachedLimits(
         limits=_effective(4), fetched_at=clock.now - age_seconds
     )
@@ -1038,38 +1215,41 @@ async def test_limits_read_logs_duration_once_per_database_read(
         enter_delay = 0.05
         read_delay = 0.15
         assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+        await limits._in_flight[ORG_ID]
         assert log.info.call_count == 1
         log.debug.assert_called_once()
         debug_fields = log.debug.call_args.kwargs
         assert debug_fields["cold"] is False
         assert debug_fields["outcome"] == "ok"
         assert debug_fields["duration_seconds"] == pytest.approx(0.2)
-        assert debug_fields["waiters"] == 1
+        assert debug_fields["waiters"] == 0
 
         # Slow warm ok refresh (>1 s) logs at INFO.
         clock.now += 35
         enter_delay = 0.2
         read_delay = 1.3
         assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+        await limits._in_flight[ORG_ID]
         assert log.info.call_count == 2
         slow_warm_fields = log.info.call_args.kwargs
         assert slow_warm_fields["cold"] is False
         assert slow_warm_fields["outcome"] == "ok"
         assert slow_warm_fields["duration_seconds"] == pytest.approx(1.5)
-        assert slow_warm_fields["waiters"] == 1
+        assert slow_warm_fields["waiters"] == 0
 
         # Warm failing read logs at INFO with cold=False and outcome="error".
         clock.now += 35
         enter_delay = 0.4
         service.get_effective_limits = AsyncMock(side_effect=RuntimeError("db down"))
         assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+        await asyncio.gather(*limits._in_flight.values(), return_exceptions=True)
         assert log.info.call_count == 3
         fail_fields = log.info.call_args.kwargs
         assert fail_fields["cold"] is False
         assert fail_fields["outcome"] == "error"
         assert fail_fields["session_seconds"] == pytest.approx(0.4)
         assert fail_fields["duration_seconds"] == pytest.approx(0.4)
-        assert fail_fields["waiters"] == 1
+        assert fail_fields["waiters"] == 0
 
         # Session checkout timeout logs at INFO with outcome="timeout" and session_seconds=None.
         monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 0.05)
