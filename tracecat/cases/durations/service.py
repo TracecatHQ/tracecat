@@ -622,10 +622,12 @@ class CaseDurationService(BaseWorkspaceService):
 
         Each probe is a ``LATERAL`` subquery per case that keeps the first
         match in anchor order (``LIMIT 1``). An event anchor reads the case's
-        events of the anchor's type from ``ix_case_event_anchor_lookup``. A
-        single type is read in index order; ``status_changed`` covers three
-        types, so its candidates are sorted. A change anchor reads the case's
-        change lines for the field (see ``probe_sql.change_match``).
+        events from ``ix_case_event_anchor_lookup``. Without row security, a
+        single type is read in index order, while the three types behind
+        ``status_changed`` are sorted. Under row security, ``type`` is only a
+        filter because enum equality is not leakproof, so candidates are
+        always sorted. A change anchor reads the case's change lines for the
+        field (see ``probe_sql.change_match``).
 
         Returns:
             One dict per probe, in probe order, from case ID to the matching

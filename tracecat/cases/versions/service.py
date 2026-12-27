@@ -241,7 +241,9 @@ class CaseVersionsService(BaseWorkspaceService):
             # Look up version - 1 as a bind parameter rather than joining on
             # selected.version - 1: int4mi is not leakproof, so arithmetic on
             # a joined column blocks uq_case_version_workspace_case_field_version
-            # under row security. Case versions are immutable and append-only.
+            # under row security. Enum equality isn't leakproof either, so
+            # `field` stays a filter: the scan reads every index entry for the
+            # case. Case versions are immutable and append-only.
             predecessor_stmt = select(CaseVersion).where(
                 CaseVersion.workspace_id == self.workspace_id,
                 CaseVersion.case_id == case_id,
