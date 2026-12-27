@@ -14,11 +14,11 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.db.models import AgentPreset, Webhook, Workflow
+from tracecat.db.models import AgentPreset, Webhook, WebhookApiKey, Workflow
 from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -343,3 +343,62 @@ async def test_generate_webhook_api_key_locks_webhook_row(
         isinstance(instance, Webhook) and with_for_update is True
         for instance, with_for_update in refresh_calls
     )
+
+
+async def test_delete_webhook_api_key_locks_and_reloads_api_key(
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleting a webhook API key locks the webhook row and reloads ``api_key``
+    before checking or deleting it, so it serializes with concurrent rotation."""
+    hook = await _hook(session, svc_role, extra=True, offline=False)
+    workflow_id = WorkflowUUID.new(hook.workflow_id)
+    assert svc_role.workspace_id is not None
+
+    # Prime the session identity map with ``webhook.api_key is None``.
+    cached = await webhook_service.get_webhook(
+        session=session, workspace_id=svc_role.workspace_id, workflow_id=workflow_id
+    )
+    assert cached is not None and cached.api_key is None
+
+    # Insert a key via Core INSERT (simulating a concurrent create/rotate
+    # committed outside this session's identity map).
+    await session.execute(
+        insert(WebhookApiKey).values(
+            id=uuid.uuid4(),
+            workspace_id=svc_role.workspace_id,
+            webhook_id=cached.id,
+            hashed="h",
+            salt="s",
+            preview="tc_sk_...test",
+        )
+    )
+    await session.commit()
+    assert cached.api_key is None
+
+    refresh_calls: list[tuple[object, object]] = []
+    real_refresh = session.refresh
+
+    async def _recording_refresh(
+        instance: object, *args: Any, with_for_update: Any = None, **kwargs: Any
+    ) -> None:
+        refresh_calls.append((instance, with_for_update))
+        await real_refresh(instance, *args, with_for_update=with_for_update, **kwargs)
+
+    monkeypatch.setattr(session, "refresh", _recording_refresh)
+
+    await workflow_router.delete_webhook_api_key(
+        role=_without(svc_role, "agent:execute"),
+        session=session,
+        workflow_id=workflow_id,
+    )
+
+    assert any(
+        isinstance(instance, Webhook) and with_for_update is True
+        for instance, with_for_update in refresh_calls
+    )
+    remaining = await session.scalar(
+        select(WebhookApiKey.id).where(WebhookApiKey.webhook_id == cached.id)
+    )
+    assert remaining is None

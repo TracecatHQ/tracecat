@@ -1218,6 +1218,9 @@ async def delete_webhook_api_key(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found"
         )
+    # Lock the webhook row and reload api_key before reading it so a delete
+    # serializes with concurrent key generation/rotation.
+    await session.refresh(webhook, with_for_update=True)
     api_key = webhook.api_key
     if api_key is None:
         return
