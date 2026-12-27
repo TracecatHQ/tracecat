@@ -312,3 +312,34 @@ async def test_connecting_an_agent_target_to_a_webhook_still_needs_agent_execute
                 )
             ),
         )
+
+
+async def test_generate_webhook_api_key_locks_webhook_row(
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Generating a webhook API key locks and refreshes the webhook row so
+    concurrent first-key creation serializes instead of hitting a unique error."""
+    hook = await _hook(session, svc_role, extra=True, offline=False)
+    refresh_calls: list[tuple[object, object]] = []
+    real_refresh = session.refresh
+
+    async def _recording_refresh(
+        instance: object, *args: Any, with_for_update: Any = None, **kwargs: Any
+    ) -> None:
+        refresh_calls.append((instance, with_for_update))
+        await real_refresh(instance, *args, with_for_update=with_for_update, **kwargs)
+
+    monkeypatch.setattr(session, "refresh", _recording_refresh)
+
+    await workflow_router.generate_webhook_api_key(
+        role=_without(svc_role, "agent:execute"),
+        session=session,
+        workflow_id=WorkflowUUID.new(hook.workflow_id),
+    )
+
+    assert any(
+        isinstance(instance, Webhook) and with_for_update is True
+        for instance, with_for_update in refresh_calls
+    )

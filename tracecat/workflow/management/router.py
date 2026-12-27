@@ -1112,6 +1112,9 @@ async def generate_webhook_api_key(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found"
         )
+    # Lock the webhook row and reload api_key so concurrent first-key requests
+    # serialize instead of racing on the unique webhook_id constraint.
+    await session.refresh(webhook, with_for_update=True)
     now = datetime.now(UTC)
     generated = generate_api_key()
     preview = generated.preview()
