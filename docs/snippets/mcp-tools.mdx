@@ -95,7 +95,7 @@
 <ResponseField name="edit_workflow" type="tool">
   Edit a draft workflow with RFC 6902 JSON Patch operations.
 
-  The tool for targeted changes to an existing workflow: actions, wiring, metadata, schedules, case trigger. Use `update_workflow` only to replace whole sections from YAML. Reuse a `draft_document` and `draft_revision` already in context and send the smallest patch.
+  The tool for targeted changes to an existing workflow: actions, wiring, metadata, schedules, case trigger. Use `update_workflow` only to replace whole sections from YAML. Reuse a `draft_document` and `draft_revision` already in context and send the smallest patch. Apply edits to one workflow one at a time, passing each returned `draft_revision` as the next `base_revision`; parallel edits conflict.
 
   Paths are rooted at the `draft_document` from `get_workflow`, so actions live under `/definition/actions`, not `/actions`. Address actions by ref, not index: `/definition/actions/@<ref>` (with any suffix) and `/layout/actions/@<ref>` resolve to the current index as each op runs. `add` to `/definition/actions/@<ref>` appends a new action (the value's `ref` must match) and `remove` deletes it. An unknown ref fails the patch and names the known refs. Numeric indexes and `/-` follow RFC 6902, but actions are re-sorted by ref on save.
 

@@ -1542,8 +1542,8 @@ _SKILL_FILE_WARNING = (
     "complete_skill_upload. "
     "Read an existing skill with `get_skill` before editing or resolving a "
     "revision conflict; pass `path` to fetch one file."
-    " For whole-directory hydration, prefer `prepare_skill_download` plus the "
-    "local helper over per-file reads."
+    " For whole-directory hydration, prefer `prepare_skill_download` and "
+    "fetch each presigned URL over HTTP instead of per-file reads."
 )
 _INLINE_WORKFLOW_YAML_MAX_BYTES = TRACECAT_MCP__MAX_INPUT_SIZE_BYTES
 _workflow_artifact_redis: AsyncRedis | None = None
@@ -2661,7 +2661,8 @@ case_trigger:          # run the published workflow on case events
 ```
 
 `expects` types: `str`, `int`, `float`, `bool`, `datetime`, `duration`, `any`,
-`list[T]`, `dict[K, V]`, `T | None`, `enum["a", "b"]`.
+`list[T]`, `dict[K, V]`, `T | None`, `enum["a", "b"]`. A payload field
+not declared in `expects` is rejected; an empty `expects` skips validation.
 
 ## Action Statement Fields
 
@@ -2707,7 +2708,8 @@ Expressions are wrapped in `${{ }}`.
   `not in`. Arithmetic: `+`, `-`, `*`, `/`.
 - Ternary is Python-style: `${{ a if condition else b }}`.
 - Typecast: a trailing `->` casts to `int`, `float`, `str`, or `bool`:
-  `${{ TRIGGER.count -> int }}`. It is not a ternary.
+  `${{ TRIGGER.count -> int }}`. It is not a ternary, and `datetime` and
+  `duration` are `expects` types only, not casts.
 - Literals: `None`, `True`, `False`. `null`, `true`, and `false` do not parse,
   so write `${{ TRIGGER.x || False }}`, not `|| false`.
 - Access: `obj.field`, `obj["field"]`, `list[0]`, `list[-1]`.
@@ -2786,7 +2788,7 @@ schemas from `get_action`. Never invent a name.
 |-----------|--------|
 | `tools.<integration>` | Third-party integrations; prefer these over raw HTTP |
 | `core` | `core.http_request`, `core.http_paginate`, `core.http_poll`, `core.send_email_smtp`, `core.require` |
-| `core.transform` | reshape, filter, map, deduplicate, drop_nulls, eval_jsonpaths, scatter, gather |
+| `core.transform` | reshape, filter, is_in, not_in, map, apply, deduplicate, is_duplicate, drop_nulls, flatten_json, eval_jsonpaths, scatter, gather |
 | `core.loop` | `core.loop.start` / `core.loop.end` while-style loops |
 | `core.script` | `core.script.run_python` |
 | `core.cases` | Cases, comments, tasks, tags, attachments, linked rows, sub-cases |
@@ -2796,6 +2798,10 @@ schemas from `get_action`. Never invent a name.
 | `core.sql`, `core.duckdb`, `core.ssh`, `core.grpc` | Direct protocol clients |
 | `ai` | `ai.action` (one LLM call), `ai.agent` (tool calling), `ai.preset_agent` (saved preset) |
 | `ai.agent`, `ai.skill` | Manage presets and skills from a workflow |
+
+`core.transform.deduplicate` remembers keys across runs by default
+(`persist: true`, `expire_seconds: 3600`); set `persist: false` for one call
+only. `core.transform.is_duplicate` records the key when it checks.
 
 ## Common Workflow Patterns
 
@@ -2894,8 +2900,8 @@ actions:
 
 ### AI Actions
 Pick `model` from `list_agent_models`. Leave `output_type` unset unless the
-user asks for structured output. Use top-level `model_name` / `model_provider`
-only when asked.
+user asks for structured output. Top-level `model_name` / `model_provider`
+args are deprecated; use the `model` object.
 ```yaml
 actions:
   - ref: analyze
@@ -3039,6 +3045,16 @@ to debug a run, and how to author triggers and agent presets.
 4. Use `core.script.run_python` only for data-heavy work: joins, grouping,
    sorting, chunked writes. Never call an API from Python when an action can.
 
+## Agents and deterministic steps
+
+- Agents do judgment: triage, routing, writing and sending a message.
+  `core.script.run_python` does data plumbing.
+- Default shape: trigger, reshape or redact, upsert the event into a table,
+  then the agent, which holds the tool that delivers its answer.
+- Risky agent tool: preset `tool_approvals`. Irreversible workflow step:
+  `run_if`. No `core.http_request` for agents unless the user asks.
+- Agents have a shell with Python, `curl`, `jq`, and DuckDB.
+
 ## Graph shape
 
 `depends_on` is execution order, not data wiring. An action can read
@@ -3141,6 +3157,8 @@ once.
   scheduler.
 - Use `core.loop.start` / `core.loop.end` for while-style loops where the next
   iteration depends on a prior result.
+- `core.workflow.execute` defaults: `loop_strategy: batch`, `batch_size: 32`,
+  `fail_strategy: isolated`, `wait_strategy: detach` (no result returned).
 
 Batching table writes from `core.script.run_python`; set the action's
 `allow_network: true` because the helper calls Tracecat:
@@ -4650,7 +4668,9 @@ async def edit_workflow(
     The tool for targeted changes to an existing workflow: actions, wiring,
     metadata, schedules, case trigger. Use `update_workflow` only to replace
     whole sections from YAML. Reuse a `draft_document` and `draft_revision`
-    already in context and send the smallest patch.
+    already in context and send the smallest patch. Apply edits to one
+    workflow one at a time, passing each returned `draft_revision` as the next
+    `base_revision`; parallel edits conflict.
 
     Paths are rooted at the `draft_document` from `get_workflow`, so actions
     live under `/definition/actions`, not `/actions`. Address actions by ref,
@@ -15585,7 +15605,11 @@ _PRESET_OUTPUT_TYPE_DESCRIPTION = (
 _PRESET_ACTIONS_DESCRIPTION = (
     "Registry actions the agent may call (see `list_actions`)."
 )
-_PRESET_NAMESPACES_DESCRIPTION = "Action-name prefixes, e.g. 'tools.slack'."
+_PRESET_NAMESPACES_DESCRIPTION = (
+    "Action-name prefixes, e.g. 'tools.slack'. Registry tools outside these "
+    "prefixes are blocked, including ones an attached skill grants; blocked "
+    "names are returned in `tool_policy.blocked_tools`. MCP tools are unaffected."
+)
 _PRESET_TOOL_APPROVALS_DESCRIPTION = (
     "Tool name -> whether each call needs human approval."
 )
