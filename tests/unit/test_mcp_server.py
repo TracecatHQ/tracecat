@@ -21535,6 +21535,21 @@ async def test_slack_udf_channel_bot_auth_tools(
 
 _TOOLS_LIST_BUDGET_CHARS = 400_000
 _TOOL_BUDGET_CHARS = 12_000
+_TOOL_FUNCTION_SPEC_BUDGET_BYTES = 8_000
+
+_ESSENTIAL_DISCOVERY_TOOLS = frozenset(
+    {
+        "list_workspaces",
+        "list_workflows",
+        "list_tables",
+        "get_table",
+        "search_table_rows",
+        "lookup_table_rows",
+        "insert_table_rows",
+        "update_table_rows",
+        "search_cases",
+    }
+)
 
 
 @pytest.mark.anyio
@@ -21553,3 +21568,33 @@ async def test_every_tool_is_annotated_and_tools_list_stays_within_budget() -> N
         total += size
 
     assert total <= _TOOLS_LIST_BUDGET_CHARS, f"tools/list is {total} characters"
+
+
+@pytest.mark.anyio
+async def test_tools_list_is_unpaginated_and_exposes_essential_discovery_tools() -> (
+    None
+):
+    """Ensure `tools/list` returns the full unpaginated catalog with lean tool specs."""
+    assert mcp_server.mcp._list_page_size is None
+
+    tools = await mcp_server.mcp.list_tools()
+    tool_names = {tool.name for tool in tools}
+    missing = _ESSENTIAL_DISCOVERY_TOOLS - tool_names
+    assert not missing, f"Missing essential discovery tools: {sorted(missing)}"
+
+    for tool in tools:
+        mcp_tool = tool.to_mcp_tool()
+        spec_bytes = len(
+            orjson.dumps(
+                {
+                    "name": mcp_tool.name,
+                    "description": mcp_tool.description or "",
+                    "strict": False,
+                    "parameters": mcp_tool.input_schema,
+                }
+            )
+        )
+        assert spec_bytes <= _TOOL_FUNCTION_SPEC_BUDGET_BYTES, (
+            f"{mcp_tool.name} serialized function spec is {spec_bytes} bytes "
+            f"(limit {_TOOL_FUNCTION_SPEC_BUDGET_BYTES})"
+        )
