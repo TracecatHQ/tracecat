@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Awaitable, Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Self
+
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from tracecat import config
 from tracecat.admission.types import Admitted, Busy, ConcurrencyResource
@@ -50,6 +52,9 @@ _KEY_TTL_MS: Final = int(MAX_LEASE_TTL_SECONDS * 1000) * 2
 
 LEASE_STORE_MAX_CONNECTIONS: Final = 8
 """Small dedicated connection pool for admission lease I/O."""
+
+LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS: Final = 0.5
+"""How long ``try_acquire`` waits for a pool slot before deferring as overloaded."""
 
 LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS: Final = 1.0
 """TCP connect ceiling for admission lease Redis connections."""
@@ -198,6 +203,10 @@ def _ttl_ms(ttl_seconds: float) -> int:
     return max(1, int(min(ttl_seconds, MAX_LEASE_TTL_SECONDS) * 1000))
 
 
+class LeasePoolExhaustedError(RedisConnectionError):
+    """Raised when every lease Redis connection stays busy past the wait budget."""
+
+
 class LeaseStore:
     """Atomic lease operations over Redis sorted sets."""
 
@@ -207,6 +216,39 @@ class LeaseStore:
         self._renew: AsyncScript = client.register_script(_RENEW_SCRIPT)
         self._release: AsyncScript = client.register_script(_RELEASE_SCRIPT)
         self._in_use: AsyncScript = client.register_script(_IN_USE_SCRIPT)
+        try:
+            max_connections = client.connection_pool.max_connections
+        except AttributeError:
+            max_connections = None
+        self._slots: asyncio.Semaphore | None = (
+            asyncio.Semaphore(max_connections)
+            if isinstance(max_connections, int)
+            and not isinstance(max_connections, bool)
+            and max_connections > 0
+            else None
+        )
+
+    @asynccontextmanager
+    async def _slot(self, *, wait_timeout: float | None = None) -> AsyncIterator[None]:
+        """Wait for a connection slot so bursts queue instead of failing fast."""
+        slots = self._slots
+        if slots is None:
+            yield
+            return
+        if wait_timeout is not None:
+            try:
+                async with asyncio.timeout(wait_timeout):
+                    await slots.acquire()
+            except TimeoutError as exc:
+                raise LeasePoolExhaustedError(
+                    f"Admission lease pool busy for {wait_timeout:.2f}s"
+                ) from exc
+        else:
+            await slots.acquire()
+        try:
+            yield
+        finally:
+            slots.release()
 
     @classmethod
     async def create(cls) -> ThreadedLeaseStore:
@@ -259,18 +301,19 @@ class LeaseStore:
         Returns:
             ``Admitted`` or ``Busy``, each with the count in use.
         """
-        result = await self._acquire(
-            keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
-            args=[
-                lease_id,
-                units,
-                limit,
-                _ttl_ms(ttl_seconds),
-                _KEY_TTL_MS,
-                waiter.member() if waiter is not None else "",
-                "1" if dequeue_waiter else "0",
-            ],
-        )
+        async with self._slot(wait_timeout=LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS):
+            result = await self._acquire(
+                keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
+                args=[
+                    lease_id,
+                    units,
+                    limit,
+                    _ttl_ms(ttl_seconds),
+                    _KEY_TTL_MS,
+                    waiter.member() if waiter is not None else "",
+                    "1" if dequeue_waiter else "0",
+                ],
+            )
         admitted, in_use = int(result[0]), int(result[1])
         if admitted:
             return Admitted(in_use=in_use, limit=limit)
@@ -286,10 +329,11 @@ class LeaseStore:
         ttl_seconds: float,
     ) -> bool:
         """Extend a held lease. Returns ``False`` if it had already expired."""
-        result = await self._renew(
-            keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
-            args=[lease_id, units, _ttl_ms(ttl_seconds), _KEY_TTL_MS],
-        )
+        async with self._slot():
+            result = await self._renew(
+                keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
+                args=[lease_id, units, _ttl_ms(ttl_seconds), _KEY_TTL_MS],
+            )
         return bool(result)
 
     async def release(
@@ -301,7 +345,10 @@ class LeaseStore:
         units: int,
     ) -> None:
         """Remove a lease. Releasing a missing lease is a no-op."""
-        await self._client.zrem(lease_key(org_id, resource), *_members(lease_id, units))
+        async with self._slot():
+            await self._client.zrem(
+                lease_key(org_id, resource), *_members(lease_id, units)
+            )
 
     async def release_and_pop_waiters(
         self,
@@ -317,10 +364,11 @@ class LeaseStore:
             The runs to wake in FIFO order, or ``[]`` if nothing was freed or
             nobody waits.
         """
-        members = await self._release(
-            keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
-            args=_members(lease_id, units),
-        )
+        async with self._slot():
+            members = await self._release(
+                keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
+                args=_members(lease_id, units),
+            )
         if not members:
             return []
         return [
@@ -333,7 +381,8 @@ class LeaseStore:
         self, org_id: OrganizationID, resource: ConcurrencyResource
     ) -> Waiter | None:
         """Pop the oldest waiter, for a wake whose run had already closed."""
-        popped = await self._client.zpopmin(waiter_key(org_id, resource), 1)
+        async with self._slot():
+            popped = await self._client.zpopmin(waiter_key(org_id, resource), 1)
         if not popped:
             return None
         member, _score = popped[0]
@@ -343,7 +392,8 @@ class LeaseStore:
         self, org_id: OrganizationID, resource: ConcurrencyResource
     ) -> int:
         """Count unexpired units held for an organization and resource."""
-        result = await self._in_use(keys=[lease_key(org_id, resource)], args=[])
+        async with self._slot():
+            result = await self._in_use(keys=[lease_key(org_id, resource)], args=[])
         return int(result)
 
 

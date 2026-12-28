@@ -39,6 +39,7 @@ from temporalio import activity
 from tracecat import config
 from tracecat.admission.leases import (
     MAX_LEASE_TTL_SECONDS,
+    LeasePoolExhaustedError,
     LeaseStore,
     ThreadedLeaseStore,
     Waiter,
@@ -213,6 +214,8 @@ def _is_local_failure(
     connection pool, means the reply was late or never sent because this
     process is busy. Without a lag reading a timeout counts as an outage.
     """
+    if isinstance(error, LeasePoolExhaustedError):
+        return True
     if isinstance(error, RedisConnectionError) and store is not None:
         return store.pool_exhausted()
     if isinstance(error, TimeoutError | RedisTimeoutError):
