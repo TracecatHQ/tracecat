@@ -65,6 +65,7 @@ from tracecat_registry.sdk.exceptions import (
     TracecatValidationError as SDKValidationError,
 )
 
+from tests.conftest import _minio_credentials
 from tests.shared import add_workspace_member
 from tracecat import config
 from tracecat.auth.dependencies import (
@@ -478,9 +479,10 @@ def blob_storage_config(monkeypatch: pytest.MonkeyPatch):
     config module values to point to this endpoint.
     """
     # Set environment variables for blob storage
+    access_key, secret_key = _minio_credentials()
     monkeypatch.setenv("TRACECAT__BLOB_STORAGE_ENDPOINT", "http://localhost:9000")
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minio")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "password")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", access_key)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", secret_key)
 
     # Also update the config module's values directly since they're already loaded
     monkeypatch.setattr(
