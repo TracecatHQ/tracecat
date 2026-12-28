@@ -84,3 +84,42 @@ def test_api_internal_routes_are_not_exposed_through_caddy() -> None:
         )[0]
         assert block in api_block, path
         assert "respond @internal 404" in api_block, path
+
+
+def test_storage_route_forwards_only_presigned_object_requests() -> None:
+    """The public storage route forwards presigned object GET and PUT only."""
+    caddyfile = (REPO_ROOT / "Caddyfile").read_text()
+    matcher = caddyfile.split("@storage_presigned {", maxsplit=1)[1].split(
+        "\n\t}", maxsplit=1
+    )[0]
+    route = caddyfile.split("handle_path /s3/* {", maxsplit=1)[1].split(
+        "handle_path /api* {", maxsplit=1
+    )[0]
+
+    assert "method GET PUT" in matcher
+    assert "query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Signature=*" in matcher
+    assert "not header Authorization *" in matcher
+    assert "path_regexp ^/[^/]+/[^/]" in matcher
+    assert (
+        "not path /{$TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY:tracecat-registry}/*"
+        in matcher
+    )
+    assert "handle @storage_presigned {" in route
+    assert "respond 404" in route.split("handle @storage_presigned {")[1]
+
+
+def test_compose_caddy_knows_the_registry_bucket_name() -> None:
+    entry = (
+        "- TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY="
+        "${TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY:-tracecat-registry}"
+    )
+    for name in (
+        "docker-compose.yml",
+        "docker-compose.dev.yml",
+        "docker-compose.local.yml",
+    ):
+        compose = (REPO_ROOT / name).read_text()
+        caddy = compose.split("\n  caddy:\n", maxsplit=1)[1].split("\n\n", maxsplit=1)[
+            0
+        ]
+        assert entry in caddy, name

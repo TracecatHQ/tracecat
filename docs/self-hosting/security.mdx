@@ -7,7 +7,7 @@ import GenerateSecrets from "/snippets/generate-secrets.mdx";
 
 ## Infrastructure credentials
 
-The default configuration ships with weak, well-known passwords for PostgreSQL, MinIO, and Redis. Replace them with strong, unique values before exposing Tracecat to production traffic.
+The default configuration ships with weak, well-known passwords for PostgreSQL and Redis. Replace them with strong, unique values before exposing Tracecat to production traffic. `env.sh` generates a unique `MINIO_ROOT_PASSWORD`. If your `.env` still has `MINIO_ROOT_PASSWORD=password`, follow [Replace the MinIO password](/self-hosting/updating#replace-the-minio-password).
 
 ```bash
 # PostgreSQL
@@ -20,7 +20,7 @@ TEMPORAL__POSTGRES_PASSWORD=<strong random password>
 
 # MinIO / S3
 MINIO_ROOT_USER=<strong random user>
-MINIO_ROOT_PASSWORD=<strong random password>
+MINIO_ROOT_PASSWORD=<openssl rand -hex 32>
 
 # Redis — add a password and update the URL
 REDIS_URL=redis://:<strong random password>@redis:6379

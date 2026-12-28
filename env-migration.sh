@@ -70,6 +70,11 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         key=${BASH_REMATCH[1]}
         # Look for the key in the old .env file
         old_value=$(grep "^${key}=" "$OLD_ENV" | sed "s/^${key}=//")
+        # Replace a missing or previously shipped MinIO password; keep custom ones.
+        if [[ "$key" == "MINIO_ROOT_PASSWORD" && ( -z "$old_value" || "$old_value" == "password" ) ]]; then
+            old_value=$(openssl rand -hex 32)
+            echo "Generated a new MINIO_ROOT_PASSWORD."
+        fi
         if [[ -n "$old_value" ]]; then
             # Key exists in old .env, use its value
             echo "${key}=${old_value}" >> "$TEMP_FILE"
