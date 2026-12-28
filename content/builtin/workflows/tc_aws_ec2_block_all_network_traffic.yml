@@ -183,26 +183,73 @@ definition:
     join_strategy: all
     mask_output: false
     unsafe_disable_secret_error_withholding: false
-  - ref: remove_outbound_rules_of_isolation_group
-    description: Revokes the default allow-all outbound rules (IPv4 and IPv6) of the isolation group. A rule that is not there
-      comes back in UnknownIpPermissions and is not an error. Safe to run twice.
+  - ref: read_outbound_rules_of_isolation_group
+    description: Reads the isolation group, found or just created. Gives the outbound rules that it has now.
     action: tools.aws_boto3.call_api
     args:
-      method_name: revoke_security_group_egress
+      method_name: describe_security_groups
       params:
-        GroupId: ${{ (ACTIONS.find_isolation_group.result.SecurityGroups[0].GroupId if FN.length(ACTIONS.find_isolation_group.result.SecurityGroups)
+        GroupIds:
+        - ${{ (ACTIONS.find_isolation_group.result.SecurityGroups[0].GroupId if FN.length(ACTIONS.find_isolation_group.result.SecurityGroups)
           > 0 else ACTIONS.collect_created_group.result[0]) }}
-        IpPermissions:
-        - IpProtocol: '-1'
-          IpRanges:
-          - CidrIp: 0.0.0.0/0
-        - IpProtocol: '-1'
-          Ipv6Ranges:
-          - CidrIpv6: ::/0
       region_name: ${{ TRIGGER.aws_region }}
       service_name: ec2
     depends_on:
     - collect_created_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_isolation_group_with_outbound_rules
+    description: One stream with the group ID and its outbound rules when the isolation group has any. No stream when it has
+      none.
+    action: core.transform.scatter
+    args:
+      collection: ${{ [FN.zip_map(['GroupId', 'IpPermissions'], [ACTIONS.read_outbound_rules_of_isolation_group.result.SecurityGroups[0].GroupId,
+        ACTIONS.read_outbound_rules_of_isolation_group.result.SecurityGroups[0].IpPermissionsEgress])] if FN.length(ACTIONS.read_outbound_rules_of_isolation_group.result.SecurityGroups[0].IpPermissionsEgress)
+        > 0 else FN.range(0, 0) }}
+    depends_on:
+    - read_outbound_rules_of_isolation_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_outbound_rules_of_isolation_group
+    description: Revokes the outbound rules that the isolation group has, as read in the step before (a new group has the
+      default allow-all rules). Revokes only rules that exist, because EC2 fails the call for a rule that is not there. Safe
+      to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: revoke_security_group_egress
+      params:
+        GroupId: ${{ ACTIONS.for_isolation_group_with_outbound_rules.result.GroupId }}
+        IpPermissions: ${{ ACTIONS.for_isolation_group_with_outbound_rules.result.IpPermissions }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - for_isolation_group_with_outbound_rules
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_removed_outbound_rules
+    description: Closes the stream. An empty list when the group had no outbound rules.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ ACTIONS.remove_outbound_rules_of_isolation_group.result.Return }}
+    depends_on:
+    - remove_outbound_rules_of_isolation_group
     retry_policy:
       max_attempts: 1
       timeout: 300
@@ -224,7 +271,7 @@ definition:
       region_name: ${{ TRIGGER.aws_region }}
       service_name: ec2
     depends_on:
-    - remove_outbound_rules_of_isolation_group
+    - collect_removed_outbound_rules
     retry_policy:
       max_attempts: 1
       timeout: 300

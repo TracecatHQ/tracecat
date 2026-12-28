@@ -1173,8 +1173,9 @@ workflows:
   description: 'Recovery action. For each object under bucket/prefix whose latest version was written between start and end
     and that has a version from before start, copy the newest version from before start back on top (server-side copy_object
     with VersionId). Keys with no version before start (new files) are not touched. Older versions stay. Stops with no write
-    when nothing was overwritten, when an object is over 5 GB (needs multipart copy), or when the prefix holds more than 1000
-    versions (TEMPORARY: one page only). The run result lists each restored key. No undo, no saved state.'
+    when bucket versioning is not Enabled (a copy would replace the current version of a key), when nothing was overwritten,
+    when an object is over 5 GB (needs multipart copy), or when the prefix holds more than 1000 versions (TEMPORARY: one
+    page only). The run result lists each restored key. No undo, no saved state.'
   requires:
   - aws
 - alias: tc_aws_s3_undelete_objects_in_time_window

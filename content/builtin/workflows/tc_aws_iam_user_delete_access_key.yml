@@ -43,6 +43,39 @@ definition:
     - case_id
     - task_id
   actions:
+  - ref: read_connected_aws_account
+    description: Reads the AWS account of the connection's credentials (sts get_caller_identity). Changes nothing.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_caller_identity
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: sts
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_principal_is_in_another_account_fix_the_arn_or_the_connection
+    description: Fails before any read or change when the account ID in aws_principal_arn is not the account of the connection.
+      IAM calls use only the role or user name, so they would otherwise act on a principal with the same name in the connected
+      account.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_connected_aws_account.result.Account == FN.regex_extract('^arn:[^:]*:[^:]*:[^:]*:([0-9]{12}):',
+        TRIGGER.aws_principal_arn) }}
+    depends_on:
+    - read_connected_aws_account
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
   - ref: read_access_key_status
     description: Lists the access keys of the user. The list gives the status of each key. Fails when the user does not exist.
     action: tools.aws_boto3.call_api
@@ -52,7 +85,8 @@ definition:
         UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
       region_name: ${{ TRIGGER.aws_region }}
       service_name: iam
-    depends_on: []
+    depends_on:
+    - stop_if_principal_is_in_another_account_fix_the_arn_or_the_connection
     retry_policy:
       max_attempts: 1
       timeout: 300

@@ -6,8 +6,9 @@ definition:
   description: 'Recovery action. For each object under bucket/prefix whose latest version was written between start and end
     and that has a version from before start, copy the newest version from before start back on top (server-side copy_object
     with VersionId). Keys with no version before start (new files) are not touched. Older versions stay. Stops with no write
-    when nothing was overwritten, when an object is over 5 GB (needs multipart copy), or when the prefix holds more than 1000
-    versions (TEMPORARY: one page only). The run result lists each restored key. No undo, no saved state.'
+    when bucket versioning is not Enabled (a copy would replace the current version of a key), when nothing was overwritten,
+    when an object is over 5 GB (needs multipart copy), or when the prefix holds more than 1000 versions (TEMPORARY: one
+    page only). The run result lists each restored key. No undo, no saved state.'
   entrypoint:
     expects:
       case_id:
@@ -130,13 +131,48 @@ definition:
     join_strategy: all
     mask_output: false
     unsafe_disable_secret_error_withholding: false
+  - ref: read_bucket_versioning
+    description: Reads the versioning status of the bucket. Changes nothing.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_bucket_versioning
+      params:
+        Bucket: ${{ FN.regex_extract(':s3:::([^/]+)', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_nothing_overwritten_or_over_5gb_or_over_1000_narrow_the_prefix
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_bucket_versioning_is_not_enabled
+    description: Fails with no write when bucket versioning is Suspended or was never turned on. On such a bucket a copy replaces
+      the current version of the key, so the overwritten version would be lost.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(ACTIONS.read_bucket_versioning.result, 'Status') == 'Enabled' }}
+    depends_on:
+    - read_bucket_versioning
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
   - ref: split_overwritten_objects
     description: One stream for each overwritten key. The canvas stays one line.
     action: core.transform.scatter
     args:
       collection: ${{ ACTIONS.find_overwritten_objects_in_window.result }}
     depends_on:
-    - stop_if_nothing_overwritten_or_over_5gb_or_over_1000_narrow_the_prefix
+    - stop_if_bucket_versioning_is_not_enabled
     retry_policy:
       max_attempts: 1
       timeout: 300

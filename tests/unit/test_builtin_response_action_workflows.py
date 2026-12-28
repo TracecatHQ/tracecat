@@ -472,3 +472,147 @@ def test_cloud_armor_preview_rules_with_default_and_enforced_rules() -> None:
     )
     assert run_if
     assert status == "refused"
+
+
+def _action(definition: dict[str, Any], ref: str) -> dict[str, Any]:
+    return next(action for action in definition["actions"] if action["ref"] == ref)
+
+
+def _upstream(definition: dict[str, Any], ref: str) -> set[str]:
+    """Every step that runs before ``ref``, following ``depends_on``."""
+    seen: set[str] = set()
+    pending = list(_action(definition, ref)["depends_on"])
+    while pending:
+        current = pending.pop()
+        if current not in seen:
+            seen.add(current)
+            pending.extend(_action(definition, current)["depends_on"])
+    return seen
+
+
+AWS_IAM_ACCOUNT_GUARD = (
+    "stop_if_principal_is_in_another_account_fix_the_arn_or_the_connection"
+)
+AWS_IAM_PRINCIPAL_WORKFLOWS = sorted(
+    path.stem
+    for pattern in ("tc_aws_iam_role_*.yml", "tc_aws_iam_user_*.yml")
+    for path in (BUILTIN_DIR / "workflows").glob(pattern)
+    if "TRIGGER.aws_principal_arn" in path.read_text()
+)
+
+
+def test_aws_iam_principal_workflows_are_found() -> None:
+    assert len(AWS_IAM_PRINCIPAL_WORKFLOWS) == 29
+
+
+@pytest.mark.parametrize("alias", AWS_IAM_PRINCIPAL_WORKFLOWS)
+def test_aws_iam_workflows_stop_when_the_arn_is_in_another_account(alias: str) -> None:
+    """IAM calls take only the role or user name, so the account ID in the ARN
+    must equal the connected account before any other step runs."""
+    definition = load_workflow(alias)["definition"]
+    read_account = _action(definition, "read_connected_aws_account")
+    assert read_account["args"]["method_name"] == "get_caller_identity"
+    for action in definition["actions"]:
+        if action["ref"] in ("read_connected_aws_account", AWS_IAM_ACCOUNT_GUARD):
+            continue
+        assert AWS_IAM_ACCOUNT_GUARD in _upstream(definition, action["ref"]), (
+            f"{alias}: {action['ref']} can run before the account check"
+        )
+
+    (condition,) = _action(definition, AWS_IAM_ACCOUNT_GUARD)["args"]["conditions"]
+    for arn, connected, expected in [
+        ("arn:aws:iam::111111111111:role/app-role", "111111111111", True),
+        ("arn:aws:iam::111111111111:role/app-role", "222222222222", False),
+        ("arn:aws:iam::111111111111:user/team/alice", "111111111111", True),
+        ("arn:aws:iam::111111111111:user/team/alice", "222222222222", False),
+        ("arn:aws:sts::111111111111:assumed-role/app-role/s1", "111111111111", True),
+        ("arn:aws:sts::111111111111:assumed-role/app-role/s1", "222222222222", False),
+        ("arn:aws-us-gov:iam::111111111111:role/app-role", "111111111111", True),
+    ]:
+        result = eval_templated_object(
+            condition,
+            operand={
+                ExprContext.TRIGGER: {"aws_principal_arn": arn},
+                ExprContext.ACTIONS: {
+                    "read_connected_aws_account": {"result": {"Account": connected}}
+                },
+            },
+        )
+        assert result is expected, f"{alias}: {arn} with account {connected}"
+
+
+@pytest.mark.parametrize(
+    ("versioning", "allowed"),
+    [
+        ({"Status": "Enabled"}, True),
+        ({"Status": "Suspended"}, False),
+        ({}, False),
+    ],
+)
+def test_s3_restore_copies_only_on_a_bucket_with_versioning_enabled(
+    versioning: dict[str, Any], allowed: bool
+) -> None:
+    """A copy on a bucket without versioning replaces the current version."""
+    definition = load_workflow("tc_aws_s3_restore_overwritten_objects_in_time_window")[
+        "definition"
+    ]
+    guard = "stop_if_bucket_versioning_is_not_enabled"
+    assert guard in _upstream(definition, "copy_earlier_version_on_top")
+    assert (
+        _action(definition, "read_bucket_versioning")["args"]["method_name"]
+        == "get_bucket_versioning"
+    )
+    (condition,) = _action(definition, guard)["args"]["conditions"]
+    result = eval_templated_object(
+        condition,
+        operand={
+            ExprContext.ACTIONS: {"read_bucket_versioning": {"result": versioning}}
+        },
+    )
+    assert result is allowed
+
+
+def test_ec2_isolation_revokes_only_outbound_rules_the_group_has() -> None:
+    """EC2 fails a revoke for a rule that is not there, so a group that is
+    already empty gets no revoke call."""
+    definition = load_workflow("tc_aws_ec2_block_all_network_traffic")["definition"]
+    scatter = _action(definition, "for_isolation_group_with_outbound_rules")
+    revoke = _action(definition, "remove_outbound_rules_of_isolation_group")
+    assert revoke["depends_on"] == ["for_isolation_group_with_outbound_rules"]
+    assert "collect_removed_outbound_rules" in _upstream(
+        definition, "replace_security_groups_with_isolation_group"
+    )
+
+    def streams(egress: list[dict[str, Any]]) -> list[Any]:
+        return list(
+            eval_templated_object(
+                scatter["args"]["collection"],
+                operand={
+                    ExprContext.ACTIONS: {
+                        "read_outbound_rules_of_isolation_group": {
+                            "result": {
+                                "SecurityGroups": [
+                                    {"GroupId": "sg-1", "IpPermissionsEgress": egress}
+                                ]
+                            }
+                        }
+                    }
+                },
+            )
+        )
+
+    assert streams([]) == []
+    allow_all = [{"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]
+    assert streams(allow_all) == [{"GroupId": "sg-1", "IpPermissions": allow_all}]
+    assert revoke["args"]["params"] == {
+        "GroupId": "${{ ACTIONS.for_isolation_group_with_outbound_rules.result.GroupId }}",
+        "IpPermissions": "${{ ACTIONS.for_isolation_group_with_outbound_rules.result.IpPermissions }}",
+    }
+
+
+def test_google_backup_code_action_has_no_check_that_returns_live_codes() -> None:
+    """``list_verification_codes`` returns the user's valid backup codes."""
+    for path in (BUILTIN_DIR / "response_actions").glob("*.yml"):
+        spec = yaml.safe_load(path.read_text())
+        check = spec.get("check") or {}
+        assert "list_verification_codes" not in str(check), path.name
