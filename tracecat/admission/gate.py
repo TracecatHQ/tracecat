@@ -38,7 +38,9 @@ from temporalio import activity
 
 from tracecat import config
 from tracecat.admission.leases import (
+    LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS,
     MAX_LEASE_TTL_SECONDS,
+    LeasePoolExhaustedError,
     LeaseStore,
     ThreadedLeaseStore,
     Waiter,
@@ -213,6 +215,8 @@ def _is_local_failure(
     connection pool, means the reply was late or never sent because this
     process is busy. Without a lag reading a timeout counts as an outage.
     """
+    if isinstance(error, LeasePoolExhaustedError):
+        return True
     if isinstance(error, RedisConnectionError) and store is not None:
         return store.pool_exhausted()
     if isinstance(error, TimeoutError | RedisTimeoutError):
@@ -244,7 +248,11 @@ async def _try_admit(
     ) -> AttemptResult:
         store: LeaseStore | None = None
         try:
-            async with asyncio.timeout(ATTEMPT_TIMEOUT_SECONDS):
+            # The slot wait has its own cap in the store, so a burst never eats
+            # into the time Redis has to answer.
+            async with asyncio.timeout(
+                ATTEMPT_TIMEOUT_SECONDS + LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS
+            ):
                 store = await get_store()
                 admission = await store.try_acquire(
                     org_id,

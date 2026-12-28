@@ -21,6 +21,7 @@ from tracecat.admission.leases import (
     LEASE_STORE_MAX_CONNECTIONS,
     LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS,
     LEASE_STORE_SOCKET_TIMEOUT_SECONDS,
+    LeasePoolExhaustedError,
     LeaseStore,
     ensure_lease_store_runtime,
     get_lease_store_runtime,
@@ -509,3 +510,255 @@ def test_startup_timeout_stops_thread_without_leaking(
     assert [
         t for t in threading.enumerate() if t.name == "test-startup-timeout-io"
     ] == []
+
+
+@pytest.mark.anyio
+async def test_lease_store_queues_bursts_above_max_connections_on_real_pool() -> None:
+    """Bursts wider than max_connections wait for a slot instead of failing fast."""
+    active = 0
+    peak = 0
+
+    async def handle_redis(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        nonlocal active, peak
+        try:
+            while line := await reader.readline():
+                if not line.startswith(b"*"):
+                    break
+                argc = int(line[1:])
+                args: list[bytes] = []
+                for _ in range(argc):
+                    n = int((await reader.readline())[1:])
+                    args.append((await reader.readexactly(n + 2))[:-2])
+                cmd = args[0].upper()
+                if cmd == b"EVALSHA":
+                    active += 1
+                    peak = max(peak, active)
+                    try:
+                        await asyncio.sleep(0.005)
+                    finally:
+                        active -= 1
+                    if len(args) >= 3 and args[2] == b"2" and args[-1].endswith(b"#0"):
+                        writer.write(b"*0\r\n")
+                    else:
+                        writer.write(b"*2\r\n:1\r\n:1\r\n")
+                else:
+                    writer.write(b"+OK\r\n")
+                await writer.drain()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(handle_redis, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    client = redis.from_url(
+        f"redis://127.0.0.1:{port}/0",
+        encoding="utf-8",
+        decode_responses=True,
+        max_connections=2,
+        lib_name=None,
+        lib_version=None,
+        health_check_interval=0,
+    )
+    store = LeaseStore(client)
+    async with server:
+        try:
+            admitted = await asyncio.gather(
+                *(
+                    store.try_acquire(
+                        ORG_ID,
+                        ACTIONS,
+                        f"burst:{i}",
+                        units=1,
+                        limit=100,
+                        ttl_seconds=60,
+                    )
+                    for i in range(12)
+                )
+            )
+            released = await asyncio.gather(
+                *(
+                    store.release_and_pop_waiters(
+                        ORG_ID, ACTIONS, f"burst:{i}", units=1
+                    )
+                    for i in range(12)
+                )
+            )
+        finally:
+            await client.aclose()
+
+    assert all(isinstance(r, Admitted) for r in admitted)
+    assert released == [[] for _ in range(12)]
+    assert peak == 2
+
+
+@pytest.mark.anyio
+async def test_try_acquire_wait_timeout_defers_without_release_or_breaker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Timed-out slot waits defer cleanly without tripping the outage breaker."""
+    monkeypatch.setattr(leases, "LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS", 0.03)
+    client = redis.Redis(max_connections=1)
+    store = LeaseStore(client)
+
+    entered = asyncio.Event()
+    unblock = asyncio.Event()
+
+    async def slow_acquire(*args: Any, **kwargs: Any) -> list[int]:
+        del args, kwargs
+        entered.set()
+        await unblock.wait()
+        return [1, 1]
+
+    monkeypatch.setattr(store, "_acquire", slow_acquire)
+    release_mock = AsyncMock()
+    monkeypatch.setattr(store, "release", release_mock)
+
+    holder = asyncio.create_task(
+        store.try_acquire(ORG_ID, ACTIONS, "holder", units=1, limit=5, ttl_seconds=60)
+    )
+    await entered.wait()
+
+    with pytest.raises(LeasePoolExhaustedError):
+        await store.try_acquire(
+            ORG_ID, ACTIONS, "queued", units=1, limit=5, ttl_seconds=60
+        )
+
+    # Gate classifies LeasePoolExhaustedError as local overload: defer, no breaker, no release.
+    class _FakeRuntime:
+        async def run(self, fn: Any) -> Any:
+            async def _get() -> LeaseStore:
+                return store
+
+            return await fn(
+                _get, MagicMock(max_lag_seconds=MagicMock(return_value=0.0))
+            )
+
+    with (
+        patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
+        patch.object(
+            gate,
+            "ensure_lease_store_runtime",
+            new=AsyncMock(return_value=_FakeRuntime()),
+        ),
+        pytest.raises(gate.NotAdmittedError) as exc_info,
+    ):
+        await gate.acquire(
+            org_id=ORG_ID,
+            resource=ACTIONS,
+            lease_id="queued-via-gate",
+            units=1,
+            deadline=_deadline(),
+        )
+
+    assert exc_info.value.reason is NotAdmittedReason.EXECUTOR_OVERLOADED
+    assert gate._breaker_open_until == 0.0
+    assert gate._consecutive_failures == 0
+    release_mock.assert_not_awaited()
+
+    unblock.set()
+    assert await holder == Admitted(in_use=1, limit=5)
+    await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_release_waits_past_acquire_wait_cap_and_recovers_after_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Releases wait past the acquire wait cap, and cancelled holders free their slot."""
+    monkeypatch.setattr(leases, "LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS", 0.02)
+    client = redis.Redis(max_connections=1)
+    store = LeaseStore(client)
+
+    entered = asyncio.Event()
+    unblock = asyncio.Event()
+
+    async def slow_acquire(*args: Any, **kwargs: Any) -> list[int]:
+        del args, kwargs
+        entered.set()
+        await unblock.wait()
+        return [1, 1]
+
+    zrem_mock = AsyncMock(return_value=1)
+    monkeypatch.setattr(store, "_acquire", slow_acquire)
+    monkeypatch.setattr(client, "zrem", zrem_mock)
+
+    holder = asyncio.create_task(
+        store.try_acquire(ORG_ID, ACTIONS, "holder", units=1, limit=5, ttl_seconds=60)
+    )
+    await entered.wait()
+
+    # Start a release while the single slot is held past the 20 ms acquire wait cap.
+    release_task = asyncio.create_task(store.release(ORG_ID, ACTIONS, "held", units=1))
+    # A capped acquire queued after the release gives up first, so by then the
+    # release has waited longer than the cap too.
+    await asyncio.sleep(0)
+    with pytest.raises(LeasePoolExhaustedError):
+        await store.try_acquire(
+            ORG_ID, ACTIONS, "capped", units=1, limit=5, ttl_seconds=60
+        )
+    assert not release_task.done()
+
+    # Cancelling the in-flight holder frees the slot so the queued release completes.
+    holder.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await holder
+
+    await asyncio.wait_for(release_task, timeout=1.0)
+    zrem_mock.assert_awaited_once()
+    await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_slot_wait_does_not_count_against_redis_answer_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An acquire that queued first still gets the full attempt time from Redis."""
+    monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 0.2)
+    client = redis.Redis(max_connections=1)
+    store = LeaseStore(client)
+
+    async def answer_within_attempt_time(*args: Any, **kwargs: Any) -> list[int]:
+        del args, kwargs
+        await asyncio.sleep(0.15)
+        return [1, 1]
+
+    monkeypatch.setattr(store, "_acquire", answer_within_attempt_time)
+    entered = asyncio.Event()
+
+    async def hold_slot() -> None:
+        async with store._slot():
+            entered.set()
+            await asyncio.sleep(0.15)
+
+    holder = asyncio.create_task(hold_slot())
+    await entered.wait()
+
+    class _FakeRuntime:
+        async def run(self, fn: Any) -> Any:
+            async def _get() -> LeaseStore:
+                return store
+
+            return await fn(
+                _get, MagicMock(max_lag_seconds=MagicMock(return_value=0.0))
+            )
+
+    with patch.object(
+        gate, "ensure_lease_store_runtime", new=AsyncMock(return_value=_FakeRuntime())
+    ):
+        result, lease = await gate._try_admit(
+            org_id=ORG_ID,
+            resource=ACTIONS,
+            lease_id="queued-then-slow",
+            units=1,
+            limit=5,
+            deadline=_deadline(),
+            waiter=None,
+        )
+
+    await holder
+    assert result.admission == Admitted(in_use=1, limit=5)
+    assert lease is not None
+    await client.aclose()
