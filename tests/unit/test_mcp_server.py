@@ -21980,7 +21980,8 @@ async def test_provider_key_write_tools_commit(
     from tracecat.db.models import AgentProviderKey, AgentProviderKeyBinding
 
     key = await _create_provider_key(session, provider_key_tools, "SOC budget")
-    key_id, workspace_id = key.id, svc_workspace.id
+    spare = await _create_provider_key(session, provider_key_tools, "SOC spare")
+    key_id, spare_id, workspace_id = key.id, spare.id, svc_workspace.id
     monkeypatch.setattr(
         mcp_server,
         "get_async_session_context_manager",
@@ -21999,18 +22000,21 @@ async def test_provider_key_write_tools_commit(
         key_id=key_id, workspace_id=workspace_id
     )
     await _tool(mcp_server.delete_agent_provider_key_binding)(binding_id=blocked.id)
+    await _tool(mcp_server.replace_agent_provider_key_binding_key)(
+        binding_id=kept.id, key_id=spare_id
+    )
 
     session.expire_all()
     renamed = await session.get(AgentProviderKey, key_id)
     bindings = (
-        await session.scalars(
-            select(AgentProviderKeyBinding.id).where(
+        await session.execute(
+            select(AgentProviderKeyBinding.id, AgentProviderKeyBinding.key_id).where(
                 AgentProviderKeyBinding.workspace_id == workspace_id
             )
         )
     ).all()
     assert renamed is not None and renamed.name == "SOC"
-    assert bindings == [kept.id]
+    assert [tuple(row) for row in bindings] == [(kept.id, spare_id)]
 
 
 def _schema_property_names(schema: Any) -> set[str]:
