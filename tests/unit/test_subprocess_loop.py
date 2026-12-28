@@ -23,10 +23,10 @@ from uuid import uuid4
 import pytest
 import uvloop
 
-from tracecat.admission import io_thread
-from tracecat.admission.io_thread import BackgroundLoopThread
+from tracecat import background_loop
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.background_loop import BackgroundLoopThread
 from tracecat.dsl.common import create_default_execution_context
 from tracecat.dsl.schemas import ActionStatement, RunActionInput, RunContext
 from tracecat.executor import (
@@ -755,7 +755,7 @@ def test_background_loop_thread_wait_on_cancel_and_drain_startup_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If a custom loop_factory stalls past startup timeout, the thread stops cleanly."""
-    monkeypatch.setattr(io_thread, "STARTUP_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(background_loop, "STARTUP_TIMEOUT_SECONDS", 0.02)
     release_loop = threading.Event()
 
     def slow_loop_factory() -> asyncio.AbstractEventLoop:

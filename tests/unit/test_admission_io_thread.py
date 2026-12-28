@@ -14,10 +14,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import redis.asyncio as redis
 
-from tracecat import config
-from tracecat.admission import gate, io_thread, leases, limits
-from tracecat.admission.io_thread import IO_THREAD_NAME, BackgroundLoopThread
+from tracecat import background_loop, config
+from tracecat.admission import gate, leases, limits
 from tracecat.admission.leases import (
+    IO_THREAD_NAME,
     LEASE_STORE_MAX_CONNECTIONS,
     LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS,
     LEASE_STORE_SOCKET_TIMEOUT_SECONDS,
@@ -27,6 +27,7 @@ from tracecat.admission.leases import (
     shutdown_lease_store,
 )
 from tracecat.admission.types import Admitted, ConcurrencyResource, NotAdmittedReason
+from tracecat.background_loop import BackgroundLoopThread
 from tracecat.feature_flags.enums import FeatureFlag
 from tracecat.redis.types import RedisAwsIamAuth, RedisPasswordAuth
 
@@ -486,7 +487,7 @@ def test_startup_timeout_stops_thread_without_leaking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If startup times out, the background thread is stopped and never leaked."""
-    monkeypatch.setattr(io_thread, "STARTUP_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(background_loop, "STARTUP_TIMEOUT_SECONDS", 0.02)
     release_loop = threading.Event()
     real_new_loop = asyncio.new_event_loop
 
@@ -494,7 +495,7 @@ def test_startup_timeout_stops_thread_without_leaking(
         release_loop.wait(timeout=30)
         return real_new_loop()
 
-    monkeypatch.setattr(io_thread.asyncio, "new_event_loop", delayed_new_loop)
+    monkeypatch.setattr(background_loop.asyncio, "new_event_loop", delayed_new_loop)
     bg = BackgroundLoopThread(name="test-startup-timeout-io")
     try:
         with pytest.raises(RuntimeError, match="did not start in time"):

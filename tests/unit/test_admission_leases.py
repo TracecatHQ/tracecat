@@ -17,8 +17,8 @@ import redis.asyncio as redis
 
 from tracecat import config
 from tracecat.admission import gate, limits
-from tracecat.admission.io_thread import IO_THREAD_NAME
 from tracecat.admission.leases import (
+    IO_THREAD_NAME,
     LeaseStore,
     Waiter,
     lease_key,

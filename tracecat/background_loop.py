@@ -1,12 +1,4 @@
-"""Dedicated background asyncio thread for off-main-loop I/O and subprocesses.
-
-Executor event loops can stall briefly under heavy activity bursts. Running
-admission Redis I/O (and its attempt timeouts and loop-lag sampler) on a
-dedicated background asyncio thread keeps main-loop stalls from looking like
-Redis outages and tripping the pod-wide fail-open breaker. Per-action executor
-subprocesses also reuse this thread lifecycle with CPython's standard
-``SelectorEventLoop`` so process starts use ``vfork()`` off ``uvloop``.
-"""
+"""Dedicated daemon thread running its own asyncio event loop."""
 
 from __future__ import annotations
 
@@ -23,7 +15,6 @@ from typing import Final
 from tracecat.logger import logger
 from tracecat.observability.loop_lag import LoopLagSampler
 
-IO_THREAD_NAME: Final = "admission-lease-io"
 STARTUP_TIMEOUT_SECONDS: Final = 5.0
 SHUTDOWN_TIMEOUT_SECONDS: Final = 5.0
 _PENDING_TASK_DRAIN_SECONDS: Final = 1.0
@@ -58,7 +49,7 @@ class BackgroundLoopThread:
     def __init__(
         self,
         *,
-        name: str = IO_THREAD_NAME,
+        name: str,
         loop_factory: Callable[[], asyncio.AbstractEventLoop] | None = None,
         enable_loop_lag: bool = True,
     ) -> None:
