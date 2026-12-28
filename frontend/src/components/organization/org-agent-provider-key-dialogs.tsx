@@ -278,8 +278,8 @@ export function DeleteProviderKeyDialog({
           <AlertDialogTitle>Delete {providerKey.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {keyBindings.length
-              ? `This removes the key and its ${plural(keyBindings.length, "assignment")}. Presets without their own key follow the workspace, and workspaces without a key use the organization's credentials unless they block them.`
-              : "This removes the key. It is not assigned anywhere."}
+              ? `This deletes the key. Its ${plural(keyBindings.length, "assignment")} below stay as blocks: they will not use the organization's credentials for this provider until you assign another key or remove the block.`
+              : "This deletes the key. It is not assigned anywhere."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {keyBindings.length ? (
