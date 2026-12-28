@@ -23,7 +23,10 @@ from tracecat.concurrency import (
     get_blocking_io_executor,
     run_blocking_rejoin_on_cancel,
 )
-from tracecat.sandbox.utils import terminate_process_group
+from tracecat.sandbox.utils import (
+    finish_process_group_cleanup,
+    terminate_process_group,
+)
 
 SUBPROCESS_LOOP_THREAD_NAME: Final = "executor-subprocess"
 
@@ -106,11 +109,22 @@ async def spawn_rejoin_on_cancel(
                 raise cancel_error from None
             raise cancel_error from spawn_error
         process = spawn_task.result()
-        terminate_error = await drain_future_through_cancellation(
-            asyncio.ensure_future(terminate(process))
+        # Drain captured pipes concurrently with termination via the same
+        # cleanup path as communicate_process_group so full stdout/stderr
+        # buffers cannot deadlock process.wait() on the stock transport.
+        communicate_task = asyncio.create_task(process.communicate())
+        cleanup_error = await drain_future_through_cancellation(
+            asyncio.create_task(
+                finish_process_group_cleanup(
+                    process,
+                    communicate_task,
+                    None,
+                    terminate,
+                )
+            )
         )
-        if terminate_error is not None:
-            raise cancel_error from terminate_error
+        if cleanup_error is not None:
+            raise cancel_error from cleanup_error
         raise cancel_error
 
 

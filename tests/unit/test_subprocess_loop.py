@@ -838,6 +838,67 @@ async def test_repeated_cancel_during_spawn_still_terminates_process() -> None:
 
 
 @pytest.mark.anyio
+async def test_cancelled_spawn_with_full_output_pipes_does_not_hang() -> None:
+    """Cancelled spawn drains full stdout/stderr pipes so process.wait() cannot hang."""
+    spawn_entered = asyncio.Event()
+    release_spawn = asyncio.Event()
+    spawned_procs: list[asyncio.subprocess.Process] = []
+
+    async def gated_noisy_spawn() -> asyncio.subprocess.Process:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            (
+                "import sys, time; "
+                "sys.stdout.buffer.write(b'x' * (1024 * 1024)); "
+                "sys.stdout.buffer.flush(); "
+                "time.sleep(30)"
+            ),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        spawned_procs.append(proc)
+        # Let the child fill the OS pipe and StreamReader buffer before cancel.
+        await asyncio.sleep(0.1)
+        spawn_entered.set()
+        await release_spawn.wait()
+        return proc
+
+    task = asyncio.create_task(spawn_rejoin_on_cancel(gated_noisy_spawn))
+    try:
+        await asyncio.wait_for(spawn_entered.wait(), timeout=5.0)
+        task.cancel()
+        await asyncio.sleep(0)
+        release_spawn.set()
+
+        done, _ = await asyncio.wait({task}, timeout=5.0)
+        assert done, "cancelled spawn hung waiting on full output pipes"
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release_spawn.set()
+        for proc in spawned_procs:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+            if proc.stdout is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(proc.stdout.read(), timeout=1.0)
+            if proc.stderr is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(proc.stderr.read(), timeout=1.0)
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, timeout=1.0)
+
+    assert len(spawned_procs) == 1
+    assert not _process_exists_including_zombie(spawned_procs[0].pid)
+
+
+@pytest.mark.anyio
 async def test_worker_shutdown_calls_shutdown_subprocess_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
