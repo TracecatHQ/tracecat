@@ -4404,12 +4404,13 @@ class AgentSessionService(BaseWorkspaceService):
                         if preset_config.instructions
                         else fork_context.strip()
                     )
-                    # The fork names no preset, so both runtimes use the workspace key.
+                    # The fork keeps the source preset's bound key or block.
                     fork_config = AgentConfig(
                         instructions=combined_instructions,
                         model_name=preset_config.model_name,
                         model_provider=preset_config.model_provider,
                         catalog_id=preset_config.catalog_id,
+                        preset_id=preset_config.preset_id,
                         actions=[],  # No tools for forked sessions
                         reasoning_effort=preset_config.reasoning_effort,
                     )

@@ -1710,10 +1710,10 @@ async def test_builtin_fork_copies_snapshot_without_mutating_parent():
 
 
 @pytest.mark.anyio
-async def test_forked_reviewer_config_names_no_preset_on_either_runtime(
+async def test_forked_reviewer_config_keeps_its_source_presets_key(
     provider_credentials: AsyncMock,
 ):
-    """A fork resolves like a no-preset run; its preset's unconfigured row is dropped."""
+    """A fork resolves its source preset's bound key or block; an unconfigured row is dropped."""
     ctx = context()
     source_preset_id = uuid4()
     source = AgentSession(
@@ -1770,15 +1770,16 @@ async def test_forked_reviewer_config_names_no_preset_on_either_runtime(
     snapshot = workflow_context(replace(ctx, session=fork, config=fork_config))
     builtin_args = await DefaultBackend().build_workflow_args(snapshot)
 
-    assert (fork_config.preset_id, fork_config.catalog_id) == (None, None)
+    assert (fork_config.preset_id, fork_config.catalog_id) == (source_preset_id, None)
     assert provider_credentials.await_args_list == [
-        call("openai", preset_id=None, catalog_id=catalog_id, preset_run=True)
+        call(
+            "openai", preset_id=source_preset_id, catalog_id=catalog_id, preset_run=True
+        )
     ]
-    # The Pi runtime mints from the turn's preset; the built-in runtime from its input.
+    # The fork runs without the preset's tools; only its credentials carry over.
     assert snapshot.agent_preset_id is None
-    assert builtin_args.agent_preset_id is None
     assert builtin_args.agent_args.config is not None
-    assert builtin_args.agent_args.config.preset_id is None
+    assert builtin_args.agent_args.config.preset_id == source_preset_id
 
 
 @pytest.mark.anyio
