@@ -43,9 +43,9 @@ type _CallOutcome[T] = _CallSuccess[T] | _CallFailure
 
 
 @dataclass(slots=True)
-class _SubmissionState:
+class _SubmissionState[T]:
     cancelled: bool = False
-    task: asyncio.Task[None] | None = None
+    task: asyncio.Task[T] | None = None
 
 
 async def _invoke[T](coro_factory: Callable[[], Awaitable[T]]) -> T:
@@ -181,9 +181,9 @@ class BackgroundLoopThread:
             if self._active_count == 0:
                 self._drained.set()
 
-    def _request_cancel(
+    def _request_cancel[T](
         self,
-        state: _SubmissionState,
+        state: _SubmissionState[T],
         loop: asyncio.AbstractEventLoop,
     ) -> None:
         with self._state_lock:
@@ -215,21 +215,26 @@ class BackgroundLoopThread:
         done_future: concurrent.futures.Future[_CallOutcome[T]] = (
             concurrent.futures.Future()
         )
-        state = _SubmissionState()
+        state: _SubmissionState[T] = _SubmissionState()
 
-        async def _runner() -> None:
+        def _on_task_done(finished: asyncio.Task[T]) -> None:
             try:
-                with self._state_lock:
-                    already_cancelled = state.cancelled
-                if already_cancelled:
-                    done_future.set_result(_CallFailure(asyncio.CancelledError()))
-                    return
-                value = await coro_factory()
-                done_future.set_result(_CallSuccess(value))
-            except BaseException as exc:
-                done_future.set_result(_CallFailure(exc))
+                if not done_future.done():
+                    if finished.cancelled():
+                        done_future.set_result(_CallFailure(asyncio.CancelledError()))
+                    elif (exc := finished.exception()) is not None:
+                        done_future.set_result(_CallFailure(exc))
+                    else:
+                        done_future.set_result(_CallSuccess(finished.result()))
             finally:
                 self._finish_active()
+
+        async def _runner() -> T:
+            with self._state_lock:
+                already_cancelled = state.cancelled
+            if already_cancelled:
+                raise asyncio.CancelledError
+            return await coro_factory()
 
         def _schedule_on_loop() -> None:
             with self._state_lock:
@@ -240,6 +245,10 @@ class BackgroundLoopThread:
                 return
             try:
                 task = loop.create_task(_runner(), context=ctx)
+                # Attach before publishing or cancelling: a task cancelled before
+                # its first step never enters its coroutine's try/finally, so
+                # the done callback is the single guaranteed settlement point.
+                task.add_done_callback(_on_task_done)
             except BaseException as exc:
                 done_future.set_result(_CallFailure(exc))
                 self._finish_active()

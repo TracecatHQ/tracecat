@@ -718,6 +718,126 @@ def test_background_loop_thread_wait_on_cancel_and_drain_startup_timeout(
 
 
 @pytest.mark.anyio
+async def test_cancel_before_runner_first_step_still_settles_and_drains(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation between create_task and task start still settles and drains."""
+    bg = BackgroundLoopThread(
+        name="test-pre-first-step-cancel",
+        loop_factory=asyncio.SelectorEventLoop,
+        enable_loop_lag=False,
+    )
+    bg.start()
+    bg_loop = bg._loop
+    assert bg_loop is not None
+
+    real_create_task = bg_loop.create_task
+    entered_create_task = threading.Event()
+    allow_return = threading.Event()
+    coro_started = False
+
+    def paused_create_task(coro: Any, **kwargs: Any) -> asyncio.Task[Any]:
+        task = real_create_task(coro, **kwargs)
+        entered_create_task.set()
+        allow_return.wait(timeout=5.0)
+        return task
+
+    monkeypatch.setattr(bg_loop, "create_task", paused_create_task)
+
+    async def should_never_start() -> str:
+        nonlocal coro_started
+        coro_started = True
+        return "unexpected"
+
+    caller = asyncio.create_task(bg.run(should_never_start, wait_on_cancel=True))
+    try:
+        assert await asyncio.to_thread(entered_create_task.wait, 5.0)
+        # Cancel caller while _schedule_on_loop is paused inside create_task,
+        # before state.task is published, so task.cancel() runs pre-first-step.
+        caller.cancel()
+        await asyncio.sleep(0)
+        allow_return.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(caller, timeout=2.0)
+
+        assert coro_started is False
+        # Active count must be released so drain shutdown completes promptly.
+        await asyncio.wait_for(bg.aclose(drain=True), timeout=2.0)
+    finally:
+        allow_return.set()
+        monkeypatch.undo()
+        if not caller.done():
+            caller.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(caller, timeout=1.0)
+        if bg.is_alive():
+            await bg.aclose(drain=False)
+
+    assert not bg.is_alive()
+
+
+@pytest.mark.anyio
+async def test_repeated_cancel_during_spawn_still_terminates_process() -> None:
+    """A second cancellation while waiting for spawn still kills and reaps the child."""
+    spawn_entered = asyncio.Event()
+    release_spawn = asyncio.Event()
+    spawned_procs: list[asyncio.subprocess.Process] = []
+    terminated_pids: list[int] = []
+
+    async def gated_spawn() -> asyncio.subprocess.Process:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import time; time.sleep(30)",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        spawned_procs.append(proc)
+        spawn_entered.set()
+        await release_spawn.wait()
+        return proc
+
+    async def tracking_terminate(proc: asyncio.subprocess.Process) -> None:
+        terminated_pids.append(proc.pid)
+        await subprocess_loop.terminate_process_group(proc)
+
+    task = asyncio.create_task(
+        spawn_rejoin_on_cancel(gated_spawn, terminate=tracking_terminate)
+    )
+    try:
+        await asyncio.wait_for(spawn_entered.wait(), timeout=5.0)
+        # First cancel enters spawn_rejoin_on_cancel's cleanup handler.
+        task.cancel()
+        await asyncio.sleep(0)
+        # Second cancel arrives while still waiting for gated_spawn to finish.
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+
+        release_spawn.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5.0)
+    finally:
+        release_spawn.set()
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        for proc in spawned_procs:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                with contextlib.suppress(Exception):
+                    await proc.wait()
+
+    assert len(spawned_procs) == 1
+    assert terminated_pids == [spawned_procs[0].pid]
+    assert not _process_exists_including_zombie(spawned_procs[0].pid)
+
+
+@pytest.mark.anyio
 async def test_worker_shutdown_calls_shutdown_subprocess_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

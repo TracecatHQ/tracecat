@@ -19,8 +19,8 @@ from typing import Any, Final
 
 from tracecat.admission.io_thread import BackgroundLoopThread
 from tracecat.concurrency import (
+    drain_future_through_cancellation,
     get_blocking_io_executor,
-    rejoin_future_through_cancellation,
     run_blocking_rejoin_on_cancel,
 )
 from tracecat.sandbox.utils import terminate_process_group
@@ -100,15 +100,17 @@ async def spawn_rejoin_on_cancel(
     try:
         return await asyncio.shield(spawn_task)
     except asyncio.CancelledError as cancel_error:
-        try:
-            process = await rejoin_future_through_cancellation(spawn_task)
-        except BaseException as spawn_error:
+        spawn_error = await drain_future_through_cancellation(spawn_task)
+        if spawn_error is not None:
             if isinstance(spawn_error, asyncio.CancelledError):
                 raise cancel_error from None
             raise cancel_error from spawn_error
-        await rejoin_future_through_cancellation(
+        process = spawn_task.result()
+        terminate_error = await drain_future_through_cancellation(
             asyncio.ensure_future(terminate(process))
         )
+        if terminate_error is not None:
+            raise cancel_error from terminate_error
         raise cancel_error
 
 
