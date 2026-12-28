@@ -6157,7 +6157,7 @@ export const updateAgentProviderKey = (
 
 /**
  * Delete Agent Provider Key
- * Delete a provider key and its bindings.
+ * Delete a provider key; its bindings stay and block the default credentials.
  * @param data The data for the request.
  * @param data.keyId
  * @returns void Successful Response

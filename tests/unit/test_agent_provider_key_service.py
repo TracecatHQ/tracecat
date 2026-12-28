@@ -765,6 +765,11 @@ async def test_bindings_under_enforced_rls_stay_in_their_workspace(
         }
         assert await visible_in(svc_workspace.id) == {preset_binding.id}
         assert await visible_in(other_workspace_id) == {other_binding.id}
+        # The org context turns bindings in every workspace into blocks.
+        await service.delete_key(key.id)
+        assert {
+            (b.id, b.key_id) for b in (await service.list_bindings(PageParams())).items
+        } == {(preset_binding.id, None), (other_binding.id, None)}
         await service.delete_binding(preset_binding.id)
         await service.delete_binding(other_binding.id)
         assert (await service.list_bindings(PageParams())).items == []
@@ -911,7 +916,7 @@ async def test_database_pins_the_workspace_and_provider(
 
 
 @pytest.mark.anyio
-async def test_bindings_cascade_with_preset_workspace_and_key(
+async def test_bindings_cascade_with_their_preset_and_workspace(
     service: AgentProviderKeyService,
     session: AsyncSession,
     svc_workspace: Workspace,
@@ -934,8 +939,37 @@ async def test_bindings_cascade_with_preset_workspace_and_key(
         kept.id
     ]
 
-    await service.delete_key(kept.id)
-    assert (await service.list_bindings(PageParams())).items == []
+
+@pytest.mark.anyio
+async def test_deleting_a_key_leaves_its_targets_blocked(
+    service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    preset_id, workspace_id = (
+        (await _preset(session, svc_workspace)).id,
+        svc_workspace.id,
+    )
+    key = await _key(service, "deleted")
+    other = await _key(service, "other", "anthropic")
+    for preset in (preset_id, None):
+        await service.create_binding(
+            AgentProviderKeyBindingCreate(
+                key_id=key.id, workspace_id=workspace_id, preset_id=preset
+            )
+        )
+    await service.create_binding(
+        AgentProviderKeyBindingCreate(key_id=other.id, workspace_id=workspace_id)
+    )
+
+    await service.delete_key(key.id)
+
+    # Never back on the organization's default credentials.
+    bindings = (await service.list_bindings(PageParams())).items
+    assert {(b.key_id, b.provider, b.preset_id) for b in bindings} == {
+        (None, "openai", preset_id),
+        (None, "openai", None),
+        (other.id, "anthropic", None),
+    }
+    assert [k.id for k in (await service.list_keys(PageParams())).items] == [other.id]
 
 
 @pytest.mark.anyio

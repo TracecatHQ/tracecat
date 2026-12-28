@@ -100,7 +100,6 @@ def upgrade() -> None:
                 "agent_provider_key.provider",
             ],
             name="fk_agent_provider_key_binding_key",
-            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["preset_id", "workspace_id"],

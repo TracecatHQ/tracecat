@@ -60,7 +60,7 @@ Events can continue to reach the old endpoint for up to 30 seconds after the cha
 | `agent_preset` | `delete` | An agent preset was deleted. If it had provider key bindings, their removal is recorded as one `agent_provider_key_binding` delete whose resource ID is the preset. |
 | `agent_preset` | `update` | An agent preset was updated or restored to an earlier version. |
 | `agent_provider_key` | `create` | A named LLM provider key was created. |
-| `agent_provider_key` | `delete` | A named LLM provider key and its bindings were deleted. |
+| `agent_provider_key` | `delete` | A named LLM provider key was deleted. Its bindings stay and now block the organization's default provider credentials. |
 | `agent_provider_key` | `update` | A named LLM provider key was renamed or its values were replaced. |
 | `agent_provider_key_binding` | `create` | A provider key was bound to a workspace or agent preset, or the organization's default provider credentials were blocked there. |
 | `agent_provider_key_binding` | `delete` | A provider key was unbound from a workspace or agent preset, or a block on the default credentials was removed. |

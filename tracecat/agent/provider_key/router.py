@@ -107,7 +107,7 @@ async def delete_agent_provider_key(
     session: AsyncDBSession,
     key_id: UUID,
 ) -> None:
-    """Delete a provider key and its bindings."""
+    """Delete a provider key; its bindings stay and block the default credentials."""
     service = AgentProviderKeyService(session, role=role)
     with _http_errors():
         await service.delete_key(key_id)

@@ -341,8 +341,27 @@ class AgentProviderKeyService(BaseOrgService):
         resource_type="agent_provider_key", action="delete", resource_id_attr="key_id"
     )
     async def delete_key(self, key_id: UUID) -> None:
-        """Delete a key and, by cascade, its bindings."""
-        await self.session.delete(await self._get_key(key_id))
+        """Delete a key; its bindings stay as blocks on the default credentials."""
+        # FOR UPDATE makes a concurrent binding insert wait, then fail on the deleted key.
+        key = await self.session.scalar(
+            sa.select(AgentProviderKey)
+            .where(
+                AgentProviderKey.organization_id == self.organization_id,
+                AgentProviderKey.id == key_id,
+            )
+            .with_for_update()
+        )
+        if key is None:
+            raise TracecatNotFoundError(f"Provider key {key_id} not found")
+        await self.session.execute(
+            sa.update(AgentProviderKeyBinding)
+            .where(
+                AgentProviderKeyBinding.organization_id == self.organization_id,
+                AgentProviderKeyBinding.key_id == key_id,
+            )
+            .values(key_id=None)
+        )
+        await self.session.delete(key)
         await self.session.flush()
 
     @require_scope("agent:read")

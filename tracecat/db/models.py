@@ -6240,6 +6240,7 @@ class AgentProviderKeyBinding(TimestampMixin, Base):
 
     __tablename__ = "agent_provider_key_binding"
     __table_args__ = (
+        # No cascade: deleting a key first turns its bindings into blocks.
         ForeignKeyConstraint(
             ["organization_id", "key_id", "provider"],
             [
@@ -6248,7 +6249,6 @@ class AgentProviderKeyBinding(TimestampMixin, Base):
                 "agent_provider_key.provider",
             ],
             name="fk_agent_provider_key_binding_key",
-            ondelete="CASCADE",
         ),
         # A binding never targets another workspace's preset.
         ForeignKeyConstraint(
