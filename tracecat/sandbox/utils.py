@@ -84,11 +84,8 @@ async def terminate_process_group(
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
     if process.returncode is None:
-        # Use os.kill rather than process.kill(): on CPython 3.12,
-        # Popen.send_signal calls Popen.poll() (waitpid WNOHANG), which can
-        # race with PidfdChildWatcher and steal the exit status.
         with suppress(ProcessLookupError):
-            os.kill(process.pid, signal.SIGKILL)
+            process.kill()
     await process.wait()
 
 
