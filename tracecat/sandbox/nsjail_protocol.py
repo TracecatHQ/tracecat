@@ -29,10 +29,10 @@ from tracecat.sandbox.utils import (
     terminate_process_group,
 )
 
-# Grace window for nsjail to catch SIGTERM, SIGKILL and reap its jailed child
-# (destroying the child PID namespace), and remove its per-jail cgroup before
-# falling back to SIGKILL. Covers nsjail's 1 s signal-check tick with margin.
-NSJAIL_SIGTERM_GRACE_SECONDS = 3.0
+# Grace window for nsjail to reap its killed child and remove its per-jail
+# cgroup (measured <= 60 ms with direct child SIGKILL; 1.5 s leaves margin
+# under load and still clears nsjail's 1 s tick without /proc/.../children).
+NSJAIL_SIGTERM_GRACE_SECONDS = 1.5
 
 
 @dataclass(frozen=True, slots=True)

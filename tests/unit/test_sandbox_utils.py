@@ -406,3 +406,73 @@ def test_terminate_process_group_preserves_sibling_child_exit_codes(
                 popen_sibling.wait(timeout=5.0)
 
     _run_on_loop(loop_kind, scenario())
+
+
+@pytest.mark.skipif(
+    not (
+        hasattr(os, "pidfd_open")
+        and hasattr(signal, "pidfd_send_signal")
+        and Path("/proc/self/task").is_dir()
+    ),
+    reason="Linux /proc/.../children and pidfd syscalls required",
+)
+def test_terminate_process_group_sigstopped_leader_kills_out_of_group_child(
+    tmp_path: Path,
+) -> None:
+    """A SIGSTOPped leader still has its out-of-group child killed via pidfd."""
+    child_pid_file = tmp_path / "child.pid"
+    child_pid_tmp = tmp_path / "child.pid.tmp"
+
+    leader_script = "\n".join(
+        [
+            "import os, subprocess, sys, time",
+            "from pathlib import Path",
+            "child = subprocess.Popen(",
+            "    [sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'],",
+            "    start_new_session=True,",
+            ")",
+            f"Path({str(child_pid_tmp)!r}).write_text(str(child.pid))",
+            f"os.replace({str(child_pid_tmp)!r}, {str(child_pid_file)!r})",
+            "time.sleep(30)",
+        ]
+    )
+
+    async def scenario() -> None:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            leader_script,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        child_pid: int | None = None
+        try:
+            child_pid = await _read_pid_file(child_pid_file)
+            assert _process_is_running(child_pid)
+            os.kill(proc.pid, signal.SIGSTOP)
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                status = Path(f"/proc/{proc.pid}/status").read_text()
+                if any(
+                    line.startswith("State:")
+                    and line.split(":", 1)[1].lstrip().startswith("T")
+                    for line in status.splitlines()
+                ):
+                    break
+                await asyncio.sleep(0.005)
+
+            await terminate_process_group(proc, grace_seconds=0.15)
+
+            assert proc.returncode == -signal.SIGKILL
+            assert await _wait_until_dead(child_pid)
+        finally:
+            if child_pid is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(child_pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            if proc.returncode is None:
+                await proc.wait()
+
+    asyncio.run(scenario())
