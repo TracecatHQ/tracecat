@@ -44,7 +44,7 @@ function usedByLabel(taskCount: number): string {
 }
 
 const COLUMNS: TableColumn[] = [
-  { key: "type", label: "Type", width: 184 },
+  { key: "type", label: "Type", width: 112 },
   { key: "tactics", label: "D3FEND tactics", width: 120 },
   { key: "techniques", label: "D3FEND techniques", width: 0 },
   { key: "revertible", label: "Revertible", width: 80 },
@@ -57,7 +57,7 @@ const COLUMNS: TableColumn[] = [
 const GRID_TEMPLATE_COLUMNS = [
   "minmax(0, 1fr)",
   ...COLUMNS.map((column) =>
-    column.key === "techniques" ? "minmax(0, 1.4fr)" : `${column.width}px`
+    column.key === "techniques" ? "minmax(0, 1fr)" : `${column.width}px`
   ),
 ].join(" ")
 
@@ -276,7 +276,7 @@ function ResponseActionTableRow({
         </div>
         <div
           role="gridcell"
-          className="flex min-w-0 items-center gap-1 overflow-hidden pr-3"
+          className="flex min-w-0 flex-wrap items-center gap-1 overflow-hidden pr-3"
         >
           <ResponseActionTypeBadge responseAction={responseAction} />
           {isWorkflow && responseAction.workflow_published === false ? (
