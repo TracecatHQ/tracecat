@@ -1,8 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
-import type { AgentProviderKeyRead } from "@/client"
+import type {
+  AgentProviderKeyBindingRead,
+  AgentProviderKeyRead,
+} from "@/client"
 import type { AgentCredentialsValues } from "@/components/organization/org-agent-credentials-dialog"
-import { ProviderKeyDialog } from "@/components/organization/org-agent-provider-key-dialogs"
+import {
+  DeleteProviderKeyDialog,
+  ProviderKeyDialog,
+} from "@/components/organization/org-agent-provider-key-dialogs"
 
 const mockUpdateKey = jest.fn()
 
@@ -15,6 +21,20 @@ jest.mock("@/lib/query", () => ({
 }))
 
 jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
+
+jest.mock("@/components/ui/alert-dialog", () => {
+  const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  return {
+    AlertDialog: Pass,
+    AlertDialogAction: Pass,
+    AlertDialogCancel: Pass,
+    AlertDialogContent: Pass,
+    AlertDialogDescription: Pass,
+    AlertDialogFooter: Pass,
+    AlertDialogHeader: Pass,
+    AlertDialogTitle: Pass,
+  }
+})
 
 jest.mock("@/components/ui/dialog", () => {
   const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>
@@ -129,5 +149,65 @@ describe("ProviderKeyDialog", () => {
         },
       })
     })
+  })
+})
+
+describe("DeleteProviderKeyDialog", () => {
+  const providerKey: AgentProviderKeyRead = {
+    id: "key-1",
+    provider: "anthropic",
+    name: "SOC key",
+    auth_method: "api_key",
+    credential_keys: ["ANTHROPIC_API_KEY"],
+    is_corrupted: false,
+    created_at: "",
+    updated_at: "",
+  }
+  const binding = (
+    id: string,
+    presetId: string | null
+  ): AgentProviderKeyBindingRead => ({
+    id,
+    key_id: "key-1",
+    provider: "anthropic",
+    preset_id: presetId,
+    workspace_id: "ws-1",
+    created_at: "",
+  })
+  const names = {
+    workspaces: new Map([["ws-1", "Detection"]]),
+    presets: new Map([["preset-1", "Triage agent"]]),
+  }
+
+  function renderDelete(keyBindings: AgentProviderKeyBindingRead[]) {
+    render(
+      <DeleteProviderKeyDialog
+        open
+        onOpenChange={jest.fn()}
+        providerKey={providerKey}
+        providerLabel="Anthropic"
+        keyBindings={keyBindings}
+        names={names}
+        onDeleted={jest.fn()}
+      />
+    )
+  }
+
+  it("says the bound workspaces and presets stay blocked, and lists them", () => {
+    renderDelete([binding("b-1", null), binding("b-2", "preset-1")])
+
+    expect(
+      screen.getByText(
+        "Deleting this key leaves the 2 workspaces and agent presets bound to it blocked for Anthropic. Agents there will fail until an organization admin binds another key. They won't fall back to the organization's default credentials."
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText("Detection")).toBeInTheDocument()
+    expect(screen.getByText("Triage agent")).toBeInTheDocument()
+  })
+
+  it("leaves the blocking sentence out when the key is not bound", () => {
+    renderDelete([])
+
+    expect(screen.queryByText(/Deleting this key leaves/)).toBeNull()
   })
 })

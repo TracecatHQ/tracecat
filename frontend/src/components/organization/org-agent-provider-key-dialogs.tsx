@@ -224,6 +224,7 @@ export function ProviderKeyDialog({
           open={deleting}
           onOpenChange={setDeleting}
           providerKey={providerKey}
+          providerLabel={providerLabel}
           keyBindings={keyBindings}
           names={names}
           onDeleted={() => onOpenChange(false)}
@@ -238,6 +239,7 @@ export function DeleteProviderKeyDialog({
   open,
   onOpenChange,
   providerKey,
+  providerLabel,
   keyBindings,
   names,
   onDeleted,
@@ -245,6 +247,7 @@ export function DeleteProviderKeyDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   providerKey: AgentProviderKeyRead
+  providerLabel: string
   keyBindings: readonly AgentProviderKeyBindingRead[]
   names: TargetNames
   onDeleted: () => void
@@ -278,8 +281,8 @@ export function DeleteProviderKeyDialog({
           <AlertDialogTitle>Delete {providerKey.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {keyBindings.length
-              ? `This deletes the key. Its ${plural(keyBindings.length, "assignment")} below stay as blocks: they will not use the organization's credentials for this provider until you assign another key or remove the block.`
-              : "This deletes the key. It is not assigned anywhere."}
+              ? `Deleting this key leaves the ${keyBindings.length} workspaces and agent presets bound to it blocked for ${providerLabel}. Agents there will fail until an organization admin binds another key. They won't fall back to the organization's default credentials.`
+              : "This key is not bound to any workspace or agent preset."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {keyBindings.length ? (
