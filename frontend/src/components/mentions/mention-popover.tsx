@@ -19,6 +19,13 @@ const POPOVER_COPY: Record<
     locked: "Agent mentions are an Enterprise feature",
     error: "Could not load agents. Try again.",
   },
+  // `@` where it lists people, and agents when the org has them.
+  user: {
+    loading: "Loading suggestions...",
+    empty: "No matches found",
+    locked: "Agent mentions are an Enterprise feature",
+    error: "Could not load suggestions. Try again.",
+  },
   workflow: {
     loading: "Loading workflows...",
     empty: "No response actions found",
@@ -28,7 +35,7 @@ const POPOVER_COPY: Record<
 }
 
 /**
- * Suggestion list for the `@` agent and `/` workflow autocomplete.
+ * Suggestion list for the `@` people and agent, and `/` workflow autocomplete.
  *
  * Anchors to a marker pinned at the trigger character so the popover holds
  * still for the whole mention session, and portals out of containers that clip
@@ -48,6 +55,7 @@ export function MentionPopover({
   activeIndex,
   isLoading,
   locked = false,
+  agentsLocked = false,
   hasError = false,
   onSelect,
   children,
@@ -62,6 +70,8 @@ export function MentionPopover({
   isLoading: boolean
   /** Show the Enterprise lock row instead of suggestions. */
   locked?: boolean
+  /** Add the agent lock row under the people list. */
+  agentsLocked?: boolean
   /** Say the lookup failed rather than claiming there is nothing to show. */
   hasError?: boolean
   onSelect: (item: MentionSuggestion) => void
@@ -126,12 +136,6 @@ export function MentionPopover({
             {copy.loading}
           </div>
         ) : null}
-        {view === "locked" ? (
-          <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-            <Lock className="size-3 shrink-0" />
-            {copy.locked}
-          </div>
-        ) : null}
         {view === "error" ? (
           <div className="px-2 py-1.5 text-xs text-muted-foreground">
             {copy.error}
@@ -172,6 +176,12 @@ export function MentionPopover({
                 ))}
               </div>
             ))}
+          </div>
+        ) : null}
+        {view === "locked" || agentsLocked ? (
+          <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+            <Lock className="size-3 shrink-0" />
+            {copy.locked}
           </div>
         ) : null}
       </PopoverContent>

@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react"
 import {
+  AtSign,
   CircleCheck,
   Eye,
   FilePlus2,
@@ -112,6 +113,11 @@ export const CASE_EVENT_OPTIONS: CaseEventOption[] = [
     value: "comment_reply_deleted",
     label: "Comment reply deleted",
     icon: MessageSquareX,
+  },
+  {
+    value: "user_mentioned",
+    label: "User mentioned",
+    icon: AtSign,
   },
 ]
 

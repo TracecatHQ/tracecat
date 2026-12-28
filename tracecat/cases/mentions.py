@@ -29,6 +29,15 @@ class MentionToken:
     label: str
 
 
+@dataclass(frozen=True, slots=True)
+class PersistedMentions:
+    """The mentions of one comment that name a live agent or a member."""
+
+    has_agent: bool
+    user_ids: list[uuid.UUID]
+    """The mentioned members, in the order mentioned."""
+
+
 _MENTION_PATTERN = re.compile(
     rf"\[@(?P<label>[^\]]{{1,{_MAX_LABEL_LENGTH}}})\]"
     rf"\(mention://(?P<target_type>[a-z]{{1,{_MAX_TARGET_TYPE_LENGTH}}})/"

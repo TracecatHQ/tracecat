@@ -20,6 +20,7 @@ Fields:
 - `${{ TRIGGER.event }}`: event details.
 - `${{ TRIGGER.tags }}`: case tags.
 - `${{ TRIGGER.workspace_id }}`: workspace ID.
+- `${{ TRIGGER.mentioned_users }}`: `id`, `email`, and `name` of each person the comment mentioned. Only `user_mentioned` events have it.
 
 Example payload:
 
@@ -53,7 +54,7 @@ Example payload:
 One or more case events must be selected before the trigger is enabled. Supported event families include:
 
 - Case events such as create, update, close, reopen, and view.
-- Comment events such as comment and reply activity.
+- Comment events such as comment and reply activity, and [mentions of people](/automations/cases/user-mentions).
 - Field changes such as status, priority, severity, assignee, and payload changes.
 - Tag events such as tag add and remove.
 - Task events such as task create, delete, and workflow or assignee changes.

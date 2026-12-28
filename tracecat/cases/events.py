@@ -31,6 +31,7 @@ from tracecat.cases.event_schemas import (
     CommentReplyDeletedEventRead,
     CreatedEventRead,
     TaskAssigneeChangedEventRead,
+    UserMentionedEventRead,
 )
 from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_triggers
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
@@ -484,6 +485,8 @@ def _referenced_user_ids(evt: CaseEventRead) -> set[uuid.UUID]:
             | CommentReplyDeletedEventRead(author_id=author_id)
         ) if author_id is not None:
             user_ids.add(author_id)
+        case UserMentionedEventRead(user_ids=mentioned_ids):
+            user_ids.update(mentioned_ids)
         case (
             CreatedEventRead(snapshot=snapshot)
             | CaseDeletedEventRead(snapshot=snapshot)

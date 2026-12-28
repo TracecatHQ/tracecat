@@ -7,6 +7,7 @@ import {
   type MentionSourceConfig,
   type MentionSourceState,
   type MentionSuggestion,
+  resolveTriggerState,
   useMentionSuggestions,
 } from "@/hooks/use-mentions"
 import {
@@ -17,6 +18,7 @@ import {
 import type { CaretCoordinates } from "@/lib/textarea-caret"
 import {
   buildAgentMentionHref,
+  buildUserMentionHref,
   buildWorkflowMentionHref,
   type CommentMentionLinkRange,
   commentMentionLeafText,
@@ -39,16 +41,20 @@ interface TiptapMentionSession {
 interface UseTiptapMentionsOptions {
   editor: Editor | null
   workspaceId: string
+  users?: MentionSourceConfig
   agents?: MentionSourceConfig
   workflows?: MentionSourceConfig
 }
 
 /** Mention behavior exposed to a TipTap comment composer. */
 export interface TiptapMentions {
+  users: MentionSourceState
   agents: MentionSourceState
   workflows: MentionSourceState
   isOpen: boolean
   locked: boolean
+  agentsLocked: boolean
+  /** Which copy the popover shows; `user` when `@` also lists people. */
   kind: MentionKind | undefined
   sections: ReturnType<typeof useMentionSuggestions>["sections"]
   itemCount: number
@@ -109,6 +115,17 @@ function findMentionMarkdownOffset(
   return markerOffset
 }
 
+function buildMentionHref({ kind, id }: MentionSuggestion): string {
+  switch (kind) {
+    case "agent":
+      return buildAgentMentionHref(id)
+    case "user":
+      return buildUserMentionHref(id)
+    case "workflow":
+      return buildWorkflowMentionHref(id)
+  }
+}
+
 function deleteMentionBeforeCaret(editor: Editor): boolean {
   const { selection, doc } = editor.state
   if (!selection.empty) {
@@ -130,26 +147,36 @@ function deleteMentionBeforeCaret(editor: Editor): boolean {
 }
 
 /**
- * TipTap-native adapter for the existing agent/workflow comment mentions.
+ * TipTap-native adapter for people, agent and workflow comment mentions.
  *
- * Selected agents are link marks whose Markdown is the existing persisted
- * `mention://agent/...` token. Selected workflows use a transient link scheme
+ * Selected people and agents are link marks whose Markdown is the persisted
+ * `mention://user/...` or `mention://agent/...` token. Selected workflows use a transient link scheme
  * that is removed by `serialize` and returned as the API's `workflow_id`.
  */
 export function useTiptapMentions({
   editor,
   workspaceId,
+  users: usersConfig,
   agents: agentsConfig,
   workflows: workflowsConfig,
 }: UseTiptapMentionsOptions): TiptapMentions {
   const [session, setSession] = useState<TiptapMentionSession | undefined>()
-  const { agents, workflows, sections, locked, isLoading, hasError } =
-    useMentionSuggestions({
-      workspaceId,
-      activeMention: session,
-      agents: agentsConfig,
-      workflows: workflowsConfig,
-    })
+  const {
+    users,
+    agents,
+    workflows,
+    sections,
+    locked,
+    agentsLocked,
+    isLoading,
+    hasError,
+  } = useMentionSuggestions({
+    workspaceId,
+    activeMention: session,
+    users: usersConfig,
+    agents: agentsConfig,
+    workflows: workflowsConfig,
+  })
   const items = useMemo(
     () => sections.flatMap((section) => section.items),
     [sections]
@@ -198,8 +225,12 @@ export function useTiptapMentions({
     const isInsideBoundMention = findCommentMentionLinkRanges(
       editor.state.doc
     ).some((range) => from >= range.from && from < range.to)
-    const sourceState = token.kind === "agent" ? agents : workflows
-    if (isInsideBoundMention || sourceState === "unavailable") {
+    const triggerState = resolveTriggerState(token.kind, {
+      users,
+      agents,
+      workflows,
+    })
+    if (isInsideBoundMention || triggerState === "unavailable") {
       setSession(undefined)
       return
     }
@@ -212,7 +243,7 @@ export function useTiptapMentions({
       caret:
         current?.from === from ? current.caret : measureCaret(editor, from),
     }))
-  }, [agents, editor, workflows])
+  }, [agents, editor, users, workflows])
 
   useEffect(() => {
     if (!editor) {
@@ -257,10 +288,7 @@ export function useTiptapMentions({
       }
       const from = transaction.mapping.map(session.from)
       const to = transaction.mapping.map(session.to)
-      const href =
-        suggestion.kind === "agent"
-          ? buildAgentMentionHref(suggestion.id)
-          : buildWorkflowMentionHref(suggestion.id)
+      const href = buildMentionHref(suggestion)
       const display = mentionDisplayText(suggestion.kind, suggestion.label)
       const mentionText = editor.state.schema.text(display, [
         link.create({ href }),
@@ -347,12 +375,16 @@ export function useTiptapMentions({
     [editor]
   )
 
+  const listsPeople = session?.kind === "agent" && users === "enabled"
+
   return {
+    users,
     agents,
     workflows,
     isOpen,
     locked,
-    kind: session?.kind,
+    agentsLocked,
+    kind: listsPeople ? "user" : session?.kind,
     sections,
     itemCount: items.length,
     activeIndex,

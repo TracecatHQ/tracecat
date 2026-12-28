@@ -3,6 +3,7 @@ import { EditorState } from "@tiptap/pm/state"
 import {
   AGENT_MENTION_URI_SCHEME,
   buildAgentMentionHref,
+  buildUserMentionHref,
   buildWorkflowMentionHref,
   commentMentionLeafText,
   expandCommentMentionDeletionRange,
@@ -38,6 +39,16 @@ describe("TipTap comment mention serialization", () => {
     expect(buildAgentMentionHref(agentId)).toBe(
       `${AGENT_MENTION_URI_SCHEME}${agentId}`
     )
+  })
+
+  it("keeps a person mention in the comment as the wire token", () => {
+    const userId = "33333333-3333-4333-8333-333333333333"
+    const markdown = `[@Synthetic Analyst](${buildUserMentionHref(userId)}) look`
+
+    expect(serializeTiptapComment(markdown, [])).toEqual({
+      content: `[@Synthetic Analyst](mention://user/${userId}) look`,
+      workflowId: null,
+    })
   })
 
   it("removes a workflow marker and returns its request id", () => {
@@ -169,16 +180,18 @@ describe("TipTap comment mention serialization", () => {
     })
   })
 
-  it("recognizes only the two internal mention link schemes", () => {
+  it("recognizes only the internal mention link schemes", () => {
     expect(isCommentMentionHref(buildAgentMentionHref("agent-id"))).toBe(true)
     expect(isCommentMentionHref(buildWorkflowMentionHref("workflow-id"))).toBe(
       true
     )
+    expect(isCommentMentionHref(buildUserMentionHref("user-id"))).toBe(true)
     expect(isCommentMentionHref("https://example.com")).toBe(false)
   })
 
   it.each([
     buildAgentMentionHref("agent-id"),
+    buildUserMentionHref("user-id"),
     buildWorkflowMentionHref("workflow-id"),
   ])("prevents native navigation for %s links", (href) => {
     const anchor = document.createElement("a")

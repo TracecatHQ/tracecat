@@ -127,6 +127,7 @@ from tracecat.cases.enums import (
     CaseStatus,
     CaseVerdict,
     CaseViewVisibility,
+    MentionTargetType,
 )
 from tracecat.cases.event_schemas import (
     CaseEventRead,
@@ -135,6 +136,7 @@ from tracecat.cases.event_schemas import (
     CaseState,
     CaseStateRead,
 )
+from tracecat.cases.mentions import parse_mentions
 from tracecat.cases.replay import CaseStateService
 from tracecat.cases.schemas import (
     CaseBatchItemResult,
@@ -7837,6 +7839,20 @@ async def test_create_case_comment_forwards_response_action(monkeypatch):
     assert created["case"] is case
     assert created["params"].response_action_id == response_action_id
     assert created["params"].workflow_id is None
+
+
+@pytest.mark.anyio
+async def test_mentioning_a_member_is_documented_and_parseable():
+    """The mention syntax the tool describes is the one the parser reads."""
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    content = tools["create_case_comment"].parameters["properties"]["content"]
+    syntax = "[@Name](mention://user/<user_id>)"
+    assert syntax in content["description"]
+
+    user_id = uuid.uuid4()
+    [mention] = parse_mentions(syntax.replace("<user_id>", str(user_id)))
+    assert mention.target_type is MentionTargetType.USER
+    assert mention.target_id == user_id
 
 
 @pytest.mark.anyio

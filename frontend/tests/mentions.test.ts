@@ -6,7 +6,7 @@ import {
   findAgentMention,
   findMentionEndingAt,
   findWorkflowMention,
-  formatAgentMentionToken,
+  formatMentionToken,
   getMentionToken,
   type MentionKind,
   type MentionRange,
@@ -48,10 +48,14 @@ describe("mentionDisplayText", () => {
   })
 })
 
-describe("formatAgentMentionToken", () => {
+describe("formatMentionToken", () => {
   it("renders the shared wire token format", () => {
     expect(
-      formatAgentMentionToken({ label: "Triage agent", targetId: "preset-1" })
+      formatMentionToken({
+        kind: "agent",
+        label: "Triage agent",
+        targetId: "preset-1",
+      })
     ).toBe("[@Triage agent](mention://agent/preset-1)")
   })
 })

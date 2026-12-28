@@ -1,0 +1,74 @@
+---
+title: "Mention people in case comments"
+description: "Mention workspace members in a case comment to notify them in Tracecat and start workflows that reach them elsewhere, such as Slack."
+sidebarTitle: "User mentions"
+---
+
+Mention a workspace member when you want them to look at a case.
+Tracecat adds a notification to their inbox that opens the case's comments, whether or not they follow the case.
+
+## Before you start
+
+Your workspace role needs:
+
+- `workspace:member:read` to find members in autocomplete.
+- `case:update` to create the comment.
+
+The person you mention needs `case:read` to receive the notification.
+
+## Mention a person
+
+1. Open a case and start a new comment or reply.
+2. Type `@`, then enter part of the person's name or email.
+3. Select the person under `People` and submit the comment.
+
+Selecting the autocomplete result creates the mention. You can mention several people in one comment.
+
+Tracecat notifies people only when you create a comment.
+Editing an existing comment to add a mention notifies nobody; create a new comment instead.
+
+To stop receiving these notifications, turn off `Case mentions` in your notification settings.
+
+## Mention a person from a workflow
+
+Write the mention in the comment's `content` as `[@Name](mention://user/<user_id>)`:
+
+```yaml
+- ref: ask_for_review
+  action: core.cases.create_comment
+  args:
+    case_id: ${{ TRIGGER.case_id }}
+    content: "[@Synthetic Analyst](mention://user/${{ TRIGGER.analyst_id }}) please review."
+```
+
+The user ID must belong to a current member of the workspace. Tracecat leaves any other mention as plain text.
+
+## Notify people outside Tracecat
+
+Each comment that mentions people adds one `user_mentioned` case event.
+Turn on a [case trigger](/automations/triggers/case-triggers) for `user_mentioned` to reach people who are not in Tracecat, such as an on-call tier in Slack.
+`TRIGGER.mentioned_users` lists the `id`, `email`, and `name` of each person.
+
+This example finds each person in Slack by email and tags them in a channel:
+
+```yaml
+- ref: find_in_slack
+  action: tools.slack.lookup_users_by_email
+  args:
+    emails: ${{ TRIGGER.mentioned_users[*].email }}
+- ref: tag_in_slack
+  action: tools.slack.post_message
+  depends_on:
+    - find_in_slack
+  for_each: ${{ for var.person in ACTIONS.find_in_slack.result.found }}
+  args:
+    channel: ${{ VARS.slack.escalation_channel }}
+    text: "<@${{ var.person.id }}> you were mentioned in a case."
+```
+
+Case triggers are an Enterprise feature.
+
+## Related pages
+
+- See [Agent mentions](/automations/cases/agent-mentions) to have a preset agent investigate a case from a comment.
+- See [Case triggers](/automations/triggers/case-triggers) for the full trigger payload.

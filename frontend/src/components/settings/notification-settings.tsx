@@ -12,6 +12,10 @@ const TYPE_LABELS: Record<string, { label: string; description: string }> = {
     label: "Messages",
     description: "Notifications sent by people, agents and workflows.",
   },
+  "case.user_mentioned": {
+    label: "Case mentions",
+    description: "Someone mentions you in a case comment.",
+  },
 }
 
 /** The user's on/off switch for each notification type, in the settings modal. */

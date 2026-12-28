@@ -55,8 +55,9 @@ _EXCLUDED_TYPES = frozenset(
         CaseEventType.COMMENT_REPLY_CREATED,
         CaseEventType.COMMENT_REPLY_UPDATED,
         CaseEventType.COMMENT_REPLY_DELETED,
-        # Changes nothing.
+        # Change nothing.
         CaseEventType.CASE_VIEWED,
+        CaseEventType.USER_MENTIONED,
         # Only written since change lines exist.
         CaseEventType.DURATION_CHANGED,
     }

@@ -129,6 +129,7 @@ export const OCCURRENCE_EVENT_TYPES = [
   "comment_reply_created",
   "comment_reply_updated",
   "comment_reply_deleted",
+  "user_mentioned",
 ] as const satisfies readonly CaseEventType[]
 
 /**
@@ -142,6 +143,7 @@ export const OFFERED_EVENT_TYPES = [
   "comment_deleted",
   "comment_reply_created",
   "comment_reply_deleted",
+  "user_mentioned",
 ] as const satisfies readonly (typeof OCCURRENCE_EVENT_TYPES)[number][]
 
 /**

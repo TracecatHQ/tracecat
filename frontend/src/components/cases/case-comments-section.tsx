@@ -1031,6 +1031,8 @@ function CommentComposer({
   const mentions = useTiptapMentions({
     editor,
     workspaceId,
+    // Mentioning people is not gated: the inbox it notifies is on every plan.
+    users: { entitlements: [] },
     // A comment may invoke several agents, but runs at most one workflow.
     agents: { entitlements: ["agent_addons", "case_addons"] },
     workflows: { entitlements: ["case_addons"], single: true },
@@ -1145,6 +1147,7 @@ function CommentComposer({
                   activeIndex={mentions.activeIndex}
                   isLoading={mentions.isLoading}
                   locked={mentions.locked}
+                  agentsLocked={mentions.agentsLocked}
                   hasError={mentions.hasError}
                   onSelect={mentions.selectSuggestion}
                 >
@@ -1174,6 +1177,7 @@ function CommentComposer({
           <div className="flex items-end justify-between gap-2">
             <MentionHint
               show={isFocused && !trimmedContent}
+              users={mentions.users}
               agents={mentions.agents}
               workflows={mentions.workflows}
             />

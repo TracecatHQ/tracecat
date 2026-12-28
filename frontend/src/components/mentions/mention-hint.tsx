@@ -3,6 +3,16 @@
 import { Kbd } from "@/components/ui/kbd"
 import type { MentionSourceState } from "@/hooks/use-mentions"
 
+function getAtLabel(
+  users: MentionSourceState,
+  agents: MentionSourceState
+): string | undefined {
+  if (users === "unavailable") {
+    return agents === "unavailable" ? undefined : "Mention agent"
+  }
+  return agents === "unavailable" ? "Mention person" : "Mention person or agent"
+}
+
 /**
  * Discoverability hint for the composer's mention triggers, shown only while
  * the textarea is focused and empty.
@@ -13,16 +23,19 @@ import type { MentionSourceState } from "@/hooks/use-mentions"
  */
 export function MentionHint({
   show,
+  users = "unavailable",
   agents,
   workflows,
 }: {
   show: boolean
+  /** Omit on surfaces where `@` only mentions agents. */
+  users?: MentionSourceState
   agents: MentionSourceState
   workflows: MentionSourceState
 }) {
   const showWorkflows = workflows !== "unavailable"
-  const showAgents = agents !== "unavailable"
-  if (!show || (!showWorkflows && !showAgents)) {
+  const atLabel = getAtLabel(users, agents)
+  if (!show || (!showWorkflows && !atLabel)) {
     return null
   }
   return (
@@ -36,10 +49,10 @@ export function MentionHint({
           Run workflow
         </span>
       ) : null}
-      {showAgents ? (
+      {atLabel ? (
         <span className="flex items-center gap-1">
           <Kbd>@</Kbd>
-          Mention agent
+          {atLabel}
         </span>
       ) : null}
     </div>

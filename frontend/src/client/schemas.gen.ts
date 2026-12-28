@@ -13461,6 +13461,9 @@ export const $CaseEventRead = {
       $ref: "#/components/schemas/CommentReplyDeletedEventRead",
     },
     {
+      $ref: "#/components/schemas/UserMentionedEventRead",
+    },
+    {
       $ref: "#/components/schemas/TaskCreatedEventRead",
     },
     {
@@ -13576,6 +13579,7 @@ export const $CaseEventRead = {
       task_updated: "#/components/schemas/TaskUpdatedEventRead",
       task_workflow_changed:
         "#/components/schemas/TaskWorkflowChangedEventRead",
+      user_mentioned: "#/components/schemas/UserMentionedEventRead",
       verdict_changed: "#/components/schemas/VerdictChangedEventRead",
     },
   },
@@ -13738,6 +13742,7 @@ export const $CaseEventType = {
     "comment_reply_created",
     "comment_reply_updated",
     "comment_reply_deleted",
+    "user_mentioned",
     "parent_changed",
     "sub_cases_added",
     "sub_cases_removed",
@@ -34509,14 +34514,14 @@ export const $MemberRoleSourceType = {
 
 export const $MentionTargetType = {
   type: "string",
-  enum: ["agent"],
+  enum: ["agent", "user"],
   title: "MentionTargetType",
   description: `Polymorphic target kind for a parsed case-comment mention.
 
-Only \`\`AGENT\`\` is supported today. The finite set lives here (rather than
-as a bare \`\`str\`\` checked at runtime) so every mention-aware call site —
-the parser, persistence, and API read schema — shares one exhaustive,
-type-checked domain of valid target kinds.`,
+\`\`AGENT\`\` names an agent preset, \`\`USER\`\` a member of the workspace. The
+finite set lives here (rather than as a bare \`\`str\`\` checked at runtime) so
+every mention-aware call site — the parser, persistence, and API read
+schema — shares one exhaustive, type-checked domain of valid target kinds.`,
 } as const
 
 export const $MessageAuthor = {
@@ -56993,6 +56998,107 @@ export const $UserCreate = {
   type: "object",
   required: ["email", "password"],
   title: "UserCreate",
+} as const
+
+export const $UserMentionedEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    type: {
+      type: "string",
+      const: "user_mentioned",
+      title: "Type",
+      default: "user_mentioned",
+    },
+    comment_id: {
+      type: "string",
+      format: "uuid",
+      title: "Comment Id",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+    },
+    thread_root_id: {
+      type: "string",
+      format: "uuid",
+      title: "Thread Root Id",
+    },
+    user_ids: {
+      items: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "array",
+      title: "User Ids",
+      description: "The mentioned workspace members, in the order mentioned.",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["comment_id", "thread_root_id", "user_ids", "created_at", "actor"],
+  title: "UserMentionedEventRead",
+  description: "Event for when a comment mentions workspace members.",
 } as const
 
 export const $UserMessage = {

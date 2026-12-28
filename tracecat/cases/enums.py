@@ -133,6 +133,7 @@ class CaseEventType(StrEnum):
     COMMENT_REPLY_CREATED = "comment_reply_created"
     COMMENT_REPLY_UPDATED = "comment_reply_updated"
     COMMENT_REPLY_DELETED = "comment_reply_deleted"
+    USER_MENTIONED = "user_mentioned"
     PARENT_CHANGED = "parent_changed"
     SUB_CASES_ADDED = "sub_cases_added"
     SUB_CASES_REMOVED = "sub_cases_removed"
@@ -193,13 +194,14 @@ class CaseFieldReadType(StrEnum):
 class MentionTargetType(StrEnum):
     """Polymorphic target kind for a parsed case-comment mention.
 
-    Only ``AGENT`` is supported today. The finite set lives here (rather than
-    as a bare ``str`` checked at runtime) so every mention-aware call site —
-    the parser, persistence, and API read schema — shares one exhaustive,
-    type-checked domain of valid target kinds.
+    ``AGENT`` names an agent preset, ``USER`` a member of the workspace. The
+    finite set lives here (rather than as a bare ``str`` checked at runtime) so
+    every mention-aware call site — the parser, persistence, and API read
+    schema — shares one exhaustive, type-checked domain of valid target kinds.
     """
 
     AGENT = "agent"
+    USER = "user"
 
 
 class CaseCommentAgentInvocationStatus(StrEnum):

@@ -15,6 +15,8 @@ The payload a case trigger dispatches has this exact shape:
 - `${{ TRIGGER.event.id }}`, `${{ TRIGGER.event.user_id }}`, `${{ TRIGGER.event.wf_exec_id }}`.
 - `${{ TRIGGER.tags }}` — a list of objects with `id`, `ref`, `name`, and `color`.
 - `${{ TRIGGER.workspace_id }}`.
+- `${{ TRIGGER.mentioned_users }}` — on `user_mentioned` events only: a list of objects with `id`,
+  `email`, and `name`, one per person the comment mentioned.
 
 **There is no `TRIGGER.payload` key**; it resolves to nothing. Use `TRIGGER.case_id` to fetch
 the case, and `TRIGGER.event.data` for what changed.
@@ -24,7 +26,7 @@ severity, fields, or comments, call `core.cases.get_case` with `${{ TRIGGER.case
 
 ## Event types
 
-Thirty values, matched exactly as written:
+Thirty-one values, matched exactly as written:
 
 `case_created`, `case_updated`, `case_closed`, `case_reopened`, `case_viewed`,
 `priority_changed`, `severity_changed`, `status_changed`, `fields_changed`,
@@ -33,7 +35,7 @@ Thirty values, matched exactly as written:
 `task_priority_changed`, `task_workflow_changed`, `task_assignee_changed`,
 `dropdown_value_changed`, `table_row_linked`, `table_row_unlinked`, `comment_created`,
 `comment_updated`, `comment_deleted`, `comment_reply_created`, `comment_reply_updated`,
-`comment_reply_deleted`.
+`comment_reply_deleted`, `user_mentioned`.
 
 Subscribe to the narrowest set that does the job. `case_updated` and `fields_changed` fire on
 routine analyst edits and will run the workflow far more often than `case_created` or
