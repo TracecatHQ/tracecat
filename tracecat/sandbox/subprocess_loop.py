@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
+import warnings
 from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import suppress
 from typing import Any, Final
 
 from tracecat.admission.io_thread import BackgroundLoopThread
@@ -30,6 +33,84 @@ from tracecat.sandbox.utils import (
 SUBPROCESS_LOOP_THREAD_NAME: Final = "executor-subprocess"
 
 _subprocess_loop: BackgroundLoopThread | None = None
+_previous_child_watcher: asyncio.AbstractChildWatcher | None = None
+
+
+def _build_fallback_pidfd_watcher() -> asyncio.AbstractChildWatcher:
+    """Create a PidfdChildWatcher that falls back to waitpid on EMFILE.
+
+    In CPython 3.12, ``_UnixSelectorEventLoop._make_subprocess_transport`` calls
+    ``watcher.add_child_handler()`` after ``Popen`` has already spawned the
+    child and scheduled ``_connect_pipes``. If ``os.pidfd_open()`` fails with
+    ``EMFILE`` there, CPython propagates the error while the transport's
+    pipe-connect task still holds a strong reference to it, leaving the child
+    running (and later a zombie) while the caller unwinds. Falling back to
+    ``ThreadedChildWatcher`` (which needs no file descriptor) keeps the child
+    tracked and reaped cleanly; if even thread creation fails, the child is
+    killed and reaped immediately before the error propagates.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+
+        class _FallbackPidfdChildWatcher(asyncio.PidfdChildWatcher):
+            def __init__(self) -> None:
+                super().__init__()
+                self._fallback = asyncio.ThreadedChildWatcher()
+
+            def add_child_handler(
+                self,
+                pid: int,
+                callback: Callable[..., object],
+                *args: object,
+            ) -> None:
+                try:
+                    super().add_child_handler(pid, callback, *args)
+                except OSError:
+                    try:
+                        self._fallback.add_child_handler(pid, callback, *args)
+                    except BaseException:
+                        with suppress(ProcessLookupError):
+                            os.kill(pid, signal.SIGKILL)
+                        with suppress(ChildProcessError):
+                            os.waitpid(pid, 0)
+                        raise
+
+            def close(self) -> None:
+                self._fallback.close()
+                super().close()
+
+        return _FallbackPidfdChildWatcher()
+
+
+def _install_safe_pidfd_watcher() -> None:
+    """Wrap stock ``PidfdChildWatcher`` with EMFILE fallback when active."""
+    global _previous_child_watcher
+    policy = asyncio.get_event_loop_policy()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            current = policy.get_child_watcher()
+    except NotImplementedError:
+        return
+    if type(current) is asyncio.PidfdChildWatcher:
+        _previous_child_watcher = current
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            policy.set_child_watcher(_build_fallback_pidfd_watcher())
+
+
+def _restore_child_watcher() -> None:
+    """Restore any stock ``PidfdChildWatcher`` wrapped by ``start_subprocess_loop``."""
+    global _previous_child_watcher
+    previous = _previous_child_watcher
+    _previous_child_watcher = None
+    if previous is None:
+        return
+    policy = asyncio.get_event_loop_policy()
+    with suppress(NotImplementedError):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            policy.set_child_watcher(previous)
 
 
 def get_subprocess_loop_thread() -> BackgroundLoopThread | None:
@@ -50,6 +131,7 @@ def start_subprocess_loop() -> BackgroundLoopThread:
     global _subprocess_loop
     if (existing := get_subprocess_loop_thread()) is not None:
         return existing
+    _install_safe_pidfd_watcher()
     started = BackgroundLoopThread(
         name=SUBPROCESS_LOOP_THREAD_NAME,
         loop_factory=asyncio.SelectorEventLoop,
@@ -118,14 +200,18 @@ async def shutdown_subprocess_loop() -> None:
     global _subprocess_loop
     thread = _subprocess_loop
     _subprocess_loop = None
-    if thread is not None:
-        await thread.aclose(drain=True)
+    try:
+        if thread is not None:
+            await thread.aclose(drain=True)
+    finally:
+        _restore_child_watcher()
 
 
 def _reset_subprocess_loop_after_fork() -> None:
     """Ensure a forked child sees the subprocess loop as not started."""
-    global _subprocess_loop
+    global _subprocess_loop, _previous_child_watcher
     _subprocess_loop = None
+    _previous_child_watcher = None
 
 
 if hasattr(os, "register_at_fork"):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import errno
 import os
 import signal
 import subprocess
@@ -28,7 +29,12 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.dsl.common import create_default_execution_context
 from tracecat.dsl.schemas import ActionStatement, RunActionInput, RunContext
-from tracecat.executor import action_runner, registry_artifact_mounts
+from tracecat.executor import (
+    action_runner,
+    registry_artifact_mounts,
+    registry_artifact_storage,
+    registry_artifacts,
+)
 from tracecat.executor import worker as executor_worker
 from tracecat.executor.secret_preprocessors import SecretEnvProjection
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -624,16 +630,21 @@ async def test_shutdown_waits_for_running_actions_before_stopping_thread() -> No
     assert bg_thread.is_alive()
 
     shutdown_task = asyncio.create_task(shutdown_subprocess_loop())
-    await asyncio.sleep(0.05)
+    deadline = time.monotonic() + 5.0
+    while not bg_thread.closed and time.monotonic() < deadline:
+        await asyncio.sleep(0.005)
+    assert bg_thread.closed
 
     # Thread must still be running and action must not have been cancelled.
     assert not shutdown_task.done()
     assert not action_task.done()
     assert bg_thread.is_alive()
 
-    # The closing thread rejects new work directly.
+    # The closing thread rejects new work directly, and run_on_subprocess_loop
+    # cannot start a replacement thread during shutdown.
     with pytest.raises(RuntimeError, match="is closed"):
         await bg_thread.run(in_flight_action)
+    assert get_subprocess_loop_thread() is None
 
     # Once the running action completes, shutdown stops and joins the thread.
     allow_finish.set()
@@ -889,30 +900,53 @@ async def test_repeated_cancel_during_spawn_still_terminates_process() -> None:
 
 
 @pytest.mark.anyio
-async def test_cancelled_spawn_with_full_output_pipes_does_not_hang() -> None:
+async def test_cancelled_spawn_with_full_output_pipes_does_not_hang(
+    tmp_path: Path,
+) -> None:
     """Cancelled spawn drains full stdout/stderr pipes so process.wait() cannot hang."""
     spawn_entered = asyncio.Event()
     release_spawn = asyncio.Event()
     spawned_procs: list[asyncio.subprocess.Process] = []
+    pipe_filled_marker = tmp_path / "pipe-filled"
 
     async def gated_noisy_spawn() -> asyncio.subprocess.Process:
+        child_script = "\n".join(
+            [
+                "import os, time",
+                "chunk = b'x' * 4096",
+                "written = 0",
+                "marked = False",
+                "while written < 1024 * 1024:",
+                "    written += os.write(1, chunk)",
+                "    if not marked and written >= 131072:",
+                f"        open({str(pipe_filled_marker)!r}, 'w').write(str(written))",
+                "        marked = True",
+                "time.sleep(30)",
+            ]
+        )
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
-            (
-                "import sys, time; "
-                "sys.stdout.buffer.write(b'x' * (1024 * 1024)); "
-                "sys.stdout.buffer.flush(); "
-                "time.sleep(30)"
-            ),
+            child_script,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
         )
         spawned_procs.append(proc)
-        # Let the child fill the OS pipe and StreamReader buffer before cancel.
-        await asyncio.sleep(0.1)
+        # Wait deterministically until the child has written past StreamReader's
+        # 128 KiB pause threshold and the stdout pipe transport has paused.
+        deadline = time.monotonic() + 5.0
+        proc_any: Any = proc
+        stdout_transport = proc_any._transport.get_pipe_transport(1)
+        while time.monotonic() < deadline:
+            if pipe_filled_marker.exists() and not stdout_transport.is_reading():
+                break
+            await asyncio.sleep(0.005)
+        assert pipe_filled_marker.exists(), "child did not fill stdout buffer"
+        assert not stdout_transport.is_reading(), (
+            "expected stdout transport to pause reading under backpressure"
+        )
         spawn_entered.set()
         await release_spawn.wait()
         return proc
@@ -1161,14 +1195,192 @@ async def test_all_per_action_callers_spawn_on_subprocess_loop_thread(
     )
     assert result == 7
 
+    # 5. registry_artifacts._extract_image & _squashfs_extracted_size
+    monkeypatch.setattr(
+        registry_artifacts.shutil, "which", lambda _cmd: "/usr/bin/unsquashfs"
+    )
+    monkeypatch.setattr(
+        registry_artifacts.asyncio,
+        "create_subprocess_exec",
+        _recorder("extract_image"),
+    )
+    monkeypatch.setattr(
+        registry_artifacts, "communicate_process_group", _fake_communicate
+    )
+    artifact = registry_artifacts.SquashfsArtifact(
+        uri="s3://bucket/a.squashfs", cache_key="abc"
+    )
+    await artifact._extract_image(tmp_path / "img.sqfs", tmp_path / "extract")
+
+    async def _fake_listing_communicate(
+        *_args: object, **_kwargs: object
+    ) -> tuple[bytes, bytes]:
+        return b"-rw-r--r-- 0/0 100 2026-01-01 00:00 squashfs-root/a.py\n", b""
+
+    monkeypatch.setattr(
+        registry_artifacts.asyncio,
+        "create_subprocess_exec",
+        _recorder("squashfs_size"),
+    )
+    monkeypatch.setattr(
+        registry_artifacts, "communicate_process_group", _fake_listing_communicate
+    )
+    await artifact._squashfs_extracted_size(tmp_path / "img.sqfs", allocation_unit=4096)
+
+    # 6. registry_artifact_storage._unmount
+    monkeypatch.setattr(
+        registry_artifact_storage.shutil, "which", lambda _cmd: "/bin/umount"
+    )
+    monkeypatch.setattr(
+        registry_artifact_storage.asyncio,
+        "create_subprocess_exec",
+        _recorder("umount"),
+    )
+    monkeypatch.setattr(
+        registry_artifact_storage, "communicate_process_group", _fake_communicate
+    )
+    cache = registry_artifacts.RegistryArtifactCache(tmp_path / "storage-cache")
+    assert await cache._unmount(tmp_path / "mnt") is True
+
     for label in (
         "nsjail",
         "unsafe_pid",
         "mount_squashfs",
         "sync_loop_nodes",
         "direct_action",
+        "extract_image",
+        "squashfs_size",
+        "umount",
     ):
         tid, thread_name, is_selector = observed[label]
         assert tid != main_tid, f"{label} ran on main thread"
         assert thread_name == SUBPROCESS_LOOP_THREAD_NAME
         assert is_selector is True
+
+
+@pytest.mark.anyio
+async def test_shutdown_drain_timeout_warns_and_proceeds() -> None:
+    """A wedged action cannot block shutdown past drain_timeout_seconds."""
+    started = threading.Event()
+    release_wedged = threading.Event()
+
+    async def wedged_action() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            release_wedged.set()
+
+    bg = BackgroundLoopThread(
+        name="test-drain-timeout",
+        loop_factory=asyncio.SelectorEventLoop,
+        enable_loop_lag=False,
+    )
+    bg.start()
+    action_task = asyncio.create_task(bg.run(wedged_action, wait_on_cancel=True))
+    try:
+        assert await asyncio.to_thread(started.wait, 5.0)
+        await asyncio.wait_for(
+            bg.aclose(drain=True, drain_timeout_seconds=0.05),
+            timeout=5.0,
+        )
+        assert not bg.is_alive()
+    finally:
+        if not action_task.done():
+            action_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await asyncio.wait_for(action_task, timeout=2.0)
+
+
+@pytest.mark.anyio
+async def test_cancelling_aclose_during_drain_still_stops_loop() -> None:
+    """Cancelling aclose(drain=True) mid-drain still stops and joins the thread."""
+    started = threading.Event()
+
+    async def running_action() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    bg = BackgroundLoopThread(
+        name="test-cancel-aclose-drain",
+        loop_factory=asyncio.SelectorEventLoop,
+        enable_loop_lag=False,
+    )
+    bg.start()
+    action_task = asyncio.create_task(bg.run(running_action, wait_on_cancel=True))
+    try:
+        assert await asyncio.to_thread(started.wait, 5.0)
+        close_task = asyncio.create_task(
+            bg.aclose(drain=True, drain_timeout_seconds=30.0)
+        )
+        deadline = time.monotonic() + 5.0
+        while not bg.closed and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        assert bg.closed
+
+        close_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(close_task, timeout=5.0)
+        assert not bg.is_alive()
+    finally:
+        if not action_task.done():
+            action_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await asyncio.wait_for(action_task, timeout=2.0)
+
+
+@pytest.mark.anyio
+async def test_fallback_pidfd_watcher_handles_emfile_without_leaking_child(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When os.pidfd_open fails with EMFILE, _FallbackPidfdChildWatcher reaps cleanly."""
+    watcher = subprocess_loop._build_fallback_pidfd_watcher()
+    reaped: list[tuple[int, int]] = []
+    reaped_event = asyncio.Event()
+
+    def on_exit(pid: int, returncode: int) -> None:
+        reaped.append((pid, returncode))
+        reaped_event.set()
+
+    def fail_pidfd_open(_pid: int, _flags: int = 0) -> int:
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    monkeypatch.setattr(os, "pidfd_open", fail_pidfd_open, raising=False)
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.exit(7)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        watcher.add_child_handler(proc.pid, on_exit)
+        await asyncio.wait_for(reaped_event.wait(), timeout=5.0)
+        assert reaped == [(proc.pid, 7)]
+        assert not _process_exists_including_zombie(proc.pid)
+    finally:
+        watcher.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+    # Double failure (EMFILE + thread exhaustion) kills and reaps immediately.
+    watcher2: Any = subprocess_loop._build_fallback_pidfd_watcher()
+    monkeypatch.setattr(
+        watcher2._fallback,
+        "add_child_handler",
+        MagicMock(side_effect=RuntimeError("cannot start thread")),
+    )
+    sleeper = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        with pytest.raises(RuntimeError, match="cannot start thread"):
+            watcher2.add_child_handler(sleeper.pid, on_exit)
+        assert not _process_exists_including_zombie(sleeper.pid)
+    finally:
+        watcher2.close()
+        if sleeper.poll() is None:
+            sleeper.kill()
+            sleeper.wait()

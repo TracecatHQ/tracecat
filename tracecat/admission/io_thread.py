@@ -20,6 +20,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Final
 
+from tracecat.concurrency import drain_future_through_cancellation
 from tracecat.logger import logger
 from tracecat.observability.loop_lag import LoopLagSampler
 
@@ -167,7 +168,7 @@ class BackgroundLoopThread:
                         task.cancel()
                     if pending:
                         loop.run_until_complete(
-                            asyncio.gather(*pending, return_exceptions=True)
+                            asyncio.wait(pending, timeout=_PENDING_TASK_DRAIN_SECONDS)
                         )
                     loop.run_until_complete(loop.shutdown_asyncgens())
                     loop.run_until_complete(loop.shutdown_default_executor())
@@ -364,11 +365,15 @@ class BackgroundLoopThread:
         on_loop_shutdown: Callable[[], Awaitable[None]] | None = None,
         *,
         drain: bool = False,
+        drain_timeout_seconds: float = SHUTDOWN_TIMEOUT_SECONDS,
     ) -> None:
         """Stop accepting new work, clean up, and join the background thread.
 
-        When ``drain`` is True, waits for all in-flight ``wait_on_cancel``
-        operations to complete before stopping the loop.
+        When ``drain`` is True, waits up to ``drain_timeout_seconds`` for
+        in-flight ``wait_on_cancel`` operations to finish before stopping the
+        loop. Even if the drain times out or ``aclose`` is cancelled during
+        drain, the loop is still stopped so shutdown never strands the thread
+        or blocks downstream teardown.
         """
         if os.getpid() != self._pid:
             return
@@ -387,29 +392,56 @@ class BackgroundLoopThread:
             return
 
         if drain:
-            await asyncio.to_thread(self._drained.wait)
-            with self._state_lock:
-                self._closed = True
-
-        if self._enable_loop_lag or on_loop_shutdown is not None or not drain:
-            shutdown_coro = self._shutdown_on_loop(on_loop_shutdown)
             try:
+                drained = await asyncio.to_thread(
+                    self._drained.wait, drain_timeout_seconds
+                )
+                if not drained:
+                    with self._state_lock:
+                        remaining = self._active_count
+                    logger.warning(
+                        "Background asyncio thread still had active work after drain timeout",
+                        thread_name=self._name,
+                        timeout_seconds=drain_timeout_seconds,
+                        active_count=remaining,
+                    )
+            finally:
+                with self._state_lock:
+                    self._closed = True
                 if not loop.is_closed():
-                    cfut = asyncio.run_coroutine_threadsafe(shutdown_coro, loop)
-                    try:
-                        async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
-                            await asyncio.wrap_future(cfut)
-                    except Exception as exc:
-                        cfut.cancel()
-                        logger.warning(
-                            "Background asyncio thread resource cleanup did not finish cleanly",
-                            thread_name=self._name,
-                            error=str(exc),
-                        )
-                else:
-                    shutdown_coro.close()
-            except RuntimeError:
+                    with suppress(RuntimeError):
+                        loop.call_soon_threadsafe(loop.stop)
+                await drain_future_through_cancellation(
+                    asyncio.ensure_future(
+                        asyncio.to_thread(self._thread.join, SHUTDOWN_TIMEOUT_SECONDS)
+                    )
+                )
+                if self._thread.is_alive():
+                    logger.warning(
+                        "Background asyncio thread did not exit within shutdown timeout",
+                        thread_name=self._name,
+                        timeout_seconds=SHUTDOWN_TIMEOUT_SECONDS,
+                    )
+            return
+
+        shutdown_coro = self._shutdown_on_loop(on_loop_shutdown)
+        try:
+            if not loop.is_closed():
+                cfut = asyncio.run_coroutine_threadsafe(shutdown_coro, loop)
+                try:
+                    async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                        await asyncio.wrap_future(cfut)
+                except Exception as exc:
+                    cfut.cancel()
+                    logger.warning(
+                        "Background asyncio thread resource cleanup did not finish cleanly",
+                        thread_name=self._name,
+                        error=str(exc),
+                    )
+            else:
                 shutdown_coro.close()
+        except RuntimeError:
+            shutdown_coro.close()
 
         if not loop.is_closed():
             with suppress(RuntimeError):
