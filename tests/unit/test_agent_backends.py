@@ -1762,7 +1762,9 @@ async def test_forked_reviewer_config_keeps_its_source_presets_key(
         patch.object(
             AgentManagementService,
             "with_preset_config",
-            Mock(side_effect=AssertionError("The fork never resolves preset keys")),
+            Mock(
+                side_effect=AssertionError("The fork never loads the preset's config")
+            ),
         ),
     ):
         async with service._build_agent_config(fork) as config:
