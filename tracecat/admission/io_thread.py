@@ -20,7 +20,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Final
 
-from tracecat.concurrency import drain_future_through_cancellation
 from tracecat.logger import logger
 from tracecat.observability.loop_lag import LoopLagSampler
 
@@ -168,7 +167,7 @@ class BackgroundLoopThread:
                         task.cancel()
                     if pending:
                         loop.run_until_complete(
-                            asyncio.wait(pending, timeout=_PENDING_TASK_DRAIN_SECONDS)
+                            asyncio.gather(*pending, return_exceptions=True)
                         )
                     loop.run_until_complete(loop.shutdown_asyncgens())
                     loop.run_until_complete(loop.shutdown_default_executor())
@@ -370,10 +369,11 @@ class BackgroundLoopThread:
         """Stop accepting new work, clean up, and join the background thread.
 
         When ``drain`` is True, waits up to ``drain_timeout_seconds`` for
-        in-flight ``wait_on_cancel`` operations to finish before stopping the
-        loop. Even if the drain times out or ``aclose`` is cancelled during
-        drain, the loop is still stopped so shutdown never strands the thread
-        or blocks downstream teardown.
+        in-flight ``wait_on_cancel`` operations to finish. Stops and joins the
+        thread only once all active work has drained; if the drain times out or
+        is cancelled, leaves the daemon thread running without cancelling
+        in-flight cleanups so they keep their leases until process exit while
+        downstream teardown still runs.
         """
         if os.getpid() != self._pid:
             return
@@ -392,36 +392,32 @@ class BackgroundLoopThread:
             return
 
         if drain:
-            try:
-                drained = await asyncio.to_thread(
-                    self._drained.wait, drain_timeout_seconds
-                )
-                if not drained:
-                    with self._state_lock:
-                        remaining = self._active_count
-                    logger.warning(
-                        "Background asyncio thread still had active work after drain timeout",
-                        thread_name=self._name,
-                        timeout_seconds=drain_timeout_seconds,
-                        active_count=remaining,
-                    )
-            finally:
+            drained = await asyncio.to_thread(self._drained.wait, drain_timeout_seconds)
+            if not drained:
                 with self._state_lock:
+                    remaining = self._active_count
                     self._closed = True
-                if not loop.is_closed():
-                    with suppress(RuntimeError):
-                        loop.call_soon_threadsafe(loop.stop)
-                await drain_future_through_cancellation(
-                    asyncio.ensure_future(
-                        asyncio.to_thread(self._thread.join, SHUTDOWN_TIMEOUT_SECONDS)
-                    )
+                logger.warning(
+                    "Background asyncio thread still had active work after drain timeout; "
+                    "leaving daemon thread running until process exit",
+                    thread_name=self._name,
+                    timeout_seconds=drain_timeout_seconds,
+                    active_count=remaining,
                 )
-                if self._thread.is_alive():
-                    logger.warning(
-                        "Background asyncio thread did not exit within shutdown timeout",
-                        thread_name=self._name,
-                        timeout_seconds=SHUTDOWN_TIMEOUT_SECONDS,
-                    )
+                return
+
+            with self._state_lock:
+                self._closed = True
+            if not loop.is_closed():
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(loop.stop)
+            await asyncio.to_thread(self._thread.join, SHUTDOWN_TIMEOUT_SECONDS)
+            if self._thread.is_alive():
+                logger.warning(
+                    "Background asyncio thread did not exit within shutdown timeout",
+                    thread_name=self._name,
+                    timeout_seconds=SHUTDOWN_TIMEOUT_SECONDS,
+                )
             return
 
         shutdown_coro = self._shutdown_on_loop(on_loop_shutdown)

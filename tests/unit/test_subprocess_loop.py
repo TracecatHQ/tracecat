@@ -1259,17 +1259,22 @@ async def test_all_per_action_callers_spawn_on_subprocess_loop_thread(
 
 
 @pytest.mark.anyio
-async def test_shutdown_drain_timeout_warns_and_proceeds() -> None:
-    """A wedged action cannot block shutdown past drain_timeout_seconds."""
+async def test_shutdown_drain_timeout_leaves_cleanup_running_and_proceeds() -> None:
+    """Drain timeout leaves in-flight cleanup undisturbed while later teardown runs."""
     started = threading.Event()
-    release_wedged = threading.Event()
+    allow_finish = threading.Event()
+    cleanup_cancelled = False
+    later_shutdown_ran = False
 
-    async def wedged_action() -> None:
+    async def in_flight_cleanup() -> str:
+        nonlocal cleanup_cancelled
         started.set()
         try:
-            await asyncio.Event().wait()
-        finally:
-            release_wedged.set()
+            await asyncio.to_thread(allow_finish.wait, 5.0)
+        except asyncio.CancelledError:
+            cleanup_cancelled = True
+            raise
+        return "cleanup-finished"
 
     bg = BackgroundLoopThread(
         name="test-drain-timeout",
@@ -1277,29 +1282,57 @@ async def test_shutdown_drain_timeout_warns_and_proceeds() -> None:
         enable_loop_lag=False,
     )
     bg.start()
-    action_task = asyncio.create_task(bg.run(wedged_action, wait_on_cancel=True))
+    action_task = asyncio.create_task(bg.run(in_flight_cleanup, wait_on_cancel=True))
     try:
         assert await asyncio.to_thread(started.wait, 5.0)
         await asyncio.wait_for(
             bg.aclose(drain=True, drain_timeout_seconds=0.05),
             timeout=5.0,
         )
-        assert not bg.is_alive()
+        # Downstream teardown runs immediately after bounded drain timeout.
+        later_shutdown_ran = True
+        assert later_shutdown_ran is True
+
+        # In-flight cleanup is NOT cancelled and its caller is NOT released early.
+        assert bg.closed is True
+        assert bg.is_alive() is True
+        assert not action_task.done()
+        assert cleanup_cancelled is False
+        with pytest.raises(RuntimeError, match="is closed"):
+            await bg.run(in_flight_cleanup, wait_on_cancel=True)
+
+        # Once cleanup finishes, its caller completes cleanly.
+        allow_finish.set()
+        assert await asyncio.wait_for(action_task, timeout=5.0) == "cleanup-finished"
+        assert cleanup_cancelled is False
     finally:
+        allow_finish.set()
         if not action_task.done():
             action_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await asyncio.wait_for(action_task, timeout=2.0)
+        if bg._loop is not None and not bg._loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                bg._loop.call_soon_threadsafe(bg._loop.stop)
+        await asyncio.to_thread(bg._thread.join, 5.0)
 
 
 @pytest.mark.anyio
-async def test_cancelling_aclose_during_drain_still_stops_loop() -> None:
-    """Cancelling aclose(drain=True) mid-drain still stops and joins the thread."""
+async def test_cancelling_aclose_during_drain_leaves_cleanup_running() -> None:
+    """Cancelling aclose(drain=True) mid-drain does not cancel running cleanups."""
     started = threading.Event()
+    allow_finish = threading.Event()
+    cleanup_cancelled = False
 
-    async def running_action() -> None:
+    async def running_cleanup() -> str:
+        nonlocal cleanup_cancelled
         started.set()
-        await asyncio.Event().wait()
+        try:
+            await asyncio.to_thread(allow_finish.wait, 5.0)
+        except asyncio.CancelledError:
+            cleanup_cancelled = True
+            raise
+        return "done"
 
     bg = BackgroundLoopThread(
         name="test-cancel-aclose-drain",
@@ -1307,7 +1340,7 @@ async def test_cancelling_aclose_during_drain_still_stops_loop() -> None:
         enable_loop_lag=False,
     )
     bg.start()
-    action_task = asyncio.create_task(bg.run(running_action, wait_on_cancel=True))
+    action_task = asyncio.create_task(bg.run(running_cleanup, wait_on_cancel=True))
     try:
         assert await asyncio.to_thread(started.wait, 5.0)
         close_task = asyncio.create_task(
@@ -1321,19 +1354,33 @@ async def test_cancelling_aclose_during_drain_still_stops_loop() -> None:
         close_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(close_task, timeout=5.0)
-        assert not bg.is_alive()
+
+        assert bg.is_alive() is True
+        assert not action_task.done()
+        assert cleanup_cancelled is False
+        with pytest.raises(RuntimeError, match="is closed"):
+            await bg.run(running_cleanup, wait_on_cancel=True)
+
+        allow_finish.set()
+        assert await asyncio.wait_for(action_task, timeout=5.0) == "done"
     finally:
+        allow_finish.set()
         if not action_task.done():
             action_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await asyncio.wait_for(action_task, timeout=2.0)
+        if bg._loop is not None and not bg._loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                bg._loop.call_soon_threadsafe(bg._loop.stop)
+        await asyncio.to_thread(bg._thread.join, 5.0)
 
 
 @pytest.mark.anyio
 async def test_fallback_pidfd_watcher_handles_emfile_without_leaking_child(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """When os.pidfd_open fails with EMFILE, _FallbackPidfdChildWatcher reaps cleanly."""
+    """When os.pidfd_open fails with EMFILE, fallback reaps cleanly or kills group."""
     watcher = subprocess_loop._build_fallback_pidfd_watcher()
     reaped: list[tuple[int, int]] = []
     reaped_event = asyncio.Event()
@@ -1363,24 +1410,69 @@ async def test_fallback_pidfd_watcher_handles_emfile_without_leaking_child(
             proc.kill()
             proc.wait()
 
-    # Double failure (EMFILE + thread exhaustion) kills and reaps immediately.
+    # Double failure (EMFILE + thread exhaustion) kills the entire process
+    # group (including descendants) and reaps the leader immediately.
     watcher2: Any = subprocess_loop._build_fallback_pidfd_watcher()
     monkeypatch.setattr(
         watcher2._fallback,
         "add_child_handler",
         MagicMock(side_effect=RuntimeError("cannot start thread")),
     )
+    grandchild_pid_file = tmp_path / "grandchild.pid"
     sleeper = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"],
+        [
+            sys.executable,
+            "-c",
+            (
+                "import subprocess, sys, time\n"
+                "from pathlib import Path\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                f"Path({str(grandchild_pid_file)!r}).write_text(str(child.pid))\n"
+                "time.sleep(30)\n"
+            ),
+        ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
+    grandchild_pid: int | None = None
     try:
+        deadline = time.monotonic() + 5.0
+        while not grandchild_pid_file.exists() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert grandchild_pid_file.exists()
+        grandchild_pid = int(grandchild_pid_file.read_text().strip())
+        assert _process_is_alive(grandchild_pid)
+
         with pytest.raises(RuntimeError, match="cannot start thread"):
             watcher2.add_child_handler(sleeper.pid, on_exit)
         assert not _process_exists_including_zombie(sleeper.pid)
+        deadline = time.monotonic() + 2.0
+        while _process_is_alive(grandchild_pid) and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert not _process_is_alive(grandchild_pid)
     finally:
         watcher2.close()
+        if grandchild_pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(grandchild_pid, signal.SIGKILL)
         if sleeper.poll() is None:
-            sleeper.kill()
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(sleeper.pid, signal.SIGKILL)
             sleeper.wait()
+
+
+@pytest.mark.anyio
+async def test_watcher_install_skips_cleanly_when_policy_lacks_child_watcher_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Python 3.14+ policies without get_child_watcher/set_child_watcher skip cleanly."""
+
+    class _Py314LikePolicy:
+        pass
+
+    monkeypatch.setattr(asyncio, "get_event_loop_policy", lambda: _Py314LikePolicy())
+    thread = start_subprocess_loop()
+    assert thread.is_alive()
+    await shutdown_subprocess_loop()
+    assert not thread.is_alive()

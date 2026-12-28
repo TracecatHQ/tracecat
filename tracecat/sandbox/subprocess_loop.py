@@ -69,6 +69,10 @@ def _build_fallback_pidfd_watcher() -> asyncio.AbstractChildWatcher:
                     try:
                         self._fallback.add_child_handler(pid, callback, *args)
                     except BaseException:
+                        # All callers spawn with start_new_session=True (pid == pgid),
+                        # so killpg terminates descendants before reaping the leader.
+                        with suppress(ProcessLookupError):
+                            os.killpg(pid, signal.SIGKILL)
                         with suppress(ProcessLookupError):
                             os.kill(pid, signal.SIGKILL)
                         with suppress(ChildProcessError):
@@ -85,12 +89,21 @@ def _build_fallback_pidfd_watcher() -> asyncio.AbstractChildWatcher:
 def _install_safe_pidfd_watcher() -> None:
     """Wrap stock ``PidfdChildWatcher`` with EMFILE fallback when active."""
     global _previous_child_watcher
+    if not (
+        hasattr(asyncio, "PidfdChildWatcher")
+        and hasattr(asyncio, "ThreadedChildWatcher")
+    ):
+        return
     policy = asyncio.get_event_loop_policy()
+    if not (
+        hasattr(policy, "get_child_watcher") and hasattr(policy, "set_child_watcher")
+    ):
+        return
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             current = policy.get_child_watcher()
-    except NotImplementedError:
+    except (AttributeError, NotImplementedError):
         return
     if type(current) is asyncio.PidfdChildWatcher:
         _previous_child_watcher = current
@@ -107,7 +120,9 @@ def _restore_child_watcher() -> None:
     if previous is None:
         return
     policy = asyncio.get_event_loop_policy()
-    with suppress(NotImplementedError):
+    if not hasattr(policy, "set_child_watcher"):
+        return
+    with suppress(AttributeError, NotImplementedError):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             policy.set_child_watcher(previous)
