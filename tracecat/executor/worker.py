@@ -84,10 +84,12 @@ with workflow.unsafe.imports_passed_through():
         RegistrySyncWorkflow,
     )
     from tracecat.sandbox.cgroup import sandbox_cgroup
+    from tracecat.sandbox.subprocess_loop import (
+        shutdown_subprocess_loop,
+        start_subprocess_loop,
+    )
     from tracecat.storage.blob import close_storage_client_cache
     from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
-
-asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
 
 
 def new_sandbox_runner() -> SandboxedWorkflowRunner:
@@ -162,6 +164,10 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         action_gateway = ActionGateway()
 
         try:
+            # Start the dedicated standard-asyncio subprocess thread before any
+            # actions or registry mounts run so process starts stay off uvloop.
+            start_subprocess_loop()
+
             # Start the local action gateway before sandbox workers are spawned so its
             # socket path is available in their immutable process environment.
             await action_gateway.start()
@@ -245,15 +251,21 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 await action_gateway.stop()
             finally:
                 try:
-                    await shutdown_lease_store()
+                    await shutdown_subprocess_loop()
                 finally:
                     try:
-                        await loop_lag.stop()
+                        await shutdown_lease_store()
                     finally:
-                        # Flush telemetry even when an earlier cleanup step raises.
-                        shutdown_platform_metrics()
-                        shutdown_platform_tracing()
+                        try:
+                            await loop_lag.stop()
+                        finally:
+                            # Flush telemetry even when an earlier cleanup step raises.
+                            shutdown_platform_metrics()
+                            shutdown_platform_tracing()
 
 
 if __name__ == "__main__":
-    run_worker_entrypoint(main)
+    # Create uvloop explicitly for the main loop instead of installing a global
+    # EventLoopPolicy so the dedicated subprocess thread gets CPython's stock
+    # SelectorEventLoop and native child watcher.
+    run_worker_entrypoint(main, loop_factory=uvloop.new_event_loop)

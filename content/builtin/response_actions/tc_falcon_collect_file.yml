@@ -1,0 +1,4 @@
+version: 1
+type: response_action
+ref: tc_falcon_collect_file
+workflow_alias: tc_crowdstrike_collect_file

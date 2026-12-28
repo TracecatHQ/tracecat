@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_azure_waf_add_rate_limit_rule
+workflow_alias: tc_azure_waf_add_rate_limit_rule
+revert:
+  workflow_alias: tc_azure_waf_remove_rule
+  args:
+    original_rule: ${{ RUN.result.rule }}
+    waf_policy_name: ${{ TRIGGER.waf_policy_name }}
+    original_changed: ${{ RUN.result.changed }}
+    azure_resource_group: ${{ TRIGGER.azure_resource_group }}
+    azure_subscription_id: ${{ TRIGGER.azure_subscription_id }}

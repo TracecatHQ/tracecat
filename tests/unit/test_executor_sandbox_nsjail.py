@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -1116,7 +1117,7 @@ async def test_cancelled_nsjail_operation_kills_process_group(
         timeout_seconds=30,
     )
     real_create_subprocess_exec = asyncio.create_subprocess_exec
-    process_started = asyncio.Event()
+    process_started = threading.Event()
     process: asyncio.subprocess.Process | None = None
     descendant_pid_path = tmp_path / "descendant.pid"
     descendant_pid: int | None = None
@@ -1159,7 +1160,7 @@ async def test_cancelled_nsjail_operation_kills_process_group(
                 )
 
         try:
-            await process_started.wait()
+            assert await asyncio.to_thread(process_started.wait, 5)
             for _ in range(100):
                 try:
                     descendant_pid = int(descendant_pid_path.read_text())
@@ -1189,8 +1190,8 @@ async def test_cancelled_nsjail_operation_kills_process_group(
                 pytest.fail("nsjail descendant survived process-group cleanup")
         finally:
             if process is not None and process.returncode is None:
-                process.kill()
-                await process.wait()
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
             if descendant_pid is not None:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(descendant_pid, signal.SIGKILL)

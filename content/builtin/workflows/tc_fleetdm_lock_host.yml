@@ -1,0 +1,77 @@
+type: workflow
+version: 1
+alias: tc_fleetdm_lock_host
+definition:
+  title: Endpoint Response — Fleet Lock Host
+  description: 'Locks one Fleet host through MDM, then reads it again to confirm. Makes no change if it is already locked.
+    An offline host returns pending. The unlock PIN is never requested or returned. Undo: Endpoint Response — Fleet Unlock
+    Host, set as Revert, for Windows and Linux. Unlock a Mac by hand with the PIN from the Fleet console. No direct D3FEND
+    mapping.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      fleet_host_id:
+        type: int
+        description: Numeric Fleet host ID. Typed in by the analyst.
+    expects_order:
+    - fleet_host_id
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the host ID is a positive number.
+    args:
+      conditions:
+      - ${{ TRIGGER.fleet_host_id > 0 }}
+  - ref: read_before
+    action: tools.fleetdm.get_host
+    description: Read the host and its lock state from Fleet.
+    depends_on:
+    - check_target
+    args:
+      host_id: ${{ TRIGGER.fleet_host_id }}
+      base_url: ${{ VARS.fleetdm.base_url }}
+      exclude_software: true
+  - ref: apply_change
+    action: tools.fleetdm.lock_host
+    description: Lock the host once. Skipped unless Fleet returned this exact host as unlocked with nothing pending. The output
+      is masked and no PIN is requested.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.host.id == TRIGGER.fleet_host_id && ACTIONS.read_before.result.host.mdm.device_status
+      == 'unlocked' && (ACTIONS.read_before.result.host.mdm.pending_action || '') == '' }}
+    mask_output: true
+    args:
+      host_id: ${{ TRIGGER.fleet_host_id }}
+      base_url: ${{ VARS.fleetdm.base_url }}
+  - ref: verify_state
+    action: tools.fleetdm.get_host
+    description: Wait 30 seconds, then read the same host again.
+    depends_on:
+    - apply_change
+    start_delay: 30.0
+    args:
+      host_id: ${{ TRIGGER.fleet_host_id }}
+      base_url: ${{ VARS.fleetdm.base_url }}
+      exclude_software: true
+  returns:
+    after: ${{ ACTIONS.verify_state.result.host.mdm.device_status }}
+    before: ${{ ACTIONS.read_before.result.host.mdm.device_status }}
+    status: ${{ 'refused' if (ACTIONS.read_before.result == None || ACTIONS.read_before.result.host.id != TRIGGER.fleet_host_id)
+      else ('pending' if (ACTIONS.verify_state.result == None && ACTIONS.read_before.result.host.mdm.pending_action == 'lock')
+      else ('refused' if (ACTIONS.read_before.result.host.mdm.pending_action || '') != '' else ('already_in_state' if ACTIONS.read_before.result.host.mdm.device_status
+      == 'locked' else ('refused' if ACTIONS.read_before.result.host.mdm.device_status != 'unlocked' else ('verified' if ACTIONS.verify_state.result.host.mdm.device_status
+      == 'locked' else ('pending' if ACTIONS.verify_state.result.host.mdm.pending_action == 'lock' else 'unverified'))))))
+      }}
+    changed: ${{ ACTIONS.verify_state.result != None }}
+    hostname: ${{ ACTIONS.read_before.result.host.hostname }}
+    platform: ${{ ACTIONS.read_before.result.host.platform }}
+    fleet_host_id: ${{ TRIGGER.fleet_host_id }}

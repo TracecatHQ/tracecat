@@ -393,8 +393,8 @@ WORKDIR /app
 # ====================
 FROM base AS plugin-skills
 
-ARG TRACECAT_PLUGINS_REF=50bf0ea635f8f8c1b557d8624b5e78bd38d4ae39
-ARG TRACECAT_PLUGINS_ARCHIVE_SHA256=cda06c9bb6622d2ecb5a1855d5c3470924dbbf2a5f97326c3790cca8ce54959b
+ARG TRACECAT_PLUGINS_REF=d4861ee08da0fcfdb0dfb8b63e541f18c1efeb17
+ARG TRACECAT_PLUGINS_ARCHIVE_SHA256=22386c5a7b09a5fab6de70fca7db3426049a6fc02cd8a02fd0ca8617f028e178
 
 # Pinned to a tracecat-plugins commit on main. Bump both values when the
 # vendored skills change so the trusted payload is verified before extraction.

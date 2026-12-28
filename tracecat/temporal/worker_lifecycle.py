@@ -82,9 +82,13 @@ async def run_worker_until_shutdown(main: WorkerMain) -> None:
         await main(shutdown_event)
 
 
-def run_worker_entrypoint(main: WorkerMain) -> None:
+def run_worker_entrypoint(
+    main: WorkerMain,
+    *,
+    loop_factory: Callable[[], asyncio.AbstractEventLoop] = asyncio.new_event_loop,
+) -> None:
     """Run a Temporal worker process entrypoint with explicit loop lifecycle."""
-    loop = asyncio.new_event_loop()
+    loop = loop_factory()
     asyncio.set_event_loop(loop)
     loop.set_task_factory(asyncio.eager_task_factory)
     try:

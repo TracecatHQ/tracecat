@@ -1,0 +1,137 @@
+type: workflow
+version: 1
+alias: tc_azure_waf_remove_rule
+definition:
+  title: Azure WAF Response — Remove Rule
+  description: 'Undo for Azure WAF Response — Add Rule (Log Mode) and Add Rate Limit Rule. Removes only the rule that the
+    original run added, then reads the policy again to confirm. Runs as Revert and stops unless the original run made the
+    change. Refuses if the rule changed since, including being enforced: run Return Rule to Log first. Never removes Block
+    IP rules. Verified means Azure saved the removal and kept all the other rules. The rule keeps acting for up to 15 minutes,
+    or about 30 if the policy was changed recently. Azure replaces the whole rule list on every change, so do not edit the
+    policy while this runs. A 409 error means another change is still being saved and nothing was changed: wait 2 minutes
+    and run it again.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      original_rule:
+        type: dict[str, any]
+        description: 'From the original run: RUN.result.rule. Set by Revert.'
+      waf_policy_name:
+        type: str
+        description: Name of the Front Door WAF policy. It covers every site attached to it.
+      original_changed:
+        type: bool
+        description: 'From the original run: RUN.result.changed. Set by Revert.'
+      azure_resource_group:
+        type: str
+        description: Resource group that holds the WAF policy.
+      azure_subscription_id:
+        type: str
+        description: Azure subscription ID (a UUID).
+    expects_order:
+    - azure_subscription_id
+    - azure_resource_group
+    - waf_policy_name
+    - original_rule
+    - original_changed
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the original run added this Tracecat rule.
+    args:
+      conditions:
+      - ${{ TRIGGER.original_changed == True }}
+      - ${{ FN.regex_match('^Tracecat(?!BlockIP)[A-Za-z0-9]{1,120}$', TRIGGER.original_rule.name || '') }}
+      - ${{ FN.regex_match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$', TRIGGER.azure_subscription_id) }}
+      - ${{ FN.regex_match('^[A-Za-z0-9_.()-]{1,90}$', TRIGGER.azure_resource_group) }}
+      - ${{ FN.regex_match('^[A-Za-z][A-Za-z0-9]{0,127}$', TRIGGER.waf_policy_name) }}
+  - ref: read_before
+    action: tools.azure_waf.get_front_door_waf_policy
+    description: Read the whole WAF policy. Nothing runs between this and the change.
+    depends_on:
+    - check_target
+    args:
+      policyName: ${{ TRIGGER.waf_policy_name }}
+      api_version: '2026-04-01'
+      subscriptionId: ${{ TRIGGER.azure_subscription_id }}
+      resourceGroupName: ${{ TRIGGER.azure_resource_group }}
+  - ref: apply_change
+    action: tools.azure_waf.create_or_update_front_door_waf_policy
+    description: Send every rule back except this one, once. Skipped if the rule is gone or changed since.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.data.properties.customRules.rules != None && FN.length(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*])) == FN.length(ACTIONS.read_before.result.data.properties.customRules.rules[*])
+      && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name, ACTIONS.read_before.result.data.properties.customRules.rules[*]),
+      TRIGGER.original_rule.name) != None && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.original_rule.name) == TRIGGER.original_rule
+      }}
+    args:
+      payload:
+        sku: ${{ ACTIONS.read_before.result.data.sku }}
+        tags: ${{ ACTIONS.read_before.result.data.tags }}
+        location: ${{ ACTIONS.read_before.result.data.location }}
+        properties:
+          customRules:
+            rules: ${{ FN.compact(FN.to_values(FN.merge([FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+              ACTIONS.read_before.result.data.properties.customRules.rules[*]), FN.zip_map([TRIGGER.original_rule.name], [None])])))
+              }}
+          managedRules: ${{ ACTIONS.read_before.result.data.properties.managedRules }}
+          policySettings: ${{ ACTIONS.read_before.result.data.properties.policySettings }}
+      policyName: ${{ TRIGGER.waf_policy_name }}
+      api_version: '2026-04-01'
+      subscriptionId: ${{ TRIGGER.azure_subscription_id }}
+      resourceGroupName: ${{ TRIGGER.azure_resource_group }}
+  - ref: poll_deadline
+    action: core.transform.reshape
+    description: Polling stops 5 minutes after the save.
+    depends_on:
+    - apply_change
+    args:
+      value: ${{ FN.to_timestamp(FN.utcnow()) + 300 }}
+  - ref: verify_state
+    action: tools.azure_waf.get_front_door_waf_policy
+    description: Wait 5 seconds, then read the policy again, every 5 seconds until Azure finishes saving or 5 minutes pass.
+    depends_on:
+    - poll_deadline
+    start_delay: 5.0
+    retry_policy:
+      retry_until: ${{ not (ACTIONS.verify_state.result.data.properties.provisioningState in ['Creating', 'Updating', 'Accepted']) || FN.to_timestamp(FN.utcnow()) > ACTIONS.poll_deadline.result }}
+    args:
+      policyName: ${{ TRIGGER.waf_policy_name }}
+      api_version: '2026-04-01'
+      subscriptionId: ${{ TRIGGER.azure_subscription_id }}
+      resourceGroupName: ${{ TRIGGER.azure_resource_group }}
+  returns:
+    reason: ${{ None if ACTIONS.apply_change.result != None else ('A custom rule has no name or shares one' if not (ACTIONS.read_before.result.data.properties.customRules.rules
+      != None && FN.length(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name, ACTIONS.read_before.result.data.properties.customRules.rules[*]))
+      == FN.length(ACTIONS.read_before.result.data.properties.customRules.rules[*])) else ('The rule is already gone' if FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.original_rule.name) == None else 'The rule
+      changed since the original run, see existing_rule. If it was enforced, run Return Rule to Log first')) }}
+    status: ${{ ('verified' if (not (ACTIONS.verify_state.result.data.properties.provisioningState in ['Creating', 'Updating', 'Accepted']) && ACTIONS.verify_state.result.data.properties.customRules.rules != None && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), TRIGGER.original_rule.name) == None && FN.merge([FN.zip_map(ACTIONS.verify_state.result.data.properties.customRules.rules[*].name,
+      ACTIONS.verify_state.result.data.properties.customRules.rules[*]), FN.zip_map([TRIGGER.original_rule.name], [FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]), TRIGGER.original_rule.name)])]) == FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*]) && ACTIONS.verify_state.result.data.properties.policySettings
+      == ACTIONS.read_before.result.data.properties.policySettings && ACTIONS.verify_state.result.data.properties.managedRules
+      == ACTIONS.read_before.result.data.properties.managedRules) else 'unverified') if ACTIONS.apply_change.result != None
+      else ('already_in_state' if (ACTIONS.read_before.result.data.properties.customRules.rules != None && FN.length(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name,
+      ACTIONS.read_before.result.data.properties.customRules.rules[*])) == FN.length(ACTIONS.read_before.result.data.properties.customRules.rules[*])
+      && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name, ACTIONS.read_before.result.data.properties.customRules.rules[*]),
+      TRIGGER.original_rule.name) == None) else 'refused') }}
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    rule_name: ${{ TRIGGER.original_rule.name }}
+    existing_rule: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.properties.customRules.rules[*].name, ACTIONS.read_before.result.data.properties.customRules.rules[*]),
+      TRIGGER.original_rule.name) }}
+    waf_policy_name: ${{ TRIGGER.waf_policy_name }}
+    azure_resource_group: ${{ TRIGGER.azure_resource_group }}
+    azure_subscription_id: ${{ TRIGGER.azure_subscription_id }}

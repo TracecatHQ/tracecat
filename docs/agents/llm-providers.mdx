@@ -11,7 +11,7 @@ Tracecat ships with built-in connections for the major model providers. Connect 
 
 ## Supported providers
 
-Tracecat lists providers in this order in Organization settings > Agent > Configuration.
+Tracecat lists providers in this order in Settings > Organization > Agent > Configuration.
 
 | Provider | Credentials | Base URL | Passthrough default |
 | --- | --- | --- | --- |
@@ -38,14 +38,10 @@ Ollama, vLLM, and LiteLLM base URLs must include the `/v1` segment and be reacha
 
 <Steps>
   <Step title="Open agent configuration">
-    Go to Organization settings, open Agent, then click Configuration.
+    Go to `Settings` > `Organization`, then under `Agent` click Configuration.
   </Step>
   <Step title="Enter credentials">
     Click Connect next to the provider. Fill in the fields the dialog asks for, then click Save credentials.
-
-    <Frame>
-      ![Configure Ollama credentials dialog with base URL, API key, and passthrough fields](/img/agents/llm-provider-connect-dialog.png)
-    </Frame>
   </Step>
   <Step title="Allow models">
     Expand the provider row and click Allow next to each model you want to expose. The pill on the row shows how many models are enabled.

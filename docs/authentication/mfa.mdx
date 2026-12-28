@@ -30,15 +30,11 @@ Open Settings, select Security, enter a name for the key, and select `Add securi
 
 When you register your first key, Tracecat shows 10 recovery codes once. Store them somewhere safe: each code signs you in once if you lose your key. Select `Generate new recovery codes` to replace the whole set.
 
-![Recovery codes shown after registering a key](/img/authentication/mfa-recovery-codes.png)
-
 You can register several keys and remove any of them from the list. Tracecat blocks removing your last key while your organization requires one.
 
 ## Sign in with a security key
 
 After your password or SSO sign-in, Tracecat opens `/mfa` and asks for your key. Until you verify, the session can only reach the MFA screen and sign-out.
-
-![Security key prompt at sign-in](/img/authentication/mfa-challenge.png)
 
 If you've lost your key, select `Use a recovery code` and enter one of your saved codes.
 
@@ -49,8 +45,6 @@ An organization administrator with `org:settings:update` can turn on `Require se
 ![Require security key for an organization](/img/authentication/mfa-org-policy.png)
 
 Members without a key must register one at their next sign-in before they can continue. Members who already have a key get the security key prompt instead. Existing sessions that haven't verified with a key are stopped at the MFA screen on their next request. Policy changes reach every API replica within 30 seconds.
-
-![Required key registration at sign-in](/img/authentication/mfa-enroll.png)
 
 The check runs at sign-in. If any of your organizations requires MFA, you verify with your key when you sign in, whichever organization you open afterwards.
 

@@ -1,0 +1,90 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_block_hash
+definition:
+  title: Endpoint Response — Falcon Block Hash
+  description: 'Creates one Falcon custom IOC for a SHA-256 hash, then reads it again to confirm. Mode prevent blocks the
+    file, mode detect only alerts. Applies to every Windows, Mac and Linux host and does not expire. An existing IOC for the
+    hash is never changed. Undo: Endpoint Response — Falcon Remove Hash Block, set as Revert. D3FEND D3-EDL for prevent.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Written in the IOC description.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      block_mode:
+        enum:
+        - prevent
+        - detect
+        type: str
+        description: prevent blocks the file on every host. detect only raises an alert.
+      file_sha256:
+        type: str
+        description: SHA-256 hash of the file, 64 hex characters. Typed in by the analyst.
+    expects_order:
+    - file_sha256
+    - block_mode
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop unless the hash is an exact SHA-256 and the mode is prevent or detect.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[0-9a-f]{64}$', FN.lowercase(TRIGGER.file_sha256)) }}
+      - ${{ TRIGGER.block_mode == 'prevent' || TRIGGER.block_mode == 'detect' }}
+      raise_error: true
+      require_all: true
+  - ref: read_before
+    action: tools.crowdstrike.list_iocs
+    description: Look for an existing Falcon custom IOC for this hash.
+    depends_on:
+    - check_target
+    args:
+      filter: type:'sha256'+value:'${{ FN.lowercase(TRIGGER.file_sha256) }}'
+  - ref: apply_change
+    action: tools.crowdstrike.create_iocs
+    description: Create one IOC, once. Skipped when the read failed or any IOC for this hash already exists.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.status_code == 200 && ACTIONS.read_before.result.body.resources[0].id == None }}
+    args:
+      indicators:
+      - tags:
+        - tracecat_ir
+        type: sha256
+        value: ${{ FN.lowercase(TRIGGER.file_sha256) }}
+        action: ${{ TRIGGER.block_mode }}
+        severity: high
+        platforms:
+        - windows
+        - mac
+        - linux
+        description: Created by Tracecat response action for case ${{ TRIGGER.case_id }}.
+        applied_globally: true
+      ignore_warnings: false
+  - ref: verify_state
+    action: tools.crowdstrike.list_iocs
+    description: Wait 2 seconds, then look for the IOC again.
+    depends_on:
+    - apply_change
+    start_delay: 2.0
+    args:
+      filter: type:'sha256'+value:'${{ FN.lowercase(TRIGGER.file_sha256) }}'
+  returns:
+    after: ${{ ACTIONS.verify_state.result.body.resources[0].action }}
+    before: ${{ ACTIONS.read_before.result.body.resources[0].action }}
+    ioc_id: ${{ ACTIONS.apply_change.result.body.resources[0].id }}
+    status: ${{ 'failed' if ACTIONS.read_before.result.status_code != 200 else ('already_in_state' if ACTIONS.read_before.result.body.resources[0].action
+      == TRIGGER.block_mode else ('refused' if ACTIONS.read_before.result.body.resources[0].id != None else ('failed' if (ACTIONS.apply_change.result.status_code
+      != 200 && ACTIONS.apply_change.result.status_code != 201) else ('verified' if (ACTIONS.verify_state.result.body.resources[0].id
+      == ACTIONS.apply_change.result.body.resources[0].id && ACTIONS.verify_state.result.body.resources[0].action == TRIGGER.block_mode)
+      else 'unverified')))) }}
+    changed: ${{ ACTIONS.apply_change.result.status_code == 200 || ACTIONS.apply_change.result.status_code == 201 }}
+    file_sha256: ${{ FN.lowercase(TRIGGER.file_sha256) }}
+    existing_ioc_id: ${{ ACTIONS.read_before.result.body.resources[0].id }}

@@ -220,7 +220,7 @@ class TestActionRunner:
         base_dir = temp_cache_dir / "base"
         base_dir.mkdir()
         real_create_subprocess_exec = asyncio.create_subprocess_exec
-        process_started = asyncio.Event()
+        process_started = threading.Event()
         process: asyncio.subprocess.Process | None = None
 
         async def capture_subprocess(*args, **kwargs):
@@ -250,7 +250,7 @@ class TestActionRunner:
                 )
             )
             try:
-                await process_started.wait()
+                assert await asyncio.to_thread(process_started.wait, 5)
                 await asyncio.sleep(0)
                 execution.cancel()
 
@@ -261,8 +261,8 @@ class TestActionRunner:
                 assert process.returncode is not None
             finally:
                 if process is not None and process.returncode is None:
-                    process.kill()
-                    await process.wait()
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
 
     @pytest.mark.anyio
     async def test_execute_action_error_response(
@@ -1062,9 +1062,9 @@ class TestActionRunner:
 
         real_create_subprocess_exec = asyncio.create_subprocess_exec
         real_terminate = sandbox_utils.terminate_supervised_process
-        process_started = asyncio.Event()
-        termination_started = asyncio.Event()
-        finish_termination = asyncio.Event()
+        process_started = threading.Event()
+        termination_started = threading.Event()
+        finish_termination = threading.Event()
         process: asyncio.subprocess.Process | None = None
         reaped_before_unmount: list[bool] = []
 
@@ -1078,7 +1078,7 @@ class TestActionRunner:
             requested_process: asyncio.subprocess.Process,
         ) -> None:
             termination_started.set()
-            await finish_termination.wait()
+            await asyncio.to_thread(finish_termination.wait, 5)
             await real_terminate(requested_process)
 
         async def release_mount(mount_dir: Path) -> bool:
@@ -1119,10 +1119,10 @@ class TestActionRunner:
                 )
             )
             try:
-                await asyncio.wait_for(process_started.wait(), timeout=5)
+                assert await asyncio.to_thread(process_started.wait, 5)
                 assert cache._refcount(cache_key) == 1
                 execution.cancel()
-                await termination_started.wait()
+                assert await asyncio.to_thread(termination_started.wait, 5)
 
                 execution.cancel()
                 await asyncio.sleep(0)
@@ -1140,8 +1140,8 @@ class TestActionRunner:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await execution
                 if process is not None and process.returncode is None:
-                    process.kill()
-                    await process.wait()
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
 
         assert process is not None
         assert process.returncode is not None

@@ -5,6 +5,9 @@ description: "Track and resolve Tracecat cases: triage alerts, run agents and wo
 
 Cases give you a shared place to triage, investigate, and resolve work.
 You can use them to keep status, evidence, comments, and follow-up work together in one record.
+Find your cases under `/cases`.
+
+![Case detail](/img/cases/case-detail.png)
 
 ## Build cases
 
@@ -77,7 +80,7 @@ Your workflows can create or update a case, attach evidence, add comments, and m
 Tags help you group and find related cases.
 You can use them to label incidents by team, detection source, campaign, environment, or any other shared dimension.
 
-![Case tags](/img/cases/case-tags.png)
+![Cases list with tags](/img/cases/cases-list.png)
 
 Tags work well when you want lightweight organization across many cases.
 You can also set tags from workflows with `core.cases.create_case` and `core.cases.update_case`.
@@ -146,7 +149,7 @@ An agent can also call a workflow as a tool. When you need fixed order, determin
 
 Use the copilot inside a case to summarize activity and draft next steps. It draws from the case timeline, linked evidence, and workflow output.
 
-![Case copilot](/img/cases/case-copilot.png)
+![Agent sessions tab on a case](/img/agents/case-agent-sessions.png)
 
 ### Correlate across cases
 

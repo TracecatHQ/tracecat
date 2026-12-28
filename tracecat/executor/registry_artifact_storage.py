@@ -37,6 +37,10 @@ from tracecat.executor.registry_artifact_budget import (
     plan_registry_artifact_evictions,
 )
 from tracecat.logger import logger
+from tracecat.sandbox.subprocess_loop import (
+    run_on_subprocess_loop,
+    spawn_rejoin_on_cancel,
+)
 from tracecat.sandbox.utils import communicate_process_group
 
 __all__ = (
@@ -1370,15 +1374,22 @@ class RegistryArtifactCacheStorage:
         umount = shutil.which("umount")
         if umount is None:
             return False
-        proc = await asyncio.create_subprocess_exec(
-            umount,
-            str(mount_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-        stdout, stderr = await communicate_process_group(proc)
-        if proc.returncode == 0 or not registry_artifact_mounts.is_mount(mount_dir):
+
+        async def _run_umount() -> tuple[int | None, bytes, bytes]:
+            proc = await spawn_rejoin_on_cancel(
+                lambda: asyncio.create_subprocess_exec(
+                    umount,
+                    str(mount_dir),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
+            )
+            proc_stdout, proc_stderr = await communicate_process_group(proc)
+            return proc.returncode, proc_stdout, proc_stderr
+
+        returncode, stdout, stderr = await run_on_subprocess_loop(_run_umount)
+        if returncode == 0 or not registry_artifact_mounts.is_mount(mount_dir):
             return True
         logger.warning(
             "umount command failed",

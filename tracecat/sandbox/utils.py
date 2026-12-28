@@ -55,7 +55,7 @@ async def terminate_supervised_process(process: asyncio.subprocess.Process) -> N
     await process.wait()
 
 
-async def _finish_process_group_cleanup(
+async def finish_process_group_cleanup(
     process: asyncio.subprocess.Process,
     communicate_task: asyncio.Task[tuple[bytes | None, bytes | None]],
     termination_task: asyncio.Future[None] | None,
@@ -113,7 +113,7 @@ async def communicate_process_group(
         raise
     finally:
         cleanup_task = asyncio.create_task(
-            _finish_process_group_cleanup(
+            finish_process_group_cleanup(
                 process,
                 communicate_task,
                 termination_task,

@@ -9,6 +9,8 @@ import FirstSuperadmin from "/snippets/first-superadmin.mdx";
 
 A Tracecat account authenticates a person, and an organization membership decides what that account can open. Registration and SSO create accounts. Invitations and superadmin provisioning create memberships.
 
+Workspace, organization, and platform settings share one `Settings` page, which shows only the sections you have permission to open. Switch organizations and workspaces from the breadcrumbs at the top of the page.
+
 ## First login
 
 <FirstSuperadmin />
@@ -27,8 +29,6 @@ A password must be at least `TRACECAT__AUTH_MIN_PASSWORD_LENGTH` characters long
 
 Registration and SSO create the account without an organization membership. Until an invitation or a superadmin grants one, the user sees `No organization access yet` after sign-in. That screen lists any pending invitations for their email and a `Sign out` button.
 
-![No organization access screen](/img/manage-platform/users-no-org-access.png)
-
 In a single-tenant deployment, a superadmin account joins the default organization as `organization-owner` at registration. With `TRACECAT__EE_MULTI_TENANT=true`, no account joins an organization automatically at registration. In both modes, registering through an invitation link joins that invitation's organization.
 
 ## Invite a member
@@ -37,14 +37,10 @@ Inviting requires `org:member:invite`, which `organization-owner` and `organizat
 
 <Steps>
   <Step title="Open the invite dialog">
-    Open `Members` in the organization sidebar (`/organization/members`) and click `Invite member`.
+    Open `Settings`, then `Members` under `Organization` (`/organization/members`) and click `Invite member`.
   </Step>
   <Step title="Enter the email and role grants">
     Enter the invitee's `Email`. Under `Role grants`, pick a scope and a role for each row. The scope is `Organization-wide` or one workspace. Click `Add grant` for another scope.
-
-    <Frame>
-      ![Invite member dialog with an email, a group, and two role grants](/img/manage-platform/users-invitations.png)
-    </Frame>
 
     An invitation needs at least one role grant and takes one grant per scope. A workspace scope offers workspace roles only. `Groups` appears with [custom roles and groups](/manage-platform/custom-roles#invite-a-member-into-groups).
   </Step>
@@ -58,10 +54,6 @@ Tracecat rejects an email that is already a member or already holds a pending in
 ## Share or revoke an invitation
 
 Tracecat emails the invitation when SMTP is configured. Open the invited member's row menu for these actions.
-
-<Frame>
-  ![Invited member row menu with copy link, resend email, and revoke actions](/img/manage-platform/users-invitation-actions.png)
-</Frame>
 
 | Action | Result |
 | --- | --- |
@@ -88,7 +80,7 @@ A platform admin console invitation with the `Organization member` role grants t
 
 | Task | Where |
 | --- | --- |
-| Give a member a workspace role | Organization Members page: `Manage roles` in the member's row menu. See [Change a member's roles](/manage-platform/rbac#change-a-members-roles). |
+| Give a member a workspace role | Organization Members page: `Manage roles` in the member's row menu. See [Change a member's roles](/manage-platform/rbac#change-a-member’s-roles). |
 | Add a member from a workspace | Workspace Members page: `Add member`. An existing organization member gets `workspace-editor` on that workspace. |
 | Remove a member from a workspace | Workspace Members page: `Remove from workspace` in the member's row menu. |
 

@@ -26,6 +26,7 @@ from tracecat.db.models import (
     CaseDurationDefinition,
     CaseFields,
     CaseTag,
+    ResponseAction,
     Secret,
     Skill,
     Table,
@@ -144,6 +145,24 @@ async def workspace_identities(
             )
         ).tuples():
             identities[(SyncResourceType.CASE_DROPDOWN.value, ("ref", ref))] = local_id
+    if wanted is None or SyncResourceType.RESPONSE_ACTION in wanted:
+        response_actions = await session.execute(
+            select(
+                ResponseAction.id,
+                ResponseAction.action_name,
+                Workflow.alias,
+            )
+            .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
+            .where(ResponseAction.workspace_id == workspace_id)
+        )
+        for local_id, action_name, workflow_alias in response_actions.tuples().all():
+            if action_name is not None:
+                identity = ("action", action_name)
+            elif workflow_alias is not None:
+                identity = ("workflow_alias", workflow_alias)
+            else:
+                continue
+            identities[(SyncResourceType.RESPONSE_ACTION.value, identity)] = local_id
     if wanted is None or SyncResourceType.CASE_FIELD in wanted:
         fields = await session.scalar(
             select(CaseFields).where(CaseFields.workspace_id == workspace_id)

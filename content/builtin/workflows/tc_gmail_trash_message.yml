@@ -1,0 +1,77 @@
+type: workflow
+version: 1
+alias: tc_gmail_trash_message
+definition:
+  title: Email Response — Gmail Trash Message
+  description: 'Moves one Gmail message in one mailbox to Trash, then reads it again to confirm. Makes no change if it is
+    already in Trash. The user can still open it there. Undo: Email Response — Gmail Restore Message, set as Revert. Closest
+    D3FEND fit D3-ER.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      gws_user_email:
+        type: str
+        description: Mailbox that holds the message, as a full email address. Filled from the case field gws_user_email.
+      gmail_message_id:
+        type: str
+        description: Gmail message ID in that mailbox, lowercase hex. Not the Message-ID header. Typed in by the analyst.
+    expects_order:
+    - gws_user_email
+    - gmail_message_id
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop unless the mailbox is a full email address and the message ID is an exact Gmail ID.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[^@ ]+@[^@ ]+[.][^@ ]+$', TRIGGER.gws_user_email) }}
+      - ${{ FN.regex_match('^[0-9a-f]+$', TRIGGER.gmail_message_id) }}
+      raise_error: true
+      require_all: true
+  - ref: read_before
+    action: tools.gmail.get_message
+    description: Read the message headers and labels.
+    depends_on:
+    - check_target
+    args:
+      format: metadata
+      user_id: ${{ TRIGGER.gws_user_email }}
+      message_id: ${{ TRIGGER.gmail_message_id }}
+  - ref: apply_change
+    action: tools.gmail.trash_message
+    description: Move the message to Trash, once. Skipped unless Gmail returned this exact message and it is outside Trash.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.id == TRIGGER.gmail_message_id && FN.contains('TRASH', ACTIONS.read_before.result.labelIds[*])
+      != True }}
+    args:
+      id: ${{ TRIGGER.gmail_message_id }}
+      user_id: ${{ TRIGGER.gws_user_email }}
+  - ref: verify_state
+    action: tools.gmail.get_message
+    description: Wait 2 seconds, then read the same message again.
+    depends_on:
+    - apply_change
+    start_delay: 2.0
+    args:
+      format: metadata
+      user_id: ${{ TRIGGER.gws_user_email }}
+      message_id: ${{ TRIGGER.gmail_message_id }}
+  returns:
+    after: ${{ ACTIONS.verify_state.result.labelIds }}
+    before: ${{ ACTIONS.read_before.result.labelIds[*] }}
+    status: ${{ 'refused' if ACTIONS.read_before.result.id != TRIGGER.gmail_message_id else ('already_in_state' if FN.contains('TRASH',
+      ACTIONS.read_before.result.labelIds[*]) else ('verified' if (ACTIONS.verify_state.result.id == TRIGGER.gmail_message_id
+      && FN.contains('TRASH', ACTIONS.verify_state.result.labelIds[*])) else 'unverified')) }}
+    changed: ${{ ACTIONS.apply_change.result.id == TRIGGER.gmail_message_id }}
+    gws_user_email: ${{ TRIGGER.gws_user_email }}
+    gmail_message_id: ${{ TRIGGER.gmail_message_id }}

@@ -7,7 +7,7 @@ description: "Review each member's roles, workspaces, and groups, change a membe
 
 A scope is one permission on one resource, named `resource:action`. A role bundles scopes. You assign a role to a user or a group, organization-wide or on one workspace.
 
-Open `Members` in the organization sidebar (`/organization/members`) to manage members and their roles. The sidebar entry needs `org:member:read`.
+Open `Settings`, then `Members` under `Organization` (`/organization/members`) to manage members and their roles. The sidebar entry needs `org:member:read`.
 
 ## Built-in roles
 
@@ -57,10 +57,6 @@ Changing roles requires `org:rbac:read` to open the dialog, `org:rbac:create` to
 <Steps>
   <Step title="Open Manage roles">
     On the Members tab, open the member's row menu and choose `Manage roles`.
-
-    <Frame>
-      ![Manage roles dialog with a direct role and two roles from a group](/img/manage-platform/rbac-manage-roles.png)
-    </Frame>
 
     `Direct roles` lists roles assigned to the user. `Roles from groups` lists roles the user holds through a group, with the group name. Change those on the group.
   </Step>

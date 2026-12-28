@@ -1,0 +1,11 @@
+version: 1
+type: response_action
+ref: tc_gcp_armor_add_rule_preview
+workflow_alias: tc_gcp_cloud_armor_add_rule_preview
+revert:
+  workflow_alias: tc_gcp_cloud_armor_remove_rule
+  args:
+    gcp_project: ${{ TRIGGER.gcp_project }}
+    original_rule: ${{ RUN.result.rule }}
+    security_policy: ${{ TRIGGER.security_policy }}
+    original_changed: ${{ RUN.result.changed }}

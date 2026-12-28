@@ -31,6 +31,10 @@ from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.workspace_sync.enums import SyncResourceType
 
 LOCKED_MESSAGE = "Managed by Tracecat. Detach to edit."
+RESPONSE_ACTION_LOCKED_MESSAGE = (
+    "Built-in response actions can't be detached. Duplicate the workflow it runs "
+    "and create your own response action for it."
+)
 
 _bypass: ContextVar[bool] = ContextVar("managed_write_bypass", default=False)
 
@@ -46,8 +50,13 @@ class ManagedResourceLockedError(TracecatAuthorizationError):
             if isinstance(resource_type, SyncResourceType)
             else resource_type
         )
+        message = (
+            RESPONSE_ACTION_LOCKED_MESSAGE
+            if resource_type_value == SyncResourceType.RESPONSE_ACTION.value
+            else LOCKED_MESSAGE
+        )
         super().__init__(
-            LOCKED_MESSAGE,
+            message,
             detail={"resource_type": resource_type_value, "local_id": str(local_id)},
         )
         self.resource_type = resource_type_value

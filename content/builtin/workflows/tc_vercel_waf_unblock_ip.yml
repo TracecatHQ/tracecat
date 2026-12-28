@@ -1,0 +1,97 @@
+type: workflow
+version: 1
+alias: tc_vercel_waf_unblock_ip
+definition:
+  title: Vercel Response — Unblock IP
+  description: Undo for Vercel Response — Block IP. Removes only the entry that the original run added, by its ID, then reads
+    the live firewall again to confirm. Runs as Revert and stops unless the original run made the change. Refuses if someone
+    edited the entry since.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      original_entry:
+        type: dict[str, any]
+        description: 'From the original run: RUN.result.entry. Set by Revert.'
+      vercel_team_id:
+        type: str | None
+        default: null
+        description: Vercel team ID, starting with team_. Leave empty only for a personal account. Typed in by the analyst.
+      original_changed:
+        type: bool
+        description: 'From the original run: RUN.result.changed. Set by Revert.'
+      vercel_project_id:
+        type: str
+        description: Vercel project ID, starting with prj_. Typed in by the analyst.
+    expects_order:
+    - vercel_project_id
+    - vercel_team_id
+    - original_entry
+    - original_changed
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the original run added this deny entry.
+    args:
+      conditions:
+      - ${{ TRIGGER.original_changed == True }}
+      - ${{ (TRIGGER.original_entry.id || '') != '' }}
+      - ${{ TRIGGER.original_entry.action == 'deny' }}
+      - ${{ FN.regex_match('^prj_[A-Za-z0-9]+$', TRIGGER.vercel_project_id) }}
+      - ${{ FN.regex_match('^(team_[A-Za-z0-9]+)?$', TRIGGER.vercel_team_id || '') }}
+  - ref: read_before
+    action: tools.vercel_security.read_firewall_configuration
+    description: Read the live firewall configuration of this project.
+    depends_on:
+    - check_target
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      projectId: ${{ TRIGGER.vercel_project_id }}
+      configVersion: active
+  - ref: apply_change
+    action: tools.vercel_security.update_firewall_configuration
+    description: Remove this entry by ID, once. Skipped if it is gone or was edited since.
+    depends_on:
+    - read_before
+    run_if: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.ips[*].id, ACTIONS.read_before.result.data.ips[*]), TRIGGER.original_entry.id)
+      != None && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.ips[*].id, ACTIONS.read_before.result.data.ips[*]),
+      TRIGGER.original_entry.id) == TRIGGER.original_entry }}
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      payload:
+        id: ${{ TRIGGER.original_entry.id }}
+        value: null
+        action: ip.remove
+      projectId: ${{ TRIGGER.vercel_project_id }}
+  - ref: verify_state
+    action: tools.vercel_security.read_firewall_configuration
+    description: Wait 5 seconds, then read the live firewall configuration again. If this read fails, the change may still
+      be live. Check Vercel.
+    depends_on:
+    - apply_change
+    start_delay: 5.0
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      projectId: ${{ TRIGGER.vercel_project_id }}
+      configVersion: active
+  returns:
+    status: ${{ 'refused' if ACTIONS.read_before.result.data.ips == None else (('verified' if (ACTIONS.verify_state.result.data.ips
+      != None && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.ips[*].id, ACTIONS.verify_state.result.data.ips[*]),
+      TRIGGER.original_entry.id) == None) else 'unverified') if ACTIONS.apply_change.result != None else ('already_in_state'
+      if FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.ips[*].id, ACTIONS.read_before.result.data.ips[*]), TRIGGER.original_entry.id)
+      == None else 'refused')) }}
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    entry_id: ${{ TRIGGER.original_entry.id }}
+    ip_address: ${{ TRIGGER.original_entry.ip }}
+    vercel_team_id: ${{ TRIGGER.vercel_team_id }}
+    vercel_project_id: ${{ TRIGGER.vercel_project_id }}
+    config_version_after: ${{ ACTIONS.verify_state.result.data.version }}
+    config_version_before: ${{ ACTIONS.read_before.result.data.version }}

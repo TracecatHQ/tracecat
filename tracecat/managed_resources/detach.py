@@ -39,6 +39,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.managed_resources.guard import RESPONSE_ACTION_LOCKED_MESSAGE
 from tracecat.managed_resources.identities import spec_identity, workspace_identities
 from tracecat.service import BaseWorkspaceService
 from tracecat.workspace_sync.adapters import RESOURCE_ADAPTERS_BY_TYPE
@@ -86,13 +87,15 @@ class ManagedDetachService(BaseWorkspaceService):
 
         Raises:
             TracecatNotFoundError: The resource does not exist.
-            TracecatValidationError: The resource is not managed, or the
-                name is empty.
+            TracecatValidationError: The resource is not managed, the name is
+                empty, or the resource is a response action.
             TracecatConflictError: Another resource already uses the name.
         """
         new_name = new_name.strip()
         if not new_name:
             raise TracecatValidationError("A name for the copy is required")
+        if resource_type == SyncResourceType.RESPONSE_ACTION:
+            raise TracecatValidationError(RESPONSE_ACTION_LOCKED_MESSAGE)
         if resource_type == SyncResourceType.SKILL and len(new_name) > _MAX_SKILL_NAME:
             raise TracecatValidationError(
                 f"A skill name can be at most {_MAX_SKILL_NAME} characters"

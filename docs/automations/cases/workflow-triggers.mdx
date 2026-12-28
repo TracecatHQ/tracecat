@@ -21,8 +21,6 @@ Open a workflow, select the trigger, and open the `Case triggers` tab.
 Select one or more case events, optionally add a tag allowlist, and turn the trigger on.
 Publish the workflow before you turn on its case trigger.
 
-![Case trigger](/img/triggers/case-triggers.png)
-
 | Event family | Events |
 | --- | --- |
 | Case | `case_created`, `case_updated`, `case_closed`, `case_reopened`, `case_viewed` |
@@ -46,8 +44,6 @@ Set a [Response Action](/response-actions/create-response-action) on a case task
 If the workflow has an Input schema, fill in `Configure workflow inputs` and select `Trigger`.
 Otherwise, Tracecat passes generated case inputs.
 
-![Task trigger](/img/triggers/task-trigger.png)
-
 To review past runs, select the task's title to open its details.
 
 See [Case tasks](/automations/cases/tasks) to set up tasks and review task runs, and [Task triggers](/automations/triggers/task-triggers) for the trigger payload.
@@ -56,8 +52,6 @@ See [Case tasks](/automations/cases/tasks) to set up tasks and review task runs,
 
 Type `/` in a case comment or reply, select a published workflow, and submit the comment.
 Tracecat removes the `/` command from the saved comment and runs the workflow with the case and comment context.
-
-![Response Actions in the comment / menu](/img/triggers/comment-response-actions.png)
 
 See [Comment triggers](/automations/triggers/comment-triggers) for required roles and the trigger payload.
 
