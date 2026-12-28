@@ -20,6 +20,7 @@ from tracecat.sandbox.exceptions import (
     SandboxInfrastructureError,
     SandboxTimeoutError,
 )
+from tracecat.sandbox.subprocess_loop import run_on_subprocess_loop
 from tracecat.sandbox.utils import communicate_process_group
 
 
@@ -137,27 +138,37 @@ async def invoke_nsjail(
             executor=blocking_executor,
         )
         env_args = [arg for key in env for arg in ("--env", key)]
-        spawned_ns = time.time_ns()
-        process = await asyncio.create_subprocess_exec(
-            str(nsjail_path),
-            "--config",
-            str(config_path),
-            *env_args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=str(job_dir),
-            env=env,
-            pass_fds=(log_file.fileno(),),
-            start_new_session=True,
-        )
-        try:
-            stdout, stderr = await communicate_process_group(
+
+        async def _run_nsjail_process() -> tuple[int | None, bytes, bytes, int, int]:
+            spawned = time.time_ns()
+            process = await asyncio.create_subprocess_exec(
+                str(nsjail_path),
+                "--config",
+                str(config_path),
+                *env_args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=str(job_dir),
+                env=env,
+                pass_fds=(log_file.fileno(),),
+                start_new_session=True,
+            )
+            proc_stdout, proc_stderr = await communicate_process_group(
                 process,
                 timeout=timeout_seconds,
             )
+            return process.returncode, proc_stdout, proc_stderr, spawned, time.time_ns()
+
+        try:
+            (
+                returncode,
+                stdout,
+                stderr,
+                spawned_ns,
+                exited_ns,
+            ) = await run_on_subprocess_loop(_run_nsjail_process)
         except TimeoutError as error:
             raise SandboxTimeoutError(timeout_message) from error
-        exited_ns = time.time_ns()
         workload_started = False
         if workload_started_marker is not None and workload_started_marker in stderr:
             workload_started = True
@@ -167,7 +178,7 @@ async def invoke_nsjail(
             executor=blocking_executor,
         )
         return NsjailCompletedProcess(
-            returncode=process.returncode,
+            returncode=returncode,
             stdout=stdout,
             stderr=stderr,
             workload_started=workload_started,

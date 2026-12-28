@@ -238,14 +238,27 @@ async def _lease_and_release(
         pass
 
 
+class _CrossLoopEvent:
+    """Thread-safe async event usable across the main and subprocess loops."""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def set(self) -> None:
+        self._event.set()
+
+    async def wait(self) -> None:
+        await asyncio.to_thread(self._event.wait)
+
+
 class _BlockingSubprocess:
     """Fake subprocess that blocks in communicate until it is cancelled."""
 
     def __init__(self, *, block_wait: bool = False) -> None:
         self.pid = 999_999_999
-        self.communicate_started = asyncio.Event()
-        self.wait_started = asyncio.Event()
-        self.release_wait = asyncio.Event()
+        self.communicate_started = _CrossLoopEvent()
+        self.wait_started = _CrossLoopEvent()
+        self.release_wait = _CrossLoopEvent()
         self.cleanup_calls: list[str] = []
         self.returncode: int | None = None
         self._block_wait = block_wait

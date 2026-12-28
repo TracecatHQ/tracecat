@@ -84,6 +84,7 @@ with workflow.unsafe.imports_passed_through():
         RegistrySyncWorkflow,
     )
     from tracecat.sandbox.cgroup import sandbox_cgroup
+    from tracecat.sandbox.subprocess_loop import shutdown_subprocess_loop
     from tracecat.storage.blob import close_storage_client_cache
     from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 
@@ -245,14 +246,17 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 await action_gateway.stop()
             finally:
                 try:
-                    await shutdown_lease_store()
+                    await shutdown_subprocess_loop()
                 finally:
                     try:
-                        await loop_lag.stop()
+                        await shutdown_lease_store()
                     finally:
-                        # Flush telemetry even when an earlier cleanup step raises.
-                        shutdown_platform_metrics()
-                        shutdown_platform_tracing()
+                        try:
+                            await loop_lag.stop()
+                        finally:
+                            # Flush telemetry even when an earlier cleanup step raises.
+                            shutdown_platform_metrics()
+                            shutdown_platform_tracing()
 
 
 if __name__ == "__main__":

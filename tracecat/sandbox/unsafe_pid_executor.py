@@ -34,6 +34,7 @@ from tracecat.sandbox.exceptions import (
     SandboxValidationError,
 )
 from tracecat.sandbox.result_envelope import decode_result_envelope
+from tracecat.sandbox.subprocess_loop import run_on_subprocess_loop
 from tracecat.sandbox.types import SandboxResult
 from tracecat.sandbox.utils import (
     communicate_process_group,
@@ -477,22 +478,27 @@ class UnsafePidExecutor:
 
     async def _create_venv(self, venv_path: Path) -> None:
         create_cmd = ["uv", "venv", str(venv_path), "--python", "3.12"]
-        process = await asyncio.create_subprocess_exec(
-            *create_cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env={
-                "PATH": os.environ.get("PATH", ""),
-                "HOME": os.environ.get("HOME", "/tmp"),
-                "UV_CACHE_DIR": str(self.uv_cache),
-            },
-            start_new_session=True,
-        )
+
+        async def _run_create_venv() -> tuple[int | None, bytes]:
+            process = await asyncio.create_subprocess_exec(
+                *create_cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "HOME": os.environ.get("HOME", "/tmp"),
+                    "UV_CACHE_DIR": str(self.uv_cache),
+                },
+                start_new_session=True,
+            )
+            _, proc_stderr = await communicate_process_group(process, timeout=60)
+            return process.returncode, proc_stderr
+
         try:
-            _, stderr = await communicate_process_group(process, timeout=60)
+            returncode, stderr = await run_on_subprocess_loop(_run_create_venv)
         except TimeoutError as e:
             raise PackageInstallError("Virtual environment creation timed out") from e
-        if process.returncode != 0:
+        if returncode != 0:
             raise PackageInstallError(
                 f"Failed to create virtual environment: {stderr.decode()}"
             )
@@ -528,29 +534,32 @@ class UnsafePidExecutor:
                 pip_cmd.append("--require-hashes")
             pip_cmd.extend(["-r", str(reqs_path)])
 
-            process = await asyncio.create_subprocess_exec(
-                *pip_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env={
-                    "PATH": os.environ.get("PATH", ""),
-                    "HOME": os.environ.get("HOME", "/tmp"),
-                    "UV_CACHE_DIR": str(self.uv_cache),
-                },
-                start_new_session=True,
-            )
-
-            try:
-                _, stderr = await communicate_process_group(
+            async def _run_install() -> tuple[int | None, bytes]:
+                process = await asyncio.create_subprocess_exec(
+                    *pip_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                        "HOME": os.environ.get("HOME", "/tmp"),
+                        "UV_CACHE_DIR": str(self.uv_cache),
+                    },
+                    start_new_session=True,
+                )
+                _, proc_stderr = await communicate_process_group(
                     process,
                     timeout=timeout_seconds,
                 )
+                return process.returncode, proc_stderr
+
+            try:
+                returncode, stderr = await run_on_subprocess_loop(_run_install)
             except TimeoutError as e:
                 raise PackageInstallError(
                     f"Package installation timed out after {timeout_seconds}s"
                 ) from e
 
-            if process.returncode != 0:
+            if returncode != 0:
                 raise PackageInstallError(
                     f"Failed to install packages: {stderr.decode()}"
                 )
@@ -637,16 +646,17 @@ class UnsafePidExecutor:
                 python_path,
                 wrapper_path,
             )
-            process = await asyncio.create_subprocess_exec(
-                *execution_command.argv,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(work_dir),
-                env=exec_env,
-                start_new_session=True,
-            )
-            try:
-                stdout_bytes, stderr_bytes = await communicate_process_group(
+
+            async def _run_script() -> tuple[int | None, bytes, bytes]:
+                process = await asyncio.create_subprocess_exec(
+                    *execution_command.argv,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=str(work_dir),
+                    env=exec_env,
+                    start_new_session=True,
+                )
+                out_bytes, err_bytes = await communicate_process_group(
                     process,
                     timeout=timeout_seconds,
                     terminate=(
@@ -654,6 +664,12 @@ class UnsafePidExecutor:
                         if execution_command.supervised
                         else None
                     ),
+                )
+                return process.returncode, out_bytes, err_bytes
+
+            try:
+                returncode, stdout_bytes, stderr_bytes = await run_on_subprocess_loop(
+                    _run_script
                 )
             except TimeoutError as e:
                 raise SandboxTimeoutError(
@@ -671,7 +687,7 @@ class UnsafePidExecutor:
                 stderr_limit=500,
                 invalid_result_error="Execution produced an invalid result file",
                 log_label="PID executor",
-                exit_code=process.returncode,
+                exit_code=returncode,
                 execution_time_ms=execution_time_ms,
                 max_bytes=TRACECAT__EXECUTOR_PAYLOAD_MAX_SIZE_BYTES,
                 stream_source="envelope",
@@ -685,7 +701,7 @@ class UnsafePidExecutor:
                 error=f"Execution failed: {stderr[:500] if stderr else 'Unknown error'}",
                 stdout=stdout,
                 stderr=stderr[:500] if stderr else "",
-                exit_code=process.returncode,
+                exit_code=returncode,
                 execution_time_ms=execution_time_ms,
             )
 

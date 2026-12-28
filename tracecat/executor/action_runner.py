@@ -83,6 +83,7 @@ from tracecat.sandbox.executor import (
     workload_stderr_tail,
 )
 from tracecat.sandbox.networking import gateway_only_network_policy
+from tracecat.sandbox.subprocess_loop import run_on_subprocess_loop
 from tracecat.sandbox.types import (
     ResourceLimits,
     SandboxErrorCode,
@@ -606,33 +607,40 @@ class ActionRunner:
         )
 
         start_time = time.monotonic()
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *command,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-                start_new_session=True,
-            )
-        except OSError as exc:
-            raise SandboxInfrastructureError(
-                "Failed to start direct action subprocess"
-            ) from exc
 
-        try:
-            stdout, stderr = await communicate_process_group(
+        async def _run_direct_subprocess() -> tuple[int | None, bytes, bytes]:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=env,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                raise SandboxInfrastructureError(
+                    "Failed to start direct action subprocess"
+                ) from exc
+
+            proc_stdout, proc_stderr = await communicate_process_group(
                 proc,
                 input=input_json,
                 timeout=hard_timeout,
                 terminate=terminate_supervised_process,
+            )
+            return proc.returncode, proc_stdout, proc_stderr
+
+        try:
+            returncode, stdout, stderr = await run_on_subprocess_loop(
+                _run_direct_subprocess
             )
             elapsed_ms = (time.monotonic() - start_time) * 1000
             logger.info(
                 "Subprocess execution completed",
                 action=input.task.action,
                 elapsed_ms=f"{elapsed_ms:.1f}",
-                returncode=proc.returncode,
+                returncode=returncode,
             )
         except TimeoutError:
             logger.error(
@@ -652,29 +660,26 @@ class ActionRunner:
                 function="execute_action",
             )
         # Check for host termination signals vs workload crashes/exits.
-        if (
-            proc.returncode is None
-            or proc.returncode in _DIRECT_HOST_TERMINATION_RETURNCODES
-        ):
+        if returncode is None or returncode in _DIRECT_HOST_TERMINATION_RETURNCODES:
             logger.error(
                 "Subprocess terminated by host signal",
                 action=input.task.action,
-                returncode=proc.returncode,
+                returncode=returncode,
                 stderr_bytes=len(stderr),
             )
             raise SandboxInfrastructureError(
                 "Direct action subprocess was terminated by the host"
             )
-        if proc.returncode != 0:
+        if returncode != 0:
             logger.error(
                 "Subprocess failed",
                 action=input.task.action,
-                returncode=proc.returncode,
+                returncode=returncode,
                 stderr_bytes=len(stderr),
             )
             return ExecutorActionErrorInfo(
                 type="SubprocessError",
-                message=f"Subprocess exited with code {proc.returncode}",
+                message=f"Subprocess exited with code {returncode}",
                 action_name=input.task.action,
                 filename="<subprocess>",
                 function="execute_action",
