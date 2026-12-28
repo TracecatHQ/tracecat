@@ -1,0 +1,73 @@
+type: workflow
+version: 1
+alias: tc_urlscan_lookup_ip_past_scans
+definition:
+  title: Find IP scans on urlscan
+  description: 'Search urlscan.io for past scans of pages served from one IP address (ip). Read only: it does not submit a
+    scan. Returns up to 20 of the newest scans that your urlscan key can see. The run fails when urlscan returns an error.
+    No past scans is a valid answer, not a failure.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      ip:
+        type: str
+        description: The IPv4 or IPv6 address, for example 203.0.113.7.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - ip
+    - case_id
+    - task_id
+  actions:
+  - ref: look_up_ip_scans
+    description: Searches urlscan for past scans of pages served from the IP.
+    action: tools.urlscan.search_scans
+    args:
+      query: page.ip:"${{ TRIGGER.ip }}"
+      size: 20
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: Fails the run when urlscan returns an error or no results list. An empty list passes.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_ip_scans.result.status_code == 200 }}
+      - ${{ ACTIONS.look_up_ip_scans.result.data.results != None }}
+    depends_on:
+    - look_up_ip_scans
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    ip: ${{ TRIGGER.ip }}
+    scans: ${{ ACTIONS.look_up_ip_scans.result.data.results }}
+    total: ${{ ACTIONS.look_up_ip_scans.result.data.total }}
+    has_more: ${{ ACTIONS.look_up_ip_scans.result.data.has_more }}

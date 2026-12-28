@@ -1,0 +1,148 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_admin_role_undo
+definition:
+  title: 'Undo: Remove Okta admin role'
+  description: Undo for Remove Okta admin role. Gives the saved role type back to the user. Stops for a role that can have
+    targets (for example APP_ADMIN or USER_ADMIN), because a new assignment would apply to the whole org; restore those by
+    hand. Gives the role only when the user does not have it, so a second run makes no write.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      okta_user_id:
+        type: str
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      role_type:
+        type: str
+        description: 'The role type that the remove action used. Example: SUPER_ADMIN.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_role_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_user_id
+    - role_type
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_nothing_saved_or_role_can_have_targets
+    description: Fails when undo_state holds no saved entry for this user and role (run the remove action first), or when
+      the role type can have targets. Only SUPER_ADMIN, ORG_ADMIN, READ_ONLY_ADMIN, API_ACCESS_MANAGEMENT_ADMIN, REPORT_ADMIN
+      and MOBILE_ADMIN have no targets.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_remove_admin_role:'
+        + TRIGGER.okta_user_id + ':' + TRIGGER.role_type)) != None }}
+      - ${{ FN.is_in(TRIGGER.role_type, ['SUPER_ADMIN', 'ORG_ADMIN', 'READ_ONLY_ADMIN', 'API_ACCESS_MANAGEMENT_ADMIN', 'REPORT_ADMIN',
+        'MOBILE_ADMIN']) }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_admin_roles_of_user
+    description: Lists the admin roles of the user.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/users/${{ TRIGGER.okta_user_id }}/roles
+    depends_on:
+    - stop_if_nothing_saved_or_role_can_have_targets
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: give_role_back_to_user
+    description: Assigns the role type to the user. Runs once when the user does not have the role, else not at all. Uses
+      HTTP because the Okta SDK action loses the request body.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      method: POST
+      payload:
+        type: ${{ var.role_type }}
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/users/${{ TRIGGER.okta_user_id }}/roles
+    depends_on:
+    - read_admin_roles_of_user
+    for_each: ${{ for var.role_type in (FN.range(0, 0) if FN.is_in(TRIGGER.role_type, ACTIONS.read_admin_roles_of_user.result.data[*].type)
+      else [TRIGGER.role_type]) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_admin_roles_again
+    description: Waits 2 s, then lists the admin roles of the user again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      method: GET
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/users/${{ TRIGGER.okta_user_id }}/roles
+    depends_on:
+    - give_role_back_to_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_does_not_have_the_role
+    description: Fails the run when the list does not show role_type.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(TRIGGER.role_type, ACTIONS.read_admin_roles_again.result.data[*].type) }}
+    depends_on:
+    - read_admin_roles_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    role_type: ${{ TRIGGER.role_type }}

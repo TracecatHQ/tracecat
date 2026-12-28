@@ -1,0 +1,12 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_user_remove_oauth_app_access
+workflow_alias: tc_google_workspace_user_remove_oauth_app_access
+icon: logo:tools.google_directory
+classification:
+  defend:
+  - D3-CR
+check:
+  workflow_alias: tc_google_workspace_lookup_user_oauth_apps
+  args:
+    gws_user_email: ${{ TRIGGER.user_email }}

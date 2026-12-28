@@ -23,6 +23,14 @@ categories:
   name: Log analytics
 - id: mdm
   name: Device management
+- id: cloud
+  name: Cloud
+- id: identity
+  name: Identity
+- id: code
+  name: Source code
+- id: threat_intel
+  name: Threat intelligence
 connections:
 - id: crowdstrike
   name: CrowdStrike Falcon
@@ -140,6 +148,133 @@ connections:
     name: Google service account OAuth
     kind: oauth
     provider_id: google
+- id: aws
+  name: AWS
+  category: cloud
+  namespace: tools.aws_boto3
+  auth:
+  - id: assume_role
+    name: IAM role to assume
+    kind: secret
+    secret: aws
+    keys:
+    - AWS_ROLE_ARN
+  - id: access_key
+    name: Access key
+    kind: secret
+    secret: aws
+    keys:
+    - AWS_ACCESS_KEY_ID
+    - AWS_SECRET_ACCESS_KEY
+- id: okta
+  name: Okta
+  category: identity
+  namespace: tools.okta
+  auth:
+  - id: api_token
+    name: API token
+    kind: secret
+    secret: okta
+    keys:
+    - OKTA_BASE_URL
+    - OKTA_API_TOKEN
+- id: google_workspace
+  name: Google Workspace
+  category: identity
+  namespace: tools.google_directory
+  auth:
+  - id: oauth_google_admin
+    name: Google Admin OAuth
+    kind: oauth
+    provider_id: google_admin
+- id: github
+  name: GitHub
+  category: code
+  namespace: tools.github
+  auth:
+  - id: oauth_github_app
+    name: GitHub App
+    kind: oauth
+    provider_id: github_app
+- id: virustotal
+  name: VirusTotal
+  category: threat_intel
+  namespace: tools.virustotal
+  auth:
+  - id: api_key
+    name: API key
+    kind: secret
+    secret: virustotal
+    keys:
+    - VIRUSTOTAL_API_KEY
+- id: urlscan
+  name: urlscan.io
+  category: threat_intel
+  namespace: tools.urlscan
+  auth:
+  - id: api_key
+    name: API key
+    kind: secret
+    secret: urlscan
+    keys:
+    - URLSCAN_API_KEY
+- id: abuseipdb
+  name: AbuseIPDB
+  category: threat_intel
+  namespace: tools.abuseipdb
+  auth:
+  - id: api_key
+    name: API key
+    kind: secret
+    secret: abuseipdb
+    keys:
+    - ABUSEIPDB_API_KEY
+- id: socket
+  name: Socket
+  category: code
+  namespace: tools.socket
+  auth:
+  - id: api_token
+    name: API token
+    kind: secret
+    secret: socket
+    keys:
+    - SOCKET_API_TOKEN
+  settings:
+    variable: socket
+    keys:
+    - key: org_slug
+      name: Organization slug
+      required: true
+- id: sublime
+  name: Sublime Security
+  category: email
+  namespace: tools.sublime
+  auth:
+  - id: api_key
+    name: API key
+    kind: secret
+    secret: sublime
+    keys:
+    - SUBLIME_API_KEY
+  settings:
+    variable: sublime
+    keys:
+    - key: base_url
+      name: API base URL
+      required: true
+      placeholder: https://platform.sublime.security
+- id: runreveal
+  name: RunReveal
+  category: logs
+  namespace: tools.runreveal
+  auth:
+  - id: api_token
+    name: API token
+    kind: secret
+    secret: runreveal
+    keys:
+    - RUNREVEAL_API_TOKEN
 skills:
 - slug: tc-placeholder-crowdstrike
   title: DO NOT USE – placeholder skill
@@ -498,6 +633,1159 @@ workflows:
     Restore Message, set as Revert. Closest D3FEND fit D3-ER.'
   requires:
   - gmail
+- alias: tc_abuseipdb_lookup_ip_abuse_report
+  title: Check IP on AbuseIPDB
+  description: 'Look up one IP address (ip) in AbuseIPDB and return the abuse report of the last 30 days: the abuse confidence
+    score, the number of reports, the ISP, the usage type, the country, and the Tor and allowlist flags. Read only: it makes
+    no change, reports nothing to AbuseIPDB and writes nothing to the case.'
+  requires:
+  - abuseipdb
+- alias: tc_aws_agentcore_delete_credential_provider
+  title: Delete AgentCore cred provider
+  description: 'Delete one AgentCore OAuth2 or API key credential provider and its stored secret. One-way: there is no undo.
+    Before the delete, a case comment saves the full configuration as JSON with secret ARNs only, never a secret value. The
+    read, delete and list steps choose the OAuth2 or the API key method from the ARN.'
+  requires:
+  - aws
+- alias: tc_aws_agentcore_delete_workload_identity
+  title: Delete AgentCore workload ID
+  description: 'Delete one AgentCore workload identity. One-way: there is no undo. Before the delete, a case comment saves
+    the full configuration as JSON, so a person can create it again.'
+  requires:
+  - aws
+- alias: tc_aws_agentcore_gateway_delete_target
+  title: Delete AgentCore gateway target
+  description: 'Delete one target of an AgentCore gateway. One-way: there is no undo. Before the delete, a case comment saves
+    the full target configuration as JSON, with no secret values.'
+  requires:
+  - aws
+- alias: tc_aws_agentcore_memory_delete_records
+  title: Delete AgentCore memory records
+  description: 'Delete the named records of one AgentCore memory with one batch_delete_memory_records call. One-way: there
+    is no undo. Named record IDs only: there is no "all" option and no wildcard. Before the delete, a case comment saves the
+    full content of each record as JSON, so a person can recreate it.'
+  requires:
+  - aws
+- alias: tc_aws_agentcore_runtime_delete_endpoint
+  title: Delete AgentCore endpoint
+  description: 'Delete one endpoint of an AgentCore runtime. One-way: there is no undo. Refuses the DEFAULT endpoint. Before
+    the delete, a case comment saves the full endpoint configuration as JSON.'
+  requires:
+  - aws
+- alias: tc_aws_agentcore_runtime_stop_session
+  title: Stop AgentCore runtime session
+  description: 'Stop one session of an AgentCore agent runtime. One-shot: there is no undo, and a client can start a new session.
+    A second stop on the same session fails.'
+  requires:
+  - aws
+- alias: tc_aws_agentcore_stop_code_interpreter_and_browser_sessions
+  title: Stop AgentCore tool sessions
+  description: 'Stop the READY sessions of an AgentCore code interpreter, a browser, or both. Stops the listed session IDs,
+    or every READY session when no ID is given. One-shot: there is no undo. TEMPORARY: one page only (100 sessions for each
+    identifier).'
+  requires:
+  - aws
+- alias: tc_aws_cognito_user_disable_and_sign_out
+  title: Disable Cognito user
+  description: 'Disable a Cognito user pool user and sign the user out of all sessions (revoke refresh tokens). Revert runs
+    Undo: Disable Cognito user. If the run fails after the change, the case offers no Revert: run Undo: Disable Cognito user
+    by hand, with the result of the step save_user_state_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_cognito_user_disable_and_sign_out_undo
+  title: 'Undo: Disable Cognito user'
+  description: Undo for Disable Cognito user. Puts back the enabled state saved in undo_state, and checks it. It does not
+    restore sessions.
+  requires:
+  - aws
+- alias: tc_aws_cognito_user_pool_remove_lambda_triggers
+  title: Remove Cognito Lambda triggers
+  description: 'Remove every Lambda trigger from a Cognito user pool. update_user_pool resets every setting that the call
+    leaves out, so the call passes every current setting again. Revert runs Undo: Remove Cognito Lambda triggers. If the run
+    fails after the change, the case offers no Revert: run Undo: Remove Cognito Lambda triggers by hand, with the result of
+    the step save_lambda_triggers_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_cognito_user_pool_remove_lambda_triggers_undo
+  title: 'Undo: Remove Cognito Lambda triggers'
+  description: Undo for Remove Cognito Lambda triggers. Puts the LambdaConfig saved in undo_state back, with every other setting
+    unchanged, and checks it.
+  requires:
+  - aws
+- alias: tc_aws_dns_firewall_block_domain
+  title: Block domain in DNS Firewall
+  description: 'Blocks one domain in a Route 53 Resolver DNS Firewall rule group with a new BLOCK rule (NXDOMAIN) and domain
+    list named aws-ir-block-<first 16 hex of the SHA-256 of the domain>. The rule gets the lowest existing priority number
+    minus 1, so it runs before every existing rule; the other rules stay. Stops before any write when no priority of 1 or
+    more is free below the existing rules. Revert runs Undo: Block domain in DNS Firewall. If the run fails after the change,
+    the case offers no Revert: run Undo: Block domain in DNS Firewall by hand, with the result of the step save_current_rules_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_dns_firewall_block_domain_undo
+  title: 'Undo: Block domain in DNS Firewall'
+  description: Undo for Block domain in DNS Firewall. Needs the entry that the block run saved in undo_state. Deletes the
+    marker rule aws-ir-block-<hash> from the rule group, then the marker domain list, and checks that the other rules stay.
+  requires:
+  - aws
+- alias: tc_aws_ec2_block_all_network_traffic
+  title: Block EC2 network traffic
+  description: 'Replace the security groups of an EC2 instance with an isolation group that has no inbound or outbound rules.
+    Creates the group aws-ir-isolation-<VPC ID> when it does not exist. Only the primary network interface changes. Revert
+    runs Undo: Block EC2 network traffic. If the run fails after the change, the case offers no Revert: run Undo: Block EC2
+    network traffic by hand, with the result of the step save_current_security_groups_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_block_all_network_traffic_undo
+  title: 'Undo: Block EC2 network traffic'
+  description: Undo for Block EC2 network traffic. Puts back the security groups saved in undo_state and checks them. Safe
+    to run twice. The isolation group stays in the VPC.
+  requires:
+  - aws
+- alias: tc_aws_ec2_protect_from_termination
+  title: Protect EC2 from termination
+  description: 'Turn on termination protection, set shutdown behaviour to stop, keep every EBS volume on termination, and
+    tag Status=Quarantine. Revert runs Undo: Protect EC2 from termination. If the run fails after the change, the case offers
+    no Revert: run Undo: Protect EC2 from termination by hand, with the result of the step save_current_settings_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_protect_from_termination_undo
+  title: 'Undo: Protect EC2 from termination'
+  description: Undo for Protect EC2 from termination. Puts back termination protection, shutdown behaviour, EBS DeleteOnTermination
+    and the Status tag saved in undo_state, and checks them. Safe to run twice.
+  requires:
+  - aws
+- alias: tc_aws_ec2_remove_from_auto_scaling_group
+  title: Remove EC2 from Auto Scaling
+  description: 'Detach an EC2 instance from its Auto Scaling group without decreasing desired capacity, so the group starts
+    a replacement. Revert runs Undo: Remove EC2 from Auto Scaling. If the run fails after the change, the case offers no Revert:
+    run Undo: Remove EC2 from Auto Scaling by hand, with the result of the step save_group_membership_for_undo from the failed
+    run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_remove_from_auto_scaling_group_undo
+  title: 'Undo: Remove EC2 from Auto Scaling'
+  description: Undo for Remove EC2 from Auto Scaling. Attaches the instance to the group saved in undo_state, and checks it.
+    Safe to run twice. attach_instances raises desired capacity by one and fails when that exceeds MaxSize. The analyst may
+    need to lower desired capacity or end the replacement.
+  requires:
+  - aws
+- alias: tc_aws_ec2_remove_from_load_balancers
+  title: Detach EC2 from load balancers
+  description: 'Deregister an EC2 instance from every ELBv2 target group in its region. Revert runs Undo: Detach EC2 from
+    load balancers. If the run fails after the change, the case offers no Revert: run Undo: Detach EC2 from load balancers
+    by hand, with the result of the step save_current_registrations_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_remove_from_load_balancers_undo
+  title: 'Undo: Detach EC2 from load balancers'
+  description: Undo for Detach EC2 from load balancers. Registers the instance again in each target group and port saved in
+    undo_state, and checks it. Safe to run twice.
+  requires:
+  - aws
+- alias: tc_aws_ec2_remove_iam_role
+  title: Remove IAM role from EC2
+  description: 'Disassociate the IAM instance profile from an EC2 instance. Detaching the profile does not revoke credentials
+    already issued to the instance: run Revoke IAM role sessions on the instance role as well. Revert runs Undo: Remove IAM
+    role from EC2. If the run fails after the change, the case offers no Revert: run Undo: Remove IAM role from EC2 by hand,
+    with the result of the step save_instance_profile_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_remove_iam_role_undo
+  title: 'Undo: Remove IAM role from EC2'
+  description: Undo for Remove IAM role from EC2. Associates the instance profile saved in undo_state with the EC2 instance,
+    and checks it. Safe to run twice. Needs iam:PassRole on the instance role.
+  requires:
+  - aws
+- alias: tc_aws_ec2_require_imdsv2
+  title: Require IMDSv2 on EC2
+  description: 'Require IMDSv2 tokens, set hop limit 1 and keep the metadata endpoint enabled on one EC2 instance. Revert
+    runs Undo: Require IMDSv2 on EC2. If the run fails after the change, the case offers no Revert: run Undo: Require IMDSv2
+    on EC2 by hand, with the result of the step save_current_metadata_options_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_require_imdsv2_undo
+  title: 'Undo: Require IMDSv2 on EC2'
+  description: Undo for Require IMDSv2 on EC2. Puts back the metadata options saved in undo_state and checks them. Safe to
+    run twice.
+  requires:
+  - aws
+- alias: tc_aws_ec2_snapshot_volumes_for_evidence
+  title: Snapshot EC2 volumes
+  description: 'Evidence action. Snapshot every EBS volume of an EC2 instance that has no evidence snapshot for the case yet,
+    tag the snapshots with the case, and optionally lock them in governance mode. No undo: the snapshots stay.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_stop_instance
+  title: Stop EC2 instance
+  description: 'Stop one EC2 instance (no Force, no Hibernate). WARNING: memory and instance-store data are lost. Ransomware
+    playbook: do not stop. Run Snapshot EC2 volumes first. Revert runs Undo: Stop EC2 instance. If the run fails after the
+    change, the case offers no Revert: run Undo: Stop EC2 instance by hand, with the result of the step save_instance_state_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_ec2_stop_instance_undo
+  title: 'Undo: Stop EC2 instance'
+  description: Undo for Stop EC2 instance. Starts the instance only when the state saved in undo_state is running, and checks
+    it. Safe to run twice.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_allow_only_one_assumer
+  title: Lock IAM role to one assumer
+  description: 'Add Deny statements to an IAM role trust policy so that only trusted_principal_arn can assume the role. Keeps
+    every other statement. Revert runs Undo: Lock IAM role to one assumer. If the run fails after the change, the case offers
+    no Revert: run Undo: Lock IAM role to one assumer by hand, with the result of the step save_current_trust_policy_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_allow_only_one_assumer_undo
+  title: 'Undo: Lock IAM role to one assumer'
+  description: Undo for Lock IAM role to one assumer. Writes the trust policy saved in undo_state back on the role and checks
+    that the deny statements are gone. Safe to run twice.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_all_actions
+  title: Freeze IAM role (deny all)
+  description: 'Deny every action to every session of an IAM role, old and new, with the inline policy AwsIrDenyAllRole. Safe
+    to run twice. Revert runs Undo: Freeze IAM role (deny all), which removes that policy.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_all_actions_undo
+  title: 'Undo: Freeze IAM role (deny all)'
+  description: Undo for Freeze IAM role (deny all). Removes the inline policy AwsIrDenyAllRole and confirms that it is gone.
+    Needs no saved state. Fails with no change when the role does not have the policy.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_calls_outside_ip_ranges
+  title: Limit IAM role to IP ranges
+  description: 'Deny every call by an IAM role from outside allowed_cidrs, except calls that an AWS service makes for the
+    role, with the inline policy AwsIrRestrictRoleSourceIp. A second run writes the policy again with the new ranges. Revert
+    runs Undo: Limit IAM role to IP ranges, which removes that policy.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_calls_outside_ip_ranges_undo
+  title: 'Undo: Limit IAM role to IP ranges'
+  description: Undo for Limit IAM role to IP ranges. Removes the inline policy AwsIrRestrictRoleSourceIp and confirms that
+    it is gone. Needs no saved state. Fails with no change when the role does not have the policy.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_existing_sessions
+  title: Revoke IAM role sessions
+  description: 'Deny every IAM role session issued before revoke_before (default now) with the inline policy AwsIrRevokeRoleSessions.
+    A second run writes the policy again with the new time. Revert runs Undo: Revoke IAM role sessions, which removes that
+    policy.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_existing_sessions_undo
+  title: 'Undo: Revoke IAM role sessions'
+  description: Undo for Revoke IAM role sessions. Removes the inline policy AwsIrRevokeRoleSessions and confirms that it is
+    gone. Needs no saved state. Fails with no change when the role does not have the policy.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_imdsv1_credentials
+  title: Block IAM role IMDSv1 creds
+  description: 'Deny every action to role credentials that EC2 delivered by IMDSv1 (ec2:RoleDelivery below 2.0) with the inline
+    policy AwsIrDenyImdsv1RoleCreds. Safe to run twice. Revert runs Undo: Block IAM role IMDSv1 creds, which removes that
+    policy.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_block_imdsv1_credentials_undo
+  title: 'Undo: Block IAM role IMDSv1 creds'
+  description: Undo for Block IAM role IMDSv1 creds. Removes the inline policy AwsIrDenyImdsv1RoleCreds and confirms that
+    it is gone. Needs no saved state. Fails with no change when the role does not have the policy.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_delete_inline_policy
+  title: Delete IAM role inline policy
+  description: 'Delete one inline policy from an IAM role. The read and delete steps call get_role_policy and delete_role_policy
+    only when the policy exists; otherwise they call list_role_policies and make no change, so a second run is safe. Revert
+    runs Undo: Delete IAM role inline policy. If the run fails after the change, the case offers no Revert: run Undo: Delete
+    IAM role inline policy by hand, with the result of the step save_policy_document_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_delete_inline_policy_undo
+  title: 'Undo: Delete IAM role inline policy'
+  description: Undo for Delete IAM role inline policy. Puts the policy document saved in undo_state back on the role and checks
+    it. Safe to run twice.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_limit_sessions_to_1_hour
+  title: Cap IAM role sessions at 1h
+  description: 'Set the IAM role maximum session duration to 3600 seconds. New sessions last 1 hour or less; sessions that
+    already exist keep their expiry. Revert runs Undo: Cap IAM role sessions at 1h. If the run fails after the change, the
+    case offers no Revert: run Undo: Cap IAM role sessions at 1h by hand, with the result of the step save_current_session_limit_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_limit_sessions_to_1_hour_undo
+  title: 'Undo: Cap IAM role sessions at 1h'
+  description: Undo for Cap IAM role sessions at 1h. Sets the maximum session duration saved in undo_state back on the role
+    and checks it. Safe to run twice.
+  requires:
+  - aws
+- alias: tc_aws_iam_role_remove_managed_policy
+  title: Detach IAM role managed policy
+  description: 'Detach one managed policy from an IAM role. The detach step calls detach_role_policy only when the policy
+    is attached; otherwise it calls list_attached_role_policies and makes no change, so a second run is safe. Revert runs
+    Undo: Detach IAM role managed policy. If the run fails after the change, the case offers no Revert: run Undo: Detach IAM
+    role managed policy by hand, with the result of the step save_policy_arn_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_role_remove_managed_policy_undo
+  title: 'Undo: Detach IAM role managed policy'
+  description: Undo for Detach IAM role managed policy. Attaches the policy ARN saved in undo_state again and checks it. Safe
+    to run twice.
+  requires:
+  - aws
+- alias: tc_aws_iam_saml_provider_block_sign_in
+  title: Block IAM SAML sign-in
+  description: 'Replace the metadata of one IAM SAML provider with a fixed inert document (entityID urn:tracecat:aws-ir:block-sign-in,
+    signing key deleted), so every SAML sign-in through it fails. Role trust policies are unchanged. Sessions issued before
+    the change stay valid until they expire. Revert runs Undo: Block IAM SAML sign-in. If the run fails after the change,
+    the case offers no Revert: run Undo: Block IAM SAML sign-in by hand, with the result of the step save_current_metadata_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_saml_provider_block_sign_in_undo
+  title: 'Undo: Block IAM SAML sign-in'
+  description: Undo for Block IAM SAML sign-in. Writes the metadata saved in undo_state back to the SAML provider and checks
+    that it equals the saved document.
+  requires:
+  - aws
+- alias: tc_aws_iam_saml_provider_restore_metadata
+  title: Restore IAM SAML metadata
+  description: 'Write known-good metadata to one IAM SAML provider, so that the identity provider of an attacker can no longer
+    sign in. Revert runs Undo: Restore IAM SAML metadata. If the run fails after the change, the case offers no Revert: run
+    Undo: Restore IAM SAML metadata by hand, with the result of the step save_current_metadata_for_undo from the failed run
+    as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_saml_provider_restore_metadata_undo
+  title: 'Undo: Restore IAM SAML metadata'
+  description: Undo for Restore IAM SAML metadata. Writes the metadata saved in undo_state back to the SAML provider and checks
+    that it equals the saved document. If that metadata came from an attacker, the attacker identity provider can sign in
+    again.
+  requires:
+  - aws
+- alias: tc_aws_iam_user_block_all_actions
+  title: Freeze IAM user (deny all)
+  description: 'Deny every action to an IAM user, for all its credentials, with the inline policy AwsIrDenyAllUser. Revert
+    runs Undo: Freeze IAM user (deny all), which removes that policy.'
+  requires:
+  - aws
+- alias: tc_aws_iam_user_block_all_actions_undo
+  title: 'Undo: Freeze IAM user (deny all)'
+  description: Undo for Freeze IAM user (deny all). Removes the inline policy AwsIrDenyAllUser from the user and checks that
+    it is gone. Needs no saved state. If that policy existed before the case, it removes it too.
+  requires:
+  - aws
+- alias: tc_aws_iam_user_block_calls_outside_ip_ranges
+  title: Limit IAM user to IP ranges
+  description: 'Deny every call by an IAM user from outside allowed_cidrs, except calls that an AWS service makes for the
+    user, with the inline policy AwsIrRestrictUserSourceIp. Revert runs Undo: Limit IAM user to IP ranges, which removes that
+    policy.'
+  requires:
+  - aws
+- alias: tc_aws_iam_user_block_calls_outside_ip_ranges_undo
+  title: 'Undo: Limit IAM user to IP ranges'
+  description: Undo for Limit IAM user to IP ranges. Removes the inline policy AwsIrRestrictUserSourceIp from the user and
+    checks that it is gone. Needs no saved state. If that policy existed before the case, it removes it too.
+  requires:
+  - aws
+- alias: tc_aws_iam_user_deactivate_access_key
+  title: Deactivate IAM access key
+  description: 'Set one access key of an IAM user to Inactive. Revert runs Undo: Deactivate IAM access key. If the run fails
+    after the change, the case offers no Revert: run Undo: Deactivate IAM access key by hand, with the result of the step
+    save_key_status_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_user_deactivate_access_key_undo
+  title: 'Undo: Deactivate IAM access key'
+  description: Undo for Deactivate IAM access key. Sets the access key back to the status saved in undo_state and checks it.
+    The key becomes Active only when it was Active before.
+  requires:
+  - aws
+- alias: tc_aws_iam_user_delete_access_key
+  title: Delete IAM access key
+  description: 'Delete one Inactive access key of an IAM user. One-way: there is no undo. Refuses an Active key: run Deactivate
+    IAM access key first.'
+  requires:
+  - aws
+- alias: tc_aws_iam_user_delete_inline_policy
+  title: Delete IAM user inline policy
+  description: 'Delete one inline policy from an IAM user. Refuses a document that Tracecat shows masked (***). Revert runs
+    Undo: Delete IAM user inline policy. If the run fails after the change, the case offers no Revert: run Undo: Delete IAM
+    user inline policy by hand, with the result of the step save_policy_document_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_user_delete_inline_policy_undo
+  title: 'Undo: Delete IAM user inline policy'
+  description: Undo for Delete IAM user inline policy. Puts the policy document saved in undo_state back on the user and checks
+    it.
+  requires:
+  - aws
+- alias: tc_aws_iam_user_remove_from_group
+  title: Remove IAM user from group
+  description: 'Remove an IAM user from one group. Revert runs Undo: Remove IAM user from group. If the run fails after the
+    change, the case offers no Revert: run Undo: Remove IAM user from group by hand, with the result of the step save_group_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_user_remove_from_group_undo
+  title: 'Undo: Remove IAM user from group'
+  description: Undo for Remove IAM user from group. Adds the user back to the group saved in undo_state and checks it.
+  requires:
+  - aws
+- alias: tc_aws_iam_user_remove_managed_policy
+  title: Detach IAM user managed policy
+  description: 'Detach one managed policy from an IAM user. Revert runs Undo: Detach IAM user managed policy. If the run fails
+    after the change, the case offers no Revert: run Undo: Detach IAM user managed policy by hand, with the result of the
+    step save_policy_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_iam_user_remove_managed_policy_undo
+  title: 'Undo: Detach IAM user managed policy'
+  description: Undo for Detach IAM user managed policy. Attaches the managed policy saved in undo_state again and checks it.
+  requires:
+  - aws
+- alias: tc_aws_kms_cancel_key_deletion
+  title: Cancel KMS key deletion
+  description: Recovery. Cancels the scheduled deletion of a KMS key and enables the key. The run result holds the old deletion
+    date. A key that is not pending deletion stops the run with no write, so a second run makes no change. No undo.
+  requires:
+  - aws
+- alias: tc_aws_kms_disable_key
+  title: Disable KMS key
+  description: 'Disable a customer managed KMS key so that new Decrypt and Encrypt calls fail. Revert runs Undo: Disable KMS
+    key. If the run fails after the change, the case offers no Revert: run Undo: Disable KMS key by hand, with the result
+    of the step save_key_state_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_kms_disable_key_undo
+  title: 'Undo: Disable KMS key'
+  description: Undo for Disable KMS key. Enables the key when undo_state saved the state Enabled for it, and checks it. A
+    key that was already Disabled before the disable run stays Disabled.
+  requires:
+  - aws
+- alias: tc_aws_logs_delete_subscription_filter
+  title: Delete CloudWatch subscription
+  description: Delete one CloudWatch Logs subscription filter that sends a log group to an attacker destination. The run result
+    (before) holds the removed filter config, so a person can recreate it with logs.put_subscription_filter. A run that finds
+    no filter with the name fails at the delete with no change. No undo.
+  requires:
+  - aws
+- alias: tc_aws_lookup_cloudtrail_principal_activity
+  title: Get CloudTrail activity
+  description: 'Searches the AWS CloudTrail events in RunReveal for one access key ID or one principal ARN (IAM user, IAM
+    role or assumed-role session). Returns one row for each principal, access key, API call, error code and source IP, with
+    the event count and the first and last time seen. Zero rows means RunReveal has no matching event in the window. Read
+    only: it changes nothing.'
+  requires:
+  - runreveal
+- alias: tc_aws_lookup_iam_principal_attached_policies
+  title: Get IAM principal policies
+  description: 'Lists the managed policies attached to one IAM role or IAM user. An assumed-role ARN reads its role. It does
+    not list inline policies or group policies. Read only: it changes nothing.'
+  requires:
+  - aws
+- alias: tc_aws_s3_allow_only_listed_principals
+  title: Limit S3 bucket to principals
+  description: 'Merges one deny statement (Sid AwsIrLockdown) into the bucket policy. It denies every S3 action except the
+    bucket policy actions to each principal not in allowed_principal_arns. Revert runs Undo: S3 bucket policy block, which
+    removes only that statement from the live policy.'
+  requires:
+  - aws
+- alias: tc_aws_s3_block_object_deletes
+  title: Block S3 object deletes
+  description: 'Merges one deny statement (Sid AwsIrDenyDeletes) into the bucket policy. It denies DeleteObject, DeleteObjectVersion
+    and PutBucketVersioning to every principal except the Tracecat response role. Revert runs Undo: S3 bucket policy block,
+    which removes only that statement from the live policy.'
+  requires:
+  - aws
+- alias: tc_aws_s3_block_principal_from_bucket
+  title: Block principal from S3 bucket
+  description: 'Merges one deny statement for a principal into the bucket policy. Sid AwsIrDenyPrincipal plus the SHA-256
+    of the principal ARN. Revert runs Undo: S3 bucket policy block, which removes only that statement from the live policy.'
+  requires:
+  - aws
+- alias: tc_aws_s3_block_public_access
+  title: Block S3 public access
+  description: 'Set all four S3 Block Public Access flags on one bucket. Revert runs Undo: Block S3 public access. If the
+    run fails after the change, the case offers no Revert: run Undo: Block S3 public access by hand, with the result of the
+    step save_current_settings_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_s3_block_public_access_undo
+  title: 'Undo: Block S3 public access'
+  description: Undo for Block S3 public access. Puts the four flags saved in undo_state back (all four false when the bucket
+    had no settings), and checks them.
+  requires:
+  - aws
+- alias: tc_aws_s3_block_sse_c_uploads
+  title: Block S3 SSE-C uploads
+  description: 'Merges one deny statement (Sid AwsIrDenySseC) into the bucket policy. It denies s3:PutObject to every principal
+    when the request sets a customer-provided encryption key (SSE-C). No principal is exempt: the response role does not upload
+    with SSE-C. Revert runs Undo: S3 bucket policy block, which removes only that statement from the live policy.'
+  requires:
+  - aws
+- alias: tc_aws_s3_bucket_block_undo
+  title: 'Undo: S3 bucket policy block'
+  description: Undo for Block principal from S3 bucket, Limit S3 bucket to principals, Block S3 object deletes and Block S3
+    SSE-C uploads. Reads the live policy and removes only the statement with the marker Sid of that action; deletes the policy
+    when no statement remains. Needs no saved state.
+  requires:
+  - aws
+- alias: tc_aws_s3_legal_hold_objects_in_prefix
+  title: Put S3 objects on legal hold
+  description: 'Set S3 Object Lock legal hold ON for each object version under bucket/prefix, so no one can delete those versions
+    until the hold is off. The undo releases only the holds that this run turned on, not older holds. Stops with no write
+    when the prefix has no versions or more than 1000 (TEMPORARY: one page only). Revert runs Undo: Put S3 objects on legal
+    hold. If the run fails after the change, the case offers no Revert: run Undo: Put S3 objects on legal hold by hand, with
+    the result of the step save_versions_this_run_held_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_s3_legal_hold_objects_in_prefix_undo
+  title: 'Undo: Put S3 objects on legal hold'
+  description: 'Undo for Put S3 objects on legal hold. Reads the entry in undo_state, sets legal hold OFF on each saved version
+    that had no hold or OFF before, and checks it. Older holds stay ON: a saved version with any other earlier status gets
+    ON again, which makes no change. Safe to run twice.'
+  requires:
+  - aws
+- alias: tc_aws_s3_remove_lifecycle_rule
+  title: Remove S3 lifecycle rule
+  description: 'Remove one lifecycle rule (rule_id) from an S3 bucket. When no rule remains, a disabled placeholder rule aws-ir-no-rules-placeholder
+    stays, because S3 rejects zero rules; it does nothing. A bucket with no lifecycle configuration fails at read_lifecycle_rules_none_means_no_rule_to_remove:
+    there is no rule to remove. Revert runs Undo: Remove S3 lifecycle rule. If the run fails after the change, the case offers
+    no Revert: run Undo: Remove S3 lifecycle rule by hand, with the result of the step save_lifecycle_rules_for_undo from
+    the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_s3_remove_lifecycle_rule_undo
+  title: 'Undo: Remove S3 lifecycle rule'
+  description: 'Undo for Remove S3 lifecycle rule. Puts the saved lifecycle Rules list from undo_state back, which also replaces
+    the placeholder rule aws-ir-no-rules-placeholder, and checks it. Known risk: a rule that changed after the remove is replaced
+    by the saved list.'
+  requires:
+  - aws
+- alias: tc_aws_s3_restore_overwritten_objects_in_time_window
+  title: Restore overwritten S3 objects
+  description: 'Recovery action. For each object under bucket/prefix whose latest version was written between start and end
+    and that has a version from before start, copy the newest version from before start back on top (server-side copy_object
+    with VersionId). Keys with no version before start (new files) are not touched. Older versions stay. Stops with no write
+    when nothing was overwritten, when an object is over 5 GB (needs multipart copy), or when the prefix holds more than 1000
+    versions (TEMPORARY: one page only). The run result lists each restored key. No undo, no saved state.'
+  requires:
+  - aws
+- alias: tc_aws_s3_undelete_objects_in_time_window
+  title: Undelete S3 objects
+  description: 'Recovery action. Remove the latest S3 delete markers under bucket/prefix that were created between start and
+    end, so the previous versions are readable again. The run result lists every removed delete marker. Stops with no write
+    when the window has no delete marker or the prefix holds more than 1000 versions and delete markers (TEMPORARY: one page
+    only). No undo.'
+  requires:
+  - aws
+- alias: tc_aws_secretsmanager_rotate_secret
+  title: Rotate Secrets Manager secret
+  description: Rotate one Secrets Manager secret with its configured rotation Lambda. Never reads the secret value. Each run
+    rotates again. No saved state. AWS fails the rotate call when the secret has no rotation Lambda. No undo.
+  requires:
+  - aws
+- alias: tc_aws_vpc_block_ip_range_in_subnet
+  title: Block IP range in VPC subnet
+  description: 'Add a deny-all network ACL entry for one IPv4 CIDR at a given rule number and direction, on a subnet or a
+    network ACL (aws_resource_arn). Stops before any write when that rule number holds a different entry. The write step picks
+    its AWS call at run time, so a second run makes no change. Revert runs Undo: Block IP range in VPC subnet. If the run
+    fails after the change, the case offers no Revert: run Undo: Block IP range in VPC subnet by hand, with the result of
+    the step save_existing_entry_for_undo from the failed run as undo_state.'
+  requires:
+  - aws
+- alias: tc_aws_vpc_block_ip_range_in_subnet_undo
+  title: 'Undo: Block IP range in VPC subnet'
+  description: Undo for Block IP range in VPC subnet. When undo_state shows that the rule number was empty before the block,
+    deletes the deny network ACL entry. When it holds the entry that was there before, writes that entry back. Safe to run
+    twice.
+  requires:
+  - aws
+- alias: tc_aws_vpc_endpoint_block_principal
+  title: Block VPC endpoint principal
+  description: 'Add one Deny statement for one principal (aws_principal_arn) to a VPC endpoint policy, so the principal cannot
+    use the endpoint. Keeps every other statement. The statement Sid is the marker, so the undo needs no saved state. Revert
+    runs Undo: Block VPC endpoint principal, which removes that statement.'
+  requires:
+  - aws
+- alias: tc_aws_vpc_endpoint_block_principal_undo
+  title: 'Undo: Block VPC endpoint principal'
+  description: 'Undo for Block VPC endpoint principal. Removes the marker Deny statement AwsIrDenyPrincipal<hash of the principal
+    ARN> from the live endpoint policy and keeps every other statement. Needs no saved state: only this action writes the
+    marker, so the policy goes back to its exact old content. Safe to run twice.'
+  requires:
+  - aws
+- alias: tc_crowdstrike_lookup_host_details
+  title: Get Falcon host details
+  description: 'Look up one Falcon host (crowdstrike_aid) and return its details: the hostname, the platform and OS, the sensor
+    version, the last seen time, the IP addresses, the last user and the containment status. Read only: it changes nothing.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_lookup_ioc_hosts_that_saw_it
+  title: Find Falcon hosts that saw IOC
+  description: 'Find the Falcon hosts that observed one indicator (ioc_type and ioc_value): a SHA-256 or MD5 hash, a domain,
+    or an IP address. Returns the host IDs (AIDs) and the count. A count of 0 means that no host observed it. Read only: it
+    changes nothing.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_macos_delete_file
+  title: Delete macOS file via Falcon
+  description: 'Deletes one regular file on a macOS host with Falcon Real Time Response. One-shot, no undo: the run result
+    keeps the size and SHA-256.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_macos_kill_process
+  title: Kill macOS process via Falcon
+  description: Kills one process on a macOS host with Falcon Real Time Response, only when the PID runs the named program.
+    One-shot, no undo.
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_macos_remove_launchd_plist
+  title: Remove launchd plist via Falcon
+  description: 'Deletes the plist file only. It does not unload the job: a running process keeps running (use the kill action).
+    The undo writes the saved file back; launchd loads it at the next login or start. Revert runs Undo: Remove launchd plist
+    via Falcon. If the run fails after the change, the case offers no Revert: run Undo: Remove launchd plist via Falcon by
+    hand, with the result of the step save_plist_for_undo from the failed run as undo_state.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_macos_remove_launchd_plist_undo
+  title: 'Undo: Remove launchd plist via Falcon'
+  description: Undo for Remove launchd plist via Falcon. Reads the saved plist from the undo_state input and writes it back.
+    Does not write to the case. Safe to run twice.
+  requires:
+  - crowdstrike
+- alias: tc_github_actions_turn_off_workflow_and_cancel_runs
+  title: Stop GitHub Actions workflow
+  description: 'Turn off one GitHub Actions workflow (actions_workflow_id) in one repository (github_org/github_repo), then
+    cancel each of its runs that is not complete. A turned-off workflow starts no new run. Revert runs Undo: Stop GitHub Actions
+    workflow, which turns the workflow back on. Cancelled runs stay cancelled. If the run fails after the change, the case
+    offers no Revert: run Undo: Stop GitHub Actions workflow by hand, with the result of the step save_workflow_state_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - github
+- alias: tc_github_actions_turn_off_workflow_and_cancel_runs_undo
+  title: 'Undo: Stop GitHub Actions workflow'
+  description: Undo for Stop GitHub Actions workflow. Turns the workflow back on when it was on before the action. It does
+    not restart the cancelled runs. Safe to run twice.
+  requires:
+  - github
+- alias: tc_github_lookup_audit_log_user_events
+  title: Get GitHub audit events
+  description: 'Search the audit log of one GitHub organization (github_org) for the events that one user (github_login) did,
+    newest first, up to 100 web events: the action, the time, the repository and the actor IP when GitHub shows it. An empty
+    list means no event. The audit log API needs GitHub Enterprise Cloud. Read only: it changes nothing.'
+  requires:
+  - github
+- alias: tc_github_lookup_user_org_role
+  title: Get GitHub org role
+  description: 'Look up the membership of one GitHub user (github_login) in one organization (github_org): the role (admin
+    or member) and the state (active or pending). is_member is false when the user is not a member and has no open invitation.
+    Read only: it changes nothing.'
+  requires:
+  - github
+- alias: tc_github_lookup_user_public_repos
+  title: List GitHub public repos
+  description: 'Look up the public repositories that one GitHub user (github_login) owns in the personal account, newest push
+    first, up to 100: the full name, the fork flag, the created time and the last push time. Use it to check for code copied
+    out of the organization. Private repositories of the user do not show. Read only: it changes nothing.'
+  requires:
+  - github
+- alias: tc_github_lookup_user_teams
+  title: List GitHub user teams
+  description: 'Look up the teams of one GitHub user (github_login) in one organization (github_org), up to 100: the team
+    slug, the name, the privacy, the user role in the team and the parent team. An empty list means the user is in no team.
+    Read only: it changes nothing.'
+  requires:
+  - github
+- alias: tc_github_org_block_user
+  title: Block GitHub user from org
+  description: 'Block one user (github_login) from the GitHub organization (github_org). A blocked user cannot open issues,
+    pull requests or comments in the org, and loses repo collaborator access. GitHub refuses to block an org member. Revert
+    runs Undo: Block GitHub user from org. If the run fails after the change, the case offers no Revert: run Undo: Block GitHub
+    user from org by hand, with the result of the step save_block_status_for_undo from the failed run as undo_state.'
+  requires:
+  - github
+- alias: tc_github_org_block_user_undo
+  title: 'Undo: Block GitHub user from org'
+  description: Undo for Block GitHub user from org. Unblocks the user when the action blocked the user. Safe to run twice.
+  requires:
+  - github
+- alias: tc_github_org_remove_member
+  title: Remove member from GitHub org
+  description: 'Remove one user (github_login) from the GitHub organization (github_org). This also cancels a pending invitation.
+    The user loses access to every private repo of the org at once. Revert runs Undo: Remove member from GitHub org. If the
+    run fails after the change, the case offers no Revert: run Undo: Remove member from GitHub org by hand, with the result
+    of the step save_role_and_teams_for_undo from the failed run as undo_state.'
+  requires:
+  - github
+- alias: tc_github_org_remove_member_undo
+  title: 'Undo: Remove member from GitHub org'
+  description: Undo for Remove member from GitHub org. Invites the user back to the org with the saved role, and adds the
+    user back to the saved teams. The user must accept the invitation. Safe to run twice.
+  requires:
+  - github
+- alias: tc_github_org_remove_self_hosted_runner
+  title: Remove runner from GitHub org
+  description: 'Remove one self-hosted runner (runner_id) from the GitHub organization (github_org). The runner gets no new
+    jobs and cannot connect again. A job that runs on it now can finish. Cannot be undone: the host must register again with
+    a new token.'
+  requires:
+  - github
+- alias: tc_github_org_revoke_fine_grained_token
+  title: Revoke GitHub fine-grained PAT
+  description: Revoke the access of one fine-grained personal access token (token_id) of one user (github_login) to the GitHub
+    organization (github_org). The token cannot reach the org resources again. The owner must create a new token. Cannot be
+    undone.
+  requires:
+  - github
+- alias: tc_github_repo_delete_deploy_key
+  title: Delete GitHub deploy key
+  description: Delete one deploy key (deploy_key_id) from one GitHub repository (github_org/github_repo). The key cannot read
+    or push to the repo again. Cannot be undone.
+  requires:
+  - github
+- alias: tc_github_repo_make_private
+  title: Make GitHub repo private
+  description: 'Set one GitHub repository (github_org/github_repo) to private. Forks that already exist stay. Revert runs
+    Undo: Make GitHub repo private. If the run fails after the change, the case offers no Revert: run Undo: Make GitHub repo
+    private by hand, with the result of the step save_visibility_for_undo from the failed run as undo_state.'
+  requires:
+  - github
+- alias: tc_github_repo_make_private_undo
+  title: 'Undo: Make GitHub repo private'
+  description: Undo for Make GitHub repo private. Sets the repository back to the visibility saved in the undo_state input
+    (public or internal). Safe to run twice.
+  requires:
+  - github
+- alias: tc_github_repo_remove_outside_collaborator
+  title: Remove GitHub collaborator
+  description: 'Remove one outside collaborator (github_login) from one GitHub repository (github_org/github_repo). Acts only
+    on users who are not org members. Revert runs Undo: Remove GitHub collaborator. If the run fails after the change, the
+    case offers no Revert: run Undo: Remove GitHub collaborator by hand, with the result of the step save_role_for_undo from
+    the failed run as undo_state.'
+  requires:
+  - github
+- alias: tc_github_repo_remove_outside_collaborator_undo
+  title: 'Undo: Remove GitHub collaborator'
+  description: Undo for Remove GitHub collaborator. Invites the user back to the repo with the saved role. The user must accept
+    the invitation. Safe to run twice.
+  requires:
+  - github
+- alias: tc_google_workspace_chrome_block_extension
+  title: Block Chrome extension
+  description: 'Block one Chrome extension (chrome.users.apps.InstallType BLOCKED) for the user''s organisational unit. Blocking
+    removes the extension from managed browsers in that unit. The block reaches every user in that unit. Revert runs Undo:
+    Block Chrome extension. If the run fails after the change, the case offers no Revert: run Undo: Block Chrome extension
+    by hand, with the result of the step save_before_for_undo from the failed run as undo_state.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_chrome_block_extension_undo
+  title: 'Undo: Block Chrome extension'
+  description: 'Undo for Block Chrome extension. Removes only this block: the saved organisational unit inherits the extension
+    setting again, or gets back the setting it had itself before the block.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_chrome_block_url
+  title: Block URL in Chrome
+  description: 'Add one URL or domain to the Chrome URL blocklist (chrome.users.UrlBlocking) of the user''s organisational
+    unit. Keeps every other blocked URL and the allowlist. The block reaches every user in that unit. Revert runs Undo: Block
+    URL in Chrome. If the run fails after the change, the case offers no Revert: run Undo: Block URL in Chrome by hand, with
+    the result of the step save_before_for_undo from the failed run as undo_state.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_chrome_block_url_undo
+  title: 'Undo: Block URL in Chrome'
+  description: Undo for Block URL in Chrome. Removes only this URL from the Chrome URL blocklist of the saved organisational
+    unit and keeps every other blocked URL. When the unit inherited its list before the block and nothing else changed, it
+    inherits again. Keeps the URL when it was blocked before the block run.
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_lookup_user_admin_roles
+  title: Get Google admin roles
+  description: 'Look up the admin role assignments of one Google Workspace user (gws_user_email), direct and through a group:
+    the role ID, the scope (the customer or one organisational unit) and the assignment ID of each. role_assignments is None
+    when the user has no admin role. Read only: it changes nothing.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_lookup_user_details
+  title: Get Google user details
+  description: 'Look up one Google Workspace user (gws_user_email) and return the profile and the security state: the name,
+    the suspended flag, the organisational unit, the created time, the last sign-in time, 2-step verification enrolled and
+    enforced, and the super admin and delegated admin flags. Read only: it changes nothing.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_lookup_user_oauth_apps
+  title: List Google user OAuth apps
+  description: 'Look up the OAuth apps that one Google Workspace user (gws_user_email) gave access to: the app name, the client
+    ID, the scopes, and whether the app is native or anonymous. oauth_apps is None when the user gave no app access. Read
+    only: it changes nothing.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_delete_app_passwords
+  title: Delete Google app passwords
+  description: 'Delete every app password (ASP) of one Google Workspace user. One-shot: there is no undo; the user must create
+    new app passwords. The delete runs in a scatter that is empty when the user has no app password, so a second run makes
+    no write.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_invalidate_backup_codes
+  title: Invalidate Google backup codes
+  description: 'Invalidate the current 2-step verification backup codes of one Google Workspace user. One-shot: there is no
+    undo; the user can generate new codes. The workflow does not read the codes back, because the codes are secrets.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_remove_admin_role
+  title: Remove Google admin role
+  description: 'Remove every direct assignment of one admin role (role_id) from one Google Workspace user. The delete runs
+    in a scatter that is empty when the user has no such assignment, so a second run makes no write. A role from a group and
+    super admin status do not change. Revert runs Undo: Remove Google admin role. If the run fails after the change, the case
+    offers no Revert: run Undo: Remove Google admin role by hand, with the result of the step save_role_assignments_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_remove_admin_role_undo
+  title: 'Undo: Remove Google admin role'
+  description: Undo for Remove Google admin role. Reads the saved role assignments from the undo_state input and creates each
+    one again with the same role, scope and organisational unit. Creates nothing when the user already has the role, so a
+    second run makes no write.
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_remove_oauth_app_access
+  title: Revoke Google OAuth app access
+  description: 'Delete every OAuth token that one Google Workspace user gave to one app (client_id), so the app loses access
+    to the user''s data. No undo: the user can grant the app again unless an admin blocks it. The write calls tokens.delete
+    when the app has a token, and tokens.list (no change) when it does not, so a second run is safe.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_require_password_change
+  title: Force Google password change
+  description: 'Set changePasswordAtNextLogin on one Google Workspace user. Open sessions stay signed in: run Sign out Google
+    user to end them. Revert runs Undo: Force Google password change. If the run fails after the change, the case offers no
+    Revert: run Undo: Force Google password change by hand, with the result of the step save_password_change_flag_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_require_password_change_undo
+  title: 'Undo: Force Google password change'
+  description: Undo for Force Google password change. Reads the saved changePasswordAtNextLogin flag from the undo_state input
+    and puts it back. Safe to run twice.
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_sign_out_all_sessions
+  title: Sign out Google user
+  description: 'Sign one Google Workspace user out of all web and device sessions and reset the sign-in cookies. One-shot:
+    there is no undo, and Google gives no read-back of sessions. The sign-out does not change the password.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_suspend
+  title: Suspend Google user
+  description: 'Suspend one Google Workspace user. Revert runs Undo: Suspend Google user. If the run fails after the change,
+    the case offers no Revert: run Undo: Suspend Google user by hand, with the result of the step save_user_suspension_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - google_workspace
+- alias: tc_google_workspace_user_suspend_undo
+  title: 'Undo: Suspend Google user'
+  description: Undo for Suspend Google user. Reads the saved suspended flag from the undo_state input and puts it back. Safe
+    to run twice.
+  requires:
+  - google_workspace
+- alias: tc_okta_api_token_revoke
+  title: Revoke Okta API token
+  description: 'Revoke one Okta admin API token (okta_api_token_id), for example a token that leaked. Every call with that
+    token fails from then on. One-shot: there is no undo; a revoked token cannot come back. The run result keeps the token
+    metadata (name, owner, created); Okta never returns the token value. Do not pass the token that the Tracecat secret okta
+    uses: the run would revoke it and every Okta action would stop.'
+  requires:
+  - okta
+- alias: tc_okta_app_deactivate
+  title: Deactivate Okta app
+  description: 'Deactivate one Okta app integration (app_id), for example a malicious or compromised app. No user can sign
+    in to the app through Okta, and Okta stops provisioning to it. The assignments stay. Revert runs Undo: Deactivate Okta
+    app. If the run fails after the change, the case offers no Revert: run Undo: Deactivate Okta app by hand, with the result
+    of the step save_app_status_for_undo from the failed run as undo_state.'
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_app_deactivate_undo
+  title: 'Undo: Deactivate Okta app'
+  description: Undo for Deactivate Okta app. Reads the saved status from the undo_state input. Activates the app again only
+    when it was active before the action. Safe to run twice.
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_identity_provider_deactivate
+  title: Deactivate Okta IdP
+  description: 'Deactivate one Okta identity provider (okta_idp_id), for example a rogue IdP that an attacker added to sign
+    in as other users. Users can no longer sign in through it. Revert runs Undo: Deactivate Okta IdP. If the run fails after
+    the change, the case offers no Revert: run Undo: Deactivate Okta IdP by hand, with the result of the step save_identity_provider_status_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_identity_provider_deactivate_undo
+  title: 'Undo: Deactivate Okta IdP'
+  description: Undo for Deactivate Okta IdP. Reads the saved status from the undo_state input. Activates the identity provider
+    again only when it was active before the action. Safe to run twice.
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_lookup_user_admin_roles
+  title: Get Okta admin roles
+  description: 'Look up the admin roles that are assigned to one Okta user (okta_user_id): the role type, the label, the assignment
+    type (user or group) and the status of each role. An empty list means the user is not an admin. Read only: it changes
+    nothing.'
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_lookup_user_details
+  title: Get Okta user details
+  description: 'Look up one Okta user (okta_user_id) and return the profile and the account status: the login, the email,
+    the name, the status, the created time, the last sign-in time and the last password change. Read only: it changes nothing.'
+  requires:
+  - okta
+- alias: tc_okta_lookup_user_groups
+  title: List Okta user groups
+  description: 'Look up the groups of one Okta user (okta_user_id): the group ID, the name, the type and the description of
+    each group, up to 200 groups. Read only: it changes nothing.'
+  requires:
+  - okta
+- alias: tc_okta_lookup_user_mfa_factors
+  title: List Okta MFA factors
+  description: 'Look up the enrolled MFA factors of one Okta user (okta_user_id): the factor type, the provider, the status,
+    the device name and the enrol time of each factor. An empty list means the user has no factor. Read only: it changes nothing.'
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_lookup_user_recent_sign_ins
+  title: List Okta recent sign-ins
+  description: 'Look up the sign-ins of one Okta user (okta_user_id) in the last 7 days, newest first, up to 100: the time,
+    the outcome, the IP address, the location, the client and the authentication steps of each sign-in. The source is the
+    Okta System Log event user.session.start. An empty list means no sign-in in 7 days. Read only: it changes nothing.'
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_network_zone_block_ip
+  title: Block IP in Okta network zone
+  description: 'Add one IP range (ip_cidr, for example 203.0.113.50/32) to an active Okta IP blocklist zone (okta_zone_id).
+    Okta then blocks every request from that range to the org. Stops when the zone is not an active IP blocklist, so the range
+    never lands in an allow zone. Revert runs Undo: Block IP in Okta network zone. If the run fails after the change, the
+    case offers no Revert: run Undo: Block IP in Okta network zone by hand, with the result of the step save_zone_addresses_for_undo
+    from the failed run as undo_state.'
+  requires:
+  - okta
+- alias: tc_okta_network_zone_block_ip_undo
+  title: 'Undo: Block IP in Okta network zone'
+  description: Undo for Block IP in Okta network zone. Removes only this IP range from the zone and keeps every other address.
+    Runs only when the block action added the range (a saved entry exists), so a range that was blocked before stays blocked.
+    Safe to run twice.
+  requires:
+  - okta
+- alias: tc_okta_user_clear_sessions_and_revoke_tokens
+  title: Sign out Okta user
+  description: 'End every Okta session of one user and revoke the OAuth access and refresh tokens that Okta issued to the
+    user. One-shot: there is no undo; the user signs in again. Okta gives no read-back of sessions, so the run relies on the
+    API success. The password and the factors do not change.'
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_user_deactivate
+  title: Deactivate Okta user
+  description: 'Deactivate one Okta user, for example after a confirmed compromise or for urgent offboarding. A deactivated
+    user cannot sign in. Okta ends the sessions and removes the password and the MFA factors. Revert runs Undo: Deactivate
+    Okta user. If the run fails after the change, the case offers no Revert: run Undo: Deactivate Okta user by hand, with
+    the result of the step save_user_status_for_undo from the failed run as undo_state.'
+  requires:
+  - okta
+- alias: tc_okta_user_deactivate_undo
+  title: 'Undo: Deactivate Okta user'
+  description: Undo for Deactivate Okta user. Reads the saved status from the undo_state input. Activates the user again only
+    when the user is deactivated now and was not deactivated before the action. Okta sends the user an activation email; the
+    user sets a new password and enrols MFA again. Stops when the user was suspended before the action. Safe to run twice.
+  requires:
+  - okta
+- alias: tc_okta_user_remove_admin_role
+  title: Remove Okta admin role
+  description: 'Remove every direct assignment of one standard Okta admin role (role_type, for example SUPER_ADMIN or READ_ONLY_ADMIN)
+    from one user. A role that comes from a group does not change; the run then fails and names that cause. Revert runs Undo:
+    Remove Okta admin role. If the run fails after the change, the case offers no Revert: run Undo: Remove Okta admin role
+    by hand, with the result of the step save_role_for_undo from the failed run as undo_state.'
+  requires:
+  - okta
+- alias: tc_okta_user_remove_admin_role_undo
+  title: 'Undo: Remove Okta admin role'
+  description: Undo for Remove Okta admin role. Gives the saved role type back to the user. Stops for a role that can have
+    targets (for example APP_ADMIN or USER_ADMIN), because a new assignment would apply to the whole org; restore those by
+    hand. Gives the role only when the user does not have it, so a second run makes no write.
+  requires:
+  - okta
+- alias: tc_okta_user_remove_all_app_assignments
+  title: Unassign all Okta apps
+  description: 'Remove every direct app assignment of one Okta user, so the user loses access to those apps through Okta.
+    Assignments that come from a group stay; remove the user from the group for those. Revert runs Undo: Unassign all Okta
+    apps. If the run fails after the change, the case offers no Revert: run Undo: Unassign all Okta apps by hand, with the
+    result of the step save_app_assignments_for_undo from the failed run as undo_state.'
+  requires:
+  - okta
+- alias: tc_okta_user_remove_all_app_assignments_undo
+  title: 'Undo: Unassign all Okta apps'
+  description: Undo for Unassign all Okta apps. Assigns each saved app to the user again, with the user name and app profile
+    saved in the undo_state input. Okta updates an existing assignment in place, so the undo is safe to run twice. Okta does
+    not return app passwords, so an app with a saved password needs a new one.
+  requires:
+  - okta
+- alias: tc_okta_user_remove_app_assignment
+  title: Unassign one Okta app
+  description: 'Remove the direct assignment of one Okta app (app_id) from one user, so the user loses access to that app
+    through Okta. An assignment that comes from a group does not change; the run then fails and names that cause. Revert runs
+    Undo: Unassign one Okta app. If the run fails after the change, the case offers no Revert: run Undo: Unassign one Okta
+    app by hand, with the result of the step save_app_assignment_for_undo from the failed run as undo_state.'
+  requires:
+  - okta
+- alias: tc_okta_user_remove_app_assignment_undo
+  title: 'Undo: Unassign one Okta app'
+  description: Undo for Unassign one Okta app. Assigns the app to the user again with the user name and app profile saved
+    in the undo_state input. Okta updates an existing assignment in place, so the undo is safe to run twice. Okta does not
+    return app passwords, so an app with a saved password needs a new one.
+  requires:
+  - okta
+- alias: tc_okta_user_remove_from_group
+  title: Remove Okta user from group
+  description: 'Remove one Okta user from one group (group_id). Apps and roles that come from the group go with it. Revert
+    runs Undo: Remove Okta user from group. If the run fails after the change, the case offers no Revert: run Undo: Remove
+    Okta user from group by hand, with the result of the step save_group_membership_for_undo from the failed run as undo_state.'
+  requires:
+  - okta
+- alias: tc_okta_user_remove_from_group_undo
+  title: 'Undo: Remove Okta user from group'
+  description: Undo for Remove Okta user from group. Adds the user back to the group saved in the undo_state input. Okta adds
+    a member only once, so the undo is safe to run twice.
+  requires:
+  - okta
+- alias: tc_okta_user_require_password_change
+  title: Force Okta password change
+  description: 'Expire the Okta password of one user, so the user must set a new password at next sign-in. One-shot: there
+    is no undo; Okta cannot un-expire a password. Open sessions stay signed in: run Sign out Okta user to end them.'
+  requires:
+  - okta
+- alias: tc_okta_user_reset_all_mfa_factors
+  title: Reset all Okta MFA factors
+  description: 'Remove every enrolled MFA factor of one Okta user, so the user must enrol again at next sign-in. One-shot:
+    there is no undo; Okta cannot restore a factor. The run result keeps the list of factors before the reset.'
+  requires:
+  - okta
+  extra_requires:
+  - okta
+- alias: tc_okta_user_suspend
+  title: Suspend Okta user
+  description: 'Suspend one Okta user. A suspended user cannot sign in, and Okta ends the user''s sessions. Revert runs Undo:
+    Suspend Okta user. If the run fails after the change, the case offers no Revert: run Undo: Suspend Okta user by hand,
+    with the result of the step save_user_status_for_undo from the failed run as undo_state.'
+  requires:
+  - okta
+- alias: tc_okta_user_suspend_undo
+  title: 'Undo: Suspend Okta user'
+  description: Undo for Suspend Okta user. Reads the saved status from the undo_state input. Unsuspends the user only when
+    the user was not suspended before the action. Safe to run twice.
+  requires:
+  - okta
+- alias: tc_runreveal_lookup_logs_domain_or_url
+  title: Find domain in RunReveal logs
+  description: 'Searches the raw events of every RunReveal log source for one domain or URL, as text. Returns one row for
+    each source, event and actor, with the event count and the first and last time seen. Zero rows means RunReveal has no
+    matching event in the window. Read only: it changes nothing.'
+  requires:
+  - runreveal
+- alias: tc_runreveal_lookup_logs_ip
+  title: Find IP in RunReveal logs
+  description: 'Searches every RunReveal log source for one IP address as the source or the destination. Returns one row for
+    each source, event and actor, with the event count and the first and last time seen. Zero rows means RunReveal has no
+    matching event in the window. Read only: it changes nothing.'
+  requires:
+  - runreveal
+- alias: tc_runreveal_lookup_logs_user
+  title: Find user in RunReveal logs
+  description: 'Searches every RunReveal log source for one user as the actor: an email, a username or an AWS ARN. Returns
+    one row for each source, event and actor, with the event count and the first and last time seen. Zero rows means RunReveal
+    has no matching event in the window. Read only: it changes nothing.'
+  requires:
+  - runreveal
+- alias: tc_socket_lookup_package_check
+  title: Check package on Socket
+  description: Look up one open source package version (package_purl, for example pkg:npm/lodash@4.17.21) in Socket. Returns
+    the Socket alerts for it, such as malware, install scripts, typosquatting or a known CVE, each with its severity and the
+    action that your Socket policy sets. Read only. The run fails when Socket returns an error, does not know the package
+    version, or has not scanned it yet. Uses the variable socket.org_slug.
+  requires:
+  - socket
+- alias: tc_sublime_lookup_messages_search
+  title: Search Sublime messages
+  description: 'Search the Sublime message groups by one of sender, subject or url. Returns the count and up to 50 matching
+    message groups. A count of 0 means no match. Read only: it changes nothing.'
+  requires:
+  - sublime
+- alias: tc_urlscan_lookup_domain_past_scans
+  title: Find domain scans on urlscan
+  description: 'Search urlscan.io for past scans of one domain (domain). Read only: it does not submit a scan, so the site
+    sees nothing. Returns up to 20 of the newest scans that your urlscan key can see. The run fails when urlscan returns an
+    error. No past scans is a valid answer, not a failure.'
+  requires:
+  - urlscan
+- alias: tc_urlscan_lookup_ip_past_scans
+  title: Find IP scans on urlscan
+  description: 'Search urlscan.io for past scans of pages served from one IP address (ip). Read only: it does not submit a
+    scan. Returns up to 20 of the newest scans that your urlscan key can see. The run fails when urlscan returns an error.
+    No past scans is a valid answer, not a failure.'
+  requires:
+  - urlscan
+- alias: tc_urlscan_lookup_url_private_scan
+  title: Scan URL privately on urlscan
+  description: 'Submit one URL (url) to urlscan.io as a private scan and return the result: the report link, the urlscan verdict,
+    the final page, and the domains, IPs, URLs and hashes that the page loaded. The scan is private, so other urlscan users
+    cannot see it. urlscan still visits the URL, so the site sees one visit from a urlscan scanner. The run fails when urlscan
+    returns an error or no finished scan. Read only: it changes nothing.'
+  requires:
+  - urlscan
+- alias: tc_virustotal_lookup_domain_report
+  title: Check domain on VirusTotal
+  description: 'Look up one domain (domain) in VirusTotal and return the reputation report: the engine verdict counts, the
+    community reputation, the registrar and the categories. Read only: it changes nothing.'
+  requires:
+  - virustotal
+- alias: tc_virustotal_lookup_file_hash_report
+  title: Check file hash on VirusTotal
+  description: 'Look up one file hash (file_hash: MD5, SHA-1 or SHA-256) in VirusTotal and return the report: the engine verdict
+    counts, the community reputation, the file type, the name and the SHA-256. A hash that VirusTotal has never seen fails
+    the run. Read only: it changes nothing.'
+  requires:
+  - virustotal
+- alias: tc_virustotal_lookup_ip_report
+  title: Check IP on VirusTotal
+  description: 'Look up one IP address (ip) in VirusTotal and return the reputation report: the engine verdict counts, the
+    community reputation, the network owner and the country. Read only: it changes nothing.'
+  requires:
+  - virustotal
+- alias: tc_virustotal_lookup_url_report
+  title: Check URL on VirusTotal
+  description: 'Look up one URL (url) in VirusTotal and return the last report: the engine verdict counts, the community reputation,
+    the final URL after redirects and the page title. Read only: it makes no change, does not submit the URL for a new scan,
+    and writes nothing to the case. A URL that VirusTotal has never scanned fails the run.'
+  requires:
+  - virustotal
 response_actions:
 - ref: tc_azure_waf_add_rate_limit_rule
 - ref: tc_azure_waf_add_rule_log_mode
@@ -522,4 +1810,116 @@ response_actions:
 - ref: tc_vercel_block_ip
 - ref: tc_vercel_enforce_rule
 - ref: tc_vercel_rule_hits
+- ref: tc_abuseipdb_lookup_ip_abuse_report
+- ref: tc_aws_agentcore_delete_credential_provider
+- ref: tc_aws_agentcore_delete_workload_identity
+- ref: tc_aws_agentcore_gateway_delete_target
+- ref: tc_aws_agentcore_memory_delete_records
+- ref: tc_aws_agentcore_runtime_delete_endpoint
+- ref: tc_aws_agentcore_runtime_stop_session
+- ref: tc_aws_agentcore_stop_code_interpreter_and_browser_sessions
+- ref: tc_aws_cognito_user_disable_and_sign_out
+- ref: tc_aws_cognito_user_pool_remove_lambda_triggers
+- ref: tc_aws_dns_firewall_block_domain
+- ref: tc_aws_ec2_block_all_network_traffic
+- ref: tc_aws_ec2_protect_from_termination
+- ref: tc_aws_ec2_remove_from_auto_scaling_group
+- ref: tc_aws_ec2_remove_from_load_balancers
+- ref: tc_aws_ec2_remove_iam_role
+- ref: tc_aws_ec2_require_imdsv2
+- ref: tc_aws_ec2_snapshot_volumes_for_evidence
+- ref: tc_aws_ec2_stop_instance
+- ref: tc_aws_iam_role_allow_only_one_assumer
+- ref: tc_aws_iam_role_block_all_actions
+- ref: tc_aws_iam_role_block_calls_outside_ip_ranges
+- ref: tc_aws_iam_role_block_existing_sessions
+- ref: tc_aws_iam_role_block_imdsv1_credentials
+- ref: tc_aws_iam_role_delete_inline_policy
+- ref: tc_aws_iam_role_limit_sessions_to_1_hour
+- ref: tc_aws_iam_role_remove_managed_policy
+- ref: tc_aws_iam_saml_provider_block_sign_in
+- ref: tc_aws_iam_saml_provider_restore_metadata
+- ref: tc_aws_iam_user_block_all_actions
+- ref: tc_aws_iam_user_block_calls_outside_ip_ranges
+- ref: tc_aws_iam_user_deactivate_access_key
+- ref: tc_aws_iam_user_delete_access_key
+- ref: tc_aws_iam_user_delete_inline_policy
+- ref: tc_aws_iam_user_remove_from_group
+- ref: tc_aws_iam_user_remove_managed_policy
+- ref: tc_aws_kms_cancel_key_deletion
+- ref: tc_aws_kms_disable_key
+- ref: tc_aws_logs_delete_subscription_filter
+- ref: tc_aws_lookup_cloudtrail_principal_activity
+- ref: tc_aws_lookup_iam_principal_attached_policies
+- ref: tc_aws_s3_allow_only_listed_principals
+- ref: tc_aws_s3_block_object_deletes
+- ref: tc_aws_s3_block_principal_from_bucket
+- ref: tc_aws_s3_block_public_access
+- ref: tc_aws_s3_block_sse_c_uploads
+- ref: tc_aws_s3_legal_hold_objects_in_prefix
+- ref: tc_aws_s3_remove_lifecycle_rule
+- ref: tc_aws_s3_restore_overwritten_objects_in_time_window
+- ref: tc_aws_s3_undelete_objects_in_time_window
+- ref: tc_aws_secretsmanager_rotate_secret
+- ref: tc_aws_vpc_block_ip_range_in_subnet
+- ref: tc_aws_vpc_endpoint_block_principal
+- ref: tc_falcon_lookup_host_details
+- ref: tc_falcon_lookup_ioc_hosts_that_saw_it
+- ref: tc_falcon_macos_delete_file
+- ref: tc_falcon_macos_kill_process
+- ref: tc_falcon_macos_remove_launchd_plist
+- ref: tc_github_actions_turn_off_workflow_and_cancel_runs
+- ref: tc_github_lookup_audit_log_user_events
+- ref: tc_github_lookup_user_org_role
+- ref: tc_github_lookup_user_public_repos
+- ref: tc_github_lookup_user_teams
+- ref: tc_github_org_block_user
+- ref: tc_github_org_remove_member
+- ref: tc_github_org_remove_self_hosted_runner
+- ref: tc_github_org_revoke_fine_grained_token
+- ref: tc_github_repo_delete_deploy_key
+- ref: tc_github_repo_make_private
+- ref: tc_github_repo_remove_outside_collaborator
+- ref: tc_google_workspace_chrome_block_extension
+- ref: tc_google_workspace_chrome_block_url
+- ref: tc_google_workspace_lookup_user_admin_roles
+- ref: tc_google_workspace_lookup_user_details
+- ref: tc_google_workspace_lookup_user_oauth_apps
+- ref: tc_google_workspace_user_delete_app_passwords
+- ref: tc_google_workspace_user_invalidate_backup_codes
+- ref: tc_google_workspace_user_remove_admin_role
+- ref: tc_google_workspace_user_remove_oauth_app_access
+- ref: tc_google_workspace_user_require_password_change
+- ref: tc_google_workspace_user_sign_out_all_sessions
+- ref: tc_google_workspace_user_suspend
+- ref: tc_okta_api_token_revoke
+- ref: tc_okta_app_deactivate
+- ref: tc_okta_identity_provider_deactivate
+- ref: tc_okta_lookup_user_admin_roles
+- ref: tc_okta_lookup_user_details
+- ref: tc_okta_lookup_user_groups
+- ref: tc_okta_lookup_user_mfa_factors
+- ref: tc_okta_lookup_user_recent_sign_ins
+- ref: tc_okta_network_zone_block_ip
+- ref: tc_okta_user_clear_sessions_and_revoke_tokens
+- ref: tc_okta_user_deactivate
+- ref: tc_okta_user_remove_admin_role
+- ref: tc_okta_user_remove_all_app_assignments
+- ref: tc_okta_user_remove_app_assignment
+- ref: tc_okta_user_remove_from_group
+- ref: tc_okta_user_require_password_change
+- ref: tc_okta_user_reset_all_mfa_factors
+- ref: tc_okta_user_suspend
+- ref: tc_runreveal_lookup_logs_domain_or_url
+- ref: tc_runreveal_lookup_logs_ip
+- ref: tc_runreveal_lookup_logs_user
+- ref: tc_socket_lookup_package_check
+- ref: tc_sublime_lookup_messages_search
+- ref: tc_urlscan_lookup_domain_past_scans
+- ref: tc_urlscan_lookup_ip_past_scans
+- ref: tc_urlscan_lookup_url_private_scan
+- ref: tc_virustotal_lookup_domain_report
+- ref: tc_virustotal_lookup_file_hash_report
+- ref: tc_virustotal_lookup_ip_report
+- ref: tc_virustotal_lookup_url_report
 tables: []

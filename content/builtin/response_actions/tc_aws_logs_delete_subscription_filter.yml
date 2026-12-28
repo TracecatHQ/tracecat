@@ -1,0 +1,17 @@
+version: 1
+type: response_action
+ref: tc_aws_logs_delete_subscription_filter
+workflow_alias: tc_aws_logs_delete_subscription_filter
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-OE
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: logs
+    method_name: describe_subscription_filters
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      logGroupName: ${{ FN.regex_extract(':log-group:([^:]+)', TRIGGER.aws_resource_arn) }}
+      filterNamePrefix: ${{ TRIGGER.filter_name }}

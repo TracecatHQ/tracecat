@@ -1,0 +1,128 @@
+type: workflow
+version: 1
+alias: tc_okta_identity_provider_deactivate
+definition:
+  title: Deactivate Okta IdP
+  description: 'Deactivate one Okta identity provider (okta_idp_id), for example a rogue IdP that an attacker added to sign
+    in as other users. Users can no longer sign in through it. Revert runs Undo: Deactivate Okta IdP. If the run fails after
+    the change, the case offers no Revert: run Undo: Deactivate Okta IdP by hand, with the result of the step save_identity_provider_status_for_undo
+    from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      okta_idp_id:
+        type: str
+        description: The Okta identity provider ID, for example 0oa1abcd2EFGH3ijk4l5. The System Log event system.idp.lifecycle.create
+          shows it.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_idp_id
+    - case_id
+    - task_id
+  actions:
+  - ref: deactivate_identity_provider
+    description: Deactivates the identity provider. Runs once when the identity provider is active, else not at all, so a
+      second run makes no Okta call.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: deactivate_identity_provider
+      params:
+        idp_id: ${{ var.object_id }}
+    depends_on:
+    - save_identity_provider_status_for_undo
+    for_each: ${{ for var.object_id in ([TRIGGER.okta_idp_id] if ACTIONS.read_identity_provider.result.status == 'ACTIVE'
+      else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_idp_is_still_active
+    description: Fails the run when the second read does not show the status INACTIVE.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_identity_provider_again.result.status == 'INACTIVE' }}
+    depends_on:
+    - read_identity_provider_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_identity_provider
+    description: Reads the identity provider. Okta fails the call when the identity provider does not exist. Output is masked,
+      because Okta returns the IdP client secret.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_identity_provider
+      params:
+        idp_id: ${{ TRIGGER.okta_idp_id }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_identity_provider_again
+    description: Waits 2 s, then reads it again.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_identity_provider
+      params:
+        idp_id: ${{ TRIGGER.okta_idp_id }}
+    depends_on:
+    - deactivate_identity_provider
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: true
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_identity_provider_status_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ (FN.zip_map(FN.range(0, 0), FN.range(0, 0)) if (ACTIONS.read_identity_provider.result.status == 'INACTIVE')
+        else FN.zip_map([('okta_ir_identity_provider_deactivate:' + TRIGGER.okta_idp_id)], [FN.zip_map(['before', 'time'],
+        [FN.zip_map(['status'], [ACTIONS.read_identity_provider.result.status]), FN.to_isoformat(FN.utcnow())])])) }}
+    depends_on:
+    - read_identity_provider
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_identity_provider_again.result.status }}
+    before: ${{ ACTIONS.read_identity_provider.result.status }}
+    okta_idp_id: ${{ TRIGGER.okta_idp_id }}
+    undo_state: ${{ ACTIONS.save_identity_provider_status_for_undo.result }}

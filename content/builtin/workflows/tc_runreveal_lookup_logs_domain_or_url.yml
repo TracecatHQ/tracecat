@@ -1,0 +1,97 @@
+type: workflow
+version: 1
+alias: tc_runreveal_lookup_logs_domain_or_url
+definition:
+  title: Find domain in RunReveal logs
+  description: 'Searches the raw events of every RunReveal log source for one domain or URL, as text. Returns one row for
+    each source, event and actor, with the event count and the first and last time seen. Zero rows means RunReveal has no
+    matching event in the window. Read only: it changes nothing.'
+  entrypoint:
+    expects:
+      domain_or_url:
+        type: str
+        description: The domain or URL to search for, for example example.com. The search is a case-sensitive text match on
+          the raw event.
+        enum: null
+        optional: null
+      days:
+        type: int
+        description: 'How many days back to search. Default 7. Example: 7.'
+        enum: null
+        optional: null
+        default: 7
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - domain_or_url
+    - days
+    - case_id
+    - task_id
+  actions:
+  - ref: look_up_domain_or_url_in_logs
+    description: Queries the RunReveal Logs API (no RunReveal integration action exists). Matches the text in rawLog of the
+      logs table.
+    action: core.http_request
+    args:
+      method: POST
+      url: https://api.runreveal.com/logs/query/v2
+      headers:
+        Authorization: Basic ${{ SECRETS.runreveal.RUNREVEAL_API_TOKEN }}
+        Content-Type: application/json
+      payload:
+        query: SELECT sourceType, eventName, actor['email'] AS actor_email, actor['username'] AS actor_username, srcIP, count()
+          AS events, min(eventTime) AS first_seen, max(eventTime) AS last_seen FROM logs WHERE receivedAt >= now() - toIntervalDay({days:UInt32})
+          AND rawLog LIKE concat('%', {value:String}, '%') GROUP BY sourceType, eventName, actor_email, actor_username, srcIP
+          ORDER BY last_seen DESC LIMIT 100
+        source: api
+        limit: 100
+        parameters:
+          value: ${{ TRIGGER.domain_or_url }}
+          days: ${{ TRIGGER.days -> str }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: 'Fails when RunReveal returns a query error or no result. Zero rows is a valid answer: RunReveal has no matching
+      event in the window.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_domain_or_url_in_logs.result.data.success == True && ACTIONS.look_up_domain_or_url_in_logs.result.data.result.error
+        == '' && ACTIONS.look_up_domain_or_url_in_logs.result.data.result.rows != None }}
+    depends_on:
+    - look_up_domain_or_url_in_logs
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    domain_or_url: ${{ TRIGGER.domain_or_url }}
+    days: ${{ TRIGGER.days }}
+    events_found: ${{ ACTIONS.look_up_domain_or_url_in_logs.result.data.result.resultCount }}
+    columns: ${{ ACTIONS.look_up_domain_or_url_in_logs.result.data.result.columns }}
+    rows: ${{ ACTIONS.look_up_domain_or_url_in_logs.result.data.result.rows }}

@@ -1,0 +1,18 @@
+version: 1
+type: response_action
+ref: tc_github_org_block_user
+workflow_alias: tc_github_org_block_user
+icon: logo:tools.github
+classification:
+  defend:
+  - D3-AL
+check:
+  action: tools.github.list_blocked_users
+  args:
+    org: ${{ TRIGGER.github_org }}
+revert:
+  workflow_alias: tc_github_org_block_user_undo
+  args:
+    github_org: ${{ TRIGGER.github_org }}
+    github_login: ${{ TRIGGER.github_login }}
+    undo_state: ${{ RUN.result.undo_state }}

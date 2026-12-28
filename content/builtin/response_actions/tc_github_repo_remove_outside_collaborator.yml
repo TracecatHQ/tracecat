@@ -1,0 +1,21 @@
+version: 1
+type: response_action
+ref: tc_github_repo_remove_outside_collaborator
+workflow_alias: tc_github_repo_remove_outside_collaborator
+icon: logo:tools.github
+classification:
+  defend:
+  - D3-UAP
+check:
+  action: tools.github.list_repository_collaborators
+  args:
+    owner: ${{ TRIGGER.github_org }}
+    repo: ${{ TRIGGER.github_repo }}
+    affiliation: outside
+revert:
+  workflow_alias: tc_github_repo_remove_outside_collaborator_undo
+  args:
+    github_org: ${{ TRIGGER.github_org }}
+    github_repo: ${{ TRIGGER.github_repo }}
+    github_login: ${{ TRIGGER.github_login }}
+    undo_state: ${{ RUN.result.undo_state }}

@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_falcon_lookup_ioc_hosts_that_saw_it
+workflow_alias: tc_crowdstrike_lookup_ioc_hosts_that_saw_it
+icon: logo:tools.crowdstrike

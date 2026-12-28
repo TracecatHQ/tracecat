@@ -5,6 +5,12 @@ workflow_alias: tc_outlook_move_message
 classification:
   defend:
   - D3-ER
+check:
+  action: tools.microsoft_outlook.get_message
+  args:
+    mailbox_user_id: ${{ TRIGGER.mailbox_email }}
+    messageId: ${{ RUN.result.moved_message_id || TRIGGER.outlook_message_id }}
+    select: id,parentFolderId
 revert:
   workflow_alias: tc_outlook_restore_message
   args:

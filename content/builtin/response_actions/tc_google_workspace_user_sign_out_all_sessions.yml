@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_google_workspace_user_sign_out_all_sessions
+workflow_alias: tc_google_workspace_user_sign_out_all_sessions
+icon: logo:tools.google_directory
+classification:
+  defend:
+  - D3-ST

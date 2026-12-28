@@ -369,7 +369,16 @@ def validate_manifest(
 
         validate_workflow_target(spec, "target")
         validate_workflow_target(spec.revert, "revert")
-        validate_workflow_target(spec.check, "check")
+        # A check may also call one registry action, such as a read-only lookup.
+        if spec.check is not None and spec.check.action is None:
+            validate_workflow_target(spec.check, "check")
+        elif spec.check is not None and (
+            spec.check.workflow_id is not None or spec.check.agent is not None
+        ):
+            problems.append(
+                f"response action {ref!r}: check must target a workflow_alias "
+                "or an action"
+            )
 
     for table in manifest.tables:
         if not table.name.startswith(BUILTIN_NAME_PREFIX):

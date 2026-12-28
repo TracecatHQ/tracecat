@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_github_lookup_user_public_repos
+workflow_alias: tc_github_lookup_user_public_repos
+icon: logo:tools.github

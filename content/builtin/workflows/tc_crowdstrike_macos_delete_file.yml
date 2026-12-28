@@ -1,0 +1,131 @@
+type: workflow
+version: 1
+alias: tc_crowdstrike_macos_delete_file
+definition:
+  title: Delete macOS file via Falcon
+  description: 'Deletes one regular file on a macOS host with Falcon Real Time Response. One-shot, no undo: the run result
+    keeps the size and SHA-256.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      crowdstrike_aid:
+        type: str
+        description: The Falcon host ID (AID), 32 hex characters, for example 0123456789abcdef0123456789abcdef.
+        enum: null
+        optional: null
+      file_path:
+        type: str
+        description: 'The full path of the file. Example: /Users/alice/Downloads/invoice.app/Contents/MacOS/invoice.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - crowdstrike_aid
+    - file_path
+    - case_id
+    - task_id
+  actions:
+  - ref: open_rtr_session_on_host
+    description: Opens a Real Time Response session on the host. Does not queue for an offline host.
+    action: tools.crowdstrike.start_rtr_batch_session
+    args:
+      host_ids:
+      - ${{ TRIGGER.crowdstrike_aid }}
+      queue_offline: false
+      timeout: 60
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_file_if_regular_file
+    description: Deletes the file only when it is a regular file (no folder, no link). A file that is gone counts as done.
+      Prints the size and SHA-256 before the delete.
+    action: tools.crowdstrike.run_rtr_batch_admin_command
+    args:
+      base_command: runscript
+      batch_id: ${{ ACTIONS.open_rtr_session_on_host.result.body.batch_id }}
+      command_string: "runscript -Raw=```T=$(echo '${{ FN.to_base64(TRIGGER.file_path) }}' | /usr/bin/base64 -D)\nif [ \"\
+        $(uname)\" != Darwin ]; then echo \"TRACECAT_APPLY refused not_macos ;\"; echo \"TRACECAT_BEFORE refused ;\"; echo\
+        \ \"TRACECAT_AFTER refused ;\"; exit 0; fi\ncase \"$T\" in /*) ;; *) echo \"TRACECAT_APPLY refused not_absolute ;\"\
+        ; exit 0;; esac\nif [ -L \"$T\" ]; then echo \"TRACECAT_BEFORE symlink ;\"; echo \"TRACECAT_APPLY refused not_regular_file\
+        \ ;\"\nelif [ ! -e \"$T\" ]; then echo \"TRACECAT_BEFORE absent ;\"; echo \"TRACECAT_APPLY skipped ;\"\nelif [ ! -f\
+        \ \"$T\" ]; then echo \"TRACECAT_BEFORE not_regular_file ;\"; echo \"TRACECAT_APPLY refused not_regular_file ;\"\n\
+        else echo \"TRACECAT_BEFORE present ;\"; echo \"TRACECAT_SIZE $(stat -f %z \"$T\") ;\"; echo \"TRACECAT_SHA256 $(shasum\
+        \ -a 256 \"$T\" | cut -d\" \" -f1) ;\"\n  rm -f -- \"$T\" && echo \"TRACECAT_APPLY deleted ;\" || echo \"TRACECAT_APPLY\
+        \ failed ;\"; fi``` -Timeout=60"
+      timeout: 90
+    depends_on:
+    - open_rtr_session_on_host
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_file_again
+    description: Checks whether the path still exists.
+    action: tools.crowdstrike.run_rtr_batch_admin_command
+    args:
+      base_command: runscript
+      batch_id: ${{ ACTIONS.open_rtr_session_on_host.result.body.batch_id }}
+      command_string: 'runscript -Raw=```T=$(echo ''${{ FN.to_base64(TRIGGER.file_path) }}'' | /usr/bin/base64 -D)
+
+        if [ "$(uname)" != Darwin ]; then echo "TRACECAT_APPLY refused not_macos ;"; echo "TRACECAT_BEFORE refused ;"; echo
+        "TRACECAT_AFTER refused ;"; exit 0; fi
+
+        if [ -e "$T" ] || [ -L "$T" ]; then echo "TRACECAT_AFTER present ;"; else echo "TRACECAT_AFTER absent ;"; fi``` -Timeout=60'
+      timeout: 90
+    depends_on:
+    - delete_file_if_regular_file
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_change_was_refused_or_file_still_exists
+    description: Fails when the delete was refused (wrong OS, relative path, not a regular file), the host did not answer,
+      or the path still exists.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('TRACECAT_APPLY ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.delete_file_if_regular_file.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')) != 'refused' && FN.regex_extract('TRACECAT_AFTER ([a-z_]+)', (FN.lookup(FN.lookup(ACTIONS.read_file_again.result.body.combined.resources,
+        TRIGGER.crowdstrike_aid), 'stdout') || '')) == 'absent' }}
+    depends_on:
+    - read_file_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    host: ${{ TRIGGER.crowdstrike_aid }}
+    after: ${{ FN.lookup(FN.lookup(ACTIONS.read_file_again.result.body.combined.resources, TRIGGER.crowdstrike_aid), 'stdout')
+      }}
+    change: ${{ FN.lookup(FN.lookup(ACTIONS.delete_file_if_regular_file.result.body.combined.resources, TRIGGER.crowdstrike_aid),
+      'stdout') }}

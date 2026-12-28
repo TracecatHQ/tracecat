@@ -1,0 +1,22 @@
+version: 1
+type: response_action
+ref: tc_aws_kms_disable_key
+workflow_alias: tc_aws_kms_disable_key
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-CR
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: kms
+    method_name: describe_key
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      KeyId: ${{ TRIGGER.aws_resource_arn }}
+revert:
+  workflow_alias: tc_aws_kms_disable_key_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    undo_state: ${{ RUN.result.undo_state }}

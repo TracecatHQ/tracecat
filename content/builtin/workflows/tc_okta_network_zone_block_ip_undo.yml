@@ -1,0 +1,160 @@
+type: workflow
+version: 1
+alias: tc_okta_network_zone_block_ip_undo
+definition:
+  title: 'Undo: Block IP in Okta network zone'
+  description: Undo for Block IP in Okta network zone. Removes only this IP range from the zone and keeps every other address.
+    Runs only when the block action added the range (a saved entry exists), so a range that was blocked before stays blocked.
+    Safe to run twice.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      okta_zone_id:
+        type: str
+        description: 'The zone ID that the block action used. Example: nzo1abcd2EFGH3ijk4l5.'
+        enum: null
+        optional: null
+      ip_cidr:
+        type: str
+        description: 'The IP range that the block action used. Example: 203.0.113.50/32.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_zone_addresses_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_zone_id
+    - ip_cidr
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_nothing_saved_run_the_block_action_first
+    description: Fails when undo_state holds no saved entry for this zone and range. The block action saves an entry only
+      when it adds the range.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_network_zone_block_ip:'
+        + TRIGGER.okta_zone_id + ':' + TRIGGER.ip_cidr)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_zone
+    description: Reads the network zone.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_network_zone
+      params:
+        zone_id: ${{ TRIGGER.okta_zone_id }}
+    depends_on:
+    - stop_if_nothing_saved_run_the_block_action_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: keep_other_addresses
+    description: Keeps every zone address except this range.
+    action: core.transform.filter
+    args:
+      items: ${{ ACTIONS.read_zone.result.gateways }}
+      python_lambda: '${{ ''lambda x: x["value"] != '' + FN.serialize_json(TRIGGER.ip_cidr) }}'
+    depends_on:
+    - read_zone
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_ip_from_zone
+    description: Writes the zone back without this range. Runs once when the range is in the zone, else not at all. Okta rejects
+      an IP zone with no address, so the range cannot be the last one.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      method: PUT
+      payload:
+        gateways: ${{ ACTIONS.keep_other_addresses.result }}
+        name: ${{ ACTIONS.read_zone.result.name }}
+        type: IP
+        usage: ${{ ACTIONS.read_zone.result.usage }}
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/zones/${{ TRIGGER.okta_zone_id }}
+    depends_on:
+    - keep_other_addresses
+    for_each: ${{ for var.ip_cidr in ([TRIGGER.ip_cidr] if FN.is_in(TRIGGER.ip_cidr, ACTIONS.read_zone.result.gateways[*].value)
+      else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_zone_again
+    description: Waits 2 s, then reads the zone again.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: get_network_zone
+      params:
+        zone_id: ${{ TRIGGER.okta_zone_id }}
+    depends_on:
+    - remove_ip_from_zone
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_ip_is_still_in_zone
+    description: Fails the run when the second read still shows the range.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(TRIGGER.ip_cidr, ACTIONS.read_zone_again.result.gateways[*].value) }}
+    depends_on:
+    - read_zone_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_zone_again.result.gateways }}
+    ip_cidr: ${{ TRIGGER.ip_cidr }}
+    zone_id: ${{ TRIGGER.okta_zone_id }}

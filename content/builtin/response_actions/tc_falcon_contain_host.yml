@@ -5,6 +5,10 @@ workflow_alias: tc_crowdstrike_contain_host
 classification:
   defend:
   - D3-NI
+check:
+  workflow_alias: tc_crowdstrike_lookup_host_details
+  args:
+    crowdstrike_aid: ${{ TRIGGER.crowdstrike_aid }}
 revert:
   workflow_alias: tc_crowdstrike_lift_containment
   args:

@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_github_lookup_user_teams
+workflow_alias: tc_github_lookup_user_teams
+icon: logo:tools.github
