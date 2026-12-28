@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 from tracecat.concurrency import rejoin_future_through_cancellation
+from tracecat.logger import logger
 
 _PID_NAMESPACE_AVAILABLE: bool | None = None
 _PID_NAMESPACE_PROBE_ERROR: str | None = None
@@ -23,19 +24,71 @@ _PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS = 0.1
 _PROCESS_EXIT_POLL_INTERVAL_SECONDS = 0.01
 
 
-async def terminate_process_group(process: asyncio.subprocess.Process) -> None:
+async def _wait_for_exit(
+    process: asyncio.subprocess.Process,
+    timeout: float,
+) -> bool:
+    """Poll ``process.returncode`` until the leader exits or ``timeout`` elapses.
+
+    Avoids ``process.wait()`` during the grace window because asyncio's
+    ``wait()`` also waits for output pipes to close, which a surviving
+    descendant holding stdout/stderr would delay until the hard kill runs.
+    """
+    if process.returncode is not None:
+        return True
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    fast_deadline = loop.time() + _PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS
+    while process.returncode is None:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return False
+        interval = (
+            _PROCESS_EXIT_FAST_POLL_INTERVAL_SECONDS
+            if loop.time() < fast_deadline
+            else _PROCESS_EXIT_POLL_INTERVAL_SECONDS
+        )
+        await asyncio.sleep(min(interval, remaining))
+    return True
+
+
+async def terminate_process_group(
+    process: asyncio.subprocess.Process,
+    *,
+    grace_seconds: float = 0.0,
+) -> None:
     """Kill and reap a subprocess session, including any surviving descendants.
 
     The subprocess must have been started with ``start_new_session=True``, which
     makes its PID the process-group ID. Calling this after normal completion is
     intentional: a subprocess can exit while leaving background descendants
     alive.
+
+    When ``grace_seconds > 0`` and the leader is still running, sends
+    ``SIGTERM`` to the leader first so supervisors like ``nsjail`` can kill and
+    reap their jailed children and remove per-jail cgroups cleanly before
+    falling back to ``SIGKILL`` on the process group.
     """
+    if grace_seconds > 0 and process.returncode is None:
+        try:
+            os.kill(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        else:
+            if not await _wait_for_exit(process, grace_seconds):
+                logger.warning(
+                    "Process did not exit after SIGTERM; falling back to SIGKILL",
+                    pid=process.pid,
+                    grace_seconds=grace_seconds,
+                )
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
     if process.returncode is None:
+        # Use os.kill rather than process.kill(): on CPython 3.12,
+        # Popen.send_signal calls Popen.poll() (waitpid WNOHANG), which can
+        # race with PidfdChildWatcher and steal the exit status.
         with suppress(ProcessLookupError):
-            process.kill()
+            os.kill(process.pid, signal.SIGKILL)
     await process.wait()
 
 

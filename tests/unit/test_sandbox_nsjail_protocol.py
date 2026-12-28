@@ -6,7 +6,11 @@ import asyncio
 import contextlib
 import errno
 import io
+import os
+import signal
+import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, BinaryIO, NoReturn, cast
 from unittest.mock import AsyncMock
@@ -444,6 +448,7 @@ async def test_workload_start_proof_is_scoped_to_each_nsjail_invocation(
         process: object,
         *,
         timeout: float,
+        terminate: object = None,
     ) -> tuple[bytes, bytes]:
         nonlocal invocation
         invocation += 1
@@ -888,3 +893,155 @@ async def test_nsjail_executor_cancel_during_result_decode_rejoins_worker(
             await task
 
     assert decode_finished.is_set()
+
+
+@pytest.mark.parametrize("mode", ["cancel", "timeout"])
+@pytest.mark.anyio
+async def test_invoke_nsjail_stop_sends_sigterm_so_supervisor_reaps_child(
+    tmp_path: Path,
+    mode: str,
+) -> None:
+    """Cancelling or timing out invoke_nsjail lets nsjail reap its jailed child."""
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    child_pid_file = tmp_path / "child.pid"
+    child_pid_tmp = tmp_path / "child.pid.tmp"
+    reaped_marker = tmp_path / "reaped"
+
+    fake_nsjail = tmp_path / "fake-nsjail"
+    fake_nsjail.write_text(
+        "\n".join(
+            [
+                f"#!{sys.executable}",
+                "import os, signal, subprocess, sys, time",
+                "from pathlib import Path",
+                "child = subprocess.Popen(",
+                "    [sys.executable, '-c', 'import time; time.sleep(10)'],",
+                "    start_new_session=True,",
+                ")",
+                "def on_sigterm(_signum, _frame):",
+                "    try:",
+                "        os.kill(child.pid, signal.SIGKILL)",
+                "    except ProcessLookupError:",
+                "        pass",
+                "    child.wait()",
+                f"    Path({str(reaped_marker)!r}).write_text('reaped')",
+                "    os._exit(137)",
+                "signal.signal(signal.SIGTERM, on_sigterm)",
+                f"Path({str(child_pid_tmp)!r}).write_text(str(child.pid))",
+                f"os.replace({str(child_pid_tmp)!r}, {str(child_pid_file)!r})",
+                "while True:",
+                "    time.sleep(1)",
+            ]
+        )
+        + "\n"
+    )
+    fake_nsjail.chmod(0o755)
+
+    sibling = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import sys, time; time.sleep(0.15); sys.exit(42)",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    child_pid: int | None = None
+    try:
+        if mode == "cancel":
+            task = asyncio.create_task(
+                invoke_nsjail(
+                    nsjail_path=fake_nsjail,
+                    job_dir=job_dir,
+                    config_text="mode: ONCE",
+                    env={},
+                    timeout_seconds=30.0,
+                    timeout_message="timed out",
+                )
+            )
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not child_pid_file.exists():
+                await asyncio.sleep(0.01)
+            assert child_pid_file.exists(), "fake nsjail did not spawn child"
+            child_pid = int(child_pid_file.read_text().strip())
+
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            with pytest.raises(SandboxTimeoutError, match="timed out"):
+                await invoke_nsjail(
+                    nsjail_path=fake_nsjail,
+                    job_dir=job_dir,
+                    config_text="mode: ONCE",
+                    env={},
+                    timeout_seconds=1.5,
+                    timeout_message="timed out",
+                )
+            assert child_pid_file.exists(), "fake nsjail did not spawn child"
+            child_pid = int(child_pid_file.read_text().strip())
+
+        assert reaped_marker.exists(), (
+            "fake nsjail did not receive SIGTERM to reap child"
+        )
+        assert not (job_dir / "nsjail.cfg").exists()
+        assert await sibling.wait() == 42
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            pytest.fail(f"out-of-session child {child_pid} survived")
+    finally:
+        if child_pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child_pid, signal.SIGKILL)
+        if sibling.returncode is None:
+            sibling.kill()
+            await sibling.wait()
+
+
+@pytest.mark.anyio
+async def test_invoke_nsjail_normal_exit_does_not_send_sigterm(
+    tmp_path: Path,
+) -> None:
+    """Normal exit preserves exit code and never sends SIGTERM to nsjail."""
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    sigterm_marker = tmp_path / "got-sigterm"
+
+    fake_nsjail = tmp_path / "fake-nsjail-normal"
+    fake_nsjail.write_text(
+        "\n".join(
+            [
+                f"#!{sys.executable}",
+                "import signal, sys",
+                "from pathlib import Path",
+                "def on_sigterm(_signum, _frame):",
+                f"    Path({str(sigterm_marker)!r}).write_text('sigterm')",
+                "signal.signal(signal.SIGTERM, on_sigterm)",
+                "sys.stdout.write('ok\\n')",
+                "sys.stdout.flush()",
+                "sys.exit(7)",
+            ]
+        )
+        + "\n"
+    )
+    fake_nsjail.chmod(0o755)
+
+    completed = await invoke_nsjail(
+        nsjail_path=fake_nsjail,
+        job_dir=job_dir,
+        config_text="mode: ONCE",
+        env={},
+        timeout_seconds=5.0,
+        timeout_message="timed out",
+    )
+
+    assert completed.returncode == 7
+    assert completed.stdout == b"ok\n"
+    assert completed.nsjail_signaled is False
+    assert not sigterm_marker.exists()

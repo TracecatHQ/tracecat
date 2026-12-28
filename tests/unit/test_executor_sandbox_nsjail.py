@@ -54,9 +54,21 @@ from tracecat.executor.schemas import (
 from tracecat.executor.secret_preprocessors import SecretEnvProjection
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.sandbox.executor import ActionSandboxConfig, NsjailExecutor
+from tracecat.sandbox.cgroup import sandbox_cgroup
+from tracecat.sandbox.exceptions import SandboxTimeoutError
+from tracecat.sandbox.executor import (
+    _WORKLOAD_LAUNCHER_NAME,
+    _WORKLOAD_LAUNCHER_SCRIPT,
+    _WORKLOAD_STARTED_MARKER,
+    ActionSandboxConfig,
+    NsjailExecutor,
+)
 from tracecat.sandbox.networking import NSTUN_GATEWAY_IP4, write_sandbox_network_files
 from tracecat.sandbox.nsjail_protocol import NsjailCompletedProcess, invoke_nsjail
+from tracecat.sandbox.subprocess_loop import (
+    shutdown_subprocess_loop,
+    start_subprocess_loop,
+)
 from tracecat.sandbox.types import (
     ResourceLimits,
     SandboxConfig,
@@ -91,6 +103,7 @@ class SmokeCase(StrEnum):
     NSJAIL_NETWORK_POLICY = "nsjail-network-policy"
     NSJAIL_SOCKET_BUDGET = "nsjail-socket-budget"
     NSJAIL_FATAL_SIGNAL = "nsjail-fatal-signal"
+    NSJAIL_STOP_NO_ZOMBIES = "nsjail-stop-no-zombies"
     NSJAIL_CURRENT_BUILTIN = "nsjail-current-builtin"
 
     @property
@@ -1089,6 +1102,154 @@ async def _run_nsjail_fatal_signal_smoke_case(tmp_path: Path) -> None:
     assert result.error == "Sandbox host stopped before the workload finished"
 
 
+def _list_proc_zombies() -> set[tuple[int, int, str]]:
+    zombies: set[tuple[int, int, str]] = set()
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return zombies
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            status_text = (entry / "status").read_text()
+        except OSError:
+            continue
+        fields: dict[str, str] = {}
+        for line in status_text.splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                fields[key.strip()] = value.strip()
+        if fields.get("State", "").startswith("Z"):
+            zombies.add(
+                (
+                    int(entry.name),
+                    int(fields.get("PPid", "-1")),
+                    fields.get("Name", "?"),
+                )
+            )
+    return zombies
+
+
+async def _run_nsjail_stop_no_zombies_smoke_case(tmp_path: Path) -> None:
+    """Cancelling or timing out real NsJail leaves no zombies or leaked cgroups."""
+    smoke_case = SmokeCase.NSJAIL_STOP_NO_ZOMBIES
+    if reason := _missing_prerequisite(smoke_case):
+        _skip_smoke(reason)
+
+    cgroup_root = sandbox_cgroup()
+    executor = NsjailExecutor(cgroup_mount=cgroup_root)
+    zombies_before = _list_proc_zombies()
+    cgroups_before = {
+        p.name
+        for p in cgroup_root.iterdir()
+        if p.is_dir() and p.name.startswith("NSJAIL.")
+    }
+
+    start_subprocess_loop()
+    try:
+        # Owned sibling child running concurrently must retain its exact exit code.
+        sibling = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import sys, time; time.sleep(0.2); sys.exit(42)",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        # 1. Cancellation of a jailed workload that ignores SIGTERM, clears
+        # PR_SET_PDEATHSIG, and spawns a child inside the jail.
+        cancel_dir = tmp_path / "cancel-job"
+        cancel_dir.mkdir()
+        (cancel_dir / "wrapper.py").write_text(
+            "import ctypes, pathlib, signal, subprocess, sys, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            'ctypes.CDLL("libc.so.6").prctl(1, 0)\n'
+            'subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+            'pathlib.Path("/work/started").write_text("1")\n'
+            "time.sleep(60)\n"
+        )
+        cancel_task = asyncio.create_task(
+            executor.execute(
+                cancel_dir,
+                SandboxConfig(
+                    network=None,
+                    resources=ResourceLimits(timeout_seconds=30),
+                ),
+            )
+        )
+        for _ in range(300):
+            if (cancel_dir / "started").exists():
+                break
+            await asyncio.sleep(0.02)
+        else:
+            cancel_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await cancel_task
+            pytest.fail("cancelled sandbox workload did not start")
+
+        cancel_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancel_task
+
+        # 2. Host timeout firing before nsjail's internal time_limit.
+        timeout_dir = tmp_path / "timeout-job"
+        timeout_dir.mkdir()
+        (timeout_dir / "wrapper.py").write_text(
+            "import pathlib, time\n"
+            'pathlib.Path("/work/started").write_text("1")\n'
+            "time.sleep(60)\n"
+        )
+        timeout_cfg = SandboxConfig(
+            network=None,
+            resources=ResourceLimits(timeout_seconds=30),
+        )
+        with pytest.raises(SandboxTimeoutError):
+            await invoke_nsjail(
+                nsjail_path=executor.nsjail_path,
+                job_dir=timeout_dir,
+                config_text=executor._build_config(timeout_dir, "execute", timeout_cfg),
+                env=executor._build_env_map(timeout_cfg, "execute"),
+                timeout_seconds=0.5,
+                timeout_message="host timeout smoke",
+                workload_launcher_name=_WORKLOAD_LAUNCHER_NAME,
+                workload_launcher_script=_WORKLOAD_LAUNCHER_SCRIPT,
+                workload_started_marker=_WORKLOAD_STARTED_MARKER,
+            )
+
+        # 3. Normal exit still completes cleanly with exit code 0.
+        normal_dir = tmp_path / "normal-job"
+        normal_dir.mkdir()
+        (normal_dir / "wrapper.py").write_text(
+            "import json, pathlib\n"
+            'pathlib.Path("/work/result.json").write_text('
+            'json.dumps({"success": True, "output": "ok", "stdout": "", "stderr": ""}))\n'
+        )
+        normal_result = await executor.execute(
+            normal_dir,
+            SandboxConfig(
+                network=None,
+                resources=ResourceLimits(timeout_seconds=30),
+            ),
+        )
+        assert normal_result.success is True, normal_result
+        assert normal_result.exit_code == 0
+
+        await sibling.wait()
+        assert sibling.returncode == 42
+
+        await asyncio.sleep(0.1)
+        new_zombies = _list_proc_zombies() - zombies_before
+        new_cgroups = {
+            p.name
+            for p in cgroup_root.iterdir()
+            if p.is_dir() and p.name.startswith("NSJAIL.")
+        } - cgroups_before
+        assert new_zombies == set(), f"leaked zombies: {sorted(new_zombies)}"
+        assert new_cgroups == set(), f"leaked nsjail cgroups: {sorted(new_cgroups)}"
+    finally:
+        await shutdown_subprocess_loop()
+
+
 _CURRENT_BUILTIN_CASES = {
     SmokeCase.DIRECT_CURRENT_BUILTIN,
     SmokeCase.NSJAIL_CURRENT_BUILTIN,
@@ -1215,6 +1376,15 @@ async def test_nsjail_sigterm_is_attributed_to_the_platform(tmp_path: Path) -> N
     await _run_nsjail_fatal_signal_smoke_case(tmp_path)
 
 
+@pytest.mark.anyio
+async def test_nsjail_stop_leaves_no_zombies(tmp_path: Path) -> None:
+    smoke_case = SmokeCase.NSJAIL_STOP_NO_ZOMBIES
+    if _missing_prerequisite(smoke_case):
+        _run_executor_action_smoke_in_docker_or_skip(smoke_case)
+        return
+    await _run_nsjail_stop_no_zombies_smoke_case(tmp_path)
+
+
 @pytest.mark.parametrize(
     "smoke_case",
     [
@@ -1274,6 +1444,8 @@ def _run_smoke_from_cli(smoke_case: SmokeCase) -> None:
                 await _run_nstun_socket_budget_smoke_case(tmp_path)
             elif smoke_case is SmokeCase.NSJAIL_FATAL_SIGNAL:
                 await _run_nsjail_fatal_signal_smoke_case(tmp_path)
+            elif smoke_case is SmokeCase.NSJAIL_STOP_NO_ZOMBIES:
+                await _run_nsjail_stop_no_zombies_smoke_case(tmp_path)
             elif smoke_case in _CURRENT_BUILTIN_CASES:
                 await _run_current_builtin_smoke_case(
                     smoke_case=smoke_case,
