@@ -4,18 +4,20 @@
  * The composer's textarea holds *display* text — an agent mention reads as
  * `@Label` and a workflow command as `/Label` — while the value sent to the
  * API uses the wire token `[@Label](mention://<kind>/<id>)` for agents and
- * people, and no text at all for workflows, which travel as `workflow_id` instead. The
- * bridge between the two is a list of `MentionRange` offsets into the display
- * text, maintained as the user edits and converted by `serializeMentions` on
- * submit.
+ * people, and no text at all for workflows, which travel as `workflow_id`
+ * instead. The bridge between the two is a list of `MentionRange` offsets into
+ * the display text, maintained as the user edits and converted by
+ * `serializeMentions` on submit.
  */
 
 /**
  * What a mention points at. Distinct from the generated `MentionTargetType`,
- * which is the backend wire enum and has no workflows. `@` opens both people
- * and agents; a typed `@` reads as `agent` until a suggestion is picked.
+ * which is the backend wire enum and has no workflows.
  */
 export type MentionKind = "agent" | "user" | "workflow"
+
+/** What the user typed: `agent` for `@`, which may also list people. */
+export type MentionTrigger = Exclude<MentionKind, "user">
 
 /** A mention occupying `[start, end)` of the display text. */
 export interface MentionRange {
@@ -263,7 +265,7 @@ export interface MentionToken {
   start: number
   end: number
   query: string
-  kind: MentionKind
+  kind: MentionTrigger
 }
 
 /**
@@ -278,7 +280,7 @@ const MAX_MENTION_QUERY_LENGTH = 160
 function getTokenForKind(
   beforeCaret: string,
   caret: number,
-  kind: MentionKind
+  kind: MentionTrigger
 ): MentionToken | undefined {
   const triggerIndex = beforeCaret.lastIndexOf(MENTION_TRIGGERS[kind])
   if (triggerIndex < 0) {

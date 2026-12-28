@@ -5,12 +5,12 @@ import type { ReactNode } from "react"
 import { useMemo } from "react"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import type { MentionSection, MentionSuggestion } from "@/hooks/use-mentions"
-import type { MentionKind } from "@/lib/mentions"
+import type { MentionTrigger } from "@/lib/mentions"
 import type { CaretCoordinates } from "@/lib/textarea-caret"
 import { cn } from "@/lib/utils"
 
 const POPOVER_COPY: Record<
-  MentionKind,
+  MentionTrigger | "people",
   { loading: string; empty: string; locked: string; error: string }
 > = {
   agent: {
@@ -20,7 +20,7 @@ const POPOVER_COPY: Record<
     error: "Could not load agents. Try again.",
   },
   // `@` where it lists people, and agents when the org has them.
-  user: {
+  people: {
     loading: "Loading suggestions...",
     empty: "No matches found",
     locked: "Agent mentions are an Enterprise feature",
@@ -54,6 +54,7 @@ export function MentionPopover({
   itemCount,
   activeIndex,
   isLoading,
+  listsPeople = false,
   locked = false,
   agentsLocked = false,
   hasError = false,
@@ -62,12 +63,14 @@ export function MentionPopover({
 }: {
   open: boolean
   /** Which trigger opened the popover; picks the loading and empty copy. */
-  kind: MentionKind | undefined
+  kind: MentionTrigger | undefined
   caret: CaretCoordinates | undefined
   sections: MentionSection[]
   itemCount: number
   activeIndex: number
   isLoading: boolean
+  /** `@` lists people here, not only agents. */
+  listsPeople?: boolean
   /** Show the Enterprise lock row instead of suggestions. */
   locked?: boolean
   /** Add the agent lock row under the people list. */
@@ -86,7 +89,10 @@ export function MentionPopover({
       return { section, startIndex }
     })
   }, [sections])
-  const copy = POPOVER_COPY[kind ?? "agent"]
+  const copy =
+    POPOVER_COPY[
+      kind !== "workflow" && listsPeople ? "people" : (kind ?? "agent")
+    ]
 
   // One discriminant rather than a guard per branch: the states are mutually
   // exclusive, and re-testing `isLoading` and `locked` in every arm is how the

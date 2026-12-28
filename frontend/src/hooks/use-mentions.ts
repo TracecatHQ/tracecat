@@ -19,6 +19,7 @@ import {
   type MentionEdit,
   type MentionKind,
   type MentionRange,
+  type MentionTrigger,
   remapMentions,
   serializeMentions,
   shiftMentionsAfterPrefix,
@@ -85,7 +86,7 @@ export interface MentionSection {
 
 /** The mention query currently active at an editor caret. */
 export interface MentionQuery {
-  kind: MentionKind
+  kind: MentionTrigger
   query: string
 }
 
@@ -147,7 +148,7 @@ export interface Mentions {
   /** True when the open session's source is entitlement-locked. */
   locked: boolean
   /** Which trigger opened the popover, for its copy. */
-  kind: MentionKind | undefined
+  kind: MentionTrigger | undefined
   /** Grouped suggestions; sections with no items are omitted. */
   sections: MentionSection[]
   /** Total selectable items across every section. */
@@ -189,7 +190,7 @@ type ActiveSession = {
   start: number
   end: number
   query: string
-  kind: MentionKind
+  kind: MentionTrigger
   activeIndex: number
   caret: CaretCoordinates
 }
@@ -230,7 +231,7 @@ function resolveSourceState(
  * agents need an entitlement.
  */
 export function resolveTriggerState(
-  kind: MentionKind,
+  kind: MentionTrigger,
   sources: Pick<MentionSuggestions, "users" | "agents" | "workflows">
 ): MentionSourceState {
   if (kind === "workflow") {
@@ -326,9 +327,15 @@ export function useMentionSuggestions({
     ? resolveTriggerState(activeMention.kind, { users, agents, workflows })
     : undefined
   const locked = activeState === "locked"
+  // `@` waits for both lists, so rows don't move under the highlighted one.
+  const activeIsLoading =
+    activeMention?.kind === "workflow"
+      ? workflowsIsLoading
+      : membersLoading || presetsIsLoading
 
   const sections = useMemo<MentionSection[]>(() => {
-    if (!activeMention || activeState === "locked") {
+    // No rows while loading: the popover hides them, but Enter would pick one.
+    if (!activeMention || activeState === "locked" || activeIsLoading) {
       return []
     }
     const query = activeMention.query.toLowerCase()
@@ -376,6 +383,7 @@ export function useMentionSuggestions({
     ]
     return mentionSections.filter((section) => section.items.length > 0)
   }, [
+    activeIsLoading,
     activeMention,
     activeState,
     agents,
@@ -386,17 +394,12 @@ export function useMentionSuggestions({
   ])
 
   const isSuggesting = activeMention !== undefined && !locked
-  let isLoading = false
-  let hasError = false
-  if (isSuggesting && activeMention.kind === "workflow") {
-    isLoading = workflowsIsLoading
-  } else if (isSuggesting) {
-    // Wait for both lists, so rows don't move under the highlighted one. One
-    // list failing must not hide matches from the other.
-    isLoading = Boolean(membersLoading) || Boolean(presetsIsLoading)
-    hasError =
-      sections.length === 0 && (Boolean(membersError) || Boolean(presetsError))
-  }
+  // One list failing must not hide matches from the other.
+  const hasError =
+    isSuggesting &&
+    activeMention.kind !== "workflow" &&
+    sections.length === 0 &&
+    (Boolean(membersError) || Boolean(presetsError))
 
   return {
     users,
@@ -406,7 +409,7 @@ export function useMentionSuggestions({
     locked,
     agentsLocked:
       isSuggesting && activeMention.kind !== "workflow" && agents === "locked",
-    isLoading,
+    isLoading: isSuggesting && activeIsLoading,
     hasError,
   }
 }
@@ -581,7 +584,7 @@ export function useMentions({
       }
       setSession(undefined)
       const config =
-        suggestion.kind === "agent" ? agentsConfig : workflowsConfig
+        suggestion.kind === "workflow" ? workflowsConfig : agentsConfig
       commitEdit(
         applyMentionInsertion(
           getText(),

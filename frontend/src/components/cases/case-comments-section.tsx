@@ -1147,6 +1147,7 @@ function CommentComposer({
                   activeIndex={mentions.activeIndex}
                   isLoading={mentions.isLoading}
                   locked={mentions.locked}
+                  listsPeople={mentions.users === "enabled"}
                   agentsLocked={mentions.agentsLocked}
                   hasError={mentions.hasError}
                   onSelect={mentions.selectSuggestion}

@@ -172,6 +172,16 @@ describe("people mentions", () => {
     expect(renderSuggestions("nobody").hasError).toBe(true)
   })
 
+  it("offers no rows to pick until both lists have loaded", () => {
+    mockUseWorkspaceMembers.mockReturnValue({ members })
+    mockUseAgentPresets.mockReturnValue({ presetsIsLoading: true })
+
+    const { isLoading, sections } = renderSuggestions("")
+
+    expect(isLoading).toBe(true)
+    expect(sections).toEqual([])
+  })
+
   it("does not load members on a surface without people mentions", () => {
     mockUseAgentPresets.mockReturnValue({ presets })
 

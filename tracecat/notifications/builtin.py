@@ -7,12 +7,15 @@ types here.
 
 from __future__ import annotations
 
+import html
+import re
 import uuid
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only, raiseload
 
 from tracecat.cases.mentions import render_mentions_as_text
 from tracecat.db.models import Case, CaseComment
@@ -106,6 +109,19 @@ class MessageType(NotificationType[MessagePayload]):
         return Rendered(title=payload.title, body=payload.body, link=payload.link)
 
 
+# Characters the comment editor escapes with a backslash when it saves Markdown.
+_MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
+
+
+def _comment_text(content: str) -> str:
+    """A comment as inbox text, which is shown as is and not as Markdown.
+
+    Undoes the editor's escaping, so ``file\\_name`` reads ``file_name``.
+    """
+    text = render_mentions_as_text(content)
+    return html.unescape(_MARKDOWN_ESCAPE.sub(r"\1", text))
+
+
 class UserMentionedPayload(BaseModel):
     """People mentioned in one case comment."""
 
@@ -139,9 +155,9 @@ class CaseUserMentionedType(NotificationType[UserMentionedPayload]):
         payload: UserMentionedPayload,
     ) -> Rendered:
         case = await session.scalar(
-            select(Case).where(
-                Case.workspace_id == workspace_id, Case.id == payload.case_id
-            )
+            select(Case)
+            .options(load_only(Case.id, Case.case_number, Case.summary), raiseload("*"))
+            .where(Case.workspace_id == workspace_id, Case.id == payload.case_id)
         )
         if case is None:
             return Rendered(title="Mentioned you in a deleted case")
@@ -155,7 +171,7 @@ class CaseUserMentionedType(NotificationType[UserMentionedPayload]):
         )
         return Rendered(
             title=f"Mentioned you in {case.short_id}: {case.summary}",
-            body=render_mentions_as_text(content) if content else None,
+            body=_comment_text(content) if content else None,
             link=f"/workspaces/{workspace_id}/cases/{case.id}?tab=comments",
         )
 

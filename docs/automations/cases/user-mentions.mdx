@@ -43,6 +43,9 @@ Write the mention in the comment's `content` as `[@Name](mention://user/<user_id
 
 The user ID must belong to a current member of the workspace. Tracecat leaves any other mention as plain text.
 
+A mention written by a workflow notifies the person in Tracecat but does not start case triggers.
+To reach them elsewhere, add that step to the same workflow.
+
 ## Notify people outside Tracecat
 
 Each comment that mentions people adds one `user_mentioned` case event.

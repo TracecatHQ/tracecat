@@ -12,7 +12,7 @@ import {
 } from "@/hooks/use-mentions"
 import {
   getMentionToken,
-  type MentionKind,
+  type MentionTrigger,
   mentionDisplayText,
 } from "@/lib/mentions"
 import type { CaretCoordinates } from "@/lib/textarea-caret"
@@ -33,7 +33,7 @@ interface TiptapMentionSession {
   from: number
   to: number
   query: string
-  kind: MentionKind
+  kind: MentionTrigger
   activeIndex: number
   caret: CaretCoordinates
 }
@@ -54,8 +54,7 @@ export interface TiptapMentions {
   isOpen: boolean
   locked: boolean
   agentsLocked: boolean
-  /** Which copy the popover shows; `user` when `@` also lists people. */
-  kind: MentionKind | undefined
+  kind: MentionTrigger | undefined
   sections: ReturnType<typeof useMentionSuggestions>["sections"]
   itemCount: number
   activeIndex: number
@@ -150,8 +149,9 @@ function deleteMentionBeforeCaret(editor: Editor): boolean {
  * TipTap-native adapter for people, agent and workflow comment mentions.
  *
  * Selected people and agents are link marks whose Markdown is the persisted
- * `mention://user/...` or `mention://agent/...` token. Selected workflows use a transient link scheme
- * that is removed by `serialize` and returned as the API's `workflow_id`.
+ * `mention://user/...` or `mention://agent/...` token. Selected workflows use a
+ * transient link scheme that is removed by `serialize` and returned as the
+ * API's `workflow_id`.
  */
 export function useTiptapMentions({
   editor,
@@ -375,8 +375,6 @@ export function useTiptapMentions({
     [editor]
   )
 
-  const listsPeople = session?.kind === "agent" && users === "enabled"
-
   return {
     users,
     agents,
@@ -384,7 +382,7 @@ export function useTiptapMentions({
     isOpen,
     locked,
     agentsLocked,
-    kind: listsPeople ? "user" : session?.kind,
+    kind: session?.kind,
     sections,
     itemCount: items.length,
     activeIndex,
