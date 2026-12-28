@@ -1,0 +1,23 @@
+version: 1
+type: response_action
+ref: tc_aws_ec2_block_all_network_traffic
+workflow_alias: tc_aws_ec2_block_all_network_traffic
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-NI
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: ec2
+    method_name: describe_instances
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      InstanceIds:
+      - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+revert:
+  workflow_alias: tc_aws_ec2_block_all_network_traffic_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    undo_state: ${{ RUN.result.undo_state }}

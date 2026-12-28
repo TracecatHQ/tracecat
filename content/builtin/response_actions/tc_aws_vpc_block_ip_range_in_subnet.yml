@@ -1,0 +1,32 @@
+version: 1
+type: response_action
+ref: tc_aws_vpc_block_ip_range_in_subnet
+workflow_alias: tc_aws_vpc_block_ip_range_in_subnet
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-NTF
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: ec2
+    method_name: describe_network_acls
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      Filters:
+      - Name: ${{ 'network-acl-id' if FN.regex_extract('^(acl-)', FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn)) else 'association.subnet-id' }}
+        Values:
+        - ${{ FN.regex_extract('(?:network-acl|subnet)/((?:acl|subnet)-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      - Name: owner-id
+        Values:
+        - ${{ TRIGGER.aws_account_id }}
+revert:
+  workflow_alias: tc_aws_vpc_block_ip_range_in_subnet_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    aws_account_id: ${{ TRIGGER.aws_account_id }}
+    undo_state: ${{ RUN.result.undo_state }}
+    cidr: ${{ TRIGGER.cidr }}
+    direction: ${{ TRIGGER.direction }}
+    rule_number: ${{ TRIGGER.rule_number }}

@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_virustotal_lookup_file_hash_report
+workflow_alias: tc_virustotal_lookup_file_hash_report
+icon: logo:tools.virustotal

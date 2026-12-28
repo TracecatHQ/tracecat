@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_aws_agentcore_memory_delete_records
+workflow_alias: tc_aws_agentcore_memory_delete_records
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-OE

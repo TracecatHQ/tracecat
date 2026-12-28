@@ -1,0 +1,192 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_remove_iam_role_undo
+definition:
+  title: 'Undo: Remove IAM role from EC2'
+  description: Undo for Remove IAM role from EC2. Associates the instance profile saved in undo_state with the EC2 instance,
+    and checks it. Safe to run twice. Needs iam:PassRole on the instance role.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_instance_profile_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_no_saved_profile_run_remove_iam_role_first
+    description: Fails when undo_state has no saved profile ARN for this instance. Run tc_aws_ec2_remove_iam_role first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_remove_iam_role:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn)))
+        != None }}
+      - ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_remove_iam_role:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))), 'before') != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_profile
+    description: Reads the associated or associating profile. The list is empty when the instance has none.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_iam_instance_profile_associations
+      params:
+        Filters:
+        - Name: instance-id
+          Values:
+          - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        - Name: state
+          Values:
+          - associating
+          - associated
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_if_no_saved_profile_run_remove_iam_role_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_saved_profile_when_none_attached
+    description: One stream with the saved profile ARN when the instance has no profile. No stream when a profile is already
+      attached, so a second run makes no change.
+    action: core.transform.scatter
+    args:
+      collection: ${{ [FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_remove_iam_role:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+        TRIGGER.aws_resource_arn))), 'before')] if FN.length(ACTIONS.read_instance_profile.result.IamInstanceProfileAssociations)
+        == 0 else FN.range(0, 0) }}
+    depends_on:
+    - read_instance_profile
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: attach_saved_instance_profile
+    description: Associates the saved instance profile with the instance. Needs iam:PassRole on the instance role.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: associate_iam_instance_profile
+      params:
+        IamInstanceProfile:
+          Arn: ${{ ACTIONS.for_saved_profile_when_none_attached.result }}
+        InstanceId: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - for_saved_profile_when_none_attached
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_attached_profiles
+    description: Closes the streams. Fails the run when the associate failed.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ ACTIONS.attach_saved_instance_profile.result.IamInstanceProfileAssociation.AssociationId }}
+    depends_on:
+    - attach_saved_instance_profile
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_profile_again
+    description: Reads the associated or associating profile again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_iam_instance_profile_associations
+      params:
+        Filters:
+        - Name: instance-id
+          Values:
+          - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        - Name: state
+          Values:
+          - associating
+          - associated
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - collect_attached_profiles
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_saved_profile_not_attached
+    description: Fails when the instance does not have exactly one profile, or the profile is not the saved one.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_instance_profile_again.result.IamInstanceProfileAssociations) == 1 }}
+      - ${{ ACTIONS.read_instance_profile_again.result.IamInstanceProfileAssociations[0].IamInstanceProfile.Arn == FN.lookup(FN.lookup(TRIGGER.undo_state,
+        ('aws_ir_ec2_remove_iam_role:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))), 'before')
+        }}
+    depends_on:
+    - read_instance_profile_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_instance_profile_again.result.IamInstanceProfileAssociations }}
+    saved: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('aws_ir_ec2_remove_iam_role:' + FN.regex_extract('instance/(i-[0-9a-f]+)',
+      TRIGGER.aws_resource_arn))), 'before') }}

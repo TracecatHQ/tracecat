@@ -1,0 +1,287 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_remove_from_load_balancers
+definition:
+  title: Detach EC2 from load balancers
+  description: 'Deregister an EC2 instance from every ELBv2 target group in its region. Revert runs Undo: Detach EC2 from
+    load balancers. If the run fails after the change, the case offers no Revert: run Undo: Detach EC2 from load balancers
+    by hand, with the result of the step save_current_registrations_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account of the resource. The run stops when the resource is in a different account. Example: 123456789012.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - case_id
+    - task_id
+  actions:
+  - ref: read_instance_in_case_account
+    description: Reads the instance with an owner-id filter for the case account. AWS fails the call when the instance does
+      not exist.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        Filters:
+        - Name: owner-id
+          Values:
+          - ${{ TRIGGER.aws_account_id }}
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_target_groups
+    description: Reads up to 400 ELBv2 target groups in the region.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_target_groups
+      params:
+        PageSize: 400
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: elbv2
+    depends_on:
+    - read_instance_in_case_account
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_wrong_account_or_over_400_target_groups_deregister_by_hand
+    description: Fails before any change when the instance is not in the case account aws_account_id, or the region has more
+      than 400 target groups (one page).
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_instance_in_case_account.result.Reservations) == 1 }}
+      - ${{ FN.lookup(ACTIONS.read_target_groups.result, 'NextMarker') == None }}
+    depends_on:
+    - read_target_groups
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_target_group
+    description: One stream for each target group.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.read_target_groups.result.TargetGroups }}
+    depends_on:
+    - stop_if_wrong_account_or_over_400_target_groups_deregister_by_hand
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_targets_of_group
+    description: Reads the targets of the target group.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_target_health
+      params:
+        TargetGroupArn: ${{ ACTIONS.for_each_target_group.result.TargetGroupArn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: elbv2
+    depends_on:
+    - for_each_target_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_ports_of_instance
+    description: Lists the ports at which the instance is registered in this target group. A draining target is left out.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda v: [{''target_group_arn'': v[''arn''], ''port'': d[''Target''][''Port'']} for d in v[''health'']
+        if d[''Target''][''Id''] == v[''id''] and d[''TargetHealth''][''State''] != ''draining'']'
+      value:
+        arn: ${{ ACTIONS.for_each_target_group.result.TargetGroupArn }}
+        health: ${{ ACTIONS.read_targets_of_group.result.TargetHealthDescriptions }}
+        id: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+    depends_on:
+    - read_targets_of_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_registered_targets
+    description: Closes the streams. Gives one list of ports for each target group.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ ACTIONS.list_ports_of_instance.result }}
+    depends_on:
+    - list_ports_of_instance
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_registrations_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_ec2_remove_from_load_balancers:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))],
+        [(None if ((FN.length(FN.flatten(ACTIONS.collect_registered_targets.result)) == 0)) else FN.zip_map(['before', 'time'],
+        [FN.flatten(ACTIONS.collect_registered_targets.result), FN.to_isoformat(FN.utcnow())]))]) }}
+    depends_on:
+    - collect_registered_targets
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_registration
+    description: One stream for each registration. No stream when the instance is in no target group, so a second run makes
+      no change.
+    action: core.transform.scatter
+    args:
+      collection: ${{ FN.flatten(ACTIONS.collect_registered_targets.result) }}
+    depends_on:
+    - save_current_registrations_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_instance_from_target_group
+    description: Deregisters the instance at the port. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: deregister_targets
+      params:
+        TargetGroupArn: ${{ ACTIONS.for_each_registration.result.target_group_arn }}
+        Targets:
+        - Id: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+          Port: ${{ ACTIONS.for_each_registration.result.port }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: elbv2
+    depends_on:
+    - for_each_registration
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_target_health_again
+    description: Reads the target again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_target_health
+      params:
+        TargetGroupArn: ${{ ACTIONS.for_each_registration.result.target_group_arn }}
+        Targets:
+        - Id: ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+          Port: ${{ ACTIONS.for_each_registration.result.port }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: elbv2
+    depends_on:
+    - remove_instance_from_target_group
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_target_states
+    description: Closes the streams. True for each target that is draining or not registered.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ (ACTIONS.read_target_health_again.result.TargetHealthDescriptions[0].TargetHealth.State == 'draining' ||
+        FN.lookup(ACTIONS.read_target_health_again.result.TargetHealthDescriptions[0].TargetHealth, 'Reason') == 'Target.NotRegistered')
+        }}
+    depends_on:
+    - read_target_health_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_instance_still_registered
+    description: Fails when a target is still registered and not draining.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.is_in(False, ACTIONS.collect_target_states.result) == False) if ACTIONS.collect_target_states.result else
+        True }}
+    depends_on:
+    - collect_target_states
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.collect_target_states.result }}
+    before: ${{ FN.flatten(ACTIONS.collect_registered_targets.result) }}
+    undo_state: ${{ ACTIONS.save_current_registrations_for_undo.result }}

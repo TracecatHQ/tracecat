@@ -1,0 +1,8 @@
+version: 1
+type: response_action
+ref: tc_aws_agentcore_stop_code_interpreter_and_browser_sessions
+workflow_alias: tc_aws_agentcore_stop_code_interpreter_and_browser_sessions
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-ST

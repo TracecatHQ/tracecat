@@ -1,0 +1,22 @@
+version: 1
+type: response_action
+ref: tc_aws_iam_saml_provider_restore_metadata
+workflow_alias: tc_aws_iam_saml_provider_restore_metadata
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-RC
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: iam
+    method_name: get_saml_provider
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+revert:
+  workflow_alias: tc_aws_iam_saml_provider_restore_metadata_undo
+  args:
+    aws_resource_arn: ${{ TRIGGER.aws_resource_arn }}
+    aws_region: ${{ TRIGGER.aws_region }}
+    undo_state: ${{ RUN.result.undo_state }}

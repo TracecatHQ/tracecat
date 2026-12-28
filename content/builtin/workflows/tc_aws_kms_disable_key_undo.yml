@@ -1,0 +1,138 @@
+type: workflow
+version: 1
+alias: tc_aws_kms_disable_key_undo
+definition:
+  title: 'Undo: Disable KMS key'
+  description: Undo for Disable KMS key. Enables the key when undo_state saved the state Enabled for it, and checks it. A
+    key that was already Disabled before the disable run stays Disabled.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The KMS key ARN, for example arn:aws:kms:us-east-2:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the target. Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_key_state_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_no_saved_enabled_state_run_disable_key_first
+    description: Fails with no write when undo_state has no entry for this key, or when the key was not Enabled before the
+      disable run. Run tc_aws_kms_disable_key first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((FN.lookup(TRIGGER.undo_state, ('aws_ir_kms_disable_key:' + FN.regex_extract(':key/([^/]+)$', TRIGGER.aws_resource_arn)))
+        || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'before') == 'Enabled' }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_key_state
+    description: Reads the key state.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - stop_if_no_saved_enabled_state_run_disable_key_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: enable_the_key
+    description: Enables the key. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: enable_key
+      params:
+        KeyId: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - read_key_state
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_key_state_again
+    description: Reads the key state again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - enable_the_key
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_key_is_not_enabled
+    description: Fails the run when the key state is not Enabled.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState == 'Enabled' }}
+    depends_on:
+    - read_key_state_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState }}
+    before: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyState }}

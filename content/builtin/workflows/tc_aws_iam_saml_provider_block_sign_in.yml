@@ -1,0 +1,176 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_saml_provider_block_sign_in
+definition:
+  title: Block IAM SAML sign-in
+  description: 'Replace the metadata of one IAM SAML provider with a fixed inert document (entityID urn:tracecat:aws-ir:block-sign-in,
+    signing key deleted), so every SAML sign-in through it fails. Role trust policies are unchanged. Sessions issued before
+    the change stay valid until they expire. Revert runs Undo: Block IAM SAML sign-in. If the run fails after the change,
+    the case offers no Revert: run Undo: Block IAM SAML sign-in by hand, with the result of the step save_current_metadata_for_undo
+    from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The IAM SAML provider ARN, for example arn:aws:iam::123456789012:saml-provider/MyIdP.
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'The AWS account of the case. The run stops when the ARN is in a different account. Example: 123456789012.'
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the API calls (IAM is global). Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_account_id
+    - aws_region
+    - case_id
+    - task_id
+  actions:
+  - ref: read_current_metadata
+    description: Reads the current metadata document of the provider.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_saml_provider
+      params:
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - stop_if_provider_is_awssso_or_not_in_case_account_check_the_arn
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_metadata_again
+    description: Reads the provider again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_saml_provider
+      params:
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - write_inert_metadata
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_metadata_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_iam_saml_provider_block_sign_in:' + FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$',
+        TRIGGER.aws_resource_arn))], [(None if (FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', ACTIONS.read_current_metadata.result.SAMLMetadataDocument
+        || '') == 'urn:tracecat:aws-ir:block-sign-in') else FN.zip_map(['before', 'time'], [FN.zip_map(['SAMLMetadataDocument',
+        'ValidUntil'], [ACTIONS.read_current_metadata.result.SAMLMetadataDocument, ACTIONS.read_current_metadata.result.ValidUntil]),
+        FN.to_isoformat(FN.utcnow())]))]) }}
+    depends_on:
+    - read_current_metadata
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_inert_metadata_is_not_live_check_the_provider_in_aws
+    description: Fails the run when the live metadata document is not exactly the inert document.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_metadata_again.result.SAMLMetadataDocument == '<?xml version="1.0" encoding="UTF-8"?><md:EntityDescriptor
+        xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="urn:tracecat:aws-ir:block-sign-in"><md:IDPSSODescriptor
+        protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>MIIDOTCCAiGgAwIBAgIUK3rPRwnfQIKNwRgvbp+YaNX1BBQwDQYJKoZIhvcNAQELBQAwLDEqMCgGA1UEAwwhdXJuOnRyYWNlY2F0OmF3cy1pcjpibG9jay1zaWduLWluMB4XDTI2MTIwNDIxNTczM1oXDTM2MTIwMTIxNTczM1owLDEqMCgGA1UEAwwhdXJuOnRyYWNlY2F0OmF3cy1pcjpibG9jay1zaWduLWluMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs1PZLYVNSVzx6esFE9R1x6+qtajwhCkJ04RcLOQESJzldkfwA4POSODiKwD8IuHyE0/mubezug1jgH/ahH3WUpDkvJZG/EfU346dhn9DwyoubvKPv6bDujmHsQsCSNOffWAHQs0jyNgkQhRQc4w2OP0qUbMS/NvjJt4n/eI32vNaMJzrfopHUTYG8+H9cnsdbkYdkjxrcSnAupSAT2/lMu9uIBqq9uUtCsaLaCT4aOTPnrQK5FNN8h/wjSDiBPZ2XvuhteFI8np7FezFrSuWZREER1HSjmPq4ZtVyxjFZlxl+YsTeCj0Shetgo4muj4wlaOSCEDJtLdVtE+mlQFNQQIDAQABo1MwUTAdBgNVHQ4EFgQUNLnwkLpLe6sdqnGZRZJiAet8Sm0wHwYDVR0jBBgwFoAUNLnwkLpLe6sdqnGZRZJiAet8Sm0wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAlECT8OysV0ts0td3x0mk09DyV9VMK+sYXKsDDp69u9+rHwXza0oeQe4EOxfkuL+X3mhtJSMHfN6daOA0Um8/CU4rJ9SIdIgmuTHaIXhtiVTwcM6v2unOvQ5r0JB0fVCnwrhxFXaZfC+X7w24d9WwPGNdYkyNWnVVG7PWkg0CfbxCph+ktNvBWJsoIIgdzOQ31YgiQkwTzJa0bT7KSAgZsIlFBUm15Z0yw5AGwe6sHigFss+d8pn0TcpkEbtUfVu5ZWEeOd0tv3D4FseqC1z047Fg9kqy2SEIy5DeqH1/i3cfFCFGOFp/s+EXr9MDilrOGRNRNHbdsIEoZI68vWERag==</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:SingleSignOnService
+        Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://block-sign-in.invalid/sso"/></md:IDPSSODescriptor></md:EntityDescriptor>'
+        }}
+    depends_on:
+    - read_metadata_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_provider_is_awssso_or_not_in_case_account_check_the_arn
+    description: Fails before any AWS call when the target is not an IAM SAML provider ARN, when the provider name starts
+      with AWSSSO_ in any case (IAM Identity Center owns it), or when the ARN account is not the case account (IAM takes no
+      account parameter).
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$', TRIGGER.aws_resource_arn)
+        != None }}
+      - ${{ FN.regex_extract('(?i)^(awssso_)', FN.regex_extract('^arn:aws[a-z-]*:iam::[0-9]{12}:saml-provider/([A-Za-z0-9._-]+)$',
+        TRIGGER.aws_resource_arn) || '') == None }}
+      - ${{ FN.regex_extract('^arn:aws[a-z-]*:iam::([0-9]{12}):saml-provider/', TRIGGER.aws_resource_arn) == TRIGGER.aws_account_id
+        }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: write_inert_metadata
+    description: Writes the fixed inert metadata (entityID urn:tracecat:aws-ir:block-sign-in). Its signing key was deleted,
+      so no assertion can be signed for it. Running it twice does no harm.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_saml_provider
+      params:
+        SAMLMetadataDocument: <?xml version="1.0" encoding="UTF-8"?><md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata"
+          entityID="urn:tracecat:aws-ir:block-sign-in"><md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor
+          use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data><ds:X509Certificate>MIIDOTCCAiGgAwIBAgIUK3rPRwnfQIKNwRgvbp+YaNX1BBQwDQYJKoZIhvcNAQELBQAwLDEqMCgGA1UEAwwhdXJuOnRyYWNlY2F0OmF3cy1pcjpibG9jay1zaWduLWluMB4XDTI2MTIwNDIxNTczM1oXDTM2MTIwMTIxNTczM1owLDEqMCgGA1UEAwwhdXJuOnRyYWNlY2F0OmF3cy1pcjpibG9jay1zaWduLWluMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs1PZLYVNSVzx6esFE9R1x6+qtajwhCkJ04RcLOQESJzldkfwA4POSODiKwD8IuHyE0/mubezug1jgH/ahH3WUpDkvJZG/EfU346dhn9DwyoubvKPv6bDujmHsQsCSNOffWAHQs0jyNgkQhRQc4w2OP0qUbMS/NvjJt4n/eI32vNaMJzrfopHUTYG8+H9cnsdbkYdkjxrcSnAupSAT2/lMu9uIBqq9uUtCsaLaCT4aOTPnrQK5FNN8h/wjSDiBPZ2XvuhteFI8np7FezFrSuWZREER1HSjmPq4ZtVyxjFZlxl+YsTeCj0Shetgo4muj4wlaOSCEDJtLdVtE+mlQFNQQIDAQABo1MwUTAdBgNVHQ4EFgQUNLnwkLpLe6sdqnGZRZJiAet8Sm0wHwYDVR0jBBgwFoAUNLnwkLpLe6sdqnGZRZJiAet8Sm0wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAlECT8OysV0ts0td3x0mk09DyV9VMK+sYXKsDDp69u9+rHwXza0oeQe4EOxfkuL+X3mhtJSMHfN6daOA0Um8/CU4rJ9SIdIgmuTHaIXhtiVTwcM6v2unOvQ5r0JB0fVCnwrhxFXaZfC+X7w24d9WwPGNdYkyNWnVVG7PWkg0CfbxCph+ktNvBWJsoIIgdzOQ31YgiQkwTzJa0bT7KSAgZsIlFBUm15Z0yw5AGwe6sHigFss+d8pn0TcpkEbtUfVu5ZWEeOd0tv3D4FseqC1z047Fg9kqy2SEIy5DeqH1/i3cfFCFGOFp/s+EXr9MDilrOGRNRNHbdsIEoZI68vWERag==</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor><md:SingleSignOnService
+          Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://block-sign-in.invalid/sso"/></md:IDPSSODescriptor></md:EntityDescriptor>
+        SAMLProviderArn: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_current_metadata_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after_entity_id: ${{ FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', ACTIONS.read_metadata_again.result.SAMLMetadataDocument
+      || '') }}
+    before_entity_id: ${{ FN.regex_extract('entityID=[\x22\x27]([^\x22\x27]+)', ACTIONS.read_current_metadata.result.SAMLMetadataDocument
+      || '') }}
+    undo_state: ${{ ACTIONS.save_current_metadata_for_undo.result }}

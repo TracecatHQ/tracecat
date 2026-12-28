@@ -1,0 +1,141 @@
+type: workflow
+version: 1
+alias: tc_github_org_revoke_fine_grained_token
+definition:
+  title: Revoke GitHub fine-grained PAT
+  description: Revoke the access of one fine-grained personal access token (token_id) of one user (github_login) to the GitHub
+    organization (github_org). The token cannot reach the org resources again. The owner must create a new token. Cannot be
+    undone.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      github_org:
+        type: str
+        description: The GitHub organization login, for example my-org.
+        enum: null
+        optional: null
+      github_login:
+        type: str
+        description: The GitHub login of the token owner, for example octocat.
+        enum: null
+        optional: null
+      token_id:
+        type: int
+        description: The fine-grained token ID (token_id), for example 24367832. The GitHub audit log and the token list API
+          show it as token_id. It is not the access grant ID.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - github_org
+    - github_login
+    - token_id
+    - case_id
+    - task_id
+  actions:
+  - ref: fail_if_token_still_has_access
+    description: Fails the run when the second list still shows the token.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(TRIGGER.token_id, (ACTIONS.read_tokens_of_user_again.result.data[*].token_id || FN.range(0, 0)))
+        }}
+    depends_on:
+    - read_tokens_of_user_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_tokens_of_user
+    description: Lists the fine-grained tokens of the user that have access to the org (up to 100).
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        owner[]: ${{ TRIGGER.github_login }}
+        per_page: 100
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/personal-access-tokens
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_tokens_of_user_again
+    description: Waits 3 s, then lists the tokens of the user again.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: GET
+      params:
+        owner[]: ${{ TRIGGER.github_login }}
+        per_page: 100
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/personal-access-tokens
+    depends_on:
+    - revoke_token_access_to_org
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 3.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: revoke_token_access_to_org
+    description: Revokes the access of the token to the org. GitHub addresses the revoke by the access grant ID (id), not
+      by token_id, so the step takes the grant ID of the listed token. Runs once when the list shows the token, else not at
+      all.
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN }}
+        X-GitHub-Api-Version: '2022-11-28'
+      method: POST
+      payload:
+        action: revoke
+      url: https://api.github.com/orgs/${{ TRIGGER.github_org }}/personal-access-tokens/${{ var.grant_id }}
+    depends_on:
+    - read_tokens_of_user
+    for_each: ${{ for var.grant_id in ([FN.lookup(FN.zip_map((ACTIONS.read_tokens_of_user.result.data[*].token_id || FN.range(0,
+      0)), (ACTIONS.read_tokens_of_user.result.data[*].id || FN.range(0, 0))), TRIGGER.token_id)] if FN.is_in(TRIGGER.token_id,
+      (ACTIONS.read_tokens_of_user.result.data[*].token_id || FN.range(0, 0))) else FN.range(0, 0)) }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    org: ${{ TRIGGER.github_org }}
+    login: ${{ TRIGGER.github_login }}
+    token_id: ${{ TRIGGER.token_id }}
+    was_found: ${{ FN.is_in(TRIGGER.token_id, (ACTIONS.read_tokens_of_user.result.data[*].token_id || FN.range(0, 0))) }}

@@ -2,6 +2,12 @@ version: 1
 type: response_action
 ref: tc_vercel_add_rule_log_mode
 workflow_alias: tc_vercel_waf_add_rule_log_mode
+check:
+  action: tools.vercel_security.read_firewall_configuration
+  args:
+    projectId: ${{ TRIGGER.vercel_project_id }}
+    teamId: ${{ TRIGGER.vercel_team_id || None }}
+    configVersion: active
 revert:
   workflow_alias: tc_vercel_waf_remove_rule
   args:

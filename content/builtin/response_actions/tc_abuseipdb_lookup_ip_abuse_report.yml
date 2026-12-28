@@ -1,0 +1,5 @@
+version: 1
+type: response_action
+ref: tc_abuseipdb_lookup_ip_abuse_report
+workflow_alias: tc_abuseipdb_lookup_ip_abuse_report
+icon: logo:tools.abuseipdb

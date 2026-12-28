@@ -1,0 +1,226 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_remove_iam_role
+definition:
+  title: Remove IAM role from EC2
+  description: 'Disassociate the IAM instance profile from an EC2 instance. Detaching the profile does not revoke credentials
+    already issued to the instance: run Revoke IAM role sessions on the instance role as well. Revert runs Undo: Remove IAM
+    role from EC2. If the run fails after the change, the case offers no Revert: run Undo: Remove IAM role from EC2 by hand,
+    with the result of the step save_instance_profile_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account of the resource. The run stops when the resource is in a different account. Example: 123456789012.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - case_id
+    - task_id
+  actions:
+  - ref: read_instance_in_case_account
+    description: Reads the instance with an owner-id filter for the case account. AWS fails the call when the instance does
+      not exist.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        Filters:
+        - Name: owner-id
+          Values:
+          - ${{ TRIGGER.aws_account_id }}
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_instance_is_in_another_account_fix_the_case_fields
+    description: Fails before any change when the instance is not in the case account aws_account_id. The read uses an owner-id
+      filter, so it returns no reservation for an instance in another account.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_instance_in_case_account.result.Reservations) == 1 }}
+    depends_on:
+    - read_instance_in_case_account
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_profile
+    description: Reads the associated instance profile. The list is empty when the instance has none; the read does not fail
+      then.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_iam_instance_profile_associations
+      params:
+        Filters:
+        - Name: instance-id
+          Values:
+          - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        - Name: state
+          Values:
+          - associated
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_if_instance_is_in_another_account_fix_the_case_fields
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_instance_profile_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. When no profile is associated and
+      an entry exists (a second run), it keeps that entry, so the original profile stays saved.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_ec2_remove_iam_role:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))],
+        [(FN.zip_map(['before', 'time'], [(ACTIONS.read_instance_profile.result.IamInstanceProfileAssociations[0].IamInstanceProfile.Arn
+        if FN.length(ACTIONS.read_instance_profile.result.IamInstanceProfileAssociations) > 0 else None), FN.to_isoformat(FN.utcnow())]))])
+        }}
+    depends_on:
+    - read_instance_profile
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: for_each_associated_profile
+    description: One stream for each associated profile. No stream when the instance has no profile, so a second run makes
+      no change.
+    action: core.transform.scatter
+    args:
+      collection: ${{ ACTIONS.read_instance_profile.result.IamInstanceProfileAssociations }}
+    depends_on:
+    - save_instance_profile_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_instance_profile
+    description: Disassociates the profile from the instance.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: disassociate_iam_instance_profile
+      params:
+        AssociationId: ${{ ACTIONS.for_each_associated_profile.result.AssociationId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - for_each_associated_profile
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: collect_removed_profiles
+    description: Closes the streams. Fails the run when a disassociate failed.
+    action: core.transform.gather
+    args:
+      drop_nulls: true
+      error_strategy: raise
+      items: ${{ ACTIONS.remove_instance_profile.result.IamInstanceProfileAssociation.AssociationId }}
+    depends_on:
+    - remove_instance_profile
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_profile_again
+    description: Reads the associated profiles again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_iam_instance_profile_associations
+      params:
+        Filters:
+        - Name: instance-id
+          Values:
+          - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+        - Name: state
+          Values:
+          - associated
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - collect_removed_profiles
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_instance_profile_still_attached
+    description: Fails when the read still shows an associated profile. A state of disassociating is acceptable.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_instance_profile_again.result.IamInstanceProfileAssociations) == 0 }}
+    depends_on:
+    - read_instance_profile_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_instance_profile_again.result.IamInstanceProfileAssociations }}
+    before: ${{ (ACTIONS.read_instance_profile.result.IamInstanceProfileAssociations[0].IamInstanceProfile.Arn if FN.length(ACTIONS.read_instance_profile.result.IamInstanceProfileAssociations)
+      > 0 else None) }}
+    undo_state: ${{ ACTIONS.save_instance_profile_for_undo.result }}

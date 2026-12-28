@@ -1,0 +1,145 @@
+type: workflow
+version: 1
+alias: tc_okta_user_remove_all_app_assignments_undo
+definition:
+  title: 'Undo: Unassign all Okta apps'
+  description: Undo for Unassign all Okta apps. Assigns each saved app to the user again, with the user name and app profile
+    saved in the undo_state input. Okta updates an existing assignment in place, so the undo is safe to run twice. Okta does
+    not return app passwords, so an app with a saved password needs a new one.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      okta_user_id:
+        type: str
+        description: The Okta user ID, for example 00u1abcd2EFGH3ijk4l5.
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_app_assignments_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - okta_user_id
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_nothing_saved_run_the_remove_action_first
+    description: Fails when undo_state holds no saved entry for this user. The remove action saves an entry only when the
+      user had a direct assignment.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup((TRIGGER.undo_state || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), ('okta_ir_user_remove_all_app_assignments:'
+        + TRIGGER.okta_user_id)) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: assign_each_saved_app_back_to_user
+    description: Assigns each saved app to the user directly, with the saved user name and app profile.
+    action: tools.okta_sdk.call_method
+    args:
+      method_name: assign_user_to_application
+      params:
+        app_id: ${{ var.app.id }}
+        app_user:
+          credentials: ${{ var.app.credentials }}
+          id: ${{ TRIGGER.okta_user_id }}
+          profile: ${{ var.app.profile }}
+          scope: USER
+    depends_on:
+    - stop_if_nothing_saved_run_the_remove_action_first
+    for_each: ${{ for var.app in FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_remove_all_app_assignments:' + TRIGGER.okta_user_id)),
+      'before') }}
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_apps_of_user
+    description: Waits 2 s, then lists the apps assigned to the user (up to 200 apps).
+    action: core.http_request
+    args:
+      headers:
+        Accept: application/json
+        Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+      method: GET
+      params:
+        expand: user/${{ TRIGGER.okta_user_id }}
+        filter: user.id eq "${{ TRIGGER.okta_user_id }}"
+        limit: 200
+      url: ${{ SECRETS.okta.OKTA_BASE_URL }}/api/v1/apps
+    depends_on:
+    - assign_each_saved_app_back_to_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 2.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: keep_saved_apps_that_are_not_assigned_directly
+    description: Lists the saved app IDs that the user does not have directly now. Gives an empty list when every saved app
+      is back.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda x: [s["id"] for s in x["saved"] if s["id"] not in [a["id"] for a in x["apps"] if a["_embedded"]["user"]["scope"]
+        == "USER"]]'
+      value:
+        apps: ${{ ACTIONS.read_apps_of_user.result.data }}
+        saved: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('okta_ir_user_remove_all_app_assignments:' + TRIGGER.okta_user_id)),
+          'before') }}
+    depends_on:
+    - read_apps_of_user
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_a_saved_app_is_not_assigned_directly
+    description: Fails the run when a saved app is not assigned to the user directly.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.keep_saved_apps_that_are_not_assigned_directly.result) == 0 }}
+    depends_on:
+    - keep_saved_apps_that_are_not_assigned_directly
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    user: ${{ TRIGGER.okta_user_id }}
+    missing: ${{ ACTIONS.keep_saved_apps_that_are_not_assigned_directly.result }}

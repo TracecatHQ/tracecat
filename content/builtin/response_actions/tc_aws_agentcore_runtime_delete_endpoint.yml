@@ -1,0 +1,17 @@
+version: 1
+type: response_action
+ref: tc_aws_agentcore_runtime_delete_endpoint
+workflow_alias: tc_aws_agentcore_runtime_delete_endpoint
+icon: logo:tools.aws_boto3
+classification:
+  defend:
+  - D3-OE
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: bedrock-agentcore-control
+    method_name: list_agent_runtime_endpoints
+    region_name: ${{ TRIGGER.aws_region }}
+    params:
+      agentRuntimeId: ${{ FN.regex_extract(':bedrock-agentcore:[^:]*:[^:]*:runtime/([^/]+)', TRIGGER.aws_resource_arn) }}
+      maxResults: 100

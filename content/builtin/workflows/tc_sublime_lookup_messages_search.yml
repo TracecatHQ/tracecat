@@ -1,0 +1,94 @@
+type: workflow
+version: 1
+alias: tc_sublime_lookup_messages_search
+definition:
+  title: Search Sublime messages
+  description: 'Search the Sublime message groups by one of sender, subject or url. Returns the count and up to 50 matching
+    message groups. A count of 0 means no match. Read only: it changes nothing.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      sender:
+        type: str | None
+        description: Part of the From address, for example attacker@example.com or example.com. Give only one of sender, subject
+          and url.
+        enum: null
+        optional: null
+        default: null
+      subject:
+        type: str | None
+        description: 'Part of the subject line. Give only one of sender, subject and url. Example: Invoice overdue.'
+        enum: null
+        optional: null
+        default: null
+      url:
+        type: str | None
+        description: 'A URL or a domain in the message. Give only one of sender, subject and url. Example: example.com/login.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - sender
+    - subject
+    - url
+    - case_id
+    - task_id
+  actions:
+  - ref: check_the_lookup_worked
+    description: Fails the run when Sublime returns no message group list.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_messages.result.message_groups != None }}
+    depends_on:
+    - look_up_messages
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: look_up_messages
+    description: Searches the Sublime message groups of the last 30 days. Sublime refuses a search with no search value (HTTP
+      400), so an empty task fails here.
+    action: tools.sublime.search_message_groups
+    args:
+      any: ${{ TRIGGER.url || None }}
+      base_url: ${{ VARS.sublime.base_url }}
+      created_at_gte: ${{ FN.to_isoformat(FN.utcnow() - FN.days(30)) }}
+      limit: 50
+      sender: ${{ FN.format('*{}*', TRIGGER.sender) if TRIGGER.sender else None }}
+      subject: ${{ FN.format('*{}*', TRIGGER.subject) if TRIGGER.subject else None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    url: ${{ TRIGGER.url }}
+    count: ${{ ACTIONS.look_up_messages.result.count }}
+    total: ${{ ACTIONS.look_up_messages.result.total }}
+    sender: ${{ TRIGGER.sender }}
+    subject: ${{ TRIGGER.subject }}
+    message_groups: ${{ ACTIONS.look_up_messages.result.message_groups }}

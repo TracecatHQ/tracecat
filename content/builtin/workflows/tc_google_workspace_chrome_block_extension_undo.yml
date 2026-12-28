@@ -1,0 +1,144 @@
+type: workflow
+version: 1
+alias: tc_google_workspace_chrome_block_extension_undo
+definition:
+  title: 'Undo: Block Chrome extension'
+  description: 'Undo for Block Chrome extension. Removes only this block: the saved organisational unit inherits the extension
+    setting again, or gets back the setting it had itself before the block.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      user_email:
+        type: str
+        description: The primary email address of the Google Workspace user, for example user@example.com.
+        enum: null
+        optional: null
+      extension_id:
+        type: str
+        description: 'The extension ID of the block run. Example: abcdefghijklmnopabcdefghijklmnop.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, any] | None
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_before_for_undo here.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - user_email
+    - extension_id
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: apply_change
+    description: Removes this extension's policies from the unit (batchInherit on chrome.users.apps.*) when the unit did not
+      set it before the block. Otherwise puts back the saved setting. Safe to run twice.
+    action: tools.google_api.call_api
+    args:
+      access_token: ${{ SECRETS.google_admin_oauth.GOOGLE_ADMIN_SERVICE_TOKEN }}
+      method_name: ${{ 'batchInherit' if (FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:'
+        + TRIGGER.user_email + ':' + TRIGGER.extension_id)), 'before'), 'set_here') == False) else 'batchModify' }}
+      params: '${{ {''customer'': ''customers/my_customer'', ''body'': ({''requests'': [{''policyTargetKey'': {''targetResource'':
+        (''orgunits/'' + FN.lookup(FN.lookup(TRIGGER.undo_state, (''gws_ir_chrome_extension_block:'' + TRIGGER.user_email
+        + '':'' + TRIGGER.extension_id)), ''ou_id'')), ''additionalTargetKeys'': {''app_id'': (''chrome:'' + TRIGGER.extension_id)}
+        }, ''policySchema'': ''chrome.users.apps.*''}]} if (FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''gws_ir_chrome_extension_block:''
+        + TRIGGER.user_email + '':'' + TRIGGER.extension_id)), ''before''), ''set_here'') == False) else {''requests'': [{''policyTargetKey'':
+        {''targetResource'': (''orgunits/'' + FN.lookup(FN.lookup(TRIGGER.undo_state, (''gws_ir_chrome_extension_block:''
+        + TRIGGER.user_email + '':'' + TRIGGER.extension_id)), ''ou_id'')), ''additionalTargetKeys'': {''app_id'': (''chrome:''
+        + TRIGGER.extension_id)} }, ''policyValue'': {''policySchema'': ''chrome.users.apps.InstallType'', ''value'': {''appInstallType'':
+        FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, (''gws_ir_chrome_extension_block:'' + TRIGGER.user_email + '':''
+        + TRIGGER.extension_id)), ''before''), ''install_type'')} }, ''updateMask'': ''appInstallType''}]})} }}'
+      resource: customers.policies.orgunits
+      service_name: chromepolicy
+      version: v1
+    depends_on:
+    - check_target
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_target
+    description: Fails when undo_state holds no saved entry for this block. Run the block action first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in((FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email + ':'
+        + TRIGGER.extension_id)), 'status') if (FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email
+        + ':' + TRIGGER.extension_id)) if TRIGGER.undo_state else None) else None), ['saved', 'pending', 'contained']) }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_after
+    description: Waits 5 s, then reads the install setting again.
+    action: tools.google_chrome_policy.resolve_policies
+    args:
+      policy_schema_filter: chrome.users.apps.InstallType
+      policy_target_key:
+        additionalTargetKeys: '${{ {''app_id'': (''chrome:'' + TRIGGER.extension_id)} }}'
+        targetResource: ${{ ('orgunits/' + FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email
+          + ':' + TRIGGER.extension_id)), 'ou_id')) }}
+    depends_on:
+    - apply_change
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 5.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: verify_state
+    description: Fails when the unit still sets the extension itself after an inherit, or when the setting differs from the
+      saved setting.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (FN.is_in(('orgunits/' + FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email
+        + ':' + TRIGGER.extension_id)), 'ou_id')), ACTIONS.read_after.result.resolvedPolicies[*].sourceKey.targetResource)
+        == False) if (FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email
+        + ':' + TRIGGER.extension_id)), 'before'), 'set_here') == False) else (ACTIONS.read_after.result.resolvedPolicies[*].value.value.appInstallType
+        == [FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email + ':'
+        + TRIGGER.extension_id)), 'before'), 'install_type')]) }}
+    depends_on:
+    - read_after
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ FN.at(ACTIONS.read_after.result.resolvedPolicies[*].value.value.appInstallType, 0) if FN.length(ACTIONS.read_after.result.resolvedPolicies[*].value.value.appInstallType)
+      > 0 else None }}
+    org_unit: ${{ FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email + ':' + TRIGGER.extension_id)),
+      'ou_path') }}
+    extension_id: ${{ TRIGGER.extension_id }}
+    inherited_again: ${{ (FN.lookup(FN.lookup(FN.lookup(TRIGGER.undo_state, ('gws_ir_chrome_extension_block:' + TRIGGER.user_email
+      + ':' + TRIGGER.extension_id)), 'before'), 'set_here') == False) }}

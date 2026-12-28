@@ -1,0 +1,200 @@
+type: workflow
+version: 1
+alias: tc_aws_dns_firewall_block_domain_undo
+definition:
+  title: 'Undo: Block domain in DNS Firewall'
+  description: Undo for Block domain in DNS Firewall. Needs the entry that the block run saved in undo_state. Deletes the
+    marker rule aws-ir-block-<hash> from the rule group, then the marker domain list, and checks that the other rules stay.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      firewall_rule_group_id:
+        type: str
+        description: 'The DNS Firewall rule group ID (rslvr-frg-...). Example: rslvr-frg-0123456789abcdef.'
+        enum: null
+        optional: null
+      domain:
+        type: str
+        description: 'The domain that the block run blocked. Case and a trailing dot do not matter. Example: example.com.'
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the rule group. Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      undo_state:
+        type: dict[str, Any]
+        description: What the action run saved for this undo. Revert fills it from the result of that run. After a failed
+          action run, paste the result of its step save_current_rules_for_undo here.
+        enum: null
+        optional: null
+    expects_order:
+    - firewall_rule_group_id
+    - domain
+    - aws_region
+    - undo_state
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_nothing_saved_for_domain_run_block_first
+    description: Fails when undo_state has no entry for this rule group and domain. Run the block action first.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.lookup(TRIGGER.undo_state, ('aws_ir_dns_firewall_block_domain:' + TRIGGER.firewall_rule_group_id + ':' + FN.regex_extract('^(.+?)[.]?$',
+        FN.lowercase(TRIGGER.domain)))) != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_current_firewall_rules
+    description: Reads the rules of the rule group. The marker rule gives the domain list ID.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_firewall_rules
+      params:
+        FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
+        MaxResults: 100
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - stop_if_nothing_saved_for_domain_run_block_first
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_block_rule
+    description: 'Deletes the marker rule. The other rules stay. A second undo fails here: the marker rule is gone, so no
+      domain list ID is found.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_firewall_rule
+      params:
+        FirewallDomainListId: ${{ FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name, ACTIONS.read_current_firewall_rules.result.FirewallRules[*].FirewallDomainListId),
+          ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+          }}
+        FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - read_current_firewall_rules
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_marker_domain_list
+    description: Deletes the marker domain list after the rule is gone. AWS deletes it asynchronously.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_firewall_domain_list
+      params:
+        FirewallDomainListId: ${{ FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name, ACTIONS.read_current_firewall_rules.result.FirewallRules[*].FirewallDomainListId),
+          ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+          }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - delete_block_rule
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_firewall_rules_again
+    description: Reads the rules of the rule group again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_firewall_rules
+      params:
+        FirewallRuleGroupId: ${{ TRIGGER.firewall_rule_group_id }}
+        MaxResults: 100
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - delete_marker_domain_list
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_marker_domain_list_again
+    description: Reads the marker domain list again. For 30 s or more after the delete it still exists with status DELETING.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_firewall_domain_list
+      params:
+        FirewallDomainListId: ${{ FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name, ACTIONS.read_current_firewall_rules.result.FirewallRules[*].FirewallDomainListId),
+          ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+          }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: route53resolver
+    depends_on:
+    - read_firewall_rules_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_block_rule_or_list_remains_delete_them_by_hand
+    description: Fails the run when the marker rule is still in the group, when another rule is missing, or when the marker
+      list is not DELETING.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+        0, 16)), ACTIONS.read_firewall_rules_again.result.FirewallRules[*].Name || FN.range(0, 0)) == False }}
+      - ${{ FN.length(ACTIONS.read_firewall_rules_again.result.FirewallRules || FN.range(0, 0)) == FN.length(ACTIONS.read_current_firewall_rules.result.FirewallRules)
+        - 1 }}
+      - ${{ ACTIONS.read_marker_domain_list_again.result.FirewallDomainList.Status == 'DELETING' || ACTIONS.read_marker_domain_list_again.result.FirewallDomainList.Status
+        == None }}
+    depends_on:
+    - read_marker_domain_list_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_firewall_rules_again.result.FirewallRules[*].Name }}
+    before: ${{ ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name }}
+    marker: ${{ ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))),
+      0, 16)) }}
+    domain_list_id: ${{ FN.lookup(FN.zip_map(ACTIONS.read_current_firewall_rules.result.FirewallRules[*].Name, ACTIONS.read_current_firewall_rules.result.FirewallRules[*].FirewallDomainListId),
+      ('aws-ir-block-' + FN.slice(FN.hash_sha256(FN.regex_extract('^(.+?)[.]?$', FN.lowercase(TRIGGER.domain))), 0, 16)))
+      }}

@@ -1,0 +1,126 @@
+type: workflow
+version: 1
+alias: tc_aws_logs_delete_subscription_filter
+definition:
+  title: Delete CloudWatch subscription
+  description: Delete one CloudWatch Logs subscription filter that sends a log group to an attacker destination. The run result
+    (before) holds the removed filter config, so a person can recreate it with logs.put_subscription_filter. A run that finds
+    no filter with the name fails at the delete with no change. No undo.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The log group ARN, for example arn:aws:logs:us-east-2:123456789012:log-group:my-group:*.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the target. Example: us-east-2.'
+        enum: null
+        optional: null
+      filter_name:
+        type: str
+        description: 'The exact subscription filter name. Example: export-to-external.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - filter_name
+    - case_id
+    - task_id
+  actions:
+  - ref: read_current_subscription_filters
+    description: Lists the filters whose name starts with filter_name, with their config. Does not fail when there is none.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_subscription_filters
+      params:
+        filterNamePrefix: ${{ TRIGGER.filter_name }}
+        logGroupName: ${{ FN.regex_extract(':log-group:([^:]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: logs
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_subscription_filter
+    description: Deletes the filter. The log group stops sending events to its destination. AWS fails the call when no filter
+      has this name.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: delete_subscription_filter
+      params:
+        filterName: ${{ TRIGGER.filter_name }}
+        logGroupName: ${{ FN.regex_extract(':log-group:([^:]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: logs
+    depends_on:
+    - read_current_subscription_filters
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_subscription_filters_again
+    description: Lists the filters again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_subscription_filters
+      params:
+        filterNamePrefix: ${{ TRIGGER.filter_name }}
+        logGroupName: ${{ FN.regex_extract(':log-group:([^:]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: logs
+    depends_on:
+    - delete_subscription_filter
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_filter_still_exists
+    description: Fails the run when a filter with the exact name remains.
+    action: core.require
+    args:
+      conditions:
+      - ${{ (not FN.is_in(TRIGGER.filter_name, ACTIONS.read_subscription_filters_again.result.subscriptionFilters[*].filterName))
+        if ACTIONS.read_subscription_filters_again.result.subscriptionFilters else True }}
+    depends_on:
+    - read_subscription_filters_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_subscription_filters_again.result.subscriptionFilters }}
+    before: ${{ ACTIONS.read_current_subscription_filters.result.subscriptionFilters }}

@@ -1,0 +1,150 @@
+type: workflow
+version: 1
+alias: tc_aws_kms_cancel_key_deletion
+definition:
+  title: Cancel KMS key deletion
+  description: Recovery. Cancels the scheduled deletion of a KMS key and enables the key. The run result holds the old deletion
+    date. A key that is not pending deletion stops the run with no write, so a second run makes no change. No undo.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The KMS key ARN, for example arn:aws:kms:us-east-2:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the target. Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - case_id
+    - task_id
+  actions:
+  - ref: read_key_state
+    description: Reads the key state and the deletion date.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_key_is_not_pending_deletion_nothing_to_recover
+    description: 'Fails with no write when the key is not PendingDeletion. A second run stops here. A Disabled key may be
+      an IR containment: use tc_aws_kms_disable_key_undo for that.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyState == 'PendingDeletion' }}
+    depends_on:
+    - read_key_state
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: cancel_key_deletion
+    description: Cancels the scheduled deletion. The key is then Disabled.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: cancel_key_deletion
+      params:
+        KeyId: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - stop_if_key_is_not_pending_deletion_nothing_to_recover
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: enable_the_key
+    description: Enables the key. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: enable_key
+      params:
+        KeyId: ${{ ACTIONS.read_key_state.result.KeyMetadata.KeyId }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - cancel_key_deletion
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_key_state_again
+    description: Reads the key state again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_key
+      params:
+        KeyId: ${{ TRIGGER.aws_resource_arn }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: kms
+    depends_on:
+    - enable_the_key
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_key_is_not_enabled_or_still_scheduled_for_deletion
+    description: Fails the run when the key is not Enabled or still has a deletion date.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState == 'Enabled' }}
+      - ${{ FN.lookup(ACTIONS.read_key_state_again.result.KeyMetadata, 'DeletionDate') == None }}
+    depends_on:
+    - read_key_state_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_key_state_again.result.KeyMetadata.KeyState }}
+    before: ${{ FN.zip_map(['KeyState', 'DeletionDate'], [ACTIONS.read_key_state.result.KeyMetadata.KeyState, FN.lookup(ACTIONS.read_key_state.result.KeyMetadata,
+      'DeletionDate')]) }}

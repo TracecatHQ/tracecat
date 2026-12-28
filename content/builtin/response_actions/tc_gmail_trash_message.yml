@@ -5,6 +5,12 @@ workflow_alias: tc_gmail_trash_message
 classification:
   defend:
   - D3-ER
+check:
+  action: tools.gmail.get_message
+  args:
+    user_id: ${{ TRIGGER.gws_user_email }}
+    message_id: ${{ TRIGGER.gmail_message_id }}
+    format: metadata
 revert:
   workflow_alias: tc_gmail_restore_message
   args:
