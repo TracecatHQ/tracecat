@@ -20,7 +20,10 @@ from tracecat.sandbox.exceptions import (
     SandboxInfrastructureError,
     SandboxTimeoutError,
 )
-from tracecat.sandbox.subprocess_loop import run_on_subprocess_loop
+from tracecat.sandbox.subprocess_loop import (
+    run_on_subprocess_loop,
+    spawn_rejoin_on_cancel,
+)
 from tracecat.sandbox.utils import communicate_process_group
 
 
@@ -141,17 +144,19 @@ async def invoke_nsjail(
 
         async def _run_nsjail_process() -> tuple[int | None, bytes, bytes, int, int]:
             spawned = time.time_ns()
-            process = await asyncio.create_subprocess_exec(
-                str(nsjail_path),
-                "--config",
-                str(config_path),
-                *env_args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=str(job_dir),
-                env=env,
-                pass_fds=(log_file.fileno(),),
-                start_new_session=True,
+            process = await spawn_rejoin_on_cancel(
+                lambda: asyncio.create_subprocess_exec(
+                    str(nsjail_path),
+                    "--config",
+                    str(config_path),
+                    *env_args,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=str(job_dir),
+                    env=env,
+                    pass_fds=(log_file.fileno(),),
+                    start_new_session=True,
+                )
             )
             proc_stdout, proc_stderr = await communicate_process_group(
                 process,

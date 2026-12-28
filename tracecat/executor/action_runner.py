@@ -83,7 +83,10 @@ from tracecat.sandbox.executor import (
     workload_stderr_tail,
 )
 from tracecat.sandbox.networking import gateway_only_network_policy
-from tracecat.sandbox.subprocess_loop import run_on_subprocess_loop
+from tracecat.sandbox.subprocess_loop import (
+    run_on_subprocess_loop,
+    spawn_rejoin_on_cancel,
+)
 from tracecat.sandbox.types import (
     ResourceLimits,
     SandboxErrorCode,
@@ -610,13 +613,16 @@ class ActionRunner:
 
         async def _run_direct_subprocess() -> tuple[int | None, bytes, bytes]:
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    *command,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=env,
-                    start_new_session=True,
+                proc = await spawn_rejoin_on_cancel(
+                    lambda: asyncio.create_subprocess_exec(
+                        *command,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=env,
+                        start_new_session=True,
+                    ),
+                    terminate=terminate_supervised_process,
                 )
             except OSError as exc:
                 raise SandboxInfrastructureError(

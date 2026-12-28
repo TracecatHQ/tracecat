@@ -14,7 +14,10 @@ from opentelemetry import metrics
 
 from tracecat import config
 from tracecat.logger import logger
-from tracecat.sandbox.subprocess_loop import run_on_subprocess_loop
+from tracecat.sandbox.subprocess_loop import (
+    run_on_subprocess_loop,
+    spawn_rejoin_on_cancel,
+)
 from tracecat.sandbox.utils import communicate_process_group
 
 SQUASHFS_MOUNT_OPTIONS = "loop,ro,nodev,nosuid"
@@ -150,11 +153,13 @@ async def _sync_loop_device_nodes() -> LoopDeviceSyncResult:
 
     async def _run_sync_helper() -> tuple[int | None, bytes, bytes]:
         try:
-            proc = await asyncio.create_subprocess_exec(
-                LOOP_DEVICE_SYNC_HELPER,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
+            proc = await spawn_rejoin_on_cancel(
+                lambda: asyncio.create_subprocess_exec(
+                    LOOP_DEVICE_SYNC_HELPER,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
             )
         except OSError as error:
             raise LoopDeviceSyncCommandError(
@@ -215,17 +220,19 @@ async def mount_squashfs(image_path: Path, target_dir: Path) -> None:
 
         async def _run_mount() -> tuple[int | None, bytes, bytes]:
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    "mount",
-                    "-t",
-                    "squashfs",
-                    "-o",
-                    SQUASHFS_MOUNT_OPTIONS,
-                    str(image_path),
-                    str(target_dir),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    start_new_session=True,
+                proc = await spawn_rejoin_on_cancel(
+                    lambda: asyncio.create_subprocess_exec(
+                        "mount",
+                        "-t",
+                        "squashfs",
+                        "-o",
+                        SQUASHFS_MOUNT_OPTIONS,
+                        str(image_path),
+                        str(target_dir),
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True,
+                    )
                 )
             except (FileNotFoundError, PermissionError) as error:
                 raise SquashfsMountUnavailableError(

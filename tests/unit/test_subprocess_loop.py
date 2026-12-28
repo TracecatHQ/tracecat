@@ -22,6 +22,8 @@ from uuid import uuid4
 import pytest
 import uvloop
 
+from tracecat.admission import io_thread
+from tracecat.admission.io_thread import BackgroundLoopThread
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.dsl.common import create_default_execution_context
@@ -36,12 +38,13 @@ from tracecat.sandbox.exceptions import SandboxInfrastructureError, SandboxTimeo
 from tracecat.sandbox.nsjail_protocol import invoke_nsjail
 from tracecat.sandbox.subprocess_loop import (
     SUBPROCESS_LOOP_THREAD_NAME,
-    SubprocessLoopThread,
     get_subprocess_loop_thread,
     run_on_subprocess_loop,
     shutdown_subprocess_loop,
+    spawn_rejoin_on_cancel,
 )
 from tracecat.sandbox.utils import communicate_process_group
+from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 
 _TEST_CTX_VAR: contextvars.ContextVar[str] = contextvars.ContextVar(
     "test_subprocess_loop_ctx", default="unset"
@@ -131,9 +134,7 @@ def test_main_uvloop_keeps_running_while_invoke_nsjail_starts_process(
         gated_create_subprocess_exec,
     )
 
-    previous_policy = asyncio.get_event_loop_policy()
-    asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
-    loop = asyncio.new_event_loop()
+    loop = uvloop.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
         main_thread_id = threading.get_ident()
@@ -180,31 +181,29 @@ def test_main_uvloop_keeps_running_while_invoke_nsjail_starts_process(
     finally:
         loop.close()
         asyncio.set_event_loop(None)
-        asyncio.set_event_loop_policy(previous_policy)
 
 
-def test_uvloop_policy_supports_concurrent_uvloop_and_subprocess_loop_spawns() -> None:
-    """Under uvloop.EventLoopPolicy, background SelectorEventLoop spawns cleanly.
+def test_uvloop_main_and_subprocess_loop_spawn_concurrently() -> None:
+    """Explicit uvloop main loop and stock SelectorEventLoop bg thread coexist cleanly.
 
-    Verifies there is no NotImplementedError from get_child_watcher(), no
-    uvloop cross-loop fork race, and no SIGCHLD reaping conflict when both
-    loops spawn processes concurrently.
+    Verifies there is no cross-loop fork race and no SIGCHLD reaping conflict
+    when both loops spawn processes concurrently under the default policy.
     """
-    previous_policy = asyncio.get_event_loop_policy()
-    asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
-    loop = asyncio.new_event_loop()
+    loop = uvloop.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
 
         async def run_bg(i: int) -> tuple[int | None, bytes]:
             async def _op() -> tuple[int | None, bytes]:
-                proc = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "-c",
-                    f"print({i})",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    start_new_session=True,
+                proc = await spawn_rejoin_on_cancel(
+                    lambda: asyncio.create_subprocess_exec(
+                        sys.executable,
+                        "-c",
+                        f"print({i})",
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True,
+                    )
                 )
                 stdout, _ = await communicate_process_group(proc, timeout=10.0)
                 return proc.returncode, stdout.strip()
@@ -239,7 +238,20 @@ def test_uvloop_policy_supports_concurrent_uvloop_and_subprocess_loop_spawns() -
     finally:
         loop.close()
         asyncio.set_event_loop(None)
-        asyncio.set_event_loop_policy(previous_policy)
+
+
+def test_run_worker_entrypoint_uses_explicit_uvloop_without_global_policy() -> None:
+    """run_worker_entrypoint(loop_factory=uvloop.new_event_loop) leaves default policy."""
+    observed_main_loop: list[type[asyncio.AbstractEventLoop]] = []
+
+    async def worker_main(shutdown_event: asyncio.Event) -> None:
+        observed_main_loop.append(type(asyncio.get_running_loop()))
+        shutdown_event.set()
+
+    run_worker_entrypoint(worker_main, loop_factory=uvloop.new_event_loop)
+
+    assert observed_main_loop == [uvloop.Loop]
+    assert not isinstance(asyncio.get_event_loop_policy(), uvloop.EventLoopPolicy)
 
 
 @pytest.mark.anyio
@@ -423,14 +435,16 @@ async def test_start_finishing_after_caller_cancellation_is_killed_and_reaped(
     monkeypatch.setattr(subprocess, "Popen", gated_popen)
 
     async def run_child() -> tuple[bytes, bytes]:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            "import time; time.sleep(30)",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+        proc = await spawn_rejoin_on_cancel(
+            lambda: asyncio.create_subprocess_exec(
+                sys.executable,
+                "-c",
+                "import time; time.sleep(30)",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
         )
         return await communicate_process_group(proc, timeout=30.0)
 
@@ -675,21 +689,22 @@ async def test_forked_child_cannot_use_parent_subprocess_thread() -> None:
     assert await run_on_subprocess_loop(parent_ok) == "parent-ok"
 
 
-def test_startup_timeout_stops_thread_without_leaking(
+def test_background_loop_thread_wait_on_cancel_and_drain_startup_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """If startup times out, the background thread stops cleanly."""
-    monkeypatch.setattr(subprocess_loop, "STARTUP_TIMEOUT_SECONDS", 0.02)
+    """If a custom loop_factory stalls past startup timeout, the thread stops cleanly."""
+    monkeypatch.setattr(io_thread, "STARTUP_TIMEOUT_SECONDS", 0.02)
     release_loop = threading.Event()
-    real_cls = subprocess_loop._IsolatedSelectorEventLoop
 
-    class _SlowLoop(real_cls):
-        def __init__(self) -> None:
-            release_loop.wait(timeout=10.0)
-            super().__init__()
+    def slow_loop_factory() -> asyncio.AbstractEventLoop:
+        release_loop.wait(timeout=10.0)
+        return asyncio.SelectorEventLoop()
 
-    monkeypatch.setattr(subprocess_loop, "_IsolatedSelectorEventLoop", _SlowLoop)
-    bg = SubprocessLoopThread(name="test-subprocess-startup-timeout")
+    bg = BackgroundLoopThread(
+        name="test-subprocess-startup-timeout",
+        loop_factory=slow_loop_factory,
+        enable_loop_lag=False,
+    )
     try:
         with pytest.raises(RuntimeError, match="did not start in time"):
             bg.start()

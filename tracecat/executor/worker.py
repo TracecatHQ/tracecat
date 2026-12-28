@@ -88,8 +88,6 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.storage.blob import close_storage_client_cache
     from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 
-asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
-
 
 def new_sandbox_runner() -> SandboxedWorkflowRunner:
     """Create a sandboxed workflow runner with relaxed restrictions.
@@ -260,4 +258,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
 
 
 if __name__ == "__main__":
-    run_worker_entrypoint(main)
+    # Create uvloop explicitly for the main loop instead of installing a global
+    # EventLoopPolicy so the dedicated subprocess thread gets CPython's stock
+    # SelectorEventLoop and native child watcher.
+    run_worker_entrypoint(main, loop_factory=uvloop.new_event_loop)

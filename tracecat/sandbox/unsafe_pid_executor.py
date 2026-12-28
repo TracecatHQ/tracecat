@@ -34,12 +34,16 @@ from tracecat.sandbox.exceptions import (
     SandboxValidationError,
 )
 from tracecat.sandbox.result_envelope import decode_result_envelope
-from tracecat.sandbox.subprocess_loop import run_on_subprocess_loop
+from tracecat.sandbox.subprocess_loop import (
+    run_on_subprocess_loop,
+    spawn_rejoin_on_cancel,
+)
 from tracecat.sandbox.types import SandboxResult
 from tracecat.sandbox.utils import (
     communicate_process_group,
     pid_namespace_available,
     pid_namespace_probe_error,
+    terminate_process_group,
     terminate_supervised_process,
 )
 
@@ -480,16 +484,18 @@ class UnsafePidExecutor:
         create_cmd = ["uv", "venv", str(venv_path), "--python", "3.12"]
 
         async def _run_create_venv() -> tuple[int | None, bytes]:
-            process = await asyncio.create_subprocess_exec(
-                *create_cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env={
-                    "PATH": os.environ.get("PATH", ""),
-                    "HOME": os.environ.get("HOME", "/tmp"),
-                    "UV_CACHE_DIR": str(self.uv_cache),
-                },
-                start_new_session=True,
+            process = await spawn_rejoin_on_cancel(
+                lambda: asyncio.create_subprocess_exec(
+                    *create_cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                        "HOME": os.environ.get("HOME", "/tmp"),
+                        "UV_CACHE_DIR": str(self.uv_cache),
+                    },
+                    start_new_session=True,
+                )
             )
             _, proc_stderr = await communicate_process_group(process, timeout=60)
             return process.returncode, proc_stderr
@@ -535,16 +541,18 @@ class UnsafePidExecutor:
             pip_cmd.extend(["-r", str(reqs_path)])
 
             async def _run_install() -> tuple[int | None, bytes]:
-                process = await asyncio.create_subprocess_exec(
-                    *pip_cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env={
-                        "PATH": os.environ.get("PATH", ""),
-                        "HOME": os.environ.get("HOME", "/tmp"),
-                        "UV_CACHE_DIR": str(self.uv_cache),
-                    },
-                    start_new_session=True,
+                process = await spawn_rejoin_on_cancel(
+                    lambda: asyncio.create_subprocess_exec(
+                        *pip_cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env={
+                            "PATH": os.environ.get("PATH", ""),
+                            "HOME": os.environ.get("HOME", "/tmp"),
+                            "UV_CACHE_DIR": str(self.uv_cache),
+                        },
+                        start_new_session=True,
+                    )
                 )
                 _, proc_stderr = await communicate_process_group(
                     process,
@@ -648,13 +656,21 @@ class UnsafePidExecutor:
             )
 
             async def _run_script() -> tuple[int | None, bytes, bytes]:
-                process = await asyncio.create_subprocess_exec(
-                    *execution_command.argv,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    cwd=str(work_dir),
-                    env=exec_env,
-                    start_new_session=True,
+                terminator = (
+                    terminate_supervised_process
+                    if execution_command.supervised
+                    else terminate_process_group
+                )
+                process = await spawn_rejoin_on_cancel(
+                    lambda: asyncio.create_subprocess_exec(
+                        *execution_command.argv,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        cwd=str(work_dir),
+                        env=exec_env,
+                        start_new_session=True,
+                    ),
+                    terminate=terminator,
                 )
                 out_bytes, err_bytes = await communicate_process_group(
                     process,
