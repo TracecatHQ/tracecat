@@ -185,9 +185,12 @@ async def test_the_inbox_shows_a_comment_without_the_editors_escapes(
     session: AsyncSession, svc_role: Role, svc_workspace: Workspace, test_case: Case
 ) -> None:
     member = await create_workspace_member(session, svc_workspace)
-    # As the comment editor saves "@jane_doe see file_name.exe <A & B>".
+    # As the comment editor saves "@jane_doe see file_name.exe <A & B>", then a
+    # URL as an API client writes it.
+    url = "https://siem.example/?id=1&region=us&copy=2"
     content = (
         rf"{_token(member, label=r'jane\_doe')} see file\_name.exe &lt;A &amp; B&gt;"
+        f" {url}"
     )
 
     await CaseCommentsService(session=session, role=svc_role).create_comment(
@@ -195,7 +198,7 @@ async def test_the_inbox_shows_a_comment_without_the_editors_escapes(
     )
 
     inbox = await _inbox(session)
-    assert inbox[member.id].body == "@jane_doe see file_name.exe <A & B>"
+    assert inbox[member.id].body == f"@jane_doe see file_name.exe <A & B> {url}"
 
 
 async def test_a_user_outside_the_workspace_is_not_mentioned(

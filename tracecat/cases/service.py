@@ -3491,7 +3491,7 @@ class CaseCommentsService(BaseWorkspaceService):
                     session=self.session, role=self.role
                 ).create_pending_for_comment(comment.id)
                 if any(
-                    mention.target_type is MentionTargetType.AGENT
+                    mention.target_type == MentionTargetType.AGENT
                     for mention in mentions
                 )
                 and await self._can_invoke_comment_agents()
@@ -3530,7 +3530,7 @@ class CaseCommentsService(BaseWorkspaceService):
             mentioned_user_ids = [
                 mention.target_id
                 for mention in mentions
-                if mention.target_type is MentionTargetType.USER
+                if mention.target_type == MentionTargetType.USER
             ]
             if mentioned_user_ids:
                 await self._record_user_mentions(

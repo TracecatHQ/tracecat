@@ -19,6 +19,7 @@ describe("MentionPopover", () => {
         itemCount={1}
         activeIndex={0}
         isLoading={false}
+        listsPeople
         agentsLocked
         onSelect={jest.fn()}
       >
@@ -33,6 +34,32 @@ describe("MentionPopover", () => {
       screen.getByText("Agent mentions are an Enterprise feature")
     ).toBeInTheDocument()
   })
+
+  it.each([
+    [true, "No matches found"],
+    [false, "No agents found"],
+  ])(
+    "with listsPeople %s says %s when nothing matches",
+    (listsPeople, text) => {
+      render(
+        <MentionPopover
+          open
+          kind="agent"
+          caret={undefined}
+          sections={[]}
+          itemCount={0}
+          activeIndex={0}
+          isLoading={false}
+          listsPeople={listsPeople}
+          onSelect={jest.fn()}
+        >
+          <textarea />
+        </MentionPopover>
+      )
+
+      expect(screen.getByText(text)).toBeInTheDocument()
+    }
+  )
 })
 
 describe("MentionHint", () => {

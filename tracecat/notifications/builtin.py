@@ -7,7 +7,6 @@ types here.
 
 from __future__ import annotations
 
-import html
 import re
 import uuid
 from typing import Self
@@ -116,10 +115,12 @@ _MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
 def _comment_text(content: str) -> str:
     """A comment as inbox text, which is shown as is and not as Markdown.
 
-    Undoes the editor's escaping, so ``file\\_name`` reads ``file_name``.
+    Undoes the editor's escaping, so ``file\\_name`` reads ``file_name``. It
+    writes only these three entities; ``html.unescape`` would also turn the
+    ``&region=`` of a URL into ``®ion=``.
     """
-    text = render_mentions_as_text(content)
-    return html.unescape(_MARKDOWN_ESCAPE.sub(r"\1", text))
+    text = _MARKDOWN_ESCAPE.sub(r"\1", render_mentions_as_text(content))
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 class UserMentionedPayload(BaseModel):

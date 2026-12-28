@@ -429,8 +429,8 @@ function CaseFeedEvent({
 }
 
 function groupEventsByDate(events: CaseEventRead[]) {
-  // The API returns newest first, down to the order events saved together
-  // were written in, such as a comment and its mention.
+  // The API returns newest first and breaks ties by insert order, so reversing
+  // gives the order events were written, such as a comment before its mention.
   const sorted = [...events].reverse()
   const primaryRuns = new Set(
     sorted.flatMap((event) =>

@@ -394,10 +394,10 @@ export function useMentionSuggestions({
   ])
 
   const isSuggesting = activeMention !== undefined && !locked
+  const isSuggestingAt = isSuggesting && activeMention.kind !== "workflow"
   // One list failing must not hide matches from the other.
   const hasError =
-    isSuggesting &&
-    activeMention.kind !== "workflow" &&
+    isSuggestingAt &&
     sections.length === 0 &&
     (Boolean(membersError) || Boolean(presetsError))
 
@@ -407,8 +407,7 @@ export function useMentionSuggestions({
     workflows,
     sections,
     locked,
-    agentsLocked:
-      isSuggesting && activeMention.kind !== "workflow" && agents === "locked",
+    agentsLocked: isSuggestingAt && agents === "locked",
     isLoading: isSuggesting && activeIsLoading,
     hasError,
   }

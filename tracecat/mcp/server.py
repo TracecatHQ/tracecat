@@ -10541,7 +10541,8 @@ async def list_workspace_members(
     """List the people in a workspace with their role, all in one response.
 
     Use a member's `user_id` as `assignee_id` on cases and tasks, to mention
-    them in a case comment, or to filter cases and runs by person. Requires `workspace:member:read`.
+    them in a case comment, or to filter cases and runs by person. Requires
+    `workspace:member:read`.
     """
 
     try:

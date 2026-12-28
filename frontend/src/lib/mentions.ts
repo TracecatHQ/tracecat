@@ -75,9 +75,9 @@ function sortMentions(mentions: MentionRange[]): MentionRange[] {
 /**
  * Convert display text plus mention ranges into the value sent to the API.
  *
- * Agent and person ranges become wire tokens. Workflow ranges are dropped along with one
- * following space, if present, so the surrounding text closes up cleanly; the
- * workflow itself is sent as `workflow_id`, not as text.
+ * Agent and person ranges become wire tokens. Workflow ranges are dropped along
+ * with one following space, if present, so the surrounding text closes up
+ * cleanly; the workflow itself is sent as `workflow_id`, not as text.
  */
 export function serializeMentions(
   text: string,
