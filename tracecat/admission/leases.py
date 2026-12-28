@@ -44,11 +44,18 @@ if TYPE_CHECKING:
 IO_THREAD_NAME: Final = "admission-lease-io"
 """Dedicated background asyncio thread name for admission lease Redis I/O."""
 
-MAX_LEASE_TTL_SECONDS: Final = 90.0
+MAX_LEASE_TTL_SECONDS: Final = 45.0
 """Longest a lease lives without renewal; bounds how long a crash holds units."""
 
-_KEY_TTL_MS: Final = int(MAX_LEASE_TTL_SECONDS * 1000) * 2
-"""Expiry of the whole set, refreshed on every write, so idle keys disappear."""
+LEASE_RENEW_INTERVAL_SECONDS: Final = MAX_LEASE_TTL_SECONDS / 3
+"""Longest gap between renewals, so a lease survives two missed ones."""
+
+_KEY_TTL_MS: Final = 180_000
+"""Expiry of the whole set, refreshed on every write, so idle keys disappear.
+
+Blocked runs probe at least every 60 s, so their waiter entries outlive a quiet
+spell without any lease write.
+"""
 
 LEASE_STORE_MAX_CONNECTIONS: Final = 8
 """Small dedicated connection pool for admission lease I/O."""

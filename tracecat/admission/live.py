@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager, suppress
 from typing import Final
 
 from tracecat.admission.gate import ATTEMPT_TIMEOUT_SECONDS, Lease
-from tracecat.admission.leases import LeaseStore
+from tracecat.admission.leases import LEASE_RENEW_INTERVAL_SECONDS, LeaseStore
 from tracecat.admission.limits import LOOKUP_TIMEOUT_SECONDS, resolve_limit
 from tracecat.admission.metrics import WaitOutcome, record_wait
 from tracecat.admission.types import (
@@ -29,9 +29,6 @@ from tracecat.logger import logger
 
 POLL_INTERVAL_SECONDS: Final = 0.5
 """Pause between capacity checks while waiting."""
-
-RENEW_INTERVAL_SECONDS: Final = 30.0
-"""Longest gap between lease renewals; well under the 90 s lease expiry."""
 
 
 class CapacityBusyError(Exception):
@@ -162,7 +159,7 @@ async def run_with_capacity_wait[T](
 
 @asynccontextmanager
 async def holding(lease: Lease | None) -> AsyncGenerator[None]:
-    """Renew ``lease`` every 30 s while the body runs, then release it.
+    """Renew ``lease`` while the body runs, then release it.
 
     ``None`` (running uncounted) does nothing.
     """
@@ -172,7 +169,7 @@ async def holding(lease: Lease | None) -> AsyncGenerator[None]:
 
     async def renew_forever() -> None:
         while True:
-            await asyncio.sleep(RENEW_INTERVAL_SECONDS)
+            await asyncio.sleep(LEASE_RENEW_INTERVAL_SECONDS)
             await lease.renew()
 
     renewal = asyncio.create_task(renew_forever())

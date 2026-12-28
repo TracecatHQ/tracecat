@@ -134,7 +134,7 @@ class Lease:
     deadline: datetime
 
     async def renew(self) -> None:
-        """Extend the lease to ``min(deadline, now + 90 s)``. Never raises."""
+        """Extend the lease to ``min(deadline, now + MAX_LEASE_TTL_SECONDS)``. Never raises."""
         try:
             held = await self.store.renew(
                 self.org_id,
@@ -319,7 +319,7 @@ async def _release_quietly(
             timeout_seconds=RELEASE_TIMEOUT_SECONDS,
         )
     except Exception:
-        # Expiry (at most 90 s) covers it.
+        # Expiry (at most MAX_LEASE_TTL_SECONDS) covers it.
         pass
 
 

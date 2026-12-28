@@ -29,7 +29,7 @@ from tenacity import (
 from tracecat import config
 from tracecat.admission import gate
 from tracecat.admission.gate import Lease, NotAdmittedError
-from tracecat.admission.leases import Waiter
+from tracecat.admission.leases import LEASE_RENEW_INTERVAL_SECONDS, Waiter
 from tracecat.admission.types import (
     ADMISSION_ACK_SIGNAL,
     ADMISSION_WAKE_SIGNAL,
@@ -123,9 +123,6 @@ def _is_high_platform_attempt_milestone(attempt: int) -> bool:
         attempt > 100 and attempt % 100 == 0
     )
 
-
-LEASE_RENEW_INTERVAL_SECONDS: Final = 30
-"""Longest gap between lease renewals; well under the 90 s lease expiry."""
 
 ADMISSION_ACK_TIMEOUT_SECONDS: Final = 2.0
 """Ceiling for the admission signal; the run falls back to probe completion."""

@@ -190,7 +190,7 @@ async def test_store_error_lets_the_gate_decide(setup: Harness) -> None:
 
 @pytest.mark.anyio
 async def test_holding_renews_and_releases(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(live, "RENEW_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(live, "LEASE_RENEW_INTERVAL_SECONDS", 0.01)
     lease = MagicMock()
     lease.renew = AsyncMock()
     lease.release = AsyncMock()

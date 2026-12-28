@@ -24,7 +24,11 @@ from tracecat import config
 from tracecat.admission import gate, limits
 from tracecat.admission import metrics as admission_metrics
 from tracecat.admission.gate import NotAdmittedError
-from tracecat.admission.leases import LeaseStore
+from tracecat.admission.leases import (
+    LEASE_RENEW_INTERVAL_SECONDS,
+    MAX_LEASE_TTL_SECONDS,
+    LeaseStore,
+)
 from tracecat.admission.limits import LimitUnavailableError
 from tracecat.admission.types import (
     Admitted,
@@ -169,7 +173,7 @@ async def test_units_are_clamped_to_the_limit() -> None:
     assert lease.units == 2
     assert store.try_acquire.await_args.kwargs["units"] == 2
     assert store.try_acquire.await_args.kwargs["limit"] == 2
-    assert 0 < store.try_acquire.await_args.kwargs["ttl_seconds"] <= 90
+    assert 0 < store.try_acquire.await_args.kwargs["ttl_seconds"] <= 45
 
 
 @pytest.mark.anyio
@@ -1530,3 +1534,11 @@ def test_activity_lease_deadline_falls_back_when_neither_timeout_is_set() -> Non
     after = datetime.now(UTC)
 
     assert before + fallback <= deadline <= after + fallback
+
+
+def test_a_lease_survives_two_missed_renewals() -> None:
+    """The gap between renewals leaves room for two slow or failed ones."""
+    assert (
+        2 * (LEASE_RENEW_INTERVAL_SECONDS + gate.RENEW_TIMEOUT_SECONDS)
+        < MAX_LEASE_TTL_SECONDS
+    )
