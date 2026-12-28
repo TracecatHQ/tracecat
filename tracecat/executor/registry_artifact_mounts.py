@@ -14,6 +14,10 @@ from opentelemetry import metrics
 
 from tracecat import config
 from tracecat.logger import logger
+from tracecat.sandbox.subprocess_loop import (
+    run_on_subprocess_loop,
+    spawn_rejoin_on_cancel,
+)
 from tracecat.sandbox.utils import communicate_process_group
 
 SQUASHFS_MOUNT_OPTIONS = "loop,ro,nodev,nosuid"
@@ -146,20 +150,27 @@ def is_mount(path: Path) -> bool:
 
 async def _sync_loop_device_nodes() -> LoopDeviceSyncResult:
     """Create missing ``/dev/loopN`` nodes already present in kernel sysfs."""
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            LOOP_DEVICE_SYNC_HELPER,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-    except OSError as error:
-        raise LoopDeviceSyncCommandError(
-            "loop-device synchronization helper could not start"
-        ) from error
 
-    stdout, stderr = await communicate_process_group(proc)
-    if proc.returncode != 0:
+    async def _run_sync_helper() -> tuple[int | None, bytes, bytes]:
+        try:
+            proc = await spawn_rejoin_on_cancel(
+                lambda: asyncio.create_subprocess_exec(
+                    LOOP_DEVICE_SYNC_HELPER,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
+            )
+        except OSError as error:
+            raise LoopDeviceSyncCommandError(
+                "loop-device synchronization helper could not start"
+            ) from error
+
+        proc_stdout, proc_stderr = await communicate_process_group(proc)
+        return proc.returncode, proc_stdout, proc_stderr
+
+    returncode, stdout, stderr = await run_on_subprocess_loop(_run_sync_helper)
+    if returncode != 0:
         output = (stderr or stdout).decode(errors="replace").strip()
         raise LoopDeviceSyncCommandError(
             output or "loop-device synchronization helper failed"
@@ -207,26 +218,32 @@ async def mount_squashfs(image_path: Path, target_dir: Path) -> None:
         if is_mount(target_dir):
             return
 
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "mount",
-                "-t",
-                "squashfs",
-                "-o",
-                SQUASHFS_MOUNT_OPTIONS,
-                str(image_path),
-                str(target_dir),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-            )
-        except (FileNotFoundError, PermissionError) as error:
-            raise SquashfsMountUnavailableError(
-                "mount command is unavailable to this executor"
-            ) from error
-        stdout, stderr = await communicate_process_group(proc)
+        async def _run_mount() -> tuple[int | None, bytes, bytes]:
+            try:
+                proc = await spawn_rejoin_on_cancel(
+                    lambda: asyncio.create_subprocess_exec(
+                        "mount",
+                        "-t",
+                        "squashfs",
+                        "-o",
+                        SQUASHFS_MOUNT_OPTIONS,
+                        str(image_path),
+                        str(target_dir),
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True,
+                    )
+                )
+            except (FileNotFoundError, PermissionError) as error:
+                raise SquashfsMountUnavailableError(
+                    "mount command is unavailable to this executor"
+                ) from error
+            proc_stdout, proc_stderr = await communicate_process_group(proc)
+            return proc.returncode, proc_stdout, proc_stderr
 
-        if proc.returncode == 0 or is_mount(target_dir):
+        returncode, stdout, stderr = await run_on_subprocess_loop(_run_mount)
+
+        if returncode == 0 or is_mount(target_dir):
             return
 
         output = (stderr or stdout).decode(errors="replace").strip()

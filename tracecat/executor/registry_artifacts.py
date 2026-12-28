@@ -77,6 +77,10 @@ from tracecat.executor.registry_artifact_storage import (
 from tracecat.logger import logger
 from tracecat.registry.artifact_keys import parse_s3_uri
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
+from tracecat.sandbox.subprocess_loop import (
+    run_on_subprocess_loop,
+    spawn_rejoin_on_cancel,
+)
 from tracecat.sandbox.utils import communicate_process_group
 from tracecat.storage import blob
 from tracecat.storage.blob import StorageDownloadError
@@ -501,19 +505,25 @@ class SquashfsArtifact(RegistryArtifact):
                 retryable=False,
             )
 
-        proc = await asyncio.create_subprocess_exec(
-            unsquashfs,
-            "-f",
-            "-d",
-            str(target_dir),
-            str(image_path),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-        await communicate_process_group(proc)
+        async def _run_extract() -> int | None:
+            proc = await spawn_rejoin_on_cancel(
+                lambda: asyncio.create_subprocess_exec(
+                    unsquashfs,
+                    "-f",
+                    "-d",
+                    str(target_dir),
+                    str(image_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
+            )
+            await communicate_process_group(proc)
+            return proc.returncode
 
-        if proc.returncode == 0:
+        returncode = await run_on_subprocess_loop(_run_extract)
+
+        if returncode == 0:
             return
 
         raise RegistryArtifactExtractionError()
@@ -532,17 +542,23 @@ class SquashfsArtifact(RegistryArtifact):
                 retryable=False,
             )
 
-        proc = await asyncio.create_subprocess_exec(
-            unsquashfs,
-            "-lln",
-            str(image_path),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-        stdout, _ = await communicate_process_group(proc)
+        async def _run_list() -> tuple[int | None, bytes]:
+            proc = await spawn_rejoin_on_cancel(
+                lambda: asyncio.create_subprocess_exec(
+                    unsquashfs,
+                    "-lln",
+                    str(image_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
+            )
+            proc_stdout, _ = await communicate_process_group(proc)
+            return proc.returncode, proc_stdout
 
-        if proc.returncode != 0:
+        returncode, stdout = await run_on_subprocess_loop(_run_list)
+
+        if returncode != 0:
             raise RegistryArtifactExtractionError()
         try:
             return _squashfs_listing_size(stdout, allocation_unit=allocation_unit)

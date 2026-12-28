@@ -27,8 +27,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Self
 
 from tracecat import config
-from tracecat.admission.io_thread import IO_THREAD_NAME, BackgroundLoopThread
 from tracecat.admission.types import Admitted, Busy, ConcurrencyResource
+from tracecat.loop_thread import BackgroundLoopThread
 from tracecat.observability.loop_lag import LoopLagSampler
 from tracecat.redis.auth import close_redis_client, create_redis_client
 from tracecat.redis.client import resolve_redis_url
@@ -38,6 +38,9 @@ if TYPE_CHECKING:
     from redis.commands.core import AsyncScript
 
     from tracecat.identifiers import OrganizationID
+
+IO_THREAD_NAME: Final = "admission-lease-io"
+"""Dedicated background asyncio thread name for admission lease Redis I/O."""
 
 MAX_LEASE_TTL_SECONDS: Final = 90.0
 """Longest a lease lives without renewal; bounds how long a crash holds units."""
