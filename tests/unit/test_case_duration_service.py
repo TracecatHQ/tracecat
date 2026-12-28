@@ -1,16 +1,18 @@
+import json
 import re
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import event, select
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.support.sql_capture import capture_statements
-from tracecat.cases.durations.probe_plan import plan_probes
+from tracecat.cases.durations.probe_plan import AnchorProbe, plan_probes
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
@@ -36,8 +38,16 @@ from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, Case
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
 from tracecat.cases.tags.service import CaseTagsService
-from tracecat.db.models import Case, CaseDuration, CaseEvent
+from tracecat.db.models import (
+    Case,
+    CaseDuration,
+    CaseEvent,
+    CaseEventChange,
+    Workspace,
+)
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
+from tracecat.db.rls import set_rls_context
+from tracecat.db.tenant_rls import enable_workspace_table_rls
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.pagination import CursorPaginationParams
 from tracecat.tags.schemas import TagCreate
@@ -1820,3 +1830,389 @@ async def test_case_writes_duration_reads_and_case_delete_skip_case_duration(
         )
         is None
     )
+
+
+def _iter_plan_nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield a JSON EXPLAIN node and all of its descendant plan nodes."""
+    yield node
+    for child in node.get("Plans", ()):
+        yield from _iter_plan_nodes(child)
+
+
+@pytest.mark.anyio
+async def test_find_matching_events_db_no_lower_bound_and_mixed_bounds_in_one_batch(
+    session: AsyncSession, svc_role
+) -> None:
+    """Probes handle unbounded cases (including pre-epoch timestamps) and mixed
+    bounded/unbounded cases in one batch for both event and change anchors."""
+    cases_service = CasesService(session=session, role=svc_role)
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    duration_service = CaseDurationService(session=session, role=svc_role)
+
+    case_unbounded = await cases_service.create_case(make_case_create(summary="A"))
+    case_bounded = await cases_service.create_case(make_case_create(summary="B"))
+    case_after_all = await cases_service.create_case(make_case_create(summary="C"))
+
+    t_pre_epoch = datetime(1960, 1, 1, 0, 0, tzinfo=UTC)
+    t_early = datetime(2026, 1, 1, 10, 0, tzinfo=UTC)
+    t_mid = datetime(2026, 1, 1, 11, 0, tzinfo=UTC)
+    t_late = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    t_after = datetime(2026, 1, 1, 13, 0, tzinfo=UTC)
+
+    seeded_events = [
+        (case_unbounded.id, t_pre_epoch, CaseStatus.RESOLVED.value),
+        (case_unbounded.id, t_late, CaseStatus.RESOLVED.value),
+        (case_bounded.id, t_early, CaseStatus.RESOLVED.value),
+        (case_bounded.id, t_late, CaseStatus.RESOLVED.value),
+        (case_after_all.id, t_early, CaseStatus.RESOLVED.value),
+    ]
+    event_ids: list[uuid.UUID] = []
+    for cid, ts, new_status in seeded_events:
+        ev_id = uuid.uuid4()
+        event_ids.append(ev_id)
+        session.add(
+            CaseEvent(
+                id=ev_id,
+                workspace_id=svc_role.workspace_id,
+                case_id=cid,
+                type=CaseEventType.STATUS_CHANGED,
+                data={"old": CaseStatus.NEW.value, "new": new_status},
+                created_at=ts,
+                updated_at=ts,
+            )
+        )
+        session.add(
+            CaseEventChange(
+                workspace_id=svc_role.workspace_id,
+                case_id=cid,
+                event_id=ev_id,
+                field_key="status",
+                old_value=CaseStatus.NEW.value,
+                new_value=new_status,
+                created_at=ts,
+            )
+        )
+    await session.flush()
+
+    event_anchor = CaseDurationEventAnchor(
+        event_type=CaseEventType.STATUS_CHANGED,
+        filters=CaseDurationEventFilters(new_values=[CaseStatus.RESOLVED.value]),
+    )
+    change_anchor = CaseDurationChangeAnchor(
+        field="status",
+        to_values=[CaseStatus.RESOLVED.value],
+    )
+    batch_ids = [case_unbounded.id, case_bounded.id, case_after_all.id]
+
+    # 1. All unbounded (None bounds): every case gets its earliest match,
+    # including pre-epoch timestamps (asyncpg encodes UTC datetime.min as -infinity).
+    unbounded_results = await duration_service._find_matching_events_db(
+        batch_ids,
+        [
+            AnchorProbe(event_anchor, [None, None, None]),
+            AnchorProbe(change_anchor, [None, None, None]),
+        ],
+    )
+    for matches in unbounded_results:
+        assert matches[case_unbounded.id].event_id == event_ids[0]
+        assert matches[case_unbounded.id].at == t_pre_epoch
+        assert matches[case_bounded.id].event_id == event_ids[2]
+        assert matches[case_after_all.id].event_id == event_ids[4]
+
+    # 2. Mixed bounds in one batch: None, t_mid, and t_after.
+    mixed_results = await duration_service._find_matching_events_db(
+        batch_ids,
+        [
+            AnchorProbe(event_anchor, [None, t_mid, t_after]),
+            AnchorProbe(change_anchor, [None, t_mid, t_after]),
+        ],
+    )
+    for matches in mixed_results:
+        assert matches[case_unbounded.id].event_id == event_ids[0]
+        assert matches[case_bounded.id].event_id == event_ids[3]
+        assert matches[case_bounded.id].at == t_late
+        assert case_after_all.id not in matches
+
+    # 3. End-to-end compute_durations where one case has a start match and
+    # another has no start match in the same batch (so end_probes gets mixed bounds).
+    session.add(
+        CaseEvent(
+            id=uuid.uuid4(),
+            workspace_id=svc_role.workspace_id,
+            case_id=case_bounded.id,
+            type=CaseEventType.STATUS_CHANGED,
+            data={
+                "old": CaseStatus.NEW.value,
+                "new": CaseStatus.IN_PROGRESS.value,
+            },
+            created_at=t_mid,
+            updated_at=t_mid,
+        )
+    )
+    await session.flush()
+
+    await _create_unconverted(
+        definition_service,
+        CaseDurationDefinitionCreate(
+            name="In progress to resolved",
+            start_anchor=CaseDurationEventAnchor(
+                event_type=CaseEventType.STATUS_CHANGED,
+                filters=CaseDurationEventFilters(
+                    new_values=[CaseStatus.IN_PROGRESS.value]
+                ),
+            ),
+            end_anchor=event_anchor,
+        ),
+    )
+
+    computed = await duration_service.compute_durations([case_unbounded, case_bounded])
+    unbounded_comp = computed[case_unbounded.id][0]
+    bounded_comp = computed[case_bounded.id][0]
+    assert unbounded_comp.started_at is None
+    assert unbounded_comp.ended_at == t_pre_epoch
+    assert unbounded_comp.duration is None
+    assert bounded_comp.started_at == t_mid
+    assert bounded_comp.ended_at == t_late
+    assert bounded_comp.duration == t_late - t_mid
+
+
+@pytest.mark.anyio
+async def test_duration_probes_keep_created_at_index_cond_under_rls(
+    session: AsyncSession, svc_role
+) -> None:
+    """Under enforced RLS as a non-owner role, both event_match and change_match
+    keep created_at in Index Cond on ix_case_event_anchor_lookup."""
+    assert svc_role.workspace_id is not None
+    assert svc_role.organization_id is not None
+
+    hot_case_id = uuid.uuid4()
+    other_ws_id = uuid.uuid4()
+    other_ws_case_id = uuid.uuid4()
+    base_time = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+
+    session.add_all(
+        [
+            Workspace(
+                id=other_ws_id,
+                organization_id=svc_role.organization_id,
+                name=f"other-rls-dur-ws-{other_ws_id.hex[:8]}",
+            ),
+            Case(
+                id=hot_case_id,
+                workspace_id=svc_role.workspace_id,
+                case_number=9001,
+                summary="Hot duration case",
+                description="Many events",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.MEDIUM,
+            ),
+            Case(
+                id=other_ws_case_id,
+                workspace_id=other_ws_id,
+                case_number=9002,
+                summary="Other workspace case",
+                description="Hidden by RLS",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.MEDIUM,
+            ),
+        ]
+    )
+    await session.flush()
+
+    # Seed 2,000 events + change lines on hot_case, 5,000 across 10 other cases
+    # in the same workspace, and 1 event in another workspace.
+    await session.execute(
+        text(
+            """
+            INSERT INTO case_event (id, workspace_id, case_id, type, data, created_at, updated_at)
+            SELECT
+                gen_random_uuid(),
+                :ws_id,
+                :case_id,
+                'STATUS_CHANGED',
+                CASE WHEN g = 1950 THEN '{"new": "resolved"}'::jsonb
+                     ELSE '{"new": "in_progress"}'::jsonb END,
+                CAST(:base_time AS timestamptz) + (g * interval '1 minute'),
+                CAST(:base_time AS timestamptz) + (g * interval '1 minute')
+            FROM generate_series(1, 2000) AS g
+            """
+        ),
+        {
+            "ws_id": svc_role.workspace_id,
+            "case_id": hot_case_id,
+            "base_time": base_time,
+        },
+    )
+    await session.execute(
+        text(
+            """
+            WITH other_cases AS (
+                SELECT gen_random_uuid() AS cid FROM generate_series(1, 10)
+            )
+            INSERT INTO case_event (id, workspace_id, case_id, type, data, created_at, updated_at)
+            SELECT
+                gen_random_uuid(),
+                :ws_id,
+                oc.cid,
+                'STATUS_CHANGED',
+                '{"new": "in_progress"}'::jsonb,
+                CAST(:base_time AS timestamptz) + (g * interval '1 minute'),
+                CAST(:base_time AS timestamptz) + (g * interval '1 minute')
+            FROM other_cases oc
+            CROSS JOIN generate_series(1, 500) AS g
+            """
+        ),
+        {"ws_id": svc_role.workspace_id, "base_time": base_time},
+    )
+    await session.execute(
+        text(
+            """
+            INSERT INTO case_event (id, workspace_id, case_id, type, data, created_at, updated_at)
+            VALUES (
+                gen_random_uuid(),
+                :other_ws_id,
+                :other_case_id,
+                'STATUS_CHANGED',
+                '{"new": "resolved"}'::jsonb,
+                :event_time,
+                :event_time
+            )
+            """
+        ),
+        {
+            "other_ws_id": other_ws_id,
+            "other_case_id": other_ws_case_id,
+            "event_time": base_time + timedelta(minutes=1950),
+        },
+    )
+    await session.execute(
+        text(
+            """
+            INSERT INTO case_event_change (
+                id, workspace_id, case_id, event_id, field_key,
+                old_value, new_value, is_override, created_at
+            )
+            SELECT
+                gen_random_uuid(),
+                workspace_id,
+                case_id,
+                id,
+                'status',
+                '"new"'::jsonb,
+                CASE WHEN data->>'new' = 'resolved' THEN '"resolved"'::jsonb
+                     ELSE '"in_progress"'::jsonb END,
+                false,
+                created_at
+            FROM case_event
+            WHERE workspace_id = :ws_id
+            """
+        ),
+        {"ws_id": svc_role.workspace_id},
+    )
+
+    for table in ("case_event", "case_event_change"):
+        for ddl in enable_workspace_table_rls(table).split(";"):
+            if ddl.strip():
+                await session.execute(text(ddl))
+
+    await session.execute(text("ANALYZE case_event"))
+    await session.execute(text("ANALYZE case_event_change"))
+
+    rls_role = f"rls_dur_{uuid.uuid4().hex[:10]}"
+    await session.execute(text(f'CREATE ROLE "{rls_role}" NOSUPERUSER NOBYPASSRLS'))
+    await session.execute(text(f'GRANT USAGE ON SCHEMA public TO "{rls_role}"'))
+    await session.execute(
+        text(
+            f'GRANT SELECT ON case_event, case_event_change, change_set TO "{rls_role}"'
+        )
+    )
+
+    cutoff = base_time + timedelta(minutes=1900)
+    expected_time = base_time + timedelta(minutes=1950)
+    event_anchor = CaseDurationEventAnchor(
+        event_type=CaseEventType.STATUS_CHANGED,
+        filters=CaseDurationEventFilters(new_values=[CaseStatus.RESOLVED.value]),
+    )
+    change_anchor = CaseDurationChangeAnchor(
+        field="status",
+        to_values=[CaseStatus.RESOLVED.value],
+    )
+
+    sync_conn = (await session.connection()).sync_connection
+    assert sync_conn is not None
+    captured: list[tuple[str, Any]] = []
+
+    def _capture(_conn: Any, _cursor: Any, stmt: str, params: Any, *_rest: Any) -> None:
+        if "case_event" in stmt:
+            captured.append((stmt, params))
+
+    await session.execute(text(f'SET LOCAL ROLE "{rls_role}"'))
+    try:
+        await set_rls_context(
+            session,
+            org_id=svc_role.organization_id,
+            workspace_id=svc_role.workspace_id,
+            user_id=svc_role.user_id,
+            bypass=False,
+        )
+        duration_service = CaseDurationService(session=session, role=svc_role)
+
+        # Confirm RLS hides other_ws_id rows from the non-owner role.
+        visible_other = await session.scalar(
+            select(CaseEvent.id).where(CaseEvent.case_id == other_ws_case_id)
+        )
+        assert visible_other is None
+
+        event.listen(sync_conn, "before_cursor_execute", _capture)
+        try:
+            event_matches = await duration_service._find_matching_events_db(
+                [hot_case_id], [AnchorProbe(event_anchor, [cutoff])]
+            )
+            change_matches = await duration_service._find_matching_events_db(
+                [hot_case_id], [AnchorProbe(change_anchor, [cutoff])]
+            )
+            unbounded_matches = await duration_service._find_matching_events_db(
+                [hot_case_id], [AnchorProbe(event_anchor, [None])]
+            )
+        finally:
+            event.remove(sync_conn, "before_cursor_execute", _capture)
+
+        assert event_matches[0][hot_case_id].at == expected_time
+        assert change_matches[0][hot_case_id].at == expected_time
+        assert unbounded_matches[0][hot_case_id].at == expected_time
+        assert len(captured) == 3
+
+        raw_conn = await (await session.connection()).get_raw_connection()
+        driver_conn = raw_conn.driver_connection
+        assert driver_conn is not None
+
+        for label, (sql, params) in zip(
+            ("event_match", "change_match", "event_match_unbounded"),
+            captured,
+            strict=True,
+        ):
+            rows = await driver_conn.fetch(f"EXPLAIN (FORMAT JSON) {sql}", *params)
+            raw_plan = rows[0][0]
+            parsed_plan = (
+                json.loads(raw_plan) if isinstance(raw_plan, str) else raw_plan
+            )
+            plan_root = parsed_plan[0]["Plan"]
+            anchor_scans = [
+                node
+                for node in _iter_plan_nodes(plan_root)
+                if node.get("Index Name") == "ix_case_event_anchor_lookup"
+            ]
+            assert anchor_scans, (
+                f"{label} did not use ix_case_event_anchor_lookup:\n"
+                f"{json.dumps(plan_root, indent=2)}"
+            )
+            assert any(
+                "created_at" in str(node.get("Index Cond", "")) for node in anchor_scans
+            ), (
+                f"{label} lost created_at from Index Cond under RLS:\n"
+                f"{json.dumps(plan_root, indent=2)}"
+            )
+    finally:
+        await session.execute(text("RESET ROLE"))
