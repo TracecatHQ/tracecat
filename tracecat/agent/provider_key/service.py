@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Mapping
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID
 
 import orjson
@@ -228,17 +228,20 @@ class AgentProviderKeyService(BaseOrgService):
     service_name = "agent_provider_key"
 
     async def _get_key(
-        self, key_id: UUID, *, for_update: bool = False
+        self, key_id: UUID, *, lock: Literal["update", "delete"] | None = None
     ) -> AgentProviderKey:
         statement = sa.select(AgentProviderKey).where(
             AgentProviderKey.organization_id == self.organization_id,
             AgentProviderKey.id == key_id,
         )
-        if for_update:
+        if lock == "update":
             # FOR NO KEY UPDATE: binding inserts take KEY SHARE on this row and must not wait.
             statement = statement.with_for_update(key_share=True).execution_options(
                 populate_existing=True
             )
+        elif lock == "delete":
+            # FOR UPDATE: a concurrent binding insert waits, then fails on the deleted key.
+            statement = statement.with_for_update()
         key = await self.session.scalar(statement)
         if key is None:
             raise TracecatNotFoundError(f"Provider key {key_id} not found")
@@ -312,7 +315,7 @@ class AgentProviderKeyService(BaseOrgService):
         method replaces the values with the new method's. With
         ``expected_auth_method``, a key using another method is rejected.
         """
-        key = await self._get_key(key_id, for_update=True)
+        key = await self._get_key(key_id, lock="update")
         if expected_auth_method is not None and key.auth_method != expected_auth_method:
             raise TracecatValidationError(
                 f"Provider key {key_id} is {key.auth_method}, not {expected_auth_method}."
@@ -342,17 +345,7 @@ class AgentProviderKeyService(BaseOrgService):
     )
     async def delete_key(self, key_id: UUID) -> None:
         """Delete a key; its bindings stay as blocks on the default credentials."""
-        # FOR UPDATE makes a concurrent binding insert wait, then fail on the deleted key.
-        key = await self.session.scalar(
-            sa.select(AgentProviderKey)
-            .where(
-                AgentProviderKey.organization_id == self.organization_id,
-                AgentProviderKey.id == key_id,
-            )
-            .with_for_update()
-        )
-        if key is None:
-            raise TracecatNotFoundError(f"Provider key {key_id} not found")
+        key = await self._get_key(key_id, lock="delete")
         await self.session.execute(
             sa.update(AgentProviderKeyBinding)
             .where(
