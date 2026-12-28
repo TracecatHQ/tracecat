@@ -1,0 +1,122 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_user_block_all_actions
+definition:
+  title: Freeze IAM user (deny all)
+  description: 'Deny every action to an IAM user, for all its credentials, with the inline policy AwsIrDenyAllUser. Revert
+    runs Undo: Freeze IAM user (deny all), which removes that policy.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_principal_arn:
+        type: str
+        description: The IAM user ARN, for example arn:aws:iam::123456789012:user/path/name.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the API calls (IAM is global). Example: us-east-2.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - case_id
+    - task_id
+  actions:
+  - ref: list_user_inline_policies
+    description: Lists the inline policy names of the user. Fails when the user does not exist. IAM uses the account of the
+      AWS credentials.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_user_policies
+      params:
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_deny_all_policy
+    description: Writes the inline policy AwsIrDenyAllUser (deny * on *). PutUserPolicy replaces a policy with the same name,
+      so a second run does no harm.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_user_policy
+      params:
+        PolicyDocument: '{"Version": "2012-10-17", "Statement": [{"Sid": "AwsIrDenyAll", "Effect": "Deny", "Action": "*",
+          "Resource": "*"}]}'
+        PolicyName: AwsIrDenyAllUser
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - list_user_inline_policies
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_deny_all_policy_again
+    description: Reads AwsIrDenyAllUser again. Fails when the policy is absent.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_user_policy
+      params:
+        PolicyName: AwsIrDenyAllUser
+        UserName: ${{ FN.regex_extract(':user/(?:[^/]+/)*([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - add_deny_all_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_user_is_not_blocked
+    description: Fails the run when AwsIrDenyAllUser does not deny * on *.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_deny_all_policy_again.result.PolicyDocument.Statement[0].Effect == 'Deny' }}
+      - ${{ ACTIONS.read_deny_all_policy_again.result.PolicyDocument.Statement[0].Action == '*' }}
+      - ${{ ACTIONS.read_deny_all_policy_again.result.PolicyDocument.Statement[0].Resource == '*' }}
+    depends_on:
+    - read_deny_all_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_deny_all_policy_again.result.PolicyDocument }}
+    before: ${{ ACTIONS.list_user_inline_policies.result.PolicyNames }}

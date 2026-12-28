@@ -1,0 +1,110 @@
+type: workflow
+version: 1
+alias: tc_aws_lookup_cloudtrail_principal_activity
+definition:
+  title: Get CloudTrail activity
+  description: 'Searches the AWS CloudTrail events in RunReveal for one access key ID or one principal ARN (IAM user, IAM
+    role or assumed-role session). Returns one row for each principal, access key, API call, error code and source IP, with
+    the event count and the first and last time seen. Zero rows means RunReveal has no matching event in the window. Read
+    only: it changes nothing.'
+  entrypoint:
+    expects:
+      aws_principal_arn:
+        type: str | None
+        description: 'An IAM user, IAM role or assumed-role ARN. Give this or access_key_id. Example: arn:aws:iam::123456789012:role/app-role.'
+        enum: null
+        optional: null
+        default: null
+      access_key_id:
+        type: str | None
+        description: An access key ID, for example AKIA... or ASIA.... Give this or aws_principal_arn.
+        enum: null
+        optional: null
+        default: null
+      days:
+        type: int
+        description: 'How many days back to search. Default 7. Example: 7.'
+        enum: null
+        optional: null
+        default: 7
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_principal_arn
+    - access_key_id
+    - days
+    - case_id
+    - task_id
+  actions:
+  - ref: look_up_cloudtrail_activity
+    description: Queries the cloudtrail_logs table through the RunReveal Logs API (no RunReveal integration action exists).
+      Matches the access key ID, the principal ARN, or the role that issued the session.
+    action: core.http_request
+    args:
+      method: POST
+      url: https://api.runreveal.com/logs/query/v2
+      headers:
+        Authorization: Basic ${{ SECRETS.runreveal.RUNREVEAL_API_TOKEN }}
+        Content-Type: application/json
+      payload:
+        query: SELECT `userIdentity.arn` AS principal_arn, `userIdentity.accessKeyId` AS access_key_id, eventSource, eventName,
+          errorCode, srcIP, awsRegion, count() AS events, min(eventTime) AS first_seen, max(eventTime) AS last_seen FROM cloudtrail_logs
+          WHERE receivedAt >= now() - toIntervalDay({days:UInt32}) AND (({key:String} != '' AND `userIdentity.accessKeyId`
+          = {key:String}) OR ({arn:String} != '' AND (`userIdentity.arn` = {arn:String} OR `userIdentity.sessionContext.sessionIssuer.arn`
+          = {arn:String}))) GROUP BY principal_arn, access_key_id, eventSource, eventName, errorCode, srcIP, awsRegion ORDER
+          BY last_seen DESC LIMIT 100
+        source: api
+        limit: 100
+        parameters:
+          key: ${{ TRIGGER.access_key_id || '' }}
+          arn: ${{ TRIGGER.aws_principal_arn || '' }}
+          days: ${{ TRIGGER.days -> str }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: check_the_lookup_worked
+    description: 'Fails when RunReveal returns a query error or no result. Zero rows is a valid answer: RunReveal has no matching
+      event in the window.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.look_up_cloudtrail_activity.result.data.success == True && ACTIONS.look_up_cloudtrail_activity.result.data.result.error
+        == '' && ACTIONS.look_up_cloudtrail_activity.result.data.result.rows != None }}
+      - ${{ (TRIGGER.aws_principal_arn || TRIGGER.access_key_id) != None }}
+    depends_on:
+    - look_up_cloudtrail_activity
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    aws_principal_arn: ${{ TRIGGER.aws_principal_arn }}
+    access_key_id: ${{ TRIGGER.access_key_id }}
+    days: ${{ TRIGGER.days }}
+    events_found: ${{ ACTIONS.look_up_cloudtrail_activity.result.data.result.resultCount }}
+    columns: ${{ ACTIONS.look_up_cloudtrail_activity.result.data.result.columns }}
+    rows: ${{ ACTIONS.look_up_cloudtrail_activity.result.data.result.rows }}

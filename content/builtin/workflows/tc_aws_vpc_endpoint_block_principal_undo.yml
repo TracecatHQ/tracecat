@@ -1,0 +1,170 @@
+type: workflow
+version: 1
+alias: tc_aws_vpc_endpoint_block_principal_undo
+definition:
+  title: 'Undo: Block VPC endpoint principal'
+  description: 'Undo for Block VPC endpoint principal. Removes the marker Deny statement AwsIrDenyPrincipal<hash of the principal
+    ARN> from the live endpoint policy and keeps every other statement. Needs no saved state: only this action writes the
+    marker, so the policy goes back to its exact old content. Safe to run twice.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The VPC endpoint ARN, for example arn:aws:ec2:us-east-2:123456789012:vpc-endpoint/vpce-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: 'The IAM principal ARN to deny through the endpoint. It names the marker statement. Example: arn:aws:iam::123456789012:role/app-role.'
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account of the resource. The run stops when the resource is in a different account. Example: 123456789012.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_principal_arn
+    - aws_region
+    - aws_account_id
+    - case_id
+    - task_id
+  actions:
+  - ref: read_endpoint_policy
+    description: Reads the endpoint and its policy.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_vpc_endpoints
+      params:
+        VpcEndpointIds:
+        - ${{ FN.regex_extract('vpc-endpoint/(vpce-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_target_is_wrong_check_endpoint_principal_and_account
+    description: Fails before any change when the endpoint ID or the principal ARN is not valid, or the endpoint is not in
+      the case account aws_account_id.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('vpc-endpoint/(vpce-[0-9a-f]+)', TRIGGER.aws_resource_arn) != None }}
+      - ${{ FN.regex_extract('^(arn):', TRIGGER.aws_principal_arn || '') == 'arn' }}
+      - ${{ FN.join(ACTIONS.read_endpoint_policy.result.VpcEndpoints[*].OwnerId, '') == TRIGGER.aws_account_id }}
+    depends_on:
+    - read_endpoint_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_statements_to_keep
+    description: Lists every statement except the marker statement for the principal.
+    action: core.transform.filter
+    args:
+      items: ${{ FN.lookup(FN.deserialize_json(FN.join(ACTIONS.read_endpoint_policy.result.VpcEndpoints[*].PolicyDocument,
+        '')), 'Statement') }}
+      python_lambda: 'lambda x: x.get(''Sid'') != ''${{ FN.concat(''AwsIrDenyPrincipal'', FN.slice(FN.hash_sha256(TRIGGER.aws_principal_arn),
+        0, 16)) }}'''
+    depends_on:
+    - stop_if_target_is_wrong_check_endpoint_principal_and_account
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: remove_deny_statement
+    description: Writes the policy back without the marker statement. Every other statement stays. When the marker is not
+      there, it writes the same policy back. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: modify_vpc_endpoint
+      params:
+        PolicyDocument: '${{ FN.serialize_json(FN.merge([FN.deserialize_json(FN.join(ACTIONS.read_endpoint_policy.result.VpcEndpoints[*].PolicyDocument,
+          '''')), {''Statement'': ACTIONS.list_statements_to_keep.result}])) }}'
+        VpcEndpointId: ${{ FN.regex_extract('vpc-endpoint/(vpce-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - list_statements_to_keep
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_endpoint_policy_again
+    description: Reads the endpoint policy again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_vpc_endpoints
+      params:
+        VpcEndpointIds:
+        - ${{ FN.regex_extract('vpc-endpoint/(vpce-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - remove_deny_statement
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_deny_statement_is_still_there
+    description: Fails when the marker statement is still in the policy, or another statement was lost.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(FN.split(FN.join(ACTIONS.read_endpoint_policy_again.result.VpcEndpoints[*].PolicyDocument, ''), FN.concat('AwsIrDenyPrincipal',
+        FN.slice(FN.hash_sha256(TRIGGER.aws_principal_arn), 0, 16)))) == 1 }}
+      - ${{ FN.length(FN.lookup(FN.deserialize_json(FN.join(ACTIONS.read_endpoint_policy_again.result.VpcEndpoints[*].PolicyDocument,
+        '')), 'Statement')) == FN.length(ACTIONS.list_statements_to_keep.result) }}
+    depends_on:
+    - read_endpoint_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ FN.join(ACTIONS.read_endpoint_policy_again.result.VpcEndpoints[*].PolicyDocument, '') }}
+    before: ${{ FN.join(ACTIONS.read_endpoint_policy.result.VpcEndpoints[*].PolicyDocument, '') }}

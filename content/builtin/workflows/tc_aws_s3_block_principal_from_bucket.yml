@@ -1,0 +1,200 @@
+type: workflow
+version: 1
+alias: tc_aws_s3_block_principal_from_bucket
+definition:
+  title: Block principal from S3 bucket
+  description: 'Merges one deny statement for a principal into the bucket policy. Sid AwsIrDenyPrincipal plus the SHA-256
+    of the principal ARN. Revert runs Undo: S3 bucket policy block, which removes only that statement from the live policy.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The bucket ARN, for example arn:aws:s3:::my-bucket.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the bucket. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account that owns the bucket. It is sent as ExpectedBucketOwner, so AWS rejects a bucket of another
+          account before any change. Example: 123456789012.'
+        enum: null
+        optional: null
+      aws_principal_arn:
+        type: str
+        description: 'The IAM role or user ARN to deny, not an STS session ARN. The deny matches aws:PrincipalArn, which is
+          the role ARN for every session of the role. Example: arn:aws:iam::123456789012:role/app-role.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_principal_arn
+    - aws_region
+    - aws_account_id
+    - case_id
+    - task_id
+  actions:
+  - ref: stop_if_principal_is_not_an_iam_arn_give_a_role_or_user_arn
+    description: Fails when aws_principal_arn is not an IAM ARN (for example an STS session ARN).
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.regex_extract('^(arn:[^:]+:iam::)', TRIGGER.aws_principal_arn || '') != None }}
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_current_bucket_policy
+    description: Reads the current bucket policy. A bucket with no policy fails with NoSuchBucketPolicy; the error edge then
+      goes to the next step, which treats it as no policy. This is the one approved side line.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_bucket_policy
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_principal_is_not_an_iam_arn_give_a_role_or_user_arn
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_statements_without_this_deny
+    description: The current statements without the statement whose Sid is the marker of this action. An empty list when the
+      bucket has no policy, or when the read failed (the next step then stops the run).
+    action: core.transform.filter
+    args:
+      items: ${{ (FN.lookup(FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy), 'Statement') if ACTIONS.read_current_bucket_policy.result
+        else FN.range(0, 0)) }}
+      python_lambda: 'lambda s: s.get(''Sid'') != ''AwsIrDenyPrincipal${{ FN.hash_sha256(TRIGGER.aws_principal_arn) }}'''
+    depends_on:
+    - read_current_bucket_policy
+    - read_current_bucket_policy.error
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: any
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_policy_unreadable_or_shows_masked_role_arn
+    description: 'Passes when the read returned a policy or failed with NoSuchBucketPolicy (no policy). Any other read error,
+      such as AccessDenied for a wrong account, fails the run here. It also fails when a statement that is written back contains
+      ***: Tracecat masks the value of the secret aws (the role ARN) in results, so writing it back would change the policy.
+      Edit the policy by hand then. No AWS change was made.'
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_current_bucket_policy.result != None || FN.regex_extract('NoSuchBucketPolicy', FN.serialize_json(ACTIONS.read_current_bucket_policy.error))
+        != None }}
+      - ${{ FN.regex_extract('[*][*][*]', FN.serialize_json(ACTIONS.list_statements_without_this_deny.result)) == None }}
+    depends_on:
+    - list_statements_without_this_deny
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_deny_statement_to_bucket_policy
+    description: The deny matches aws:PrincipalArn. Puts the current policy with every other statement, the Version and the
+      Id kept, plus this deny. A statement with the same Sid is replaced, not added again, so a second run does not duplicate
+      it.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_bucket_policy
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+        Policy: '${{ FN.serialize_json(FN.merge([(FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy) if
+          ACTIONS.read_current_bucket_policy.result else {''Version'': ''2012-10-17''}), {''Statement'': FN.flatten([ACTIONS.list_statements_without_this_deny.result,
+          [{''Sid'': FN.concat(''AwsIrDenyPrincipal'', FN.hash_sha256(TRIGGER.aws_principal_arn)), ''Effect'': ''Deny'', ''Principal'':
+          ''*'', ''Action'': ''s3:*'', ''Resource'': [''arn:'' + (FN.regex_extract(''^arn:(aws[a-z-]*):'', TRIGGER.aws_resource_arn)
+          || ''aws'') + '':s3:::'' + FN.regex_extract(''^arn:aws[a-z-]*:s3:::([^/]+)$'', TRIGGER.aws_resource_arn), ''arn:''
+          + (FN.regex_extract(''^arn:(aws[a-z-]*):'', TRIGGER.aws_resource_arn) || ''aws'') + '':s3:::'' + FN.regex_extract(''^arn:aws[a-z-]*:s3:::([^/]+)$'',
+          TRIGGER.aws_resource_arn) + ''/*''], ''Condition'': {''ArnEquals'': {''aws:PrincipalArn'': TRIGGER.aws_principal_arn}
+          } }]])}])) }}'
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - stop_if_policy_unreadable_or_shows_masked_role_arn
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_bucket_policy_again
+    description: Waits 30 s, then reads the policy again. S3 configuration reads are eventually consistent.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_bucket_policy
+      params:
+        Bucket: ${{ FN.regex_extract('^arn:aws[a-z-]*:s3:::([^/]+)$', TRIGGER.aws_resource_arn) }}
+        ExpectedBucketOwner: ${{ TRIGGER.aws_account_id }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: s3
+    depends_on:
+    - add_deny_statement_to_bucket_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 30.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_deny_statement_missing_or_other_statements_lost
+    description: Fails the run when the policy has no statement with the marker Sid, or when another statement is missing.
+    action: core.require
+    args:
+      conditions:
+      - '${{ FN.regex_extract(FN.concat(''"Sid": ?"'', FN.concat(''AwsIrDenyPrincipal'', FN.hash_sha256(TRIGGER.aws_principal_arn)),
+        ''"''), FN.serialize_json(FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy))) != None }}'
+      - ${{ FN.length(FN.lookup(FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy), 'Statement')) == FN.length(ACTIONS.list_statements_without_this_deny.result)
+        + 1 }}
+    depends_on:
+    - read_bucket_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    sid: ${{ FN.concat('AwsIrDenyPrincipal', FN.hash_sha256(TRIGGER.aws_principal_arn)) }}
+    after: ${{ FN.deserialize_json(ACTIONS.read_bucket_policy_again.result.Policy) }}
+    before: '${{ (FN.deserialize_json(ACTIONS.read_current_bucket_policy.result.Policy) if ACTIONS.read_current_bucket_policy.result
+      else {''Version'': ''2012-10-17''}) }}'

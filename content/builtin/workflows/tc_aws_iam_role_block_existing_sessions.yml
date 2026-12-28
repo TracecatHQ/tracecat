@@ -1,0 +1,130 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_role_block_existing_sessions
+definition:
+  title: Revoke IAM role sessions
+  description: 'Deny every IAM role session issued before revoke_before (default now) with the inline policy AwsIrRevokeRoleSessions.
+    A second run writes the policy again with the new time. Revert runs Undo: Revoke IAM role sessions, which removes that
+    policy.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_principal_arn:
+        type: str
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::123456789012:role/app-role.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
+        enum: null
+        optional: null
+      revoke_before:
+        type: str | None
+        description: 'Optional. ISO 8601 UTC time. Sessions issued before it are denied. Default is the time of the run. Example:
+          2026-12-04T10:00:00Z.'
+        enum: null
+        optional: null
+        default: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - revoke_before
+    - case_id
+    - task_id
+  actions:
+  - ref: read_current_inline_policies
+    description: Lists the inline policies of the role. Shows if the deny policy is already there.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_role_policies
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_deny_older_sessions_policy_to_role
+    description: 'Writes the inline policy AwsIrRevokeRoleSessions. Safe to run twice: the second run writes the policy again
+      with the new time.'
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: put_role_policy
+      params:
+        PolicyDocument: '{"Version": "2012-10-17", "Statement": [{"Sid": "AwsIrRevokeOlderSessions", "Effect": "Deny", "Action":
+          "*", "Resource": "*", "Condition": {"DateLessThan": {"aws:TokenIssueTime": "${{ TRIGGER.revoke_before || FN.format_datetime(FN.utcnow(),
+          "%Y-%m-%dT%H:%M:%SZ") }}"}}}]}'
+        PolicyName: AwsIrRevokeRoleSessions
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - read_current_inline_policies
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_deny_policy_again
+    description: Reads AwsIrRevokeRoleSessions back from AWS.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role_policy
+      params:
+        PolicyName: AwsIrRevokeRoleSessions
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - add_deny_older_sessions_policy_to_role
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_deny_older_sessions_policy_is_not_on_role
+    description: Fails the run when the read-back policy is not the AwsIrRevokeOlderSessions deny statement.
+    action: core.require
+    args:
+      conditions:
+      - ${{ ACTIONS.read_deny_policy_again.result.PolicyDocument.Statement[0].Sid == 'AwsIrRevokeOlderSessions' }}
+      - ${{ ACTIONS.read_deny_policy_again.result.PolicyDocument.Statement[0].Effect == 'Deny' }}
+    depends_on:
+    - read_deny_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_deny_policy_again.result.PolicyDocument }}
+    before: ${{ ACTIONS.read_current_inline_policies.result.PolicyNames }}

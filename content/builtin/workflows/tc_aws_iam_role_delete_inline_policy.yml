@@ -1,0 +1,184 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_role_delete_inline_policy
+definition:
+  title: Delete IAM role inline policy
+  description: 'Delete one inline policy from an IAM role. The read and delete steps call get_role_policy and delete_role_policy
+    only when the policy exists; otherwise they call list_role_policies and make no change, so a second run is safe. Revert
+    runs Undo: Delete IAM role inline policy. If the run fails after the change, the case offers no Revert: run Undo: Delete
+    IAM role inline policy by hand, with the result of the step save_policy_document_for_undo from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_principal_arn:
+        type: str
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::123456789012:role/app-role.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
+        enum: null
+        optional: null
+      policy_name:
+        type: str
+        description: 'The name of the inline policy. Example: AppInlinePolicy.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - policy_name
+    - case_id
+    - task_id
+  actions:
+  - ref: read_current_inline_policies
+    description: Lists the inline policies of the role. Does not fail when the policy is already gone.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_role_policies
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_inline_policy_document
+    description: Reads the policy document when the policy exists. Otherwise it calls list_role_policies again. An expression
+      picks the method, so the canvas stays one line.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ 'get_role_policy' if FN.is_in(TRIGGER.policy_name, ACTIONS.read_current_inline_policies.result.PolicyNames)
+        else 'list_role_policies' }}
+      params: ${{ FN.zip_map(['RoleName', 'PolicyName'], [FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn),
+        TRIGGER.policy_name]) if FN.is_in(TRIGGER.policy_name, ACTIONS.read_current_inline_policies.result.PolicyNames) else
+        FN.zip_map(['RoleName'], [FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn)])
+        }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - read_current_inline_policies
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_policy_has_masked_value_use_block_all_actions
+    description: Stops before any write when the document contains ***. Tracecat masks the value of the secret aws in read
+      results, so the saved copy could not be restored correctly. Use tc_aws_iam_role_block_all_actions instead.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(FN.split(FN.serialize_json(ACTIONS.read_inline_policy_document.result.PolicyDocument), '***')) == 1
+        }}
+    depends_on:
+    - read_inline_policy_document
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_policy_document_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. When it does not exist (a second
+      run), it writes the state back unchanged, so an older entry stays.
+    action: core.transform.reshape
+    args:
+      value: ${{ (FN.zip_map([('aws_ir_iam_role_delete_inline_policy:' + (FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
+        TRIGGER.aws_principal_arn) + '/' + TRIGGER.policy_name))], [FN.zip_map(['before', 'time'], [ACTIONS.read_inline_policy_document.result.PolicyDocument,
+        FN.to_isoformat(FN.utcnow())])]) if FN.is_in(TRIGGER.policy_name, ACTIONS.read_current_inline_policies.result.PolicyNames)
+        else FN.zip_map(FN.range(0, 0), FN.range(0, 0))) }}
+    depends_on:
+    - stop_if_policy_has_masked_value_use_block_all_actions
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: delete_inline_policy
+    description: Deletes the inline policy when it exists. When it does not (for example on a second run), the step calls
+      list_role_policies instead and makes no change. An expression picks the method, so the canvas stays one line.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: ${{ 'delete_role_policy' if FN.is_in(TRIGGER.policy_name, ACTIONS.read_current_inline_policies.result.PolicyNames)
+        else 'list_role_policies' }}
+      params: ${{ FN.zip_map(['RoleName', 'PolicyName'], [FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn),
+        TRIGGER.policy_name]) if FN.is_in(TRIGGER.policy_name, ACTIONS.read_current_inline_policies.result.PolicyNames) else
+        FN.zip_map(['RoleName'], [FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn)])
+        }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_policy_document_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_inline_policies_again
+    description: Lists the inline policies of the role again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: list_role_policies
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - delete_inline_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_policy_is_still_on_role
+    description: Fails the run when the policy is still on the role.
+    action: core.require
+    args:
+      conditions:
+      - ${{ not FN.is_in(TRIGGER.policy_name, ACTIONS.read_inline_policies_again.result.PolicyNames) }}
+    depends_on:
+    - read_inline_policies_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_inline_policies_again.result.PolicyNames }}
+    before: ${{ ACTIONS.read_inline_policy_document.result.PolicyDocument }}
+    undo_state: ${{ ACTIONS.save_policy_document_for_undo.result }}

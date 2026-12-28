@@ -1,0 +1,189 @@
+type: workflow
+version: 1
+alias: tc_aws_iam_role_allow_only_one_assumer
+definition:
+  title: Lock IAM role to one assumer
+  description: 'Add Deny statements to an IAM role trust policy so that only trusted_principal_arn can assume the role. Keeps
+    every other statement. Revert runs Undo: Lock IAM role to one assumer. If the run fails after the change, the case offers
+    no Revert: run Undo: Lock IAM role to one assumer by hand, with the result of the step save_current_trust_policy_for_undo
+    from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_principal_arn:
+        type: str
+        description: The IAM role ARN or an assumed-role ARN, for example arn:aws:iam::123456789012:role/app-role.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the API client. IAM is global. Example: us-east-2.'
+        enum: null
+        optional: null
+      trusted_principal_arn:
+        type: str
+        description: 'The one principal ARN that can still assume the role. Example: arn:aws:iam::123456789012:role/ir-responder.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_principal_arn
+    - aws_region
+    - trusted_principal_arn
+    - case_id
+    - task_id
+  actions:
+  - ref: read_current_trust_policy
+    description: Reads the role, with its trust policy.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_trust_policy_has_masked_value_use_block_all_actions
+    description: Stops before any write when the trust policy contains ***. Tracecat masks the value of the secret aws in
+      read results, and writing the policy back would put *** into AWS. Use tc_aws_iam_role_block_all_actions for this role.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(FN.split(FN.serialize_json(ACTIONS.read_current_trust_policy.result.Role.AssumeRolePolicyDocument),
+        '***')) == 1 }}
+    depends_on:
+    - read_current_trust_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: list_trust_statements_and_federated_providers
+    description: Lists the trust statements to keep (all but an earlier AwsIrLockRoleTrust deny) and the federated identity
+      providers in them.
+    action: core.transform.apply
+    args:
+      python_lambda: 'lambda d: {''keep'': [s for s in d.get(''Statement'', []) if not str(s.get(''Sid'', '''')).startswith(''AwsIrLockRoleTrust'')],
+        ''federated'': sorted(set(x for s in d.get(''Statement'', []) if not str(s.get(''Sid'', '''')).startswith(''AwsIrLockRoleTrust'')
+        for f in [s.get(''Principal'', {}).get(''Federated'')] if f for x in ([f] if str(f) == f else f)))}'
+      value: ${{ ACTIONS.read_current_trust_policy.result.Role.AssumeRolePolicyDocument }}
+    depends_on:
+    - stop_if_trust_policy_has_masked_value_use_block_all_actions
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_current_trust_policy_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. Saves no entry when the target is
+      already in the changed state, so the undo of that run stops and changes nothing.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_iam_role_allow_only_one_assumer:' + FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)',
+        TRIGGER.aws_principal_arn))], [(None if (FN.is_in('AwsIrLockRoleTrust', ACTIONS.read_current_trust_policy.result.Role.AssumeRolePolicyDocument.Statement[*].Sid))
+        else FN.zip_map(['before', 'time'], [ACTIONS.read_current_trust_policy.result.Role.AssumeRolePolicyDocument, FN.to_isoformat(FN.utcnow())]))])
+        }}
+    depends_on:
+    - list_trust_statements_and_federated_providers
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: add_deny_statements_to_trust_policy
+    description: Writes the kept statements plus a Deny for every AWS principal except trusted_principal_arn, and a Deny for
+      the federated providers when there are any. A second run replaces the earlier deny statements, so it is safe to run
+      twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: update_assume_role_policy
+      params:
+        PolicyDocument: '${{ FN.serialize_json(FN.merge([ACTIONS.read_current_trust_policy.result.Role.AssumeRolePolicyDocument,
+          {''Statement'': ACTIONS.list_trust_statements_and_federated_providers.result.keep + [{''Sid'': ''AwsIrLockRoleTrust'',
+          ''Effect'': ''Deny'', ''Principal'': {''AWS'': ''*''}, ''Action'': [''sts:AssumeRole'', ''sts:TagSession'', ''sts:SetSourceIdentity''],
+          ''Condition'': {''ArnNotEquals'': {''aws:PrincipalArn'': TRIGGER.trusted_principal_arn} } }] + ([{''Sid'': ''AwsIrLockRoleTrustFederated'',
+          ''Effect'': ''Deny'', ''Principal'': {''Federated'': ACTIONS.list_trust_statements_and_federated_providers.result.federated},
+          ''Action'': [''sts:AssumeRoleWithSAML'', ''sts:AssumeRoleWithWebIdentity'']}] if ACTIONS.list_trust_statements_and_federated_providers.result.federated
+          else ACTIONS.list_trust_statements_and_federated_providers.result.federated)}])) }}'
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - save_current_trust_policy_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_trust_policy_again
+    description: Reads the role again.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: get_role
+      params:
+        RoleName: ${{ FN.regex_extract('(?:assumed-role/|:role/(?:[^/]+/)*)([^/]+)', TRIGGER.aws_principal_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: iam
+    depends_on:
+    - add_deny_statements_to_trust_policy
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_trust_policy_is_not_locked
+    description: Fails the run when AwsIrLockRoleTrust is absent, or when the trust policy names a federated provider and
+      AwsIrLockRoleTrustFederated is absent.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in('AwsIrLockRoleTrust', ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement[*].Sid)
+        }}
+      - ${{ FN.is_in('AwsIrLockRoleTrustFederated', ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument.Statement[*].Sid)
+        if ACTIONS.list_trust_statements_and_federated_providers.result.federated else True }}
+    depends_on:
+    - read_trust_policy_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_trust_policy_again.result.Role.AssumeRolePolicyDocument }}
+    before: ${{ ACTIONS.read_current_trust_policy.result.Role.AssumeRolePolicyDocument }}
+    undo_state: ${{ ACTIONS.save_current_trust_policy_for_undo.result }}

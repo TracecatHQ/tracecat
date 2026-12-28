@@ -1,0 +1,166 @@
+type: workflow
+version: 1
+alias: tc_aws_ec2_stop_instance
+definition:
+  title: Stop EC2 instance
+  description: 'Stop one EC2 instance (no Force, no Hibernate). WARNING: memory and instance-store data are lost. Ransomware
+    playbook: do not stop. Run Snapshot EC2 volumes first. Revert runs Undo: Stop EC2 instance. If the run fails after the
+    change, the case offers no Revert: run Undo: Stop EC2 instance by hand, with the result of the step save_instance_state_for_undo
+    from the failed run as undo_state.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        description: The ID of the case that the run belongs to, for example 9c1f3a52-6d0e-4b7a-8f21-3e5d7c9a0b14. Tracecat
+          fills it when the action runs from a case. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+      aws_resource_arn:
+        type: str
+        description: The EC2 instance ARN, for example arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0.
+        enum: null
+        optional: null
+      aws_region:
+        type: str
+        description: 'AWS region of the resource. Example: us-east-2.'
+        enum: null
+        optional: null
+      aws_account_id:
+        type: str
+        description: 'AWS account of the resource. The run stops when the resource is in a different account. Example: 123456789012.'
+        enum: null
+        optional: null
+      task_id:
+        type: str | None
+        description: The ID of the case task that started the run, for example 5e2b8d14-0a7c-4f39-9b61-2c8e4d7f1a03. Tracecat
+          fills it when the action runs from a case task. This workflow does not use it.
+        enum: null
+        optional: null
+        default: null
+    expects_order:
+    - aws_resource_arn
+    - aws_region
+    - aws_account_id
+    - case_id
+    - task_id
+  actions:
+  - ref: read_instance_in_case_account
+    description: Reads the instance with an owner-id filter for the case account. Gives the state, the type and the root device
+      type.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        Filters:
+        - Name: owner-id
+          Values:
+          - ${{ TRIGGER.aws_account_id }}
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on: []
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_if_instance_is_in_another_account_fix_the_case_fields
+    description: Fails before any change when the instance is not in the case account aws_account_id. The read uses an owner-id
+      filter, so it returns no reservation for an instance in another account.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.length(ACTIONS.read_instance_in_case_account.result.Reservations) == 1 }}
+    depends_on:
+    - read_instance_in_case_account
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: save_instance_state_for_undo
+    description: Builds the state that the undo needs. The run returns it as undo_state. When the instance is already stopping
+      or stopped and an entry exists (a second run), it keeps that entry.
+    action: core.transform.reshape
+    args:
+      value: ${{ FN.zip_map([('aws_ir_ec2_stop_instance:' + FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn))],
+        [(FN.zip_map(['before', 'time'], [FN.zip_map(['state', 'instance_type', 'root_device_type'], [ACTIONS.read_instance_in_case_account.result.Reservations[0].Instances[0].State.Name,
+        ACTIONS.read_instance_in_case_account.result.Reservations[0].Instances[0].InstanceType, ACTIONS.read_instance_in_case_account.result.Reservations[0].Instances[0].RootDeviceType]),
+        FN.to_isoformat(FN.utcnow())]))]) }}
+    depends_on:
+    - stop_if_instance_is_in_another_account_fix_the_case_fields
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: stop_the_instance
+    description: Stops the instance. No Force, no Hibernate. Memory and instance-store data are lost. Safe to run twice.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: stop_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - save_instance_state_for_undo
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: read_instance_state_again
+    description: Reads the instance state again, 30 seconds later.
+    action: tools.aws_boto3.call_api
+    args:
+      method_name: describe_instances
+      params:
+        InstanceIds:
+        - ${{ FN.regex_extract('instance/(i-[0-9a-f]+)', TRIGGER.aws_resource_arn) }}
+      region_name: ${{ TRIGGER.aws_region }}
+      service_name: ec2
+    depends_on:
+    - stop_the_instance
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 30.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  - ref: fail_if_instance_is_not_stopping
+    description: Fails when the instance is not stopping or stopped.
+    action: core.require
+    args:
+      conditions:
+      - ${{ FN.is_in(ACTIONS.read_instance_state_again.result.Reservations[0].Instances[0].State.Name, ['stopping', 'stopped'])
+        }}
+    depends_on:
+    - read_instance_state_again
+    retry_policy:
+      max_attempts: 1
+      timeout: 300
+    start_delay: 0.0
+    join_strategy: all
+    mask_output: false
+    unsafe_disable_secret_error_withholding: false
+  config:
+    environment: default
+    timeout: 0.0
+  triggers: []
+  returns:
+    after: ${{ ACTIONS.read_instance_state_again.result.Reservations[0].Instances[0].State.Name }}
+    before: ${{ ACTIONS.read_instance_in_case_account.result.Reservations[0].Instances[0].State.Name }}
+    undo_state: ${{ ACTIONS.save_instance_state_for_undo.result }}
