@@ -44,7 +44,7 @@ function usedByLabel(taskCount: number): string {
 }
 
 const COLUMNS: TableColumn[] = [
-  { key: "type", label: "Type", width: 120 },
+  { key: "type", label: "Type", width: 112 },
   { key: "tactics", label: "D3FEND tactics", width: 120 },
   { key: "techniques", label: "D3FEND techniques", width: 0 },
   { key: "revertible", label: "Revertible", width: 80 },
@@ -55,7 +55,7 @@ const COLUMNS: TableColumn[] = [
 ]
 
 const GRID_TEMPLATE_COLUMNS = [
-  "minmax(0, 1.4fr)",
+  "minmax(0, 1fr)",
   ...COLUMNS.map((column) =>
     column.key === "techniques" ? "minmax(0, 1fr)" : `${column.width}px`
   ),
