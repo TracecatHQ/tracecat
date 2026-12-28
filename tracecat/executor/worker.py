@@ -84,7 +84,10 @@ with workflow.unsafe.imports_passed_through():
         RegistrySyncWorkflow,
     )
     from tracecat.sandbox.cgroup import sandbox_cgroup
-    from tracecat.sandbox.subprocess_loop import shutdown_subprocess_loop
+    from tracecat.sandbox.subprocess_loop import (
+        shutdown_subprocess_loop,
+        start_subprocess_loop,
+    )
     from tracecat.storage.blob import close_storage_client_cache
     from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 
@@ -161,6 +164,10 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         action_gateway = ActionGateway()
 
         try:
+            # Start the dedicated standard-asyncio subprocess thread before any
+            # actions or registry mounts run so process starts stay off uvloop.
+            start_subprocess_loop()
+
             # Start the local action gateway before sandbox workers are spawned so its
             # socket path is available in their immutable process environment.
             await action_gateway.start()

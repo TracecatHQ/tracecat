@@ -42,6 +42,7 @@ from tracecat.sandbox.subprocess_loop import (
     run_on_subprocess_loop,
     shutdown_subprocess_loop,
     spawn_rejoin_on_cancel,
+    start_subprocess_loop,
 )
 from tracecat.sandbox.utils import communicate_process_group
 from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
@@ -136,6 +137,7 @@ def test_main_uvloop_keeps_running_while_invoke_nsjail_starts_process(
 
     loop = uvloop.new_event_loop()
     asyncio.set_event_loop(loop)
+    start_subprocess_loop()
     try:
         main_thread_id = threading.get_ident()
         ticks_during_spawn = 0
@@ -191,6 +193,7 @@ def test_uvloop_main_and_subprocess_loop_spawn_concurrently() -> None:
     """
     loop = uvloop.new_event_loop()
     asyncio.set_event_loop(loop)
+    start_subprocess_loop()
     try:
 
         async def run_bg(i: int) -> tuple[int | None, bytes]:
@@ -254,6 +257,41 @@ def test_run_worker_entrypoint_uses_explicit_uvloop_without_global_policy() -> N
     assert not isinstance(asyncio.get_event_loop_policy(), uvloop.EventLoopPolicy)
 
 
+def test_invoke_nsjail_works_under_uvloop_policy_when_subprocess_loop_not_started(
+    tmp_path: Path,
+) -> None:
+    """Callers in processes with uvloop.EventLoopPolicy keep working when opt-in is off."""
+    fake_nsjail = tmp_path / "fake-nsjail"
+    fake_nsjail.write_text(f"#!{sys.executable}\nprint('uvloop-inline-ok')\n")
+    fake_nsjail.chmod(0o700)
+
+    previous_policy = asyncio.get_event_loop_policy()
+    asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        assert get_subprocess_loop_thread() is None
+
+        async def scenario() -> None:
+            completed = await invoke_nsjail(
+                nsjail_path=fake_nsjail,
+                job_dir=tmp_path,
+                config_text="mode: ONCE",
+                env={},
+                timeout_seconds=10.0,
+                timeout_message="timed out",
+            )
+            assert completed.returncode == 0
+            assert completed.stdout.strip() == b"uvloop-inline-ok"
+
+        loop.run_until_complete(scenario())
+        assert _subprocess_threads() == []
+    finally:
+        loop.close()
+        asyncio.set_event_loop(None)
+        asyncio.set_event_loop_policy(previous_policy)
+
+
 @pytest.mark.anyio
 async def test_invoke_nsjail_preserves_pass_fds_env_session_marker_and_timestamps(
     tmp_path: Path,
@@ -278,6 +316,7 @@ async def test_invoke_nsjail_preserves_pass_fds_env_session_marker_and_timestamp
     )
     fake_nsjail.chmod(0o700)
 
+    start_subprocess_loop()
     before_ns = time.time_ns()
     completed = await invoke_nsjail(
         nsjail_path=fake_nsjail,
@@ -310,6 +349,7 @@ async def test_invoke_nsjail_reports_signal_returncode_and_timeout_kills_group(
     tmp_path: Path,
 ) -> None:
     """Negative signal return codes and timeout group kills stay exact."""
+    start_subprocess_loop()
     signal_script = tmp_path / "self-kill"
     signal_script.write_text(
         f"#!{sys.executable}\nimport os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n"
@@ -361,6 +401,7 @@ async def test_invoke_nsjail_start_failure_is_infrastructure_error(
     tmp_path: Path,
 ) -> None:
     """OSError on process launch still normalizes to SandboxInfrastructureError."""
+    start_subprocess_loop()
     with pytest.raises(SandboxInfrastructureError) as exc_info:
         await invoke_nsjail(
             nsjail_path=tmp_path / "does-not-exist",
@@ -390,8 +431,8 @@ async def test_cancellation_before_start_never_spawns_process() -> None:
         nonlocal spawn_called
         spawn_called = True
 
-    # Ensure thread is started before queuing the blocker.
-    await asyncio.to_thread(get_subprocess_loop_thread)
+    # Start thread before queuing the blocker.
+    await asyncio.to_thread(start_subprocess_loop)
     blocker_task = asyncio.create_task(run_on_subprocess_loop(hold_loop))
     assert await asyncio.to_thread(blocker_entered.wait, 5.0)
 
@@ -448,6 +489,7 @@ async def test_start_finishing_after_caller_cancellation_is_killed_and_reaped(
         )
         return await communicate_process_group(proc, timeout=30.0)
 
+    start_subprocess_loop()
     task = asyncio.create_task(run_on_subprocess_loop(run_child))
     try:
         assert await asyncio.to_thread(popen_entered.wait, 5.0)
@@ -512,6 +554,7 @@ async def test_cancellation_after_create_returns_kills_group_and_grandchild(
     )
     launcher.chmod(0o700)
 
+    start_subprocess_loop()
     task = asyncio.create_task(
         invoke_nsjail(
             nsjail_path=launcher,
@@ -550,6 +593,7 @@ async def test_cancellation_after_create_returns_kills_group_and_grandchild(
 @pytest.mark.anyio
 async def test_contextvars_propagate_to_subprocess_loop() -> None:
     """Caller contextvars (such as trace context) are preserved on the bg loop."""
+    start_subprocess_loop()
     token = _TEST_CTX_VAR.set("trace-span-123")
     try:
 
@@ -574,9 +618,9 @@ async def test_shutdown_waits_for_running_actions_before_stopping_thread() -> No
         await asyncio.to_thread(allow_finish.wait, 5.0)
         return "completed-cleanly"
 
+    bg_thread = start_subprocess_loop()
     action_task = asyncio.create_task(run_on_subprocess_loop(in_flight_action))
     assert await asyncio.to_thread(started.wait, 5.0)
-    bg_thread = get_subprocess_loop_thread()
     assert bg_thread.is_alive()
 
     shutdown_task = asyncio.create_task(shutdown_subprocess_loop())
@@ -598,20 +642,24 @@ async def test_shutdown_waits_for_running_actions_before_stopping_thread() -> No
     assert not bg_thread.is_alive()
     assert _subprocess_threads() == []
 
-    # Idempotent shutdown and clean restart afterward.
+    # Idempotent shutdown, inline fallback when not started, and clean restart.
     await shutdown_subprocess_loop()
 
     async def ping() -> str:
         return "pong"
 
     assert await run_on_subprocess_loop(ping) == "pong"
+    assert _subprocess_threads() == []
+
+    start_subprocess_loop()
+    assert await run_on_subprocess_loop(ping) == "pong"
     assert len(_subprocess_threads()) == 1
 
 
 @pytest.mark.anyio
-async def test_forked_child_cannot_use_parent_subprocess_thread() -> None:
-    """After os.fork(), the child drops the parent singleton and rejects parent handle."""
-    parent_thread = get_subprocess_loop_thread()
+async def test_forked_child_sees_subprocess_loop_not_started() -> None:
+    """After os.fork(), the child sees not-started and rejects any parent handle."""
+    parent_thread = start_subprocess_loop()
     assert parent_thread.is_alive()
 
     read_fd, write_fd = os.pipe()
@@ -623,6 +671,8 @@ async def test_forked_child_cannot_use_parent_subprocess_thread() -> None:
             # Singleton must be reset in the child by the at-fork hook.
             if subprocess_loop._subprocess_loop is not None:
                 status = b"ERR:singleton-not-reset"
+            elif get_subprocess_loop_thread() is not None:
+                status = b"ERR:getter-returned-thread"
             else:
 
                 async def _noop() -> None:
@@ -638,12 +688,10 @@ async def test_forked_child_cannot_use_parent_subprocess_thread() -> None:
                     else:
                         raise AssertionError("parent handle accepted child run")
 
-                    # Child lazily gets its own thread with its own PID.
-                    child_thread = get_subprocess_loop_thread()
-                    if child_thread is parent_thread or child_thread.pid != os.getpid():
-                        raise AssertionError("child did not get a fresh thread")
+                    # Without opt-in, child runs inline on its own loop thread.
+                    child_main_tid = threading.get_ident()
 
-                    async def run_true() -> int | None:
+                    async def run_true() -> tuple[int | None, int]:
                         proc = await asyncio.create_subprocess_exec(
                             sys.executable,
                             "-c",
@@ -653,12 +701,15 @@ async def test_forked_child_cannot_use_parent_subprocess_thread() -> None:
                             start_new_session=True,
                         )
                         await communicate_process_group(proc, timeout=5.0)
-                        return proc.returncode
+                        return proc.returncode, threading.get_ident()
 
-                    rc = await run_on_subprocess_loop(run_true)
-                    if rc != 0:
-                        raise AssertionError(f"unexpected child rc={rc}")
-                    await shutdown_subprocess_loop()
+                    rc, ran_tid = await run_on_subprocess_loop(run_true)
+                    if rc != 0 or ran_tid != child_main_tid:
+                        raise AssertionError(
+                            f"unexpected child rc={rc} tid={ran_tid}!={child_main_tid}"
+                        )
+                    if _subprocess_threads():
+                        raise AssertionError("child unexpectedly spawned bg thread")
 
                 asyncio.run(child_checks())
         except BaseException as exc:
@@ -920,6 +971,9 @@ async def test_worker_shutdown_calls_shutdown_subprocess_loop(
         async def stop(self) -> None:
             order.append("gateway_stop")
 
+    def fake_start_subprocess_loop() -> None:
+        order.append("subprocess_loop_start")
+
     async def fake_shutdown_backend() -> None:
         order.append("backend_shutdown")
 
@@ -943,6 +997,9 @@ async def test_worker_shutdown_calls_shutdown_subprocess_loop(
     monkeypatch.setattr(executor_worker.loop_lag, "start", lambda: None)
     monkeypatch.setattr(executor_worker.loop_lag, "stop", AsyncMock())
     monkeypatch.setattr(executor_worker, "ActionGateway", _FakeGateway)
+    monkeypatch.setattr(
+        executor_worker, "start_subprocess_loop", fake_start_subprocess_loop
+    )
     monkeypatch.setattr(
         executor_worker,
         "initialize_executor_backend",
@@ -968,6 +1025,7 @@ async def test_worker_shutdown_calls_shutdown_subprocess_loop(
         await executor_worker.main(asyncio.Event())
 
     assert order == [
+        "subprocess_loop_start",
         "gateway_start",
         "backend_shutdown",
         "gateway_stop",
@@ -982,6 +1040,7 @@ async def test_all_per_action_callers_spawn_on_subprocess_loop_thread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """All four per-action executor modules run create_subprocess_exec on the bg thread."""
+    start_subprocess_loop()
     main_tid = threading.get_ident()
     observed: dict[str, tuple[int, str, bool]] = {}
 
