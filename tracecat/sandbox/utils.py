@@ -39,9 +39,9 @@ def _kill_direct_children(parent_pid: int) -> None:
     for entry in task_entries:
         with suppress(OSError):
             child_pids.update(
-                int(t) for t in (entry / "children").read_text().split() if t.isdigit()
+                int(t) for t in (entry / "children").read_bytes().split() if t.isdigit()
             )
-    parent_str = str(parent_pid)
+    parent_bytes = str(parent_pid).encode("ascii")
     for child_pid in child_pids:
         try:
             pidfd = pidfd_open(child_pid, 0)
@@ -50,15 +50,15 @@ def _kill_direct_children(parent_pid: int) -> None:
         try:
             with suppress(OSError):
                 fields = dict(
-                    line.split(":", 1)
+                    line.split(b":", 1)
                     for line in Path(f"/proc/{child_pid}/status")
-                    .read_text()
-                    .splitlines()
-                    if ":" in line
+                    .read_bytes()
+                    .split(b"\n")
+                    if b":" in line
                 )
-                if fields.get("PPid", "").strip() == parent_str and not fields.get(
-                    "State", ""
-                ).lstrip().startswith("Z"):
+                if fields.get(b"PPid", b"").strip() == parent_bytes and not fields.get(
+                    b"State", b""
+                ).lstrip().startswith(b"Z"):
                     pidfd_send(pidfd, signal.SIGKILL)
         finally:
             os.close(pidfd)

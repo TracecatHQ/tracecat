@@ -32,11 +32,11 @@ def _process_is_running(pid: int) -> bool:
     if not Path("/proc").is_dir():
         return True
     try:
-        stat_text = Path(f"/proc/{pid}/stat").read_text()
+        stat_bytes = Path(f"/proc/{pid}/stat").read_bytes()
     except (FileNotFoundError, ProcessLookupError):
         return False
-    after_comm = stat_text.rsplit(")", 1)[-1].split()
-    return not (after_comm and after_comm[0] == "Z")
+    after_comm = stat_bytes.rsplit(b")", 1)[-1].split()
+    return not (after_comm and after_comm[0] == b"Z")
 
 
 async def _wait_until_dead(pid: int, *, timeout: float = 2.0) -> bool:
@@ -461,6 +461,69 @@ def test_terminate_process_group_sigstopped_leader_kills_out_of_group_child(
                 ):
                     break
                 await asyncio.sleep(0.005)
+
+            await terminate_process_group(proc, grace_seconds=0.15)
+
+            assert proc.returncode == -signal.SIGKILL
+            assert await _wait_until_dead(child_pid)
+        finally:
+            if child_pid is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(child_pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            if proc.returncode is None:
+                await proc.wait()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(
+    not (
+        hasattr(os, "pidfd_open")
+        and hasattr(signal, "pidfd_send_signal")
+        and Path("/proc/self/task").is_dir()
+    ),
+    reason="Linux /proc/.../children and pidfd syscalls required",
+)
+def test_terminate_process_group_kills_child_with_non_utf8_name(
+    tmp_path: Path,
+) -> None:
+    """A child with a non-UTF-8 PR_SET_NAME does not abort pidfd cleanup."""
+    child_pid_file = tmp_path / "child.pid"
+    child_pid_tmp = tmp_path / "child.pid.tmp"
+
+    child_code = (
+        "import ctypes, os, signal, time\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        'assert ctypes.CDLL("libc.so.6").prctl(15, ctypes.c_char_p(b"\\xff"), 0, 0, 0) == 0\n'
+        f"Path({str(child_pid_tmp)!r}).write_text(str(os.getpid()))\n"
+        f"os.replace({str(child_pid_tmp)!r}, {str(child_pid_file)!r})\n"
+        "time.sleep(30)\n"
+    )
+    leader_script = "\n".join(
+        [
+            "import signal, subprocess, sys, time",
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)",
+            f"subprocess.Popen([sys.executable, '-c', {child_code!r}], start_new_session=True)",
+            "time.sleep(30)",
+        ]
+    )
+
+    async def scenario() -> None:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            leader_script,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        child_pid: int | None = None
+        try:
+            child_pid = await _read_pid_file(child_pid_file)
+            assert _process_is_running(child_pid)
 
             await terminate_process_group(proc, grace_seconds=0.15)
 
