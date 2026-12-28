@@ -396,8 +396,8 @@ FROM base AS plugin-skills
 ARG TRACECAT_PLUGINS_REF=50bf0ea635f8f8c1b557d8624b5e78bd38d4ae39
 ARG TRACECAT_PLUGINS_ARCHIVE_SHA256=cda06c9bb6622d2ecb5a1855d5c3470924dbbf2a5f97326c3790cca8ce54959b
 
-# The Workspace Chat adapter is pinned to a tracecat-plugins commit on main.
-# Bump both values when it changes so the payload is verified before extraction.
+# Pinned to a tracecat-plugins commit on main. Bump both values when the
+# vendored skills change so the trusted payload is verified before extraction.
 RUN set -eux; \
     mkdir -p /skills /tmp/tracecat-plugins; \
     curl -fsSL \
@@ -408,22 +408,17 @@ RUN set -eux; \
     tar -xzf /tmp/tracecat-plugins.tar.gz \
         -C /tmp/tracecat-plugins \
         --strip-components=1; \
-    source=/tmp/tracecat-plugins/plugins/tracecat/skills/tracecat-workspace-chat; \
-    test -f "${source}/SKILL.md"; \
-    cp -a "${source}" /skills/; \
-    rm -rf /tmp/tracecat-plugins /tmp/tracecat-plugins.tar.gz
-
-# The authoring skills live in this repository.
-COPY ./content/copilot-skills/ /skills/
-
-RUN set -eux; \
     for skill in \
         tracecat-workspace-chat \
         tracecat-automation-best-practices \
         tracecat-slackbot-best-practices; do \
-        test -f "/skills/${skill}/SKILL.md"; \
+        source="/tmp/tracecat-plugins/plugins/tracecat/skills/${skill}"; \
+        test -d "${source}"; \
+        test -f "${source}/SKILL.md"; \
+        cp -a "${source}" /skills/; \
     done; \
-    test "$(find /skills -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 3
+    test "$(find /skills -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 3; \
+    rm -rf /tmp/tracecat-plugins /tmp/tracecat-plugins.tar.gz
 
 # Workspace Chat reads platform guidance from docs built from this same commit.
 # Keep source structure so docs.json and MDX imports remain useful navigation.
