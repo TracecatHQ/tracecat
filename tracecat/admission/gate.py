@@ -38,6 +38,7 @@ from temporalio import activity
 
 from tracecat import config
 from tracecat.admission.leases import (
+    LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS,
     MAX_LEASE_TTL_SECONDS,
     LeasePoolExhaustedError,
     LeaseStore,
@@ -247,7 +248,11 @@ async def _try_admit(
     ) -> AttemptResult:
         store: LeaseStore | None = None
         try:
-            async with asyncio.timeout(ATTEMPT_TIMEOUT_SECONDS):
+            # The slot wait has its own cap in the store, so a burst never eats
+            # into the time Redis has to answer.
+            async with asyncio.timeout(
+                ATTEMPT_TIMEOUT_SECONDS + LEASE_STORE_POOL_WAIT_TIMEOUT_SECONDS
+            ):
                 store = await get_store()
                 admission = await store.try_acquire(
                     org_id,

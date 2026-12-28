@@ -692,7 +692,13 @@ async def test_release_waits_past_acquire_wait_cap_and_recovers_after_cancel(
 
     # Start a release while the single slot is held past the 20 ms acquire wait cap.
     release_task = asyncio.create_task(store.release(ORG_ID, ACTIONS, "held", units=1))
-    await asyncio.sleep(0.05)
+    # A capped acquire queued after the release gives up first, so by then the
+    # release has waited longer than the cap too.
+    await asyncio.sleep(0)
+    with pytest.raises(LeasePoolExhaustedError):
+        await store.try_acquire(
+            ORG_ID, ACTIONS, "capped", units=1, limit=5, ttl_seconds=60
+        )
     assert not release_task.done()
 
     # Cancelling the in-flight holder frees the slot so the queued release completes.
@@ -702,4 +708,57 @@ async def test_release_waits_past_acquire_wait_cap_and_recovers_after_cancel(
 
     await asyncio.wait_for(release_task, timeout=1.0)
     zrem_mock.assert_awaited_once()
+    await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_slot_wait_does_not_count_against_redis_answer_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An acquire that queued first still gets the full attempt time from Redis."""
+    monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 0.2)
+    client = redis.Redis(max_connections=1)
+    store = LeaseStore(client)
+
+    async def answer_within_attempt_time(*args: Any, **kwargs: Any) -> list[int]:
+        del args, kwargs
+        await asyncio.sleep(0.15)
+        return [1, 1]
+
+    monkeypatch.setattr(store, "_acquire", answer_within_attempt_time)
+    entered = asyncio.Event()
+
+    async def hold_slot() -> None:
+        async with store._slot():
+            entered.set()
+            await asyncio.sleep(0.15)
+
+    holder = asyncio.create_task(hold_slot())
+    await entered.wait()
+
+    class _FakeRuntime:
+        async def run(self, fn: Any) -> Any:
+            async def _get() -> LeaseStore:
+                return store
+
+            return await fn(
+                _get, MagicMock(max_lag_seconds=MagicMock(return_value=0.0))
+            )
+
+    with patch.object(
+        gate, "ensure_lease_store_runtime", new=AsyncMock(return_value=_FakeRuntime())
+    ):
+        result, lease = await gate._try_admit(
+            org_id=ORG_ID,
+            resource=ACTIONS,
+            lease_id="queued-then-slow",
+            units=1,
+            limit=5,
+            deadline=_deadline(),
+            waiter=None,
+        )
+
+    await holder
+    assert result.admission == Admitted(in_use=1, limit=5)
+    assert lease is not None
     await client.aclose()
