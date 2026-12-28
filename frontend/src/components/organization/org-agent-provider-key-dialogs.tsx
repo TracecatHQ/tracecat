@@ -281,7 +281,7 @@ export function DeleteProviderKeyDialog({
           <AlertDialogTitle>Delete {providerKey.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {keyBindings.length
-              ? `Deleting this key leaves the ${keyBindings.length} workspaces and agent presets bound to it blocked for ${providerLabel}. Agents there will fail until an organization admin binds another key. They won't fall back to the organization's default credentials.`
+              ? `The workspaces and agent presets below will be blocked from using the organization's default ${providerLabel} credentials. Agents that use this key may fail until an organization admin binds another key or removes the block.`
               : "This key is not bound to any workspace or agent preset."}
           </AlertDialogDescription>
         </AlertDialogHeader>

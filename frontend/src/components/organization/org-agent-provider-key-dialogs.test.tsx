@@ -198,7 +198,7 @@ describe("DeleteProviderKeyDialog", () => {
 
     expect(
       screen.getByText(
-        "Deleting this key leaves the 2 workspaces and agent presets bound to it blocked for Anthropic. Agents there will fail until an organization admin binds another key. They won't fall back to the organization's default credentials."
+        "The workspaces and agent presets below will be blocked from using the organization's default Anthropic credentials. Agents that use this key may fail until an organization admin binds another key or removes the block."
       )
     ).toBeInTheDocument()
     expect(screen.getByText("Detection")).toBeInTheDocument()
@@ -208,6 +208,6 @@ describe("DeleteProviderKeyDialog", () => {
   it("leaves the blocking sentence out when the key is not bound", () => {
     renderDelete([])
 
-    expect(screen.queryByText(/Deleting this key leaves/)).toBeNull()
+    expect(screen.queryByText(/will be blocked/)).toBeNull()
   })
 })
