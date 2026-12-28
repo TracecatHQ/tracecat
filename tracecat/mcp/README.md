@@ -140,8 +140,9 @@ the organization's default credentials for that provider on its target, so
 agents there running catalog models need a bound key; delete it to allow them
 again. `replace_agent_provider_key_binding_key` swaps a binding's key for
 another key of the same provider, or between a key and a block, in one call. Models not selected from the catalog never use the default credentials. Reads need `agent:read`; writes need organization-level
-`agent:update`. Deleting a preset removes its bindings. There is no delete-key
-tool.
+`agent:update`. Deleting a preset removes its bindings. Deleting a key, which
+only the API and UI can do, leaves its bindings in place as blocks on the
+organization's default credentials. There is no delete-key tool.
 
 ## Platform tools
 
