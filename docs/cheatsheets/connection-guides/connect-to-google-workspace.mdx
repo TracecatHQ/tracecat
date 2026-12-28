@@ -140,7 +140,7 @@ Choose one credential. The `google_admin` integration is the default for workflo
 
 | | `Google Workspace Admin (Service account)` integration | `google_api` credential |
 | --- | --- | --- |
-| Where | `Integrations` | `Credentials` |
+| Where | `Integrations`, `OAuth` tab | `Integrations`, `API` tab |
 | Subject | One `Assume User` email per integration | `GOOGLE_API_SUBJECT`, or `subject` per call on `tools.google_api.call_api` |
 | Scopes | The integration's `OAuth scopes`, used for every action | Each action requests its own scope |
 | Secret expression | `${{ SECRETS.google_admin_oauth.GOOGLE_ADMIN_SERVICE_TOKEN }}` | `${{ SECRETS.google_api.GOOGLE_API_CREDENTIALS }}` |
@@ -151,21 +151,17 @@ The `Google Cloud (Service account)` integration (`google`) defaults to the `clo
 
 <Steps>
   <Step title="Open the integration">
-    Go to `Integrations`, search for `Google Workspace Admin`, and open `Google Workspace Admin (Service account)`.
+    Go to `Integrations`, open `Google`, select the `OAuth` tab, and click `Connect` next to `Google Workspace Admin (Service account)`.
 
-    ![Google Workspace Admin integrations](/img/connection-guides/google-workspace/integrations-search.png)
+    ![Google Workspace Admin integrations](/img/connection-guides/google-workspace/integrations-google-oauth.png)
   </Step>
   <Step title="Upload the key and set the subject">
     Under `Service account JSON key`, click `Choose JSON` and select the key from [Create a JSON key](#set-up-google-cloud). Tracecat fills `Service account email (optional)` from the key's `client_email`. Turn on `Assume User` and enter the bot user's email in `User Email`.
-
-    ![Service account key and Assume User](/img/connection-guides/google-workspace/service-account-config.png)
   </Step>
   <Step title="Match the scopes">
     Under `Scopes`, edit `OAuth scopes` until it lists exactly the scopes you delegated. It starts with every default Directory, Reports, and Alert Center scope; if any of them is not delegated, Google rejects the token with `unauthorized_client`.
 
     Click the `x` on each scope you did not delegate. To add a scope that is not in the defaults, such as `admin.directory.user.readonly`, type the full scope URL and select `Add "<scope>"`.
-
-    ![OAuth scopes](/img/connection-guides/google-workspace/service-account-scopes.png)
   </Step>
   <Step title="Connect">
     Click `Connect`. Tracecat mints a token as the bot user and refreshes it before it expires.
@@ -174,14 +170,12 @@ The `Google Cloud (Service account)` integration (`google`) defaults to the `clo
 
 ### google_api credential
 
-Go to `Credentials`, search for `google_api`, and click `Configure`. Under `Keys`, enter:
+Go to `Integrations`, open `Google`, select the `API` tab, and click `Configure` in the `google_api` row menu. Under `Keys`, enter:
 
 - `GOOGLE_API_CREDENTIALS`: the full contents of the JSON key.
 - `GOOGLE_API_SUBJECT`: the bot user's email.
 
 Click `Create credential`.
-
-![google_api credential](/img/connection-guides/google-workspace/google-api-credential.png)
 
 Every scope an action requests must be delegated. Directory, Reports, and Chrome actions try the `google_admin` integration first; see [Google credentials](/automations/core-concepts/secrets#google-credentials) for the full resolution order.
 

@@ -32,6 +32,15 @@ Use icons for navigation sections, not individual pages. The only page-level ico
 
 Within each navigation group, list Enterprise pages (`icon: "lock"`) after all other pages so the locks sit together at the bottom of the group. Keep this order when you add or move a page.
 
+## Screenshots
+
+These rules cover screenshots of the Tracecat UI. Third-party console screenshots (identity providers, Slack, GitHub, GitLab) are exempt.
+
+- Capture every screenshot in dark mode. Never mix light and dark Tracecat screenshots.
+- Capture fresh from the current app. When the UI changes, retake or drop the screenshot; never crop an old capture to hide old navigation.
+- Prefer a high-level overview that shows the reader where to find the page. Omit screenshots that expose detailed UI and UX, such as builders, editors, and dialogs, or that add nothing to the text.
+- After removing an embed, delete the unreferenced image from `docs/img/`.
+
 ## Links
 
 Use absolute paths from the docs root without `.mdx`:

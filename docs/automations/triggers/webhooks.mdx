@@ -7,8 +7,6 @@ description: "Trigger Tracecat workflows from external systems with webhooks: co
 
 Webhooks start a workflow from an external system. The URL includes the webhook secret. `POST` is the primary method. `GET` also works for verification flows. The workflow must be published before the webhook runs.
 
-![Webhook trigger](/img/triggers/webhook.png)
-
 ## Using webhook payloads
 
 The request body becomes `TRIGGER`, for example `${{ TRIGGER.alert_id }}`.

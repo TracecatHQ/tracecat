@@ -35,7 +35,6 @@ Time spent waiting for a [tool approval](/agents/human-in-the-loop) doesn't coun
     Select the `Control flow` tab and enter the runtime in seconds under `Timeout`.
     New agent actions start with the `7200` second default.
 
-    <img src="/img/agents/timeouts-action-control-flow.png" alt="Agent action timeout" width="360" />
   </Step>
   <Step title="Save the action">
     At run time, Tracecat clamps the value between `1800` seconds and the deployment ceiling. It never rejects a value.
@@ -135,8 +134,6 @@ To run longer work from an agent, call a [workflow](/automations/triggers/workfl
 MCP integrations have their own `Timeout (seconds)`, between `1` and `300`, default `30`.
 Open `Integrations` from the sidebar, open the vendor's `MCP` tab (or `Add integration` > `Custom MCP server`), and set it under `Advanced` when you add or configure the server.
 
-![MCP integration timeout](/img/agents/timeouts-mcp-integration.png)
-
 Tool discovery gives each MCP server at most `20` seconds, or the integration's timeout if shorter, and `60` seconds for all servers in one run.
 
 ## Workflow timeouts
@@ -145,8 +142,6 @@ The workflow timeout bounds the whole workflow run, including agent actions and 
 A long-running agent fails when the workflow times out, even if the agent's own timeout hasn't elapsed.
 
 Open the workflow and set `Timeout (seconds)` on the `Workflow` tab of the side panel. Click an empty spot on the canvas if an action is selected. `0` means unlimited.
-
-<img src="/img/agents/timeouts-workflow-settings.png" alt="Workflow timeout" width="360" />
 
 Workspace settings take precedence over each workflow's timeout:
 
