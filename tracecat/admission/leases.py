@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Final, Self
 
 from tracecat import config
 from tracecat.admission.types import Admitted, Busy, ConcurrencyResource
-from tracecat.background_loop import BackgroundLoopThread
+from tracecat.loop_thread import BackgroundLoopThread
 from tracecat.observability.loop_lag import LoopLagSampler
 from tracecat.redis.auth import close_redis_client, create_redis_client
 from tracecat.redis.client import resolve_redis_url

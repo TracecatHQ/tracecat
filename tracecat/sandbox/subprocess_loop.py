@@ -23,8 +23,8 @@ from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from typing import Any, Final
 
-from tracecat.background_loop import BackgroundLoopThread
 from tracecat.concurrency import drain_future_through_cancellation
+from tracecat.loop_thread import BackgroundLoopThread
 from tracecat.sandbox.utils import (
     finish_process_group_cleanup,
     terminate_process_group,
