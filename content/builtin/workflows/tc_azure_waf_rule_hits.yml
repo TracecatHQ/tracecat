@@ -1,0 +1,71 @@
+type: workflow
+version: 1
+alias: tc_azure_waf_rule_hits
+definition:
+  title: Azure WAF Response — Rule Hits
+  description: Lookup only. Changes nothing. Counts the requests one rule on one Azure Front Door WAF policy matched in the
+    WAF logs, by action and connecting IP (not the spoofable X-Forwarded-For), up to the 50 busiest IPs. Logs arrive about
+    5 minutes late, and a new or changed rule can take 15 to 30 minutes to reach Front Door, so no hits soon after a change
+    proves nothing. Run it before Enforce Rule to see what would be blocked. Needs the WAF diagnostic logs sent to Log Analytics.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      rule_name:
+        type: str
+        description: Name of the rule, such as the rule_name an Add or Block run returned.
+      waf_policy_name:
+        type: str
+        description: Name of the Front Door WAF policy. It covers every site attached to it.
+      lookback_minutes:
+        type: int
+        default: 60
+        description: How far back to look, 1 to 1440 minutes.
+      log_analytics_workspace_id:
+        type: str
+        description: Log Analytics workspace ID (a UUID) that receives the WAF logs.
+    expects_order:
+    - log_analytics_workspace_id
+    - waf_policy_name
+    - rule_name
+    - lookback_minutes
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the IDs and names are well formed and the lookback is 1 to 1440 minutes.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$', TRIGGER.log_analytics_workspace_id) }}
+      - ${{ FN.regex_match('^[A-Za-z][A-Za-z0-9]{0,127}$', TRIGGER.waf_policy_name) }}
+      - ${{ FN.regex_match('^[A-Za-z][A-Za-z0-9]{0,127}$', TRIGGER.rule_name) }}
+      - ${{ TRIGGER.lookback_minutes >= 1 && TRIGGER.lookback_minutes <= 1440 }}
+  - ref: read_logs
+    action: tools.azure_log_analytics.execute_kql_query
+    description: Count this rule's log entries by action and connecting IP.
+    depends_on:
+    - check_target
+    args:
+      query: ${{ FN.format("AzureDiagnostics | where Category == 'FrontDoorWebApplicationFirewallLog' and policy_s == '{}'
+        and ruleName_s == '{}' | summarize requests = count(), first_seen = min(TimeGenerated), last_seen = max(TimeGenerated)
+        by action_s, socket_ip = socketIP_s | top 50 by requests desc", TRIGGER.waf_policy_name, TRIGGER.rule_name) }}
+      timespan: ${{ FN.format('PT{}M', TRIGGER.lookback_minutes) }}
+      workspace_id: ${{ TRIGGER.log_analytics_workspace_id }}
+  returns:
+    rows: ${{ ACTIONS.read_logs.result.tables[0].rows }}
+    status: ${{ 'hits_found' if FN.length(ACTIONS.read_logs.result.tables[0].rows) > 0 else 'no_hits' }}
+    columns: ${{ ACTIONS.read_logs.result.tables[0].columns[*].name }}
+    rule_name: ${{ TRIGGER.rule_name }}
+    source_ips: ${{ FN.length(FN.unique(ACTIONS.read_logs.result.tables[0].rows[*][1])) if FN.length(ACTIONS.read_logs.result.tables[0].rows)
+      > 0 else 0 }}
+    total_requests: ${{ FN.sum(ACTIONS.read_logs.result.tables[0].rows[*][2]) if FN.length(ACTIONS.read_logs.result.tables[0].rows)
+      > 0 else 0 }}
+    waf_policy_name: ${{ TRIGGER.waf_policy_name }}
+    lookback_minutes: ${{ TRIGGER.lookback_minutes }}

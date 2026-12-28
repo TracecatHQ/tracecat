@@ -1,0 +1,15 @@
+version: 1
+type: response_action
+ref: tc_azure_waf_block_ip
+workflow_alias: tc_azure_waf_block_ip
+classification:
+  defend:
+  - D3-ITF
+revert:
+  workflow_alias: tc_azure_waf_unblock_ip
+  args:
+    original_rule: ${{ RUN.result.rule }}
+    waf_policy_name: ${{ TRIGGER.waf_policy_name }}
+    original_changed: ${{ RUN.result.changed }}
+    azure_resource_group: ${{ TRIGGER.azure_resource_group }}
+    azure_subscription_id: ${{ TRIGGER.azure_subscription_id }}

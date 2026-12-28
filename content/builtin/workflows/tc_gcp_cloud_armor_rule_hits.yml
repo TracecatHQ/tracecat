@@ -1,0 +1,87 @@
+type: workflow
+version: 1
+alias: tc_gcp_cloud_armor_rule_hits
+definition:
+  title: GCP Cloud Armor Response — Rule Hits
+  description: 'Lookup only. Changes nothing. Counts the load balancer requests that the rule at one priority of one Cloud
+    Armor policy matched in the last N minutes, enforced or in preview, from Cloud Logging. Reads one page of up to 1000 entries:
+    if more_events is true, the count is a lower bound. Logs name rules by priority, and priorities get reused, so keep the
+    lookback shorter than the rule''s age. Logs arrive within about 2 seconds.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      priority:
+        type: int
+        description: Priority of the rule to look up, such as the priority that Add Rule (Preview) returned.
+      gcp_project:
+        type: str
+        description: Google Cloud project ID that holds the policy, such as tracecatlab-waf. Typed in by the analyst.
+      security_policy:
+        type: str
+        description: Name of the Cloud Armor security policy, such as waf-tracecatlab. It covers every backend service attached
+          to it.
+      lookback_minutes:
+        type: int
+        default: 60
+        description: How far back to look, 1 to 1440 minutes.
+    expects_order:
+    - gcp_project
+    - security_policy
+    - priority
+    - lookback_minutes
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the priority, lookback, project and policy are well formed.
+    args:
+      conditions:
+      - ${{ TRIGGER.priority >= 0 && TRIGGER.priority <= 2147483647 }}
+      - ${{ TRIGGER.lookback_minutes >= 1 && TRIGGER.lookback_minutes <= 1440 }}
+      - ${{ FN.regex_match('^[a-z][a-z0-9-]{4,28}[a-z0-9]$', TRIGGER.gcp_project) }}
+      - ${{ FN.regex_match('^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$', TRIGGER.security_policy) }}
+  - ref: read_policy
+    action: tools.google_cloud_armor.get_security_policy
+    description: Read the policy, to return the rule at this priority.
+    depends_on:
+    - check_target
+    args:
+      project: ${{ TRIGGER.gcp_project }}
+      securityPolicy: ${{ TRIGGER.security_policy }}
+  - ref: read_logs
+    action: tools.google_cloud_logging.list_log_entries
+    description: Read up to 1000 matching load balancer log entries, newest first.
+    depends_on:
+    - read_policy
+    args:
+      filter: ${{ 'resource.type="http_load_balancer" AND (jsonPayload.enforcedSecurityPolicy.name="' + TRIGGER.security_policy
+        + '" OR jsonPayload.previewSecurityPolicy.name="' + TRIGGER.security_policy + '") AND (jsonPayload.enforcedSecurityPolicy.priority='
+        + FN.serialize_json(TRIGGER.priority) + ' OR jsonPayload.previewSecurityPolicy.priority=' + FN.serialize_json(TRIGGER.priority)
+        + ') AND timestamp>="' + FN.to_isoformat(FN.utcnow() - FN.minutes(TRIGGER.lookback_minutes)) + '"' }}
+      orderBy: timestamp desc
+      pageSize: 1000
+      resourceNames:
+      - ${{ 'projects/' + TRIGGER.gcp_project }}
+  returns:
+    rule: ${{ FN.lookup(FN.zip_map(ACTIONS.read_policy.result.rules[*].priority, ACTIONS.read_policy.result.rules[*]), TRIGGER.priority)
+      }}
+    newest: ${{ ACTIONS.read_logs.result.entries[0].timestamp if FN.length((FN.lookup(ACTIONS.read_logs.result, 'entries')
+      || FN.range(0, 0))) > 0 else None }}
+    status: ${{ 'matched' if FN.length((FN.lookup(ACTIONS.read_logs.result, 'entries') || FN.range(0, 0))) > 0 else 'no_matches'
+      }}
+    priority: ${{ TRIGGER.priority }}
+    source_ips: ${{ FN.unique(FN.flatten([ACTIONS.read_logs.result.entries[*].httpRequest.remoteIp])) if FN.length((FN.lookup(ACTIONS.read_logs.result,
+      'entries') || FN.range(0, 0))) > 0 else FN.range(0, 0) }}
+    gcp_project: ${{ TRIGGER.gcp_project }}
+    more_events: ${{ FN.lookup(ACTIONS.read_logs.result, 'nextPageToken') != None }}
+    request_count: ${{ FN.length((FN.lookup(ACTIONS.read_logs.result, 'entries') || FN.range(0, 0))) }}
+    security_policy: ${{ TRIGGER.security_policy }}
+    lookback_minutes: ${{ TRIGGER.lookback_minutes }}

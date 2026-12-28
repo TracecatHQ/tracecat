@@ -1,65 +1,525 @@
 # Built-in content pack manifest (v0).
 #
-# The content pack is a dependency graph rooted at connections. A connection is one
-# vendor: its auth alternatives (any one is enough) plus its required settings,
+# The content pack is a dependency graph rooted at connections. Each connection
+# models an integration: its auth alternatives (any one is enough) plus its settings,
 # which are stored as the vendor's workspace variable (``VARS.<variable>.<key>``).
 # Skills depend on one connection; agents fill required and optional slots
 # (skill categories) with active skills; workflows require every connection in
 # ``requires``; tables have no dependencies. Status is computed on read, never
 # stored.
 #
-# Released identities (skill and agent slugs, workflow aliases, table names)
+# Released identities (skill and agent slugs, workflow aliases, response-action refs, table names)
 # are append-only: never remove, rename or reuse one.
 # PLACEHOLDER CONTENT — DO NOT USE. Replaced by the real pack before release.
-version: "0.0.1"
-
+version: 0.0.2
 categories:
-  - id: edr
-    name: EDR
-
+- id: edr
+  name: EDR
+- id: waf
+  name: Web application firewall
+- id: email
+  name: Email
+- id: logs
+  name: Log analytics
+- id: mdm
+  name: Device management
 connections:
-  - id: crowdstrike
-    name: CrowdStrike Falcon
-    category: edr
-    namespace: tools.crowdstrike
-    auth:
-      - id: api_client
-        name: API client
-        kind: secret
-        secret: crowdstrike
-        keys: [CROWDSTRIKE_CLIENT_ID, CROWDSTRIKE_CLIENT_SECRET]
-    settings:
-      variable: crowdstrike
-      keys:
-        - key: base_url
-          name: API base URL
-          required: false
-          placeholder: https://api.crowdstrike.com
-
+- id: crowdstrike
+  name: CrowdStrike Falcon
+  category: edr
+  namespace: tools.crowdstrike
+  auth:
+  - id: api_client
+    name: API client
+    kind: secret
+    secret: crowdstrike
+    keys:
+    - CROWDSTRIKE_CLIENT_ID
+    - CROWDSTRIKE_CLIENT_SECRET
+  settings:
+    variable: crowdstrike
+    keys:
+    - key: base_url
+      name: API base URL
+      required: false
+      placeholder: https://api.crowdstrike.com
+- id: fleetdm
+  name: FleetDM
+  category: mdm
+  namespace: tools.fleetdm
+  auth:
+  - id: api_token
+    name: API token
+    kind: secret
+    secret: fleetdm
+    keys:
+    - FLEETDM_API_TOKEN
+  settings:
+    variable: fleetdm
+    keys:
+    - key: base_url
+      name: Fleet server URL
+      required: true
+      placeholder: https://fleet.example.com
+- id: microsoft_outlook
+  name: Microsoft Outlook
+  category: email
+  namespace: tools.microsoft_outlook
+  auth:
+  - id: oauth_microsoft_outlook
+    name: Microsoft Outlook OAuth
+    kind: oauth
+    provider_id: microsoft_outlook
+  - id: oauth_microsoft_graph
+    name: Microsoft Graph OAuth
+    kind: oauth
+    provider_id: microsoft_graph
+- id: vercel
+  name: Vercel Firewall
+  category: waf
+  namespace: tools.vercel_security
+  auth:
+  - id: api_token
+    name: API token
+    kind: secret
+    secret: vercel
+    keys:
+    - VERCEL_API_TOKEN
+- id: azure_waf
+  name: Azure Front Door WAF
+  category: waf
+  namespace: tools.azure_waf
+  auth:
+  - id: oauth_azure_management
+    name: Azure Management OAuth
+    kind: oauth
+    provider_id: azure_management
+- id: azure_log_analytics
+  name: Azure Log Analytics
+  category: logs
+  namespace: tools.azure_log_analytics
+  auth:
+  - id: oauth_azure_log_analytics
+    name: Azure Log Analytics OAuth
+    kind: oauth
+    provider_id: azure_log_analytics
+- id: gmail
+  name: Gmail
+  category: email
+  namespace: tools.gmail
+  auth:
+  - id: oauth_google_gmail
+    name: Google Gmail OAuth
+    kind: oauth
+    provider_id: google_gmail
+  - id: google_api
+    name: Google API credentials
+    kind: secret
+    secret: google_api
+    keys:
+    - GOOGLE_API_CREDENTIALS
+- id: google_cloud_armor
+  name: Google Cloud Armor
+  category: waf
+  namespace: tools.google_cloud_armor
+  auth:
+  - id: oauth_google
+    name: Google service account OAuth
+    kind: oauth
+    provider_id: google
+- id: google_cloud_logging
+  name: Google Cloud Logging
+  category: logs
+  namespace: tools.google_cloud_logging
+  auth:
+  - id: oauth_google_cloud_logging
+    name: Google Cloud Logging OAuth
+    kind: oauth
+    provider_id: google_cloud_logging
+  - id: oauth_google
+    name: Google service account OAuth
+    kind: oauth
+    provider_id: google
 skills:
-  - slug: tc-placeholder-crowdstrike
-    title: DO NOT USE – placeholder skill
-    category: edr
-    connection: crowdstrike
-
+- slug: tc-placeholder-crowdstrike
+  title: DO NOT USE – placeholder skill
+  category: edr
+  connection: crowdstrike
 agents:
-  - slug: tc-placeholder-agent
-    name: DO NOT USE – placeholder agent
-    description: Placeholder for testing onboarding. Will be removed.
-    starter_prompt: List CrowdStrike Falcon alerts from the last 24 hours and summarize them.
-    instructions: |
-      Placeholder agent for testing onboarding. Do not use.
-      Use your EDR skill to read CrowdStrike Falcon alerts and hosts. Never contain a host.
-      Never pass base_url in tool calls; workspace connections supply the URL automatically.
-    slots:
-      - category: edr
-        required: true
+- slug: tc-placeholder-agent
+  name: DO NOT USE – placeholder agent
+  description: Placeholder for testing onboarding. Will be removed.
+  starter_prompt: List CrowdStrike Falcon alerts from the last 24 hours and summarize them.
+  instructions: 'Placeholder agent for testing onboarding. Do not use.
 
+    Use your EDR skill to read CrowdStrike Falcon alerts and hosts. Never contain a host.
+
+    Never pass base_url in tool calls; workspace connections supply the URL automatically.
+
+    '
+  slots:
+  - category: edr
+    required: true
 workflows:
-  - alias: tc_placeholder_crowdstrike
-    title: DO NOT USE – placeholder workflow
-    description: Placeholder for testing onboarding. Will be removed.
-    requires:
-      - crowdstrike
-
+- alias: tc_placeholder_crowdstrike
+  title: DO NOT USE – placeholder workflow
+  description: Placeholder for testing onboarding. Will be removed.
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_block_hash
+  title: Endpoint Response — Falcon Block Hash
+  description: 'Creates one Falcon custom IOC for a SHA-256 hash, then reads it again to confirm. Mode prevent blocks the
+    file, mode detect only alerts. Applies to every Windows, Mac and Linux host and does not expire. An existing IOC for the
+    hash is never changed. Undo: Endpoint Response — Falcon Remove Hash Block, set as Revert. D3FEND D3-EDL for prevent.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_collect_file
+  title: Endpoint Response — Falcon Collect File (RTR)
+  description: Evidence collection. Copies one file from one online host to Falcon with Real Time Response, then looks up
+    its SHA-256. Returns hashes and IDs, never the file. The file stays in Falcon for the analyst to download. An offline
+    host is not queued. No undo is needed and there is no D3FEND countermeasure.
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_contain_host
+  title: Endpoint Response — Falcon Contain Host
+  description: 'Network-contains one Falcon host, then reads it again to confirm. Makes no change if the host is already contained.
+    An offline host returns pending. Undo: Endpoint Response — Falcon Lift Containment, set as Revert. D3FEND D3-NI.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_detect_domain
+  title: Endpoint Response — Falcon Detect Domain
+  description: 'Creates one Falcon custom IOC for a domain in detect mode, then reads it again to confirm. Falcon cannot block
+    domains with custom IOCs: hosts that look it up raise an alert. Applies to every Windows, Mac and Linux host and does
+    not expire. An existing IOC for the domain is never changed. Undo: Endpoint Response — Falcon Remove Network Indicator,
+    set as Revert. D3FEND D3-DNSTA.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_detect_ip_address
+  title: Endpoint Response — Falcon Detect IP Address
+  description: 'Creates one Falcon custom IOC for a public IPv4 or IPv6 address in detect mode, then reads it again to confirm.
+    Falcon cannot block IPs with custom IOCs: hosts that connect to it raise an alert. Applies to every Windows, Mac and Linux
+    host and does not expire. Refuses private, loopback, link-local, CGNAT, multicast and reserved IPs. An existing IOC for
+    the address is never changed. Undo: Endpoint Response — Falcon Remove Network Indicator, set as Revert. D3FEND D3-NTA.'
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_lift_containment
+  title: Endpoint Response — Falcon Lift Containment
+  description: Undo for Endpoint Response — Falcon Contain Host. Lifts containment from one Falcon host, then reads it again
+    to confirm. Runs as Revert and stops unless the original run made the change. An offline host returns pending. D3FEND
+    D3-RNA.
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_remove_hash_block
+  title: Endpoint Response — Falcon Remove Hash Block
+  description: Undo for Endpoint Response — Falcon Block Hash. Deletes only the IOC that the original run created, by its
+    ID, then looks again to confirm it is gone. Runs as Revert. Refuses if someone changed the IOC's action since. Rolls back
+    D3FEND D3-EDL.
+  requires:
+  - crowdstrike
+- alias: tc_crowdstrike_remove_network_indicator
+  title: Endpoint Response — Falcon Remove Network Indicator
+  description: Undo for Endpoint Response — Falcon Detect Network Indicator. Deletes only the IP or domain IOC that the original
+    run created, by its ID, then looks again to confirm it is gone. Runs as Revert. Refuses if someone changed the IOC's action
+    since. Rolls back D3FEND D3-NTA / D3-DNSTA.
+  requires:
+  - crowdstrike
+- alias: tc_fleetdm_lock_host
+  title: Endpoint Response — Fleet Lock Host
+  description: 'Locks one Fleet host through MDM, then reads it again to confirm. Makes no change if it is already locked.
+    An offline host returns pending. The unlock PIN is never requested or returned. Undo: Endpoint Response — Fleet Unlock
+    Host, set as Revert, for Windows and Linux. Unlock a Mac by hand with the PIN from the Fleet console. No direct D3FEND
+    mapping.'
+  requires:
+  - fleetdm
+- alias: tc_fleetdm_unlock_host
+  title: Endpoint Response — Fleet Unlock Host
+  description: 'Undo for Endpoint Response — Fleet Lock Host. Runs as Revert and stops unless the original run locked it.
+    Windows and Linux: unlocks the same host, then reads it again to confirm. Mac: Fleet cannot unlock a Mac remotely, so
+    this fetches the 6-digit unlock PIN, returns it and posts it as a case comment, and reports pending until someone types
+    the PIN on the Mac. Anyone who can read the case or this run can see the PIN. No D3FEND mapping.'
+  requires:
+  - fleetdm
+- alias: tc_outlook_move_message
+  title: Email Response — Outlook Move Message
+  description: 'Moves one Outlook message in one mailbox to Deleted Items, then reads it again to confirm. Other recipients''
+    copies are not touched. Makes no change if it is already there. Undo: Email Response — Outlook Restore Message, set as
+    Revert. Closest D3FEND fit: D3-ER Email Removal.'
+  requires:
+  - microsoft_outlook
+- alias: tc_outlook_restore_message
+  title: Email Response — Outlook Restore Message
+  description: 'Undo for Email Response — Outlook Move Message. Moves the same message from Deleted Items back to its original
+    folder, then reads it again to confirm. Runs as Revert and stops unless the original run moved it. D3FEND: D3-RE Restore
+    Email.'
+  requires:
+  - microsoft_outlook
+- alias: tc_vercel_waf_add_rate_limit_rule
+  title: Vercel Response — Add Rate Limit Rule
+  description: 'Adds one rate limit rule to one Vercel project, then reads the live firewall again to confirm. Takes effect
+    within seconds: each IP over the limit gets a 429 until the window resets. Vercel counts per region, so a client that
+    reaches several regions can exceed the limit. Never changes an existing rule. Undo: Vercel Response — Remove Rule, set
+    as Revert. D3FEND closest fit: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - vercel
+- alias: tc_vercel_waf_add_rule_log_mode
+  title: Vercel Response — Add Rule (Log Mode)
+  description: 'Adds one custom firewall rule to one Vercel project in log mode, then reads the live firewall again to confirm.
+    Log mode blocks nothing. Never changes an existing rule. Fails if the project has reached its rule limit, which is 3 on
+    Hobby. Rules cannot match a request body. Next: check what it matched in the Vercel Firewall dashboard, then run Enforce
+    Rule. Undo: Vercel Response — Remove Rule, set as Revert. No D3FEND countermeasure in log mode.'
+  requires:
+  - vercel
+- alias: tc_vercel_waf_block_ip
+  title: Vercel Response — Block IP
+  description: 'Blocks one public IPv4 address on one Vercel project, then reads the live firewall again to confirm. Takes
+    effect within seconds and does not expire. Blocks on every domain of the project unless the analyst enters one hostname.
+    Takes single addresses only, not ranges. Never changes an existing entry. Undo: Vercel Response — Unblock IP, set as Revert.
+    D3FEND: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - vercel
+- alias: tc_vercel_waf_enforce_rule
+  title: Vercel Response — Enforce Rule
+  description: 'Switches one custom firewall rule from log to deny on one Vercel project, then reads the live firewall again
+    to confirm. Takes effect immediately. Check what the rule matched in the Vercel Firewall dashboard first. Keeps the conditions
+    unchanged. A bypass rule above this one can still let requests through. Undo: Vercel Response — Return Rule to Log, set
+    as Revert. D3FEND: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - vercel
+- alias: tc_vercel_waf_remove_rule
+  title: Vercel Response — Remove Rule
+  description: Undo for Vercel Response — Add Rule (Log Mode) and Add Rate Limit Rule. Removes only the rule that the original
+    run added, by its ID, then reads the live firewall again to confirm. Runs as Revert and stops unless the original run
+    made the change. Refuses if the rule was edited or enforced since. Revert Enforce Rule first in that case.
+  requires:
+  - vercel
+- alias: tc_vercel_waf_return_rule_to_log
+  title: Vercel Response — Return Rule to Log
+  description: Undo for Vercel Response — Enforce Rule. Switches the same rule from deny back to log, then reads the live
+    firewall again to confirm. Vercel then stops blocking those requests. Runs as Revert and stops unless the original run
+    made the change. Refuses if someone edited the rule since.
+  requires:
+  - vercel
+- alias: tc_vercel_waf_rule_hits
+  title: Vercel Response — Rule Hits
+  description: DO NOT RELY ON THIS BEFORE ENFORCING. In tests on December 8, 2026, Vercel's events API returned nothing for
+    custom rules that had matched requests. No events returns inconclusive, not zero. Check the rule's traffic in the Vercel
+    Firewall dashboard instead. Lookup only. Changes nothing. Reads one page of events.
+  requires:
+  - vercel
+- alias: tc_vercel_waf_unblock_ip
+  title: Vercel Response — Unblock IP
+  description: Undo for Vercel Response — Block IP. Removes only the entry that the original run added, by its ID, then reads
+    the live firewall again to confirm. Runs as Revert and stops unless the original run made the change. Refuses if someone
+    edited the entry since.
+  requires:
+  - vercel
+- alias: tc_azure_waf_add_rate_limit_rule
+  title: Azure WAF Response — Add Rate Limit Rule
+  description: 'NOT INSTANT: allow 15 minutes for Azure to apply it, or about 30 if the policy was changed
+    recently. Adds one rate limit rule in log mode to one Azure Front Door WAF policy, then reads the
+    policy again to confirm. Log mode blocks nothing: requests over the limit are only logged. Run Enforce
+    Rule to start blocking them. Front Door counts separately at each location, so the limit is approximate
+    and low limits let extra requests through. Never changes an existing rule. Azure replaces the whole
+    rule list on every change, so do not edit the policy while this runs. A 409 error means another change
+    is still being saved and nothing was changed: wait 2 minutes and run it again. Undo: Azure WAF Response
+    — Remove Rule, set as Revert. D3FEND once enforced: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - azure_waf
+- alias: tc_azure_waf_add_rule_log_mode
+  title: Azure WAF Response — Add Rule (Log Mode)
+  description: 'NOT INSTANT: allow 15 minutes for Azure to apply it, or about 30 if the policy was changed
+    recently. Adds one custom rule in log mode to one Azure Front Door WAF policy, then reads the policy
+    again to confirm. Log mode blocks nothing: matching requests are only logged. Covers every site that
+    uses the policy. Never changes an existing rule. Verified means Azure saved the rule and kept all
+    the others, not that it is logging yet. Next: run Rule Hits once it has been live a while, then Enforce
+    Rule. Azure replaces the whole rule list on every change, so do not edit the policy while this runs.
+    A 409 error means another change is still being saved and nothing was changed: wait 2 minutes and
+    run it again. Undo: Azure WAF Response — Remove Rule, set as Revert. No D3FEND countermeasure in log
+    mode.'
+  requires:
+  - azure_waf
+- alias: tc_azure_waf_block_ip
+  title: Azure WAF Response — Block IP
+  description: 'NOT INSTANT: allow 15 minutes for blocking to start, or about 30 if the policy was changed
+    recently. Blocks one public IPv4 address on one Azure Front Door WAF policy, then reads the policy
+    again to confirm. Covers every site that uses the policy and does not expire. Verified means Azure
+    saved the rule and kept all the others, not that it blocks yet. Azure replaces the whole rule list
+    on every change, so do not edit the policy while this runs. A 409 error means another change is still
+    being saved and nothing was changed: wait 2 minutes and run it again. Matches the address that connects
+    to Front Door, so if the site is behind another proxy, do not block the proxy. Undo: Azure WAF Response
+    — Unblock IP, set as Revert. D3FEND: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - azure_waf
+- alias: tc_azure_waf_enforce_rule
+  title: Azure WAF Response — Enforce Rule
+  description: 'NOT INSTANT: allow 15 minutes for Azure to apply it, or about 30 if the policy was changed
+    recently. Changes one Tracecat rule from Log to Block on one Azure Front Door WAF policy, then reads
+    the policy again to confirm. Nothing else about the rule changes. For a rate limit rule, requests
+    over the limit are then blocked. Check Rule Hits first: once live, everything the rule logged is blocked,
+    on every site that uses the policy. Verified means Azure saved the change and kept all the other rules,
+    not that it blocks yet. Azure replaces the whole rule list on every change, so do not edit the policy
+    while this runs. A 409 error means another change is still being saved and nothing was changed: wait
+    2 minutes and run it again. Undo: Azure WAF Response — Return Rule to Log, set as Revert. D3FEND:
+    D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - azure_waf
+- alias: tc_azure_waf_remove_rule
+  title: Azure WAF Response — Remove Rule
+  description: 'Undo for Azure WAF Response — Add Rule (Log Mode) and Add Rate Limit Rule. Removes only
+    the rule that the original run added, then reads the policy again to confirm. Runs as Revert and stops
+    unless the original run made the change. Refuses if the rule changed since, including being enforced:
+    run Return Rule to Log first. Never removes Block IP rules. Verified means Azure saved the removal
+    and kept all the other rules. The rule keeps acting for up to 15 minutes, or about 30 if the policy
+    was changed recently. Azure replaces the whole rule list on every change, so do not edit the policy
+    while this runs. A 409 error means another change is still being saved and nothing was changed: wait
+    2 minutes and run it again.'
+  requires:
+  - azure_waf
+- alias: tc_azure_waf_return_rule_to_log
+  title: Azure WAF Response — Return Rule to Log
+  description: 'NOT INSTANT: the rule can keep blocking for 15 minutes, or about 30 if the policy was
+    changed recently. Undo for Azure WAF Response — Enforce Rule. Changes the rule back from Block to
+    Log, then reads the policy again to confirm. Nothing else about the rule changes. Runs as Revert and
+    stops unless the original run made the change. Refuses if the rule changed since. Never touches Block
+    IP rules. Verified means Azure saved the change and kept all the other rules. Azure replaces the whole
+    rule list on every change, so do not edit the policy while this runs. A 409 error means another change
+    is still being saved and nothing was changed: wait 2 minutes and run it again.'
+  requires:
+  - azure_waf
+- alias: tc_azure_waf_rule_hits
+  title: Azure WAF Response — Rule Hits
+  description: Lookup only. Changes nothing. Counts the requests one rule on one Azure Front Door WAF
+    policy matched in the WAF logs, by action and connecting IP (not the spoofable X-Forwarded-For), up
+    to the 50 busiest IPs. Logs arrive about 5 minutes late, and a new or changed rule can take 15 to
+    30 minutes to reach Front Door, so no hits soon after a change proves nothing. Run it before Enforce
+    Rule to see what would be blocked. Needs the WAF diagnostic logs sent to Log Analytics.
+  requires:
+  - azure_log_analytics
+- alias: tc_azure_waf_unblock_ip
+  title: Azure WAF Response — Unblock IP
+  description: 'NOT INSTANT: the address can stay blocked for 15 minutes, or about 30 if the policy was
+    changed recently. Undo for Azure WAF Response — Block IP. Removes only the rule that the original
+    run added, then reads the policy again to confirm. Runs as Revert and stops unless the original run
+    made the change. Refuses if someone edited the rule since. Verified means Azure saved the removal
+    and kept all the other rules, not that access is back yet. Azure replaces the whole rule list on every
+    change, so do not edit the policy while this runs. A 409 error means another change is still being
+    saved and nothing was changed: wait 2 minutes and retry.'
+  requires:
+  - azure_waf
+- alias: tc_gcp_cloud_armor_add_rate_limit_rule
+  title: GCP Cloud Armor Response — Add Rate Limit Rule
+  description: 'NOT INSTANT: allow about 3 minutes. Adds one throttle rule to one Cloud Armor security
+    policy at the priority you choose (100 to 199): each client IP that sends more than the limit in the
+    window gets 429 for the rest of that window. Then reads the policy again to confirm. Adds only its
+    own rule. Refuses if the priority or the name is taken, or a lower-numbered allow rule would run first.
+    Uses one of the project''s 20 expression rules. Undo: GCP Cloud Armor Response — Remove Rule, set
+    as Revert. D3FEND closest fit: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - google_cloud_armor
+- alias: tc_gcp_cloud_armor_add_rule_preview
+  title: GCP Cloud Armor Response — Add Rule (Preview)
+  description: 'Adds one deny(403) rule in preview mode to one Cloud Armor security policy, at the priority
+    you choose (100 to 199), then reads the policy again to confirm. Preview evaluates and logs the rule
+    but blocks nothing. Adds only its own rule, so other rules are never resent. Refuses if the priority
+    or the name is taken. Uses one of the project''s 20 expression rules. Next: run Rule Hits to see what
+    it matched, then Enforce Rule. Undo: GCP Cloud Armor Response — Remove Rule, set as Revert. No D3FEND
+    countermeasure while in preview.'
+  requires:
+  - google_cloud_armor
+- alias: tc_gcp_cloud_armor_block_ip
+  title: GCP Cloud Armor Response — Block IP
+  description: 'NOT INSTANT: in one test, blocking started about 3 minutes after the run. Blocks one public
+    IPv4 address on one Cloud Armor security policy with a deny(403) rule at the priority you choose (100
+    to 199), then reads the policy again to confirm. Covers every site behind the policy and does not
+    expire. Adds only its own rule, so other rules are never resent. Refuses if the priority is taken,
+    the address is already in a rule, or an allow rule with a lower number would run first. Verified means
+    Google saved the rule and every other rule is unchanged, not that it blocks yet. A 400 "not ready"
+    error means two changes hit the same priority at once: run it again. Undo: GCP Cloud Armor Response
+    — Unblock IP, set as Revert. D3FEND: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - google_cloud_armor
+- alias: tc_gcp_cloud_armor_enforce_rule
+  title: GCP Cloud Armor Response — Enforce Rule
+  description: 'NOT INSTANT: allow about 3 minutes for blocking to start. Takes one Tracecat rule at the
+    given priority out of preview, so Cloud Armor starts blocking what it matches with 403. Check what
+    it matched with Rule Hits first. Changes only the preview flag of that rule, then reads the policy
+    again to confirm. Refuses rules that Tracecat did not add or that are not in preview. A lower-numbered
+    allow rule can still let requests through. Undo: GCP Cloud Armor Response — Return Rule to Preview,
+    set as Revert. D3FEND: D3-ITF Inbound Traffic Filtering.'
+  requires:
+  - google_cloud_armor
+- alias: tc_gcp_cloud_armor_remove_rule
+  title: GCP Cloud Armor Response — Remove Rule
+  description: 'Undo for GCP Cloud Armor Response — Add Rule (Preview) and Add Rate Limit Rule. Removes
+    only the rule the original run added, at its priority, then reads the policy again to confirm. Runs
+    as Revert and stops unless the original run made the change. Refuses if the rule at that priority
+    changed in any way since, including being enforced: return it to preview first. Verified means Google
+    saved the removal and every other rule is unchanged.'
+  requires:
+  - google_cloud_armor
+- alias: tc_gcp_cloud_armor_return_rule_to_preview
+  title: GCP Cloud Armor Response — Return Rule to Preview
+  description: Undo for GCP Cloud Armor Response — Enforce Rule. Puts the same rule back into preview,
+    so Cloud Armor logs what it matches but stops blocking, then reads the policy again to confirm. Allow
+    about 2 minutes for blocking to stop. Runs as Revert and stops unless the original run made the change.
+    Refuses if the rule changed in any way since.
+  requires:
+  - google_cloud_armor
+- alias: tc_gcp_cloud_armor_rule_hits
+  title: GCP Cloud Armor Response — Rule Hits
+  description: 'Lookup only. Changes nothing. Counts the load balancer requests that the rule at one priority
+    of one Cloud Armor policy matched in the last N minutes, enforced or in preview, from Cloud Logging.
+    Reads one page of up to 1000 entries: if more_events is true, the count is a lower bound. Logs name
+    rules by priority, and priorities get reused, so keep the lookback shorter than the rule''s age. Logs
+    arrive within about 2 seconds.'
+  requires:
+  - google_cloud_armor
+  - google_cloud_logging
+- alias: tc_gcp_cloud_armor_unblock_ip
+  title: GCP Cloud Armor Response — Unblock IP
+  description: 'NOT INSTANT: in one test, access came back about 2 minutes after the run. Undo for GCP
+    Cloud Armor Response — Block IP. Removes only the rule the original run added, at its priority, then
+    reads the policy again to confirm. Runs as Revert and stops unless the original run made the change.
+    Refuses if the rule at that priority was edited or replaced since. Verified means Google saved the
+    removal and every other rule is unchanged.'
+  requires:
+  - google_cloud_armor
+- alias: tc_gmail_restore_message
+  title: Email Response — Gmail Restore Message
+  description: Undo for Email Response — Gmail Trash Message. Takes the same message out of Trash, then
+    reads it again to confirm. Runs as Revert and stops unless the original run moved it. Returns unverified
+    if the message was in the inbox before and is not there after. D3FEND D3-RE.
+  requires:
+  - gmail
+- alias: tc_gmail_trash_message
+  title: Email Response — Gmail Trash Message
+  description: 'Moves one Gmail message in one mailbox to Trash, then reads it again to confirm. Makes
+    no change if it is already in Trash. The user can still open it there. Undo: Email Response — Gmail
+    Restore Message, set as Revert. Closest D3FEND fit D3-ER.'
+  requires:
+  - gmail
+response_actions:
+- ref: tc_azure_waf_add_rate_limit_rule
+- ref: tc_azure_waf_add_rule_log_mode
+- ref: tc_azure_waf_block_ip
+- ref: tc_azure_waf_enforce_rule
+- ref: tc_azure_waf_rule_hits
+- ref: tc_falcon_block_hash
+- ref: tc_falcon_collect_file
+- ref: tc_falcon_contain_host
+- ref: tc_falcon_detect_domain
+- ref: tc_falcon_detect_ip
+- ref: tc_fleet_lock_host
+- ref: tc_gcp_armor_add_rate_limit_rule
+- ref: tc_gcp_armor_add_rule_preview
+- ref: tc_gcp_armor_block_ip
+- ref: tc_gcp_armor_enforce_rule
+- ref: tc_gcp_armor_rule_hits
+- ref: tc_gmail_trash_message
+- ref: tc_outlook_move_message
+- ref: tc_vercel_add_rate_limit_rule
+- ref: tc_vercel_add_rule_log_mode
+- ref: tc_vercel_block_ip
+- ref: tc_vercel_enforce_rule
+- ref: tc_vercel_rule_hits
 tables: []

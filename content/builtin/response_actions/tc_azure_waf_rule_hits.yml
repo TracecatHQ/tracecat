@@ -1,0 +1,4 @@
+version: 1
+type: response_action
+ref: tc_azure_waf_rule_hits
+workflow_alias: tc_azure_waf_rule_hits

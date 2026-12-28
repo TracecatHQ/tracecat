@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from tracecat.content_pack.dependencies import (
+    analyze_content_pack_workflows,
     validate_content_pack_workflow_dependencies,
 )
 from tracecat.content_pack.manifest import load_manifest
@@ -21,7 +22,19 @@ RELEASED_PATH = Path(__file__).parents[1] / "data" / "content_pack_released.yml"
 
 
 def test_workflow_requires_match_derived_dependencies() -> None:
-    validate_content_pack_workflow_dependencies(load_manifest())
+    manifest = load_manifest()
+    validate_content_pack_workflow_dependencies(manifest)
+    reports = analyze_content_pack_workflows(manifest)
+    for workflow in manifest.workflows:
+        if not workflow.alias.startswith("tc_gcp_cloud_armor_"):
+            continue
+        expected = (
+            ["google_cloud_armor", "google_cloud_logging"]
+            if workflow.alias == "tc_gcp_cloud_armor_rule_hits"
+            else ["google_cloud_armor"]
+        )
+        assert workflow.requires == expected
+        assert reports[workflow.alias].derived_all == set(expected)
 
 
 def test_released_identities_and_table_columns_are_kept() -> None:
@@ -33,12 +46,13 @@ def test_released_identities_and_table_columns_are_kept() -> None:
         "skills": {item.slug for item in manifest.skills},
         "agents": {item.slug for item in manifest.agents},
         "workflows": {item.alias for item in manifest.workflows},
+        "response_actions": {str(item.ref) for item in manifest.response_actions},
         "tables": {item.name for item in manifest.tables},
     }
     missing = {
-        kind: sorted(set(released[kind]) - ids)
+        kind: sorted(set(released.get(kind, set())) - ids)
         for kind, ids in current.items()
-        if set(released[kind]) - ids
+        if set(released.get(kind, set())) - ids
     }
     assert not missing, f"Released identities were removed or renamed: {missing}"
 

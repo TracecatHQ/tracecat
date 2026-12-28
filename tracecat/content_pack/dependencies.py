@@ -36,6 +36,7 @@ from tracecat.content_pack.types import (
     ContentPackManifest,
     ContentPackWorkflow,
     NamedSecret,
+    OAuthAuth,
     PackageModule,
     RegistryTemplateSummary,
     SecretAuth,
@@ -112,22 +113,40 @@ def parse_registry_template(
     """Extract declared/referenced secrets and step action names from a template."""
     raw_secrets = definition.secrets or ()
     raw_steps = definition.steps or ()
-    declared_secrets: set[str] = set()
+    required_secrets: set[str] = set()
+    optional_secrets: set[str] = set()
+    optional_oauth_secrets: set[str] = set()
+    oauth_provider_ids: set[str] = set()
     for entry in raw_secrets:
         if isinstance(entry, Mapping):
+            if entry.get("type") == "oauth":
+                provider_id = entry.get("provider_id")
+                if isinstance(provider_id, str) and provider_id:
+                    oauth_provider_ids.add(provider_id)
+                    oauth_secret = f"{provider_id}_oauth"
+                    if entry.get("optional") is True:
+                        optional_oauth_secrets.add(oauth_secret)
+                    else:
+                        required_secrets.add(oauth_secret)
+                continue
             secret_name = entry.get("name")
             if isinstance(secret_name, str):
-                declared_secrets.add(secret_name)
+                if entry.get("optional") is True:
+                    optional_secrets.add(secret_name)
+                else:
+                    required_secrets.add(secret_name)
     expr_secrets = _extract_secret_refs(raw_steps) | _extract_secret_refs(
         definition.returns
     )
+    optional_owned = (optional_secrets - required_secrets) | optional_oauth_secrets
     step_actions = tuple(
         step["action"]
         for step in raw_steps
         if isinstance(step, Mapping) and isinstance(step.get("action"), str)
     )
     return RegistryTemplateSummary(
-        secrets=frozenset(declared_secrets | expr_secrets),
+        secrets=frozenset(required_secrets | (expr_secrets - optional_owned)),
+        oauth_provider_ids=frozenset(oauth_provider_ids),
         step_actions=step_actions,
     )
 
@@ -221,9 +240,14 @@ def _secret_owners(manifest: ContentPackManifest) -> dict[str, list[str]]:
     for connection in manifest.connections:
         for auth in connection.auth:
             if isinstance(auth, SecretAuth):
-                owners.setdefault(auth.secret, [])
-                if connection.id not in owners[auth.secret]:
-                    owners[auth.secret].append(connection.id)
+                secret_name = auth.secret
+            elif isinstance(auth, OAuthAuth):
+                secret_name = f"{auth.provider_id}_oauth"
+            else:
+                continue
+            owners.setdefault(secret_name, [])
+            if connection.id not in owners[secret_name]:
+                owners[secret_name].append(connection.id)
     return owners
 
 
@@ -272,8 +296,11 @@ def _resolve_secret_connections(
     *,
     context: str,
     diagnostics: list[WorkflowDependencyDiagnostic],
+    known_connections: set[str] | None = None,
+    deferred_secret_refs: list[tuple[str, str]] | None = None,
 ) -> set[str]:
     resolved: set[str] = set()
+    known = known_connections if known_connections is not None else set()
     for secret_name in sorted(secret_names):
         matched = owners.get(secret_name, [])
         if not matched:
@@ -282,15 +309,22 @@ def _resolve_secret_connections(
                 WorkflowDependencyErrorCode.UNOWNED_SECRET,
                 f"{context}: secret 'SECRETS.{secret_name}' has no owning connection in manifest",
             )
-        elif len(matched) > 1:
+        elif len(matched) == 1:
+            resolved.add(matched[0])
+            known.add(matched[0])
+
+    for secret_name in sorted(secret_names):
+        matched = owners.get(secret_name, [])
+        if len(matched) > 1 and not set(matched).intersection(known):
+            if deferred_secret_refs is not None:
+                deferred_secret_refs.append((secret_name, context))
+                continue
             joined = ", ".join(sorted(matched))
             _record_error(
                 diagnostics,
                 WorkflowDependencyErrorCode.AMBIGUOUS_SECRET,
                 f"{context}: secret 'SECRETS.{secret_name}' has ambiguous ownership ({joined})",
             )
-        else:
-            resolved.add(matched[0])
     return resolved
 
 
@@ -302,6 +336,8 @@ def derive_action_connections(
     errors: list[str] | None = None,
     diagnostics: list[WorkflowDependencyDiagnostic] | None = None,
     context: str | None = None,
+    known_connections: set[str] | None = None,
+    deferred_secret_refs: list[tuple[str, str]] | None = None,
 ) -> set[str]:
     """Derive all Connection IDs required by a single registry action or template."""
     reg = catalog or load_registry_catalog()
@@ -309,6 +345,7 @@ def derive_action_connections(
     diag_sink = diagnostics if diagnostics is not None else []
     diag_start = len(diag_sink)
     label = context or f"action {action_name!r}"
+    known = known_connections if known_connections is not None else set()
 
     derived: set[str] = set()
     visited_actions: set[str] = set()
@@ -320,6 +357,7 @@ def derive_action_connections(
 
         if conn_id := _connection_for_action_namespace(name, manifest):
             derived.add(conn_id)
+            known.add(conn_id)
 
         if py_secrets := reg.action_secrets.get(name):
             derived.update(
@@ -328,6 +366,8 @@ def derive_action_connections(
                     owners,
                     context=f"{label} -> {name}",
                     diagnostics=diag_sink,
+                    known_connections=known,
+                    deferred_secret_refs=deferred_secret_refs,
                 )
             )
 
@@ -343,6 +383,8 @@ def derive_action_connections(
                 )
             return
 
+        for step_action in template.step_actions:
+            _visit_action(step_action)
         if template.secrets:
             derived.update(
                 _resolve_secret_connections(
@@ -350,11 +392,10 @@ def derive_action_connections(
                     owners,
                     context=f"{label} -> template {name}",
                     diagnostics=diag_sink,
+                    known_connections=known,
+                    deferred_secret_refs=deferred_secret_refs,
                 )
             )
-
-        for step_action in template.step_actions:
-            _visit_action(step_action)
 
     _visit_action(action_name)
     if errors is not None:
@@ -471,6 +512,8 @@ def analyze_content_pack_workflows(
         stack: list[str],
         root_workflow: ContentPackWorkflow,
         diagnostics: list[WorkflowDependencyDiagnostic],
+        known_connections: set[str],
+        deferred_secret_refs: list[tuple[str, str]],
     ) -> tuple[set[str], set[str]]:
         """Return ``(unconditional_connections, conditional_connections)``."""
         spec = specs.get(alias)
@@ -505,6 +548,8 @@ def analyze_content_pack_workflows(
                     owners,
                     context=f"workflow {alias!r} returns",
                     diagnostics=diagnostics,
+                    known_connections=known_connections,
+                    deferred_secret_refs=deferred_secret_refs,
                 )
             )
 
@@ -538,6 +583,8 @@ def analyze_content_pack_workflows(
                         owners,
                         context=action_ctx,
                         diagnostics=diagnostics,
+                        known_connections=known_connections,
+                        deferred_secret_refs=deferred_secret_refs,
                     )
                 )
 
@@ -594,6 +641,8 @@ def analyze_content_pack_workflows(
                     stack=[*stack, target_alias],
                     root_workflow=root_workflow,
                     diagnostics=diagnostics,
+                    known_connections=known_connections,
+                    deferred_secret_refs=deferred_secret_refs,
                 )
                 if is_conditional:
                     conditional.update(child_uncond | child_cond)
@@ -610,20 +659,36 @@ def analyze_content_pack_workflows(
                 catalog=reg,
                 diagnostics=diagnostics,
                 context=action_ctx,
+                known_connections=known_connections,
+                deferred_secret_refs=deferred_secret_refs,
             )
             target_set.update(action_conns)
+            known_connections.update(action_conns)
 
         return unconditional, conditional
 
     reports: dict[str, WorkflowDependencyReport] = {}
     for workflow in manifest.workflows:
         report = WorkflowDependencyReport(alias=workflow.alias)
+        known_connections: set[str] = set()
+        deferred_secret_refs: list[tuple[str, str]] = []
         uncond, cond = _derive_workflow(
             workflow.alias,
             stack=[workflow.alias],
             root_workflow=workflow,
             diagnostics=report.diagnostics,
+            known_connections=known_connections,
+            deferred_secret_refs=deferred_secret_refs,
         )
+        known_connections.update(uncond | cond)
+        for secret_name, context in deferred_secret_refs:
+            _resolve_secret_connections(
+                {secret_name},
+                owners,
+                context=context,
+                diagnostics=report.diagnostics,
+                known_connections=known_connections,
+            )
         report.derived_unconditional = uncond
         report.derived_conditional = cond
 
@@ -695,15 +760,6 @@ def analyze_content_pack_workflows(
                 f"workflow {workflow.alias!r}: requires drift — committed "
                 f"{list(workflow.requires)!r} != expected {expected!r} "
                 "(set requires to the expected list)",
-            )
-
-        # Built-in workflows stay limited to one vendor connection, including
-        # connections declared through ``extra_requires``.
-        if len(expected) > 1:
-            report.add_error(
-                WorkflowDependencyErrorCode.MULTIPLE_VENDOR_CONNECTIONS,
-                f"workflow {workflow.alias!r}: builtin workflows must require at most one "
-                f"vendor connection, got {expected!r}",
             )
 
         reports[workflow.alias] = report

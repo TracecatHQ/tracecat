@@ -1,0 +1,76 @@
+type: workflow
+version: 1
+alias: tc_vercel_waf_rule_hits
+definition:
+  title: Vercel Response — Rule Hits
+  description: DO NOT RELY ON THIS BEFORE ENFORCING. In tests on December 8, 2026, Vercel's events API returned nothing for
+    custom rules that had matched requests. No events returns inconclusive, not zero. Check the rule's traffic in the Vercel
+    Firewall dashboard instead. Lookup only. Changes nothing. Reads one page of events.
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      rule_id:
+        type: str
+        description: Vercel rule ID, from the rule_id that Add Rule (Log Mode) returned.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      vercel_team_id:
+        type: str | None
+        default: null
+        description: Vercel team ID, starting with team_. Leave empty only for a personal account. Typed in by the analyst.
+      lookback_minutes:
+        type: int
+        default: 60
+        description: How far back to look, 1 to 1440 minutes.
+      vercel_project_id:
+        type: str
+        description: Vercel project ID, starting with prj_. Typed in by the analyst.
+    expects_order:
+    - vercel_project_id
+    - vercel_team_id
+    - rule_id
+    - lookback_minutes
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the IDs are well formed and the lookback is 1 to 1440 minutes.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[A-Za-z0-9_-]+$', TRIGGER.rule_id) }}
+      - ${{ TRIGGER.lookback_minutes >= 1 && TRIGGER.lookback_minutes <= 1440 }}
+      - ${{ FN.regex_match('^prj_[A-Za-z0-9]+$', TRIGGER.vercel_project_id) }}
+      - ${{ FN.regex_match('^(team_[A-Za-z0-9]+)?$', TRIGGER.vercel_team_id || '') }}
+  - ref: read_events
+    action: tools.vercel_security.read_firewall_actions_by_project
+    description: Read one page of firewall events for this project.
+    depends_on:
+    - check_target
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      projectId: ${{ TRIGGER.vercel_project_id }}
+      endTimestamp: ${{ FN.to_timestamp(FN.utcnow(), 'ms') }}
+      startTimestamp: ${{ FN.to_timestamp(FN.utcnow() - FN.minutes(TRIGGER.lookback_minutes), 'ms') }}
+  - ref: keep_rule_events
+    action: core.transform.filter
+    description: Keep only the events from this rule.
+    depends_on:
+    - read_events
+    args:
+      items: ${{ ACTIONS.read_events.result.data.actions[*] }}
+      python_lambda: '${{ ''lambda x: x.get("ruleId") == '' + FN.serialize_json(TRIGGER.rule_id) }}'
+  returns:
+    events: ${{ ACTIONS.keep_rule_events.result }}
+    status: ${{ 'events_found' if FN.length(ACTIONS.keep_rule_events.result) > 0 else 'inconclusive' }}
+    rule_id: ${{ TRIGGER.rule_id }}
+    more_events: ${{ ACTIONS.read_events.result.data.pagination.hasMore }}
+    request_count: ${{ FN.sum(ACTIONS.keep_rule_events.result[*].count) if FN.length(ACTIONS.keep_rule_events.result) > 0
+      else None }}
+    lookback_minutes: ${{ TRIGGER.lookback_minutes }}
+    vercel_project_id: ${{ TRIGGER.vercel_project_id }}

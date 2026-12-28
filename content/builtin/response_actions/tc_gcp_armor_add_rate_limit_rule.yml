@@ -1,0 +1,14 @@
+version: 1
+type: response_action
+ref: tc_gcp_armor_add_rate_limit_rule
+workflow_alias: tc_gcp_cloud_armor_add_rate_limit_rule
+classification:
+  defend:
+  - D3-ITF
+revert:
+  workflow_alias: tc_gcp_cloud_armor_remove_rule
+  args:
+    gcp_project: ${{ TRIGGER.gcp_project }}
+    original_rule: ${{ RUN.result.rule }}
+    security_policy: ${{ TRIGGER.security_policy }}
+    original_changed: ${{ RUN.result.changed }}

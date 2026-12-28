@@ -1,0 +1,123 @@
+type: workflow
+version: 1
+alias: tc_gcp_cloud_armor_unblock_ip
+definition:
+  title: GCP Cloud Armor Response — Unblock IP
+  description: 'NOT INSTANT: in one test, access came back about 2 minutes after the run. Undo for GCP Cloud Armor Response
+    — Block IP. Removes only the rule the original run added, at its priority, then reads the policy again to confirm. Runs
+    as Revert and stops unless the original run made the change. Refuses if the rule at that priority was edited or replaced
+    since. Verified means Google saved the removal and every other rule is unchanged.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      gcp_project:
+        type: str
+        description: Google Cloud project ID that holds the policy, such as tracecatlab-waf. Typed in by the analyst.
+      original_rule:
+        type: dict[str, any]
+        description: 'From the original run: RUN.result.rule. Set by Revert.'
+      security_policy:
+        type: str
+        description: Name of the Cloud Armor security policy, such as waf-tracecatlab. It covers every backend service attached
+          to it.
+      original_changed:
+        type: bool
+        description: 'From the original run: RUN.result.changed. Set by Revert.'
+    expects_order:
+    - gcp_project
+    - security_policy
+    - original_rule
+    - original_changed
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the original run added this Tracecat block rule at a priority from 100 to 199.
+    args:
+      conditions:
+      - ${{ TRIGGER.original_changed == True }}
+      - ${{ FN.regex_match('^Tracecat Block IP [0-9.]+$', FN.lookup(TRIGGER.original_rule, 'description') || '') }}
+      - ${{ FN.lookup(TRIGGER.original_rule, 'action') == 'deny(403)' }}
+      - ${{ (FN.lookup(TRIGGER.original_rule, 'priority') || 0) >= 100 && (FN.lookup(TRIGGER.original_rule, 'priority') ||
+        0) <= 199 }}
+      - ${{ FN.regex_match('^[a-z][a-z0-9-]{4,28}[a-z0-9]$', TRIGGER.gcp_project) }}
+      - ${{ FN.regex_match('^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$', TRIGGER.security_policy) }}
+  - ref: read_before
+    action: tools.google_cloud_armor.get_security_policy
+    description: Read the whole policy and its rules.
+    depends_on:
+    - check_target
+    args:
+      project: ${{ TRIGGER.gcp_project }}
+      securityPolicy: ${{ TRIGGER.security_policy }}
+  - ref: apply_change
+    action: tools.google_cloud_armor.remove_security_policy_rule
+    description: Remove the rule at this priority, once. Skipped if it is gone or its action, match, description or preview
+      changed since.
+    depends_on:
+    - read_before
+    run_if: ${{ FN.lookup((FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]),
+      TRIGGER.original_rule.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'priority') != None && FN.merge([(FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*]), TRIGGER.original_rule.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))),
+      FN.zip_map(['action', 'description', 'match', 'preview'], [FN.lookup(TRIGGER.original_rule, 'action'), FN.lookup(TRIGGER.original_rule,
+      'description'), FN.lookup(TRIGGER.original_rule, 'match'), FN.lookup(TRIGGER.original_rule, 'preview')])]) == (FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*]), TRIGGER.original_rule.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)))
+      }}
+    args:
+      project: ${{ TRIGGER.gcp_project }}
+      priority: ${{ TRIGGER.original_rule.priority }}
+      securityPolicy: ${{ TRIGGER.security_policy }}
+  - ref: wait_operation
+    action: tools.google_api.call_api
+    description: Wait until Google reports the change as DONE, up to 2 minutes, in one call. DONE means saved, not yet enforced.
+    depends_on:
+    - apply_change
+    args:
+      params:
+        project: ${{ TRIGGER.gcp_project }}
+        operation: ${{ ACTIONS.apply_change.result.name }}
+      version: v1
+      resource: globalOperations
+      method_name: wait
+      access_token: ${{ SECRETS.google_oauth.GOOGLE_SERVICE_TOKEN }}
+      service_name: compute
+  - ref: verify_state
+    action: tools.google_cloud_armor.get_security_policy
+    description: Read the whole policy again. If this read fails, the change may still be live. Check Google Cloud.
+    depends_on:
+    - wait_operation
+    start_delay: 2.0
+    args:
+      project: ${{ TRIGGER.gcp_project }}
+      securityPolicy: ${{ TRIGGER.security_policy }}
+  returns:
+    reason: ${{ None if ACTIONS.apply_change.result != None else ('The rule is already gone' if FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*]), TRIGGER.original_rule.priority) == None else 'The rule at this priority was edited
+      or replaced since the original run, see existing_rule') }}
+    status: ${{ ('verified' if (ACTIONS.wait_operation.result.status == 'DONE' && FN.lookup(ACTIONS.wait_operation.result,
+      'error') == None && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.rules[*].priority, ACTIONS.verify_state.result.rules[*]),
+      TRIGGER.original_rule.priority) == None && FN.merge([FN.zip_map(ACTIONS.verify_state.result.rules[*].priority, ACTIONS.verify_state.result.rules[*]),
+      FN.zip_map([TRIGGER.original_rule.priority], [(FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]),
+      TRIGGER.original_rule.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)))])]) == FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*])) else 'unverified') if ACTIONS.apply_change.result != None else ('already_in_state'
+      if FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]), TRIGGER.original_rule.priority)
+      == None else 'refused') }}
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    priority: ${{ TRIGGER.original_rule.priority }}
+    operation: ${{ FN.zip_map(['name', 'status', 'error'], [ACTIONS.wait_operation.result.name, ACTIONS.wait_operation.result.status,
+      FN.lookup(ACTIONS.wait_operation.result, 'error')]) if ACTIONS.apply_change.result != None else None }}
+    ip_address: ${{ FN.replace(FN.lookup(TRIGGER.original_rule, 'description') || '', 'Tracecat Block IP ', '') }}
+    gcp_project: ${{ TRIGGER.gcp_project }}
+    existing_rule: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]),
+      TRIGGER.original_rule.priority) }}
+    security_policy: ${{ TRIGGER.security_policy }}
+    fingerprint_after: ${{ ACTIONS.verify_state.result.fingerprint }}
+    fingerprint_before: ${{ ACTIONS.read_before.result.fingerprint }}

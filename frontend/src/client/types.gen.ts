@@ -6427,6 +6427,7 @@ export type ConnectionRead = {
   settings?: Array<ConnectionSettingRead>
   unlocks_skills?: Array<string>
   unlocks_workflows?: Array<string>
+  unlocks_response_actions?: Array<string>
   last_test?: ConnectionTestRead | null
 }
 
@@ -6494,6 +6495,7 @@ export type ContentPackRead = {
   skills: Array<SkillStatusRead>
   agents: Array<AgentStatusRead>
   workflows: Array<WorkflowStatusRead>
+  response_actions?: Array<ResponseActionStatusRead>
   tables: Array<TableStatusRead>
   model: ModelStatusRead
   install: InstallStatusRead
@@ -9744,6 +9746,9 @@ export type InstallStatusRead = {
     [key: string]: string
   }
   workflow_ids?: {
+    [key: string]: string
+  }
+  response_action_ids?: {
     [key: string]: string
   }
   table_ids?: {
@@ -13465,6 +13470,23 @@ export type ResponseActionRunCreate = {
 }
 
 export type ResponseActionSortBy = "name" | "created_at" | "updated_at"
+
+/**
+ * One builtin response action and its target workflow availability.
+ */
+export type ResponseActionStatusRead = {
+  ref: string
+  title?: string | null
+  description?: string | null
+  workflow_alias: string
+  revert_workflow_alias?: string | null
+  classification?: ResponseActionClassification | null
+  installed?: boolean
+  active?: boolean
+  ready?: boolean
+  requires?: Array<string>
+  missing_connections?: Array<string>
+}
 
 /**
  * Fields left out of the request keep their current value.

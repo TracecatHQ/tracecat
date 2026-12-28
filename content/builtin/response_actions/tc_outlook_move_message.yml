@@ -1,0 +1,15 @@
+version: 1
+type: response_action
+ref: tc_outlook_move_message
+workflow_alias: tc_outlook_move_message
+classification:
+  defend:
+  - D3-ER
+revert:
+  workflow_alias: tc_outlook_restore_message
+  args:
+    mailbox_email: ${{ TRIGGER.mailbox_email }}
+    moved_message_id: ${{ RUN.result.moved_message_id }}
+    original_changed: ${{ RUN.result.changed }}
+    original_folder_id: ${{ RUN.result.before }}
+    deleted_items_folder_id: ${{ RUN.result.deleted_items_folder_id }}

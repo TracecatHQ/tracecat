@@ -1,0 +1,152 @@
+type: workflow
+version: 1
+alias: tc_vercel_waf_add_rate_limit_rule
+definition:
+  title: Vercel Response — Add Rate Limit Rule
+  description: 'Adds one rate limit rule to one Vercel project, then reads the live firewall again to confirm. Takes effect
+    within seconds: each IP over the limit gets a 429 until the window resets. Vercel counts per region, so a client that
+    reaches several regions can exceed the limit. Never changes an existing rule. Undo: Vercel Response — Remove Rule, set
+    as Revert. D3FEND closest fit: D3-ITF Inbound Traffic Filtering.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      rule_name:
+        type: str
+        description: Unique rule name, up to 160 characters.
+      request_limit:
+        type: int
+        description: Requests allowed per IP in each window, 1 or more.
+      vercel_team_id:
+        type: str | None
+        default: null
+        description: Vercel team ID, starting with team_. Leave empty only for a personal account.
+      window_seconds:
+        type: int
+        default: 60
+        description: Window length, 10 to 600 seconds.
+      condition_group:
+        type: list[dict[str, any]]
+        description: 'Vercel conditionGroup. Groups are ORed, and conditions in a group are ANDed. Example: [{"conditions":
+          [{"type": "path", "op": "eq", "value": "/api/login"}]}]'
+      vercel_project_id:
+        type: str
+        description: Vercel project ID, starting with prj_. Typed in by the analyst.
+    expects_order:
+    - vercel_project_id
+    - vercel_team_id
+    - rule_name
+    - condition_group
+    - request_limit
+    - window_seconds
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the IDs, name, conditions, limit and window are well formed.
+    args:
+      conditions:
+      - ${{ FN.regex_match('^[^\s].{0,159}$', TRIGGER.rule_name) }}
+      - ${{ FN.length(TRIGGER.condition_group) > 0 }}
+      - ${{ FN.length(TRIGGER.condition_group[*].conditions[0]) == FN.length(TRIGGER.condition_group) }}
+      - ${{ FN.length(TRIGGER.condition_group[*].conditions[*].type) == FN.length(TRIGGER.condition_group[*].conditions[*])
+        }}
+      - ${{ FN.length(TRIGGER.condition_group[*].conditions[*].op) == FN.length(TRIGGER.condition_group[*].conditions[*])
+        }}
+      - ${{ TRIGGER.request_limit >= 1 }}
+      - ${{ TRIGGER.window_seconds >= 10 && TRIGGER.window_seconds <= 600 }}
+      - ${{ FN.regex_match('^prj_[A-Za-z0-9]+$', TRIGGER.vercel_project_id) }}
+      - ${{ FN.regex_match('^(team_[A-Za-z0-9]+)?$', TRIGGER.vercel_team_id || '') }}
+  - ref: read_before
+    action: tools.vercel_security.read_firewall_configuration
+    description: Read the live firewall configuration of this project.
+    depends_on:
+    - check_target
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      projectId: ${{ TRIGGER.vercel_project_id }}
+      configVersion: active
+  - ref: apply_change
+    action: tools.vercel_security.update_firewall_configuration
+    description: Add the rate limit rule, once. Skipped if the firewall is off or the name is already in use.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.data.firewallEnabled == True && ACTIONS.read_before.result.data.rules != None &&
+      FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].name, ACTIONS.read_before.result.data.rules[*]), TRIGGER.rule_name)
+      == None }}
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      payload:
+        id: null
+        value:
+          name: ${{ TRIGGER.rule_name }}
+          action:
+            mitigate:
+              action: rate_limit
+              redirect: null
+              rateLimit:
+                algo: fixed_window
+                keys:
+                - ip
+                limit: ${{ TRIGGER.request_limit }}
+                action: rate_limit
+                window: ${{ TRIGGER.window_seconds }}
+              actionDuration: null
+          active: true
+          description: Rate limit added by Tracecat
+          conditionGroup: ${{ TRIGGER.condition_group }}
+        action: rules.insert
+      projectId: ${{ TRIGGER.vercel_project_id }}
+  - ref: verify_state
+    action: tools.vercel_security.read_firewall_configuration
+    description: Wait 5 seconds, then read the live firewall configuration again. If this read fails, the change may still
+      be live. Check Vercel.
+    depends_on:
+    - apply_change
+    start_delay: 5.0
+    args:
+      teamId: ${{ TRIGGER.vercel_team_id || None }}
+      projectId: ${{ TRIGGER.vercel_project_id }}
+      configVersion: active
+  returns:
+    rule: ${{ FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name, ACTIONS.verify_state.result.data.rules[*]),
+      TRIGGER.rule_name) }}
+    status: ${{ ('verified' if (FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name, ACTIONS.verify_state.result.data.rules[*].active),
+      TRIGGER.rule_name) == True && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name, ACTIONS.verify_state.result.data.rules[*].valid),
+      TRIGGER.rule_name) == True && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name, ACTIONS.verify_state.result.data.rules[*].conditionGroup),
+      TRIGGER.rule_name) == TRIGGER.condition_group && FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name,
+      ACTIONS.verify_state.result.data.rules[*].action), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'action') == 'rate_limit' && FN.lookup(FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name,
+      ACTIONS.verify_state.result.data.rules[*].action), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'rateLimit') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'limit') == TRIGGER.request_limit && FN.lookup(FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name,
+      ACTIONS.verify_state.result.data.rules[*].action), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'rateLimit') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'window') == TRIGGER.window_seconds) else 'unverified') if ACTIONS.apply_change.result != None else ('already_in_state'
+      if (ACTIONS.read_before.result.data.firewallEnabled == True && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].name,
+      ACTIONS.read_before.result.data.rules[*].active), TRIGGER.rule_name) == True && FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].name,
+      ACTIONS.read_before.result.data.rules[*].conditionGroup), TRIGGER.rule_name) == TRIGGER.condition_group && FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].name,
+      ACTIONS.read_before.result.data.rules[*].action), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'action') == 'rate_limit' && FN.lookup(FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].name,
+      ACTIONS.read_before.result.data.rules[*].action), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'rateLimit') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'limit') == TRIGGER.request_limit && FN.lookup(FN.lookup(FN.lookup(FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].name,
+      ACTIONS.read_before.result.data.rules[*].action), TRIGGER.rule_name) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'mitigate') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)), 'rateLimit') || FN.zip_map(FN.range(0, 0), FN.range(0, 0)),
+      'window') == TRIGGER.window_seconds) else 'refused') }}
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    rule_id: ${{ FN.lookup(FN.zip_map(ACTIONS.verify_state.result.data.rules[*].name, ACTIONS.verify_state.result.data.rules[*].id),
+      TRIGGER.rule_name) }}
+    existing_rule: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.data.rules[*].name, ACTIONS.read_before.result.data.rules[*]),
+      TRIGGER.rule_name) }}
+    vercel_team_id: ${{ TRIGGER.vercel_team_id }}
+    vercel_project_id: ${{ TRIGGER.vercel_project_id }}
+    config_version_after: ${{ ACTIONS.verify_state.result.data.version }}
+    config_version_before: ${{ ACTIONS.read_before.result.data.version }}

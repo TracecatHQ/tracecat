@@ -1,0 +1,122 @@
+type: workflow
+version: 1
+alias: tc_gcp_cloud_armor_enforce_rule
+definition:
+  title: GCP Cloud Armor Response — Enforce Rule
+  description: 'NOT INSTANT: allow about 3 minutes for blocking to start. Takes one Tracecat rule at the given priority out
+    of preview, so Cloud Armor starts blocking what it matches with 403. Check what it matched with Rule Hits first. Changes
+    only the preview flag of that rule, then reads the policy again to confirm. Refuses rules that Tracecat did not add or
+    that are not in preview. A lower-numbered allow rule can still let requests through. Undo: GCP Cloud Armor Response —
+    Return Rule to Preview, set as Revert. D3FEND: D3-ITF Inbound Traffic Filtering.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      priority:
+        type: int
+        description: Priority of the rule to enforce, 100 to 199, from the priority that Add Rule (Preview) returned.
+      gcp_project:
+        type: str
+        description: Google Cloud project ID that holds the policy, such as tracecatlab-waf. Typed in by the analyst.
+      security_policy:
+        type: str
+        description: Name of the Cloud Armor security policy, such as waf-tracecatlab. It covers every backend service attached
+          to it.
+    expects_order:
+    - gcp_project
+    - security_policy
+    - priority
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: core.require
+    description: Stop the run unless the priority is 100 to 199 and the project and policy names are well formed.
+    args:
+      conditions:
+      - ${{ TRIGGER.priority >= 100 && TRIGGER.priority <= 199 }}
+      - ${{ FN.regex_match('^[a-z][a-z0-9-]{4,28}[a-z0-9]$', TRIGGER.gcp_project) }}
+      - ${{ FN.regex_match('^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$', TRIGGER.security_policy) }}
+  - ref: read_before
+    action: tools.google_cloud_armor.get_security_policy
+    description: Read the whole policy and its rules.
+    depends_on:
+    - check_target
+    args:
+      project: ${{ TRIGGER.gcp_project }}
+      securityPolicy: ${{ TRIGGER.security_policy }}
+  - ref: apply_change
+    action: tools.google_cloud_armor.patch_security_policy_rule
+    description: Set preview to false on this rule, once. Skipped unless it is a Tracecat rule that is in preview.
+    depends_on:
+    - read_before
+    run_if: ${{ FN.regex_match('^Tracecat Rule ', FN.lookup((FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*]), TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'description')
+      || '') && FN.lookup((FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]),
+      TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'preview') == True }}
+    args:
+      body:
+        preview: false
+      project: ${{ TRIGGER.gcp_project }}
+      priority: ${{ TRIGGER.priority }}
+      securityPolicy: ${{ TRIGGER.security_policy }}
+  - ref: wait_operation
+    action: tools.google_api.call_api
+    description: Wait until Google reports the change as DONE, up to 2 minutes, in one call. DONE means saved, not yet enforced.
+    depends_on:
+    - apply_change
+    args:
+      params:
+        project: ${{ TRIGGER.gcp_project }}
+        operation: ${{ ACTIONS.apply_change.result.name }}
+      version: v1
+      resource: globalOperations
+      method_name: wait
+      access_token: ${{ SECRETS.google_oauth.GOOGLE_SERVICE_TOKEN }}
+      service_name: compute
+  - ref: verify_state
+    action: tools.google_cloud_armor.get_security_policy
+    description: Read the whole policy again. If this read fails, the change may still be live. Check Google Cloud.
+    depends_on:
+    - wait_operation
+    start_delay: 2.0
+    args:
+      project: ${{ TRIGGER.gcp_project }}
+      securityPolicy: ${{ TRIGGER.security_policy }}
+  returns:
+    rule: ${{ FN.lookup(FN.zip_map(ACTIONS.verify_state.result.rules[*].priority, ACTIONS.verify_state.result.rules[*]), TRIGGER.priority)
+      }}
+    before: ${{ FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]), TRIGGER.priority)
+      }}
+    reason: ${{ None if ACTIONS.apply_change.result != None else ('No rule at this priority' if FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*]), TRIGGER.priority) == None else ('Not a rule that Tracecat added' if not FN.regex_match('^Tracecat
+      Rule ', FN.lookup((FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]),
+      TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'description') || '') else 'The rule is already enforced'))
+      }}
+    status: ${{ (('verified' if (ACTIONS.wait_operation.result.status == 'DONE' && FN.lookup(ACTIONS.wait_operation.result,
+      'error') == None && FN.lookup(FN.zip_map(ACTIONS.verify_state.result.rules[*].priority, ACTIONS.verify_state.result.rules[*]),
+      TRIGGER.priority) == FN.merge([(FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]),
+      TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), FN.zip_map(['preview'], [False])]) && FN.merge([FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*]), FN.zip_map([TRIGGER.priority], [(FN.lookup(FN.zip_map(ACTIONS.verify_state.result.rules[*].priority,
+      ACTIONS.verify_state.result.rules[*]), TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0)))])]) == FN.zip_map(ACTIONS.verify_state.result.rules[*].priority,
+      ACTIONS.verify_state.result.rules[*])) else 'unverified') if ACTIONS.apply_change.result != None else ('already_in_state'
+      if (FN.regex_match('^Tracecat Rule ', FN.lookup((FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority,
+      ACTIONS.read_before.result.rules[*]), TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'description')
+      || '') && FN.lookup((FN.lookup(FN.zip_map(ACTIONS.read_before.result.rules[*].priority, ACTIONS.read_before.result.rules[*]),
+      TRIGGER.priority) || FN.zip_map(FN.range(0, 0), FN.range(0, 0))), 'preview') == False) else 'refused')) }}
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    priority: ${{ TRIGGER.priority }}
+    operation: ${{ FN.zip_map(['name', 'status', 'error'], [ACTIONS.wait_operation.result.name, ACTIONS.wait_operation.result.status,
+      FN.lookup(ACTIONS.wait_operation.result, 'error')]) if ACTIONS.apply_change.result != None else None }}
+    gcp_project: ${{ TRIGGER.gcp_project }}
+    security_policy: ${{ TRIGGER.security_policy }}
+    fingerprint_after: ${{ ACTIONS.verify_state.result.fingerprint }}
+    fingerprint_before: ${{ ACTIONS.read_before.result.fingerprint }}
+    allow_rule_runs_first: ${{ FN.contains_any_of(FN.flatten([ACTIONS.read_before.result.rules[?(@.action == "allow")].priority]),
+      FN.range(0, TRIGGER.priority)) }}

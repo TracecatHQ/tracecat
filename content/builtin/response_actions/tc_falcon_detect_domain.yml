@@ -1,0 +1,20 @@
+version: 1
+type: response_action
+ref: tc_falcon_detect_domain
+title: Endpoint Response — Falcon Detect Domain
+description: 'Adds a Falcon custom IOC for one domain in detect mode: any host that looks it up raises an alert. Falcon cannot
+  block domains with custom IOCs. Revert removes only the IOC this run created. D3FEND D3-DNSTA.'
+workflow_alias: tc_crowdstrike_detect_domain
+args:
+  indicator_type: domain
+classification:
+  defend:
+  - D3-DNSTA
+revert:
+  workflow_alias: tc_crowdstrike_remove_network_indicator
+  args:
+    ioc_id: ${{ RUN.result.ioc_id }}
+    case_id: ${{ TRIGGER.case_id }}
+    indicator_type: ${{ RUN.result.indicator_type }}
+    indicator_value: ${{ RUN.result.indicator_value }}
+    original_changed: ${{ RUN.result.changed }}

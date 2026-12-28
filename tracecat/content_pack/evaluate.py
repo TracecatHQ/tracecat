@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
-from tracecat.content_pack.manifest import skill_description, skill_tools
+from tracecat.content_pack.manifest import (
+    load_response_action_spec,
+    skill_description,
+    skill_tools,
+)
 from tracecat.content_pack.schemas import (
     AgentSlotRead,
     AgentStatusRead,
@@ -19,6 +23,7 @@ from tracecat.content_pack.schemas import (
     ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
+    ResponseActionStatusRead,
     SkillStatusRead,
     TableStatusRead,
     WorkflowScheduleStatusRead,
@@ -203,12 +208,31 @@ def evaluate_content_pack(
     connected = frozenset(
         c.id for c in connections if c.status == ConnectionStatus.CONNECTED
     )
+    response_action_specs = {
+        str(response_action.ref): load_response_action_spec(response_action)
+        for response_action in manifest.response_actions
+    }
+    workflow_requires = {
+        workflow.alias: set(workflow.requires) for workflow in manifest.workflows
+    }
+    response_action_requires: dict[str, list[str]] = {}
+    for response_action in manifest.response_actions:
+        spec = response_action_specs[str(response_action.ref)]
+        requires = workflow_requires.get(spec.workflow_alias or "", set()).copy()
+        if spec.revert is not None and spec.revert.workflow_alias is not None:
+            requires.update(workflow_requires.get(spec.revert.workflow_alias, set()))
+        response_action_requires[str(response_action.ref)] = sorted(requires)
     for connection in connections:
         connection.unlocks_skills = [
             s.slug for s in manifest.skills if s.connection == connection.id
         ]
         connection.unlocks_workflows = [
             w.alias for w in manifest.workflows if connection.id in w.requires
+        ]
+        connection.unlocks_response_actions = [
+            ref
+            for ref, requires in response_action_requires.items()
+            if connection.id in requires
         ]
     active = active_skill_slugs(manifest, connected)
     installed_skills = set(install.skill_ids)
@@ -244,6 +268,34 @@ def evaluate_content_pack(
             )
         )
     active_workflows = {w.alias for w in workflows if w.active}
+    response_actions = []
+    for response_action in manifest.response_actions:
+        spec = response_action_specs[str(response_action.ref)]
+        workflow_alias = spec.workflow_alias
+        if workflow_alias is None:
+            continue
+        requires = response_action_requires[str(response_action.ref)]
+        installed = response_action.ref in install.response_action_ids
+        response_action_active = all(connection in connected for connection in requires)
+        response_actions.append(
+            ResponseActionStatusRead(
+                ref=str(response_action.ref),
+                title=spec.title,
+                description=spec.description,
+                workflow_alias=workflow_alias,
+                revert_workflow_alias=(
+                    spec.revert.workflow_alias if spec.revert is not None else None
+                ),
+                classification=spec.classification,
+                installed=installed,
+                active=response_action_active,
+                ready=installed and response_action_active,
+                requires=requires,
+                missing_connections=[
+                    connection for connection in requires if connection not in connected
+                ],
+            )
+        )
     return ContentPackRead(
         version=manifest.version,
         categories=[CategoryRead(id=c.id, name=c.name) for c in manifest.categories],
@@ -271,6 +323,7 @@ def evaluate_content_pack(
             for agent in manifest.agents
         ],
         workflows=workflows,
+        response_actions=response_actions,
         tables=[
             TableStatusRead(
                 name=table.name,

@@ -36,6 +36,7 @@ from tracecat.content_pack.gate import (
 from tracecat.content_pack.manifest import (
     ContentPackManifestError,
     load_manifest,
+    load_response_action_spec,
     pack_dir,
     skill_tools,
     validate_manifest,
@@ -55,6 +56,7 @@ from tracecat.content_pack.types import (
     ConnectionFacts,
     ConnectionStatus,
     ContentPackManifest,
+    ContentPackResponseAction,
     ContentPackWorkflow,
     ModelUnavailableReason,
     OAuthAuth,
@@ -121,6 +123,103 @@ def test_shipped_manifest_is_valid() -> None:
     assert {a.slug: a.starter_prompt for a in bundle.agents} == {
         a.slug: a.starter_prompt for a in manifest.agents
     }
+
+
+def test_response_action_manifest_validation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    manifest = load_manifest()
+    response_action_dir = tmp_path / "response_actions"
+    response_action_dir.mkdir()
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path))
+    workflow_alias = manifest.workflows[0].alias
+
+    def _manifest(*refs: str) -> ContentPackManifest:
+        return manifest.model_copy(
+            update={
+                "response_actions": [ContentPackResponseAction(ref=ref) for ref in refs]
+            }
+        )
+
+    def _write(ref: str, *, yaml_ref: str | None = None, **values: Any) -> None:
+        payload = {
+            "version": 1,
+            "type": "response_action",
+            "ref": yaml_ref or ref,
+            "workflow_alias": workflow_alias,
+            **values,
+        }
+        (response_action_dir / f"{ref}.yml").write_text(
+            yaml.safe_dump(payload), encoding="utf-8"
+        )
+
+    with pytest.raises(ContentPackManifestError, match="missing tc_missing.yml"):
+        validate_manifest(
+            _manifest("tc_missing"), check_skills=False, check_workflows=False
+        )
+
+    _write("tc_action")
+    validate_manifest(_manifest("tc_action"), check_skills=False, check_workflows=False)
+    assert (
+        load_response_action_spec(ContentPackResponseAction(ref="tc_action")).id
+        == "content_pack:tc_action"
+    )
+
+    (response_action_dir / "tc_action.yml").write_text("ref: [", encoding="utf-8")
+    with pytest.raises(ContentPackManifestError, match="invalid YAML"):
+        validate_manifest(
+            _manifest("tc_action"), check_skills=False, check_workflows=False
+        )
+
+    _write("tc_action", yaml_ref="tc_other")
+    with pytest.raises(ContentPackManifestError, match="YAML ref is 'tc_other'"):
+        validate_manifest(
+            _manifest("tc_action"), check_skills=False, check_workflows=False
+        )
+
+    _write("not_tc_action")
+    with pytest.raises(ContentPackManifestError, match="ref needs 'tc_'"):
+        validate_manifest(
+            _manifest("not_tc_action"), check_skills=False, check_workflows=False
+        )
+
+    _write("tc_action")
+    with pytest.raises(ContentPackManifestError, match="duplicate ref"):
+        validate_manifest(
+            _manifest("tc_action", "tc_action"),
+            check_skills=False,
+            check_workflows=False,
+        )
+
+    _write("tc_action", workflow_alias="tc_not_in_manifest")
+    with pytest.raises(ContentPackManifestError, match="is not in the manifest"):
+        validate_manifest(
+            _manifest("tc_action"), check_skills=False, check_workflows=False
+        )
+
+    _write(
+        "tc_action",
+        revert={"workflow_alias": "tc_not_in_manifest"},
+    )
+    with pytest.raises(ContentPackManifestError, match="revert workflow"):
+        validate_manifest(
+            _manifest("tc_action"), check_skills=False, check_workflows=False
+        )
+
+    _write("tc_action", workflow_alias=None, action="core.transform.reshape")
+    with pytest.raises(
+        ContentPackManifestError, match="target must target a workflow_alias"
+    ):
+        validate_manifest(
+            _manifest("tc_action"), check_skills=False, check_workflows=False
+        )
+
+    _write("tc_action", check={"workflow_alias": "tc_not_in_manifest"})
+    with pytest.raises(ContentPackManifestError, match="check workflow"):
+        validate_manifest(
+            _manifest("tc_action"), check_skills=False, check_workflows=False
+        )
 
 
 def test_pack_dir_missing_fails_loudly(
@@ -612,6 +711,41 @@ def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
     assert role.scopes == scopes
 
 
+def test_builtin_response_actions_are_snapshotted_with_source_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.content_pack.snapshot import (
+        build_content_pack_snapshot,
+        content_pack_writer_scopes,
+    )
+    from tracecat.content_pack.types import CONTENT_PACK_SOURCE_ID_PREFIX
+    from tracecat.workspace_sync.enums import SyncResourceType
+    from tracecat.workspace_sync.schemas import WorkspaceSpec
+
+    builtin_dir = Path(__file__).resolve().parents[2] / "content" / "builtin"
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(builtin_dir))
+    load_manifest.cache_clear()
+    manifest = load_manifest()
+    snapshot, content_sha = build_content_pack_snapshot(manifest)
+    expected_ids = {
+        f"{CONTENT_PACK_SOURCE_ID_PREFIX}{action.ref}"
+        for action in manifest.response_actions
+    }
+
+    assert len(content_sha) == 64
+    assert set(snapshot.spec.response_actions) == expected_ids
+    assert WorkspaceSpec.model_validate(snapshot.spec.model_dump())
+    assert {"case:read", "workflow:update"}.issubset(
+        content_pack_writer_scopes(snapshot.spec)
+    )
+    for source_id, spec in snapshot.spec.response_actions.items():
+        assert spec.id == source_id
+        assert source_id == f"{CONTENT_PACK_SOURCE_ID_PREFIX}{spec.ref}"
+        assert snapshot.paths[SyncResourceType.RESPONSE_ACTION][source_id].startswith(
+            "response_actions/"
+        )
+
+
 def test_pack_versions_are_plain_x_y_z() -> None:
     from tracecat.content_pack.types import is_newer_version, parse_pack_version
 
@@ -779,7 +913,7 @@ async def test_has_any_workspace_resources_uses_with_deleted(
     has_resources = await svc._has_any_workspace_resources()
 
     assert has_resources is False
-    assert len(executed_statements) == 4
+    assert len(executed_statements) == 5
     # Both Skill and AgentPreset freshness checks must opt out of the soft-delete filter.
     assert executed_statements[0].get_execution_options().get("include_deleted") is True
     assert executed_statements[1].get_execution_options().get("include_deleted") is True
@@ -1059,10 +1193,7 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
         workflow_specs={"tc_test_wf": spec_cs},
         catalog=catalog,
     )["tc_test_wf"]
-    assert any(
-        "must require at most one vendor connection" in error
-        for error in multi_vendor_report.errors
-    )
+    assert multi_vendor_report.errors == []
 
     # 3. Unknown secret ownership fails.
     spec_unknown_secret = _wf_spec(
@@ -1161,6 +1292,354 @@ def test_workflow_dependency_extractor_reads_secrets_from_for_each() -> None:
             known_actions=frozenset({"core.transform.reshape"}),
         ),
     )
+
+
+def test_oauth_secret_owners_and_template_secret_alternatives() -> None:
+    from tracecat.content_pack.dependencies import (
+        RegistryCatalog,
+        analyze_content_pack_workflows,
+        parse_registry_template,
+    )
+    from tracecat.content_pack.types import (
+        Connection,
+        ContentPackWorkflow,
+        TemplateDefinitionSpec,
+        WorkflowDependencyErrorCode,
+    )
+    from tracecat.dsl.common import DSLEntrypoint, DSLInput
+    from tracecat.dsl.schemas import ActionStatement
+    from tracecat.workspace_sync.schemas import WorkflowResourceSpec
+
+    manifest = load_manifest()
+    manifest = manifest.model_copy(
+        update={
+            "connections": [
+                *manifest.connections,
+                Connection(
+                    id="gmail",
+                    name="Gmail",
+                    category="email",
+                    namespace="tools.gmail",
+                    auth=[
+                        SecretAuth(
+                            id="google_api",
+                            name="API credentials",
+                            kind="secret",
+                            secret="google_api",
+                            keys=["GOOGLE_API_CREDENTIALS"],
+                        )
+                    ],
+                ),
+                Connection(
+                    id="google_cloud_armor",
+                    name="Google Cloud Armor",
+                    category="waf",
+                    namespace="tools.google_cloud_armor",
+                    auth=[
+                        OAuthAuth(
+                            id="google",
+                            name="Google",
+                            kind="oauth",
+                            provider_id="google",
+                        )
+                    ],
+                ),
+                Connection(
+                    id="google_cloud_logging",
+                    name="Google Cloud Logging",
+                    category="logs",
+                    namespace="tools.google_cloud_logging",
+                    auth=[
+                        OAuthAuth(
+                            id="google_cloud_logging",
+                            name="Google Cloud Logging",
+                            kind="oauth",
+                            provider_id="google_cloud_logging",
+                        ),
+                        OAuthAuth(
+                            id="google",
+                            name="Google",
+                            kind="oauth",
+                            provider_id="google",
+                        ),
+                    ],
+                ),
+            ]
+        }
+    )
+    optional = parse_registry_template(
+        TemplateDefinitionSpec(
+            namespace="tools.example",
+            name="optional_credentials",
+            secrets=[
+                {"name": "google_api", "optional": True},
+                {"type": "oauth", "provider_id": "google", "optional": True},
+            ],
+            steps=[
+                {
+                    "ref": "request",
+                    "action": "core.http_request",
+                    "args": {
+                        "headers": {
+                            "Authorization": "${{ SECRETS.google_api.KEY }}",
+                            "OAuth": "${{ SECRETS.google_oauth.GOOGLE_SERVICE_TOKEN }}",
+                        }
+                    },
+                }
+            ],
+            returns="${{ SECRETS.google_oauth.GOOGLE_SERVICE_TOKEN }}",
+        )
+    )
+    assert optional.secrets == frozenset()
+    assert optional.oauth_provider_ids == frozenset({"google"})
+
+    required = parse_registry_template(
+        TemplateDefinitionSpec(
+            namespace="tools.example",
+            name="required_credentials",
+            secrets=[{"name": "google_api"}],
+            steps=[],
+        )
+    )
+    assert required.secrets == frozenset({"google_api"})
+    required_oauth = parse_registry_template(
+        TemplateDefinitionSpec(
+            namespace="tools.example",
+            name="required_oauth_credentials",
+            secrets=[{"type": "oauth", "provider_id": "google_cloud_logging"}],
+            steps=[
+                {
+                    "ref": "request",
+                    "action": "core.http_request",
+                    "args": {
+                        "headers": {
+                            "Authorization": (
+                                "${{ SECRETS.google_cloud_logging_oauth."
+                                "GOOGLE_SERVICE_TOKEN }}"
+                            )
+                        }
+                    },
+                }
+            ],
+        )
+    )
+    assert required_oauth.secrets == frozenset({"google_cloud_logging_oauth"})
+    unowned_oauth = parse_registry_template(
+        TemplateDefinitionSpec(
+            namespace="tools.example",
+            name="unowned_oauth_credentials",
+            secrets=[{"type": "oauth", "provider_id": "unowned"}],
+            steps=[
+                {
+                    "ref": "request",
+                    "action": "core.http_request",
+                    "args": {"token": "${{ SECRETS.unowned_oauth.TOKEN }}"},
+                }
+            ],
+        )
+    )
+    assert unowned_oauth.secrets == frozenset({"unowned_oauth"})
+    shared_template = parse_registry_template(
+        TemplateDefinitionSpec(
+            namespace="tools.example",
+            name="shared_google_auth",
+            steps=[
+                {
+                    "ref": "armor",
+                    "action": "tools.google_cloud_armor.block_ip",
+                    "args": {
+                        "token": "${{ SECRETS.google_oauth.GOOGLE_SERVICE_TOKEN }}"
+                    },
+                }
+            ],
+        )
+    )
+    assert shared_template.secrets == frozenset({"google_oauth"})
+
+    def _workflow(
+        alias: str,
+        requires: list[str],
+        actions: list[ActionStatement],
+    ) -> tuple[ContentPackWorkflow, WorkflowResourceSpec]:
+        workflow = ContentPackWorkflow(
+            alias=alias,
+            title=alias,
+            requires=requires,
+        )
+        spec = WorkflowResourceSpec(
+            id=f"content_pack:{alias}",
+            alias=alias,
+            definition=DSLInput(
+                title=alias,
+                description="",
+                entrypoint=DSLEntrypoint(ref=actions[0].ref),
+                config=DSLConfig(),
+                actions=actions,
+            ),
+        )
+        return workflow, spec
+
+    shared_workflow, shared_spec = _workflow(
+        "tc_shared_oauth",
+        ["google_cloud_armor"],
+        [
+            ActionStatement(
+                ref="api",
+                action="tools.google_api.call_api",
+                args={"token": "${{ SECRETS.google_oauth.GOOGLE_SERVICE_TOKEN }}"},
+            ),
+            ActionStatement(
+                ref="armor",
+                action="tools.google_cloud_armor.block_ip",
+                args={},
+            ),
+        ],
+    )
+    no_namespace_workflow, no_namespace_spec = _workflow(
+        "tc_ambiguous_oauth",
+        [],
+        [
+            ActionStatement(
+                ref="api",
+                action="tools.google_api.call_api",
+                args={"token": "${{ SECRETS.google_oauth.GOOGLE_SERVICE_TOKEN }}"},
+            )
+        ],
+    )
+    unknown_workflow, unknown_spec = _workflow(
+        "tc_unknown_oauth",
+        [],
+        [
+            ActionStatement(
+                ref="api",
+                action="tools.google_api.call_api",
+                args={"token": "${{ SECRETS.unknown_oauth.TOKEN }}"},
+            )
+        ],
+    )
+    optional_workflow, optional_spec = _workflow(
+        "tc_optional_template_secret",
+        [],
+        [
+            ActionStatement(
+                ref="optional",
+                action="tools.example.optional_credentials",
+                args={},
+            )
+        ],
+    )
+    required_workflow, required_spec = _workflow(
+        "tc_required_template_secret",
+        ["gmail"],
+        [
+            ActionStatement(
+                ref="required",
+                action="tools.example.required_credentials",
+                args={},
+            )
+        ],
+    )
+    required_oauth_workflow, required_oauth_spec = _workflow(
+        "tc_required_oauth_template",
+        ["google_cloud_logging"],
+        [
+            ActionStatement(
+                ref="required_oauth",
+                action="tools.example.required_oauth_credentials",
+                args={},
+            )
+        ],
+    )
+    unowned_oauth_workflow, unowned_oauth_spec = _workflow(
+        "tc_unowned_oauth_template",
+        [],
+        [
+            ActionStatement(
+                ref="unowned_oauth",
+                action="tools.example.unowned_oauth_credentials",
+                args={},
+            )
+        ],
+    )
+    shared_template_workflow, shared_template_spec = _workflow(
+        "tc_shared_template_oauth",
+        ["google_cloud_armor"],
+        [
+            ActionStatement(
+                ref="shared",
+                action="tools.example.shared_google_auth",
+                args={},
+            )
+        ],
+    )
+    catalog = RegistryCatalog(
+        templates={
+            "tools.example.optional_credentials": optional,
+            "tools.example.required_credentials": required,
+            "tools.example.required_oauth_credentials": required_oauth,
+            "tools.example.unowned_oauth_credentials": unowned_oauth,
+            "tools.example.shared_google_auth": shared_template,
+        },
+        action_secrets={},
+        known_actions=frozenset(
+            {
+                "core.http_request",
+                "tools.google_api.call_api",
+                "tools.google_cloud_armor.block_ip",
+            }
+        ),
+    )
+    reports = analyze_content_pack_workflows(
+        manifest.model_copy(
+            update={
+                "workflows": [
+                    shared_workflow,
+                    no_namespace_workflow,
+                    unknown_workflow,
+                    optional_workflow,
+                    required_workflow,
+                    required_oauth_workflow,
+                    unowned_oauth_workflow,
+                    shared_template_workflow,
+                ]
+            }
+        ),
+        workflow_specs={
+            shared_workflow.alias: shared_spec,
+            no_namespace_workflow.alias: no_namespace_spec,
+            unknown_workflow.alias: unknown_spec,
+            optional_workflow.alias: optional_spec,
+            required_workflow.alias: required_spec,
+            required_oauth_workflow.alias: required_oauth_spec,
+            unowned_oauth_workflow.alias: unowned_oauth_spec,
+            shared_template_workflow.alias: shared_template_spec,
+        },
+        catalog=catalog,
+    )
+    assert reports[shared_workflow.alias].derived_all == {"google_cloud_armor"}
+    assert reports[shared_workflow.alias].errors == []
+    assert any(
+        diagnostic.code == WorkflowDependencyErrorCode.AMBIGUOUS_SECRET
+        for diagnostic in reports[no_namespace_workflow.alias].diagnostics
+    )
+    assert any(
+        diagnostic.code == WorkflowDependencyErrorCode.UNOWNED_SECRET
+        for diagnostic in reports[unknown_workflow.alias].diagnostics
+    )
+    assert reports[optional_workflow.alias].derived_all == set()
+    assert reports[optional_workflow.alias].errors == []
+    assert reports[required_workflow.alias].derived_all == {"gmail"}
+    assert reports[required_workflow.alias].errors == []
+    assert reports[required_oauth_workflow.alias].derived_all == {
+        "google_cloud_logging"
+    }
+    assert reports[required_oauth_workflow.alias].errors == []
+    assert any(
+        diagnostic.code == WorkflowDependencyErrorCode.UNOWNED_SECRET
+        for diagnostic in reports[unowned_oauth_workflow.alias].diagnostics
+    )
+    assert reports[shared_template_workflow.alias].derived_all == {"google_cloud_armor"}
+    assert reports[shared_template_workflow.alias].errors == []
 
 
 def test_workflow_dependency_extractor_rejects_action_environment_override() -> None:
@@ -1914,6 +2393,61 @@ def test_evaluate_content_pack_workflow_status_and_schedules() -> None:
     assert conns["sentinel_one"].unlocks_workflows == ["tc_inventory_sentinelone"]
 
 
+def test_google_oauth_connects_both_google_connections_and_unlocks_response_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builtin_dir = Path(__file__).resolve().parents[2] / "content" / "builtin"
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(builtin_dir))
+    load_manifest.cache_clear()
+    manifest = load_manifest()
+    action = next(
+        action
+        for action in manifest.response_actions
+        if (load_response_action_spec(action).workflow_alias or "").startswith(
+            "tc_gcp_cloud_armor_"
+        )
+    )
+    install = InstallStatusRead(
+        installed=True,
+        response_action_ids={str(action.ref): uuid.uuid4()},
+    )
+    missing_pack = evaluate_content_pack(
+        manifest,
+        _facts(),
+        model=READY_MODEL,
+        install=install,
+    )
+    missing_action = next(
+        status
+        for status in missing_pack.response_actions
+        if status.ref == str(action.ref)
+    )
+    assert missing_action.ready is False
+    assert missing_action.missing_connections == ["google_cloud_armor"]
+
+    pack = evaluate_content_pack(
+        manifest,
+        _facts(oauth={"google"}),
+        model=READY_MODEL,
+        install=install,
+    )
+
+    connections = {connection.id: connection for connection in pack.connections}
+    assert connections["google_cloud_armor"].status == ConnectionStatus.CONNECTED
+    assert connections["google_cloud_logging"].status == ConnectionStatus.CONNECTED
+    response_action = next(
+        status for status in pack.response_actions if status.ref == str(action.ref)
+    )
+    assert response_action.installed is True
+    assert response_action.ready is True
+    assert response_action.requires == ["google_cloud_armor"]
+    assert response_action.missing_connections == []
+    assert (
+        response_action.ref
+        in connections["google_cloud_armor"].unlocks_response_actions
+    )
+
+
 def test_validation_result_from_dsl_error_handles_dict_detail() -> None:
     """ValidationResult.from_dsl_error normalizes dict detail (e.g. reserved_builtin_prefix)
     instead of crashing with a Pydantic ValidationError -> HTTP 500."""
@@ -2396,7 +2930,6 @@ def test_dependency_report_exposes_structured_error_codes() -> None:
     )["tc_codes_wf"]
     drift_codes = {d.code for d in drift_report.diagnostics}
     assert WorkflowDependencyErrorCode.REQUIRES_DRIFT in drift_codes
-    assert WorkflowDependencyErrorCode.MULTIPLE_VENDOR_CONNECTIONS in drift_codes
 
 
 def test_load_registry_catalog_accepts_null_secrets_and_extracts_udf_secrets(

@@ -8,7 +8,9 @@ import json
 from tracecat.auth.types import Role
 from tracecat.content_pack.manifest import (
     SKILL_FILENAME,
+    load_response_action_spec,
     load_workflow_spec,
+    read_response_action_yaml,
     read_skill_markdown,
     read_workflow_yaml,
     skill_frontmatter,
@@ -22,6 +24,7 @@ from tracecat.workspace_sync.layout import plan_resource_paths
 from tracecat.workspace_sync.schemas import (
     AgentPresetResourceSpec,
     AgentPresetSkillBinding,
+    ResponseActionResourceSpec,
     SkillFileSpec,
     SkillResourceSpec,
     TableColumnSpec,
@@ -55,6 +58,12 @@ def compute_content_pack_sha(manifest: ContentPackManifest) -> str:
         hasher.update(workflow.alias.encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(raw_yaml)
+    for response_action in sorted(manifest.response_actions, key=lambda item: item.ref):
+        raw_yaml = read_response_action_yaml(response_action).encode("utf-8")
+        hasher.update(b"\0response_action\0")
+        hasher.update(response_action.ref.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(raw_yaml)
     return hasher.hexdigest()
 
 
@@ -71,6 +80,7 @@ def build_content_pack_snapshot(
     skills: dict[str, SkillResourceSpec] = {}
     agent_presets: dict[str, AgentPresetResourceSpec] = {}
     workflows: dict[str, WorkflowResourceSpec] = {}
+    response_actions: dict[str, ResponseActionResourceSpec] = {}
     tables: dict[str, TableResourceSpec] = {}
 
     for skill in manifest.skills:
@@ -113,6 +123,10 @@ def build_content_pack_snapshot(
         )
         workflows[source_id] = spec_wf
 
+    for response_action in manifest.response_actions:
+        source_id = content_pack_source_id(response_action.ref)
+        response_actions[source_id] = load_response_action_spec(response_action)
+
     for table in manifest.tables:
         source_id = content_pack_source_id(table.name)
         tables[source_id] = TableResourceSpec(
@@ -132,6 +146,7 @@ def build_content_pack_snapshot(
         skills=skills,
         agent_presets=agent_presets,
         workflows=workflows,
+        response_actions=response_actions,
         tables=tables,
     )
     paths = plan_resource_paths(spec)

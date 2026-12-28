@@ -1,0 +1,83 @@
+type: workflow
+version: 1
+alias: tc_outlook_move_message
+definition:
+  title: Email Response — Outlook Move Message
+  description: 'Moves one Outlook message in one mailbox to Deleted Items, then reads it again to confirm. Other recipients''
+    copies are not touched. Makes no change if it is already there. Undo: Email Response — Outlook Restore Message, set as
+    Revert. Closest D3FEND fit: D3-ER Email Removal.'
+  entrypoint:
+    expects:
+      case_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      task_id:
+        type: str | None
+        default: null
+        description: Sent by the case task. Not used.
+      mailbox_email:
+        type: str
+        description: Full email address of the Exchange Online mailbox. Typed in by the analyst.
+      outlook_message_id:
+        type: str
+        description: Microsoft Graph message ID in that mailbox, not the Message-ID header. Typed in by the analyst.
+    expects_order:
+    - mailbox_email
+    - outlook_message_id
+    - case_id
+    - task_id
+  actions:
+  - ref: check_target
+    action: tools.microsoft_outlook.get_mail_folder
+    description: Find the Deleted Items folder ID in this mailbox, so later steps compare real folder IDs. An unknown mailbox
+      fails the run here.
+    args:
+      select: id,displayName
+      folderId: deleteditems
+      mailbox_user_id: ${{ TRIGGER.mailbox_email }}
+  - ref: read_before
+    action: tools.microsoft_outlook.get_message
+    description: Read the message ID and its current folder. Skipped unless the mailbox is a full email address and the message
+      ID has no spaces or angle brackets.
+    depends_on:
+    - check_target
+    run_if: ${{ FN.regex_match('^[^@ ]+@[^@ ]+[.][^@ ]+$', TRIGGER.mailbox_email) && FN.regex_match('^[^ <>@]+$', TRIGGER.outlook_message_id)
+      }}
+    args:
+      select: id,parentFolderId
+      messageId: ${{ TRIGGER.outlook_message_id }}
+      mailbox_user_id: ${{ TRIGGER.mailbox_email }}
+  - ref: apply_change
+    action: tools.microsoft_outlook.move_message
+    description: Move the message to Deleted Items once. Skipped unless Outlook returned this exact message in another folder.
+    depends_on:
+    - read_before
+    run_if: ${{ ACTIONS.read_before.result.id == TRIGGER.outlook_message_id && ACTIONS.check_target.result.id != None && ACTIONS.read_before.result.parentFolderId
+      != None && ACTIONS.read_before.result.parentFolderId != ACTIONS.check_target.result.id }}
+    args:
+      messageId: ${{ TRIGGER.outlook_message_id }}
+      destinationId: ${{ ACTIONS.check_target.result.id }}
+      mailbox_user_id: ${{ TRIGGER.mailbox_email }}
+  - ref: verify_state
+    action: tools.microsoft_outlook.get_message
+    description: Wait 2 seconds, then read the message by the new ID that the move returned.
+    depends_on:
+    - apply_change
+    start_delay: 2.0
+    args:
+      select: id,parentFolderId
+      messageId: ${{ ACTIONS.apply_change.result.id }}
+      mailbox_user_id: ${{ TRIGGER.mailbox_email }}
+  returns:
+    after: ${{ ACTIONS.verify_state.result.parentFolderId }}
+    before: ${{ ACTIONS.read_before.result.parentFolderId }}
+    status: ${{ 'refused' if (ACTIONS.read_before.result == None || ACTIONS.read_before.result.id != TRIGGER.outlook_message_id)
+      else (('verified' if (ACTIONS.verify_state.result.id == ACTIONS.apply_change.result.id && ACTIONS.verify_state.result.parentFolderId
+      == ACTIONS.check_target.result.id) else 'unverified') if ACTIONS.apply_change.result != None else ('already_in_state'
+      if ACTIONS.read_before.result.parentFolderId == ACTIONS.check_target.result.id else 'refused')) }}
+    changed: ${{ ACTIONS.apply_change.result != None }}
+    mailbox_email: ${{ TRIGGER.mailbox_email }}
+    moved_message_id: ${{ ACTIONS.apply_change.result.id }}
+    outlook_message_id: ${{ TRIGGER.outlook_message_id }}
+    deleted_items_folder_id: ${{ ACTIONS.check_target.result.id }}

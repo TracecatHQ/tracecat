@@ -29,9 +29,13 @@ from tracecat.cases.durations.schemas import (
     canonical_change_field,
 )
 from tracecat.cases.enums import CaseClosureProperty, CaseEventType
+from tracecat.content_pack.constants import (
+    BUILTIN_NAME_PREFIX,
+    CONTENT_PACK_SOURCE_ID_PREFIX,
+)
 from tracecat.dsl.common import DSLInput
 from tracecat.query.filters import Filter
-from tracecat.response_actions.refs import ResponseActionRef
+from tracecat.response_actions.refs import ResponseActionRef, is_ref
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
     ResponseActionClassification,
@@ -972,7 +976,14 @@ class ResponseActionResourceSpec(BaseModel):
     @field_validator("id")
     @classmethod
     def validate_id(cls, value: str) -> str:
-        """Require a UUID and store its canonical lowercase form."""
+        """Require a UUID or a content-pack response-action source id."""
+        if value.startswith(CONTENT_PACK_SOURCE_ID_PREFIX):
+            ref = value.removeprefix(CONTENT_PACK_SOURCE_ID_PREFIX)
+            if ref.startswith(BUILTIN_NAME_PREFIX) and is_ref(ref):
+                return value
+            raise ValueError(
+                "id must be a UUID or content-pack response-action source id"
+            )
         try:
             return str(uuid.UUID(value))
         except ValueError as e:

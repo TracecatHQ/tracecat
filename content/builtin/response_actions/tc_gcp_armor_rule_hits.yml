@@ -1,0 +1,4 @@
+version: 1
+type: response_action
+ref: tc_gcp_armor_rule_hits
+workflow_alias: tc_gcp_cloud_armor_rule_hits
