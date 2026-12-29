@@ -90,6 +90,58 @@ def resolve_audit_webhook_header_patch(
     return merged or None
 
 
+def _normalize_audit_webhook_url(value: object) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def resolve_audit_webhook_header_update(
+    params: AuditSettingsUpdate,
+    *,
+    stored_url: object,
+    stored_headers: object,
+    headers_decryption_failed: bool = False,
+) -> dict[str, Any]:
+    """Scope stored audit webhook headers to the saved webhook URL."""
+    updates = params.model_dump(
+        exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
+    )
+    url_submitted = "audit_webhook_url" in params.model_fields_set
+    current_url = _normalize_audit_webhook_url(stored_url)
+    next_url = (
+        _normalize_audit_webhook_url(params.audit_webhook_url)
+        if url_submitted
+        else current_url
+    )
+    same_target = not url_submitted or (
+        current_url is not None and current_url == next_url
+    )
+    has_stored_headers = (
+        isinstance(stored_headers, dict) and bool(stored_headers)
+    ) or headers_decryption_failed
+
+    if params.audit_webhook_custom_header_patch is not None:
+        if not same_target and has_stored_headers:
+            raise TracecatValidationError(
+                "Cannot reuse stored audit webhook headers when changing the URL"
+            )
+        updates["audit_webhook_custom_headers"] = (
+            None
+            if url_submitted and next_url is None
+            else resolve_audit_webhook_header_patch(
+                stored_headers if same_target else None,
+                params.audit_webhook_custom_header_patch,
+                decryption_failed=headers_decryption_failed if same_target else False,
+            )
+        )
+    elif (url_submitted and next_url is None) or (
+        not same_target
+        and "audit_webhook_custom_headers" not in params.model_fields_set
+    ):
+        updates["audit_webhook_custom_headers"] = None
+
+    return updates
+
+
 class AgentOtelEndpointNotAllowedError(Exception):
     """Raised when the OTel collector endpoint resolves to a non-public address."""
 
@@ -284,11 +336,20 @@ class SettingsService(BaseOrgService):
                 raise
             raise TracecatConflictError("Setting already exists") from exc
 
+    async def _clear_stored_audit_webhook_headers(self) -> None:
+        """Clear saved audit webhook headers in the current transaction."""
+        if headers_setting := await self.get_org_setting(
+            "audit_webhook_custom_headers"
+        ):
+            await self._update_setting(headers_setting, SettingUpdate(value=None))
+
     @require_scope("org:settings:update")
     @audit_log(resource_type="organization_setting", action="create")
     async def create_org_setting(self, params: SettingCreate) -> OrganizationSetting:
         """Create a new organization setting."""
         setting = await self._create_org_setting(params)
+        if params.key == "audit_webhook_url":
+            await self._clear_stored_audit_webhook_headers()
         await self._commit_settings()
         if params.key in AUDIT_SETTINGS_KEYS:
             clear_audit_setting_cache()
@@ -333,6 +394,14 @@ class SettingsService(BaseOrgService):
         Returns:
             OrganizationSetting: The updated settings configuration
         """
+        if setting.key == "audit_webhook_url" and "value" in params.model_fields_set:
+            stored_values, _ = self.get_values_with_decryption_fallback([setting])
+            current_url = _normalize_audit_webhook_url(
+                stored_values.get("audit_webhook_url")
+            )
+            next_url = _normalize_audit_webhook_url(params.value)
+            if current_url is None or current_url != next_url:
+                await self._clear_stored_audit_webhook_headers()
         updated_setting = await self._update_setting(setting, params)
         self.session.add(updated_setting)
         await self.session.commit()
@@ -440,24 +509,21 @@ class SettingsService(BaseOrgService):
     @audit_log(resource_type="organization_setting", action="update")
     async def update_audit_settings(self, params: AuditSettingsUpdate) -> None:
         audit_settings = await self.list_org_settings(keys=AUDIT_SETTINGS_KEYS)
-        resolved = params
-        if params.audit_webhook_custom_header_patch is not None:
-            values, failed = self.get_values_with_decryption_fallback(audit_settings)
-            merged = resolve_audit_webhook_header_patch(
-                values.get("audit_webhook_custom_headers"),
-                params.audit_webhook_custom_header_patch,
-                decryption_failed="audit_webhook_custom_headers" in failed,
-            )
-            update_data = params.model_dump(
-                exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
-            )
-            update_data["audit_webhook_custom_headers"] = merged
-            resolved = AuditSettingsUpdate.model_validate(update_data)
-        elif "audit_webhook_custom_header_patch" in params.model_fields_set:
-            update_data = params.model_dump(
-                exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
-            )
-            resolved = AuditSettingsUpdate.model_validate(update_data)
+        url_and_header_settings = [
+            setting
+            for setting in audit_settings
+            if setting.key in ("audit_webhook_url", "audit_webhook_custom_headers")
+        ]
+        values, failed = self.get_values_with_decryption_fallback(
+            url_and_header_settings
+        )
+        update_data = resolve_audit_webhook_header_update(
+            params,
+            stored_url=values.get("audit_webhook_url"),
+            stored_headers=values.get("audit_webhook_custom_headers"),
+            headers_decryption_failed="audit_webhook_custom_headers" in failed,
+        )
+        resolved = AuditSettingsUpdate.model_validate(update_data)
         await self._update_grouped_settings(audit_settings, resolved)
         clear_audit_setting_cache()
 

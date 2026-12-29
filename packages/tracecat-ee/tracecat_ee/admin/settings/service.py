@@ -33,7 +33,7 @@ from tracecat.settings.schemas import (
     parse_stored_ip_allowlists,
     payload_keys_from_mapping,
 )
-from tracecat.settings.service import resolve_audit_webhook_header_patch
+from tracecat.settings.service import resolve_audit_webhook_header_update
 from tracecat_ee.admin.settings.schemas import (
     PlatformAuditSettingsRead,
     PlatformAuditSettingsUpdate,
@@ -204,18 +204,15 @@ class AdminSettingsService(BasePlatformService):
         self, params: PlatformAuditSettingsUpdate
     ) -> PlatformAuditSettingsRead:
         """Update platform audit settings."""
-        updates = params.model_dump(
-            exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
+        stored, failed = await self._get_settings_with_decryption_fallback(
+            {"audit_webhook_url", "audit_webhook_custom_headers"}
         )
-        if params.audit_webhook_custom_header_patch is not None:
-            stored_headers, failed = await self.get_stored_audit_webhook_headers()
-            updates["audit_webhook_custom_headers"] = (
-                resolve_audit_webhook_header_patch(
-                    stored_headers,
-                    params.audit_webhook_custom_header_patch,
-                    decryption_failed=failed,
-                )
-            )
+        updates = resolve_audit_webhook_header_update(
+            params,
+            stored_url=stored.get("audit_webhook_url"),
+            stored_headers=stored.get("audit_webhook_custom_headers"),
+            headers_decryption_failed="audit_webhook_custom_headers" in failed,
+        )
         for key, value in updates.items():
             await self._upsert_setting(key, value)
         await self.session.commit()

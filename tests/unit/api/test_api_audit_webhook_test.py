@@ -516,3 +516,77 @@ async def test_org_audit_webhook_test_allows_header_patch_for_new_webhook(
         FakeAuditWebhookClient.calls[0]["headers"]["Authorization"]
         == "Bearer fresh-token"
     )
+
+
+@pytest.mark.anyio
+async def test_patch_audit_settings_returns_400_for_header_patch_with_new_url(
+    client: TestClient,
+    test_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PATCH /settings/audit and /admin/settings/audit return 400 on patch + new URL."""
+    del test_admin_role
+
+    @asynccontextmanager
+    async def _noop_audit_session(
+        *args: object, **kwargs: object
+    ) -> AsyncIterator[Any]:
+        class _NoopAuditService:
+            async def create_event(self, **event_kwargs: object) -> None:
+                return None
+
+        yield _NoopAuditService()
+
+    monkeypatch.setattr(
+        audit_service_module.AuditService, "with_session", _noop_audit_session
+    )
+
+    async def _list_org_settings(self: object, **kwargs: object) -> list[object]:
+        return []
+
+    def _org_values(
+        self: object, settings: object
+    ) -> tuple[dict[str, object], list[str]]:
+        return (
+            {
+                "audit_webhook_url": "https://old.example.test/ingest",
+                "audit_webhook_custom_headers": {"Authorization": "Bearer old-token"},
+            },
+            [],
+        )
+
+    async def _platform_values(
+        self: object, keys: object
+    ) -> tuple[dict[str, object], list[str]]:
+        return (
+            {
+                "audit_webhook_url": "https://old.example.test/ingest",
+                "audit_webhook_custom_headers": {"Authorization": "Bearer old-token"},
+            },
+            [],
+        )
+
+    monkeypatch.setattr(
+        settings_router.SettingsService, "list_org_settings", _list_org_settings
+    )
+    monkeypatch.setattr(
+        settings_router.SettingsService,
+        "get_values_with_decryption_fallback",
+        _org_values,
+    )
+    monkeypatch.setattr(
+        admin_settings_router.AdminSettingsService,
+        "_get_settings_with_decryption_fallback",
+        _platform_values,
+    )
+
+    body = {
+        "audit_webhook_url": "https://new.example.test/ingest",
+        "audit_webhook_custom_header_patch": {"set": {"X-Extra": "new-val"}},
+    }
+    for path in ("/settings/audit", "/admin/settings/audit"):
+        resp = client.patch(path, json=body)
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert resp.json() == {
+            "detail": "Cannot reuse stored audit webhook headers when changing the URL"
+        }
