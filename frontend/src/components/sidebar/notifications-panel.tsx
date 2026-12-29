@@ -374,7 +374,7 @@ function NotificationRow({
                 >
                   {item.title}
                 </span>
-                <span className="shrink-0 pt-0.5 text-[10px] tabular-nums text-muted-foreground/80 group-hover/notification:invisible group-focus-within/notification:invisible">
+                <span className="shrink-0 pt-0.5 text-[10px] tabular-nums text-muted-foreground/80 group-hover/notification:invisible">
                   {compactTimeAgo(new Date(item.created_at))}
                 </span>
               </div>
@@ -390,7 +390,7 @@ function NotificationRow({
               ) : null}
             </div>
           </button>
-          <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md border border-sidebar-border bg-sidebar p-0.5 opacity-0 transition-opacity group-hover/notification:pointer-events-auto group-hover/notification:opacity-100 group-focus-within/notification:pointer-events-auto group-focus-within/notification:opacity-100">
+          <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md border border-sidebar-border bg-sidebar p-0.5 opacity-0 transition-opacity group-hover/notification:pointer-events-auto group-hover/notification:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100">
             <QuickActionButton
               label={item.read_at ? "Mark unread" : "Mark read"}
               onClick={onToggleRead}

@@ -20,7 +20,7 @@ const STORAGE_KEYS: Record<AppSidebarWidthMode, string> = {
 }
 
 /** Default expanded width in px for both modes. */
-export const APP_SIDEBAR_DEFAULT_WIDTH = 240
+export const APP_SIDEBAR_DEFAULT_WIDTH = 288
 /** Minimum expanded width in px for both modes. */
 export const APP_SIDEBAR_MIN_WIDTH = 208
 /** Maximum expanded width in px for each mode. */
