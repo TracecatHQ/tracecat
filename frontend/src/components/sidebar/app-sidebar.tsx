@@ -13,6 +13,7 @@ import {
   FlagIcon,
   GitBranchIcon,
   HashIcon,
+  InboxIcon,
   KeyRound,
   LayersIcon,
   LibraryIcon,
@@ -56,6 +57,10 @@ import {
   ChatSessionsPanel,
   useChatSessionsPanelState,
 } from "@/components/sidebar/chat-sessions-panel"
+import {
+  NotificationsFilterMenu,
+  NotificationsPanel,
+} from "@/components/sidebar/notifications-panel"
 import {
   type SettingsNavItem,
   useOrganizationSettingsNav,
@@ -396,6 +401,22 @@ function SectionPanel({
         </SidebarContent>
       )}
     </div>
+  )
+}
+
+const INBOX_SECTION: NavSection = {
+  id: "inbox",
+  title: "Notifications",
+  icon: InboxIcon,
+  items: [],
+}
+
+/** The Inbox section's panel: the user's notifications and their filters. */
+function InboxSectionPanel() {
+  return (
+    <SectionPanel section={INBOX_SECTION} actions={<NotificationsFilterMenu />}>
+      <NotificationsPanel />
+    </SectionPanel>
   )
 }
 
@@ -992,22 +1013,26 @@ export function AppSidebar({
     ? [...railSections, settingsSection]
     : railSections
   // The panel follows the route; a locked or loading section has no pages.
-  // The inbox belongs to no section, so it shows the rail alone.
+  // The inbox has its own notifications panel in the sidebar.
   // Organization and platform pages with no item of their own (such as
   // access control) still belong to Settings.
   const isSettingsRoute =
     pathname?.startsWith("/organization") === true ||
     pathname?.startsWith("/admin") === true
-  const activeSection = under("/inbox")
+  const isInboxRoute = under("/inbox") === true
+  const activeSection = isInboxRoute
     ? undefined
     : (allSections.find((section) =>
         visibleItems(section).some(isItemActive)
       ) ??
       (isSettingsRoute && showSettings ? settingsSection : undefined) ??
       allSections.find((section) => !section.isLocked && !section.isPending))
-  const showPanel = activeSection !== undefined && hasPanel(activeSection)
+  const showPanel =
+    isInboxRoute || (activeSection !== undefined && hasPanel(activeSection))
   const appSidebarWidthMode: AppSidebarWidthMode =
-    activeSection?.listsChatSessions || activeSection?.listsTables
+    isInboxRoute ||
+    activeSection?.listsChatSessions ||
+    activeSection?.listsTables
       ? "list"
       : "pages"
 
@@ -1071,6 +1096,7 @@ export function AppSidebar({
             <UserRailButton />
           </div>
         </nav>
+        {isInboxRoute ? <InboxSectionPanel /> : null}
         {activeSection && showPanel && activeSection.listsChatSessions ? (
           <ChatSectionPanel section={activeSection} basePath={basePath} />
         ) : null}

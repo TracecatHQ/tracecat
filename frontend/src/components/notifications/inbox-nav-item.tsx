@@ -3,6 +3,7 @@
 import { InboxIcon } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { useSidebar } from "@/components/ui/sidebar"
 import {
   Tooltip,
   TooltipContent,
@@ -29,9 +30,10 @@ export function InboxNavItem({
   activeClassName?: string
 }) {
   const pathname = usePathname()
+  const { toggleSidebar, setOpen } = useSidebar()
   const { data: count = 0 } = useUnreadNotificationCount()
   const href = `/workspaces/${workspaceId}/inbox`
-  const isActive = pathname === href
+  const isActive = pathname === href || pathname?.startsWith(`${href}/`)
 
   return (
     <Tooltip>
@@ -41,12 +43,20 @@ export function InboxNavItem({
           aria-label="Inbox"
           aria-current={isActive ? "page" : undefined}
           className={cn("relative", className, isActive && activeClassName)}
+          onClick={(event) => {
+            if (isActive) {
+              event.preventDefault()
+              toggleSidebar()
+            } else {
+              setOpen(true)
+            }
+          }}
         >
           <InboxIcon />
           {count > 0 && (
             <span
               aria-label={describeUnreadCount(count)}
-              className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-violet-500 px-0.5 text-[9px] font-medium leading-none text-white"
+              className="absolute right-0 top-0 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-none tabular-nums text-primary-foreground"
             >
               {formatUnreadCount(count)}
             </span>

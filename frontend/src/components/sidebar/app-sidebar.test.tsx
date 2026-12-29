@@ -96,6 +96,12 @@ jest.mock("@/components/agents/external-channels/agents-channels-href", () => ({
   useAgentsChannelsHref: (workspaceId: string) =>
     `/workspaces/${workspaceId}/agents/channels`,
 }))
+jest.mock("@/components/sidebar/notifications-panel", () => ({
+  NotificationsFilterMenu: () => (
+    <button type="button" aria-label="Filter notifications" />
+  ),
+  NotificationsPanel: () => <div data-testid="notifications-panel" />,
+}))
 jest.mock("@/components/sidebar/tables-panel", () => ({
   TablesFilterMenu: () => <button type="button" aria-label="Filter tables" />,
   TablesPanel: ({ workspaceId }: { workspaceId: string }) => (
@@ -592,5 +598,23 @@ describe("AppSidebar rail and panel", () => {
     expect(screen.queryByText("General")).toBeNull()
     expect(screen.queryByText("Agent")).toBeNull()
     expect(screen.queryByText("Custom registry")).toBeNull()
+  })
+
+  it("renders the notifications panel in the sidebar on the inbox route", () => {
+    pathname = "/workspaces/workspace-1/inbox"
+
+    const { container } = renderSidebar()
+
+    expect(
+      screen.getByRole("heading", { name: "Notifications", level: 2 })
+    ).toBeInTheDocument()
+    expect(screen.getByTestId("notifications-panel")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Filter notifications" })
+    ).toBeInTheDocument()
+    expect(container.querySelector("[data-rail-only]")).toHaveAttribute(
+      "data-rail-only",
+      "false"
+    )
   })
 })

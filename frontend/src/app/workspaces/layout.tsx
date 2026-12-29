@@ -19,6 +19,7 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { ControlsHeader } from "@/components/nav/controls-header"
 import { DynamicNavbar } from "@/components/nav/dynamic-nav"
 import { HeaderActionsSlotProvider } from "@/components/nav/header-actions-slot"
+import { NotificationInboxProvider } from "@/components/notifications/notification-inbox-context"
 import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
 import { SettingsModal } from "@/components/settings/settings-modal"
 import {
@@ -306,9 +307,11 @@ function WorkspaceChildren({
   return (
     <HeaderActionsSlotProvider>
       <CaseViewHeaderSlotProvider>
-        <WorkspaceChildrenContent workspaceId={workspaceId}>
-          {children}
-        </WorkspaceChildrenContent>
+        <NotificationInboxProvider>
+          <WorkspaceChildrenContent workspaceId={workspaceId}>
+            {children}
+          </WorkspaceChildrenContent>
+        </NotificationInboxProvider>
       </CaseViewHeaderSlotProvider>
     </HeaderActionsSlotProvider>
   )
