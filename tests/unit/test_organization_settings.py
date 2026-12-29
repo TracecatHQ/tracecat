@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -15,7 +17,6 @@ from tracecat.agent.otel_config import AgentOtelConfig
 from tracecat.audit import service as audit_service_module
 from tracecat.auth.enums import AuthType
 from tracecat.auth.types import Role
-from tracecat.common import UNSET
 from tracecat.contexts import ctx_role
 from tracecat.db.models import OrganizationDomain
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
@@ -557,21 +558,15 @@ async def test_update_audit_settings_change_audit_event_drops_old_headers(
 
     deliveries: list[audit_service_module._AuditDelivery] = []
     monkeypatch.setattr(audit_service_module, "_spawn_delivery", deliveries.append)
-    orig_get_setting = settings_service_module.get_setting
 
-    async def _get_setting_with_test_session(
-        key: str,
-        *,
-        role: Role | None = None,
-        session: AsyncSession | None = None,
-        default: Any = UNSET,
-    ) -> Any:
-        return await orig_get_setting(
-            key, role=role, session=service.session, default=default
-        )
+    @asynccontextmanager
+    async def _audit_session_with_test_session() -> AsyncIterator[AsyncSession]:
+        yield service.session
 
     monkeypatch.setattr(
-        settings_service_module, "get_setting", _get_setting_with_test_session
+        audit_service_module,
+        "get_async_session_audit_context_manager",
+        _audit_session_with_test_session,
     )
     audit_service_module.clear_audit_setting_cache()
 
