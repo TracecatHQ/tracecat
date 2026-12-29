@@ -158,6 +158,17 @@ async def lock_trigger_config(session: AsyncSession, workspace_id: uuid.UUID) ->
     )
 
 
+async def lock_audit_webhook_settings(
+    session: AsyncSession, organization_id: uuid.UUID | None
+) -> None:
+    """Serialize audit webhook URL and header writes until the transaction ends."""
+    scope = str(organization_id) if organization_id is not None else "platform"
+    await pg_advisory_xact_lock(
+        session,
+        derive_lock_key_from_parts("tracecat.audit_webhook", scope),
+    )
+
+
 def derive_lock_key(workspace_id: WorkspaceID, repo_url: str) -> int:
     """Derive a stable 64-bit lock key from workspace_id and repo_url.
 

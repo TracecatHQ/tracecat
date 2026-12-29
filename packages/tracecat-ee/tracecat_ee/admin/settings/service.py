@@ -23,6 +23,7 @@ from tracecat.auth.mfa.schemas import MfaPolicyRead, MfaPolicyUpdate
 from tracecat.auth.mfa.webauthn import webauthn_unavailable_reason
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import PlatformRole
+from tracecat.db.locks import lock_audit_webhook_settings
 from tracecat.db.models import PlatformSetting
 from tracecat.exceptions import TracecatValidationError
 from tracecat.headers import header_names_from_mapping
@@ -33,7 +34,7 @@ from tracecat.settings.schemas import (
     parse_stored_ip_allowlists,
     payload_keys_from_mapping,
 )
-from tracecat.settings.service import resolve_audit_webhook_header_patch
+from tracecat.settings.service import resolve_audit_webhook_header_update
 from tracecat_ee.admin.settings.schemas import (
     PlatformAuditSettingsRead,
     PlatformAuditSettingsUpdate,
@@ -97,10 +98,12 @@ class AdminSettingsService(BasePlatformService):
         return {s.key: self._get_value(s) for s in result.scalars().all()}
 
     async def _get_settings_with_decryption_fallback(
-        self, keys: set[str]
+        self, keys: set[str], *, populate_existing: bool = False
     ) -> tuple[dict[str, Any], list[str]]:
         """Get platform settings while tolerating encrypted decrypt failures."""
         stmt = select(PlatformSetting).where(PlatformSetting.key.in_(keys))
+        if populate_existing:
+            stmt = stmt.execution_options(populate_existing=True)
         result = await self.session.execute(stmt)
         values: dict[str, Any] = {}
         decryption_failed_keys: list[str] = []
@@ -119,9 +122,13 @@ class AdminSettingsService(BasePlatformService):
                 )
         return values, decryption_failed_keys
 
-    async def _upsert_setting(self, key: str, value: Any) -> None:
+    async def _upsert_setting(
+        self, key: str, value: Any, *, populate_existing: bool = False
+    ) -> None:
         """Create or update a platform setting."""
         stmt = select(PlatformSetting).where(PlatformSetting.key == key)
+        if populate_existing:
+            stmt = stmt.execution_options(populate_existing=True)
         result = await self.session.execute(stmt)
         setting = result.scalar_one_or_none()
 
@@ -204,20 +211,23 @@ class AdminSettingsService(BasePlatformService):
         self, params: PlatformAuditSettingsUpdate
     ) -> PlatformAuditSettingsRead:
         """Update platform audit settings."""
-        updates = params.model_dump(
-            exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
+        await lock_audit_webhook_settings(self.session, None)
+        stored, failed = await self._get_settings_with_decryption_fallback(
+            {"audit_webhook_url", "audit_webhook_custom_headers"},
+            populate_existing=True,
         )
-        if params.audit_webhook_custom_header_patch is not None:
-            stored_headers, failed = await self.get_stored_audit_webhook_headers()
-            updates["audit_webhook_custom_headers"] = (
-                resolve_audit_webhook_header_patch(
-                    stored_headers,
-                    params.audit_webhook_custom_header_patch,
-                    decryption_failed=failed,
-                )
+        try:
+            updates = resolve_audit_webhook_header_update(
+                params,
+                stored_url=stored.get("audit_webhook_url"),
+                stored_headers=stored.get("audit_webhook_custom_headers"),
+                headers_decryption_failed="audit_webhook_custom_headers" in failed,
             )
+        except TracecatValidationError:
+            await self.session.rollback()
+            raise
         for key, value in updates.items():
-            await self._upsert_setting(key, value)
+            await self._upsert_setting(key, value, populate_existing=True)
         await self.session.commit()
         clear_audit_setting_cache()
         return await self.get_audit_settings()

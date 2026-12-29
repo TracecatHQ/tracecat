@@ -207,8 +207,13 @@ export function AuditSettingsForm({
     unknown
   > | null>(null)
 
+  const failedKeys = auditSettings?.decryption_failed_keys ?? []
+  const currentWebhookUrl = auditSettings?.audit_webhook_url?.trim() ?? ""
   const storedHeaderNames =
     auditSettings?.audit_webhook_custom_header_names ?? []
+  const hasStoredHeaders =
+    storedHeaderNames.length > 0 ||
+    failedKeys.includes("audit_webhook_custom_headers")
   const storedPayloadKeys =
     auditSettings?.audit_webhook_custom_payload_keys ?? []
   const hasStoredPayload = storedPayloadKeys.length > 0
@@ -240,7 +245,9 @@ export function AuditSettingsForm({
       audit_webhook_verify_ssl: true,
     },
   })
-  const formUrlIsEmpty = form.watch("audit_webhook_url").trim() === ""
+  const watchedUrl = form.watch("audit_webhook_url").trim()
+  const formUrlIsEmpty = watchedUrl === ""
+  const addressChanged = watchedUrl !== currentWebhookUrl
 
   const buildUpdateBody = (
     data: AuditDialogFormValues
@@ -257,14 +264,39 @@ export function AuditSettingsForm({
         audit_webhook_verify_ssl: true,
       }
     }
-    const headerError = validateMcpHeaderDraft(headerDraft, storedHeaderNames, {
+    const isUrlChanged = nextUrl !== currentWebhookUrl
+    const activeStoredNames = isUrlChanged
+      ? storedHeaderNames.filter((name) =>
+          Object.hasOwn(headerDraft.replaced, name)
+        )
+      : storedHeaderNames
+    const headerError = validateMcpHeaderDraft(headerDraft, activeStoredNames, {
       required: false,
     })
     if (headerError) {
       setHeaderDraftError(headerError)
       return null
     }
-    const headerPatch = buildMcpHeaderPatch(headerDraft, storedHeaderNames)
+    const headerUpdate: Partial<AuditSettingsUpdateBody> = {}
+    if (isUrlChanged) {
+      const headerEntries: Array<[string, string]> = [
+        ...activeStoredNames.map((name): [string, string] => [
+          name,
+          headerDraft.replaced[name].trim(),
+        ]),
+        ...headerDraft.added.map((row): [string, string] => [
+          row.name.trim(),
+          row.value.trim(),
+        ]),
+      ]
+      headerUpdate.audit_webhook_custom_headers =
+        headerEntries.length > 0 ? Object.fromEntries(headerEntries) : null
+    } else {
+      const headerPatch = buildMcpHeaderPatch(headerDraft, storedHeaderNames)
+      if (headerPatch) {
+        headerUpdate.audit_webhook_custom_header_patch = headerPatch
+      }
+    }
 
     const payloadUpdate: Pick<
       AuditSettingsUpdateBody,
@@ -295,9 +327,7 @@ export function AuditSettingsForm({
 
     return {
       audit_webhook_url: nextUrl,
-      ...(headerPatch
-        ? { audit_webhook_custom_header_patch: headerPatch }
-        : {}),
+      ...headerUpdate,
       audit_webhook_payload_attribute:
         data.audit_webhook_payload_attribute.trim() === ""
           ? null
@@ -357,8 +387,6 @@ export function AuditSettingsForm({
     )
   }
 
-  const failedKeys = auditSettings.decryption_failed_keys ?? []
-  const currentWebhookUrl = auditSettings.audit_webhook_url?.trim() ?? ""
   const currentPayloadAttribute = normalizePayloadAttribute(
     auditSettings.audit_webhook_payload_attribute
   )
@@ -510,20 +538,38 @@ export function AuditSettingsForm({
                   <div className="space-y-2">
                     <div className="space-y-1">
                       <p className="text-sm font-medium">Custom headers</p>
-                      <p className="text-xs text-muted-foreground">
-                        POST request headers. Saved values stay hidden and are
-                        kept unless you replace or remove them.
+                      <p
+                        className={
+                          formUrlIsEmpty || (addressChanged && hasStoredHeaders)
+                            ? "text-xs font-medium text-foreground"
+                            : "text-xs text-muted-foreground"
+                        }
+                      >
+                        {(() => {
+                          if (formUrlIsEmpty) {
+                            return "Saving without a URL clears custom headers too."
+                          }
+                          if (addressChanged && hasStoredHeaders) {
+                            return "Changing the URL clears saved headers; enter them again."
+                          }
+                          return "POST request headers. Saved values stay hidden and are kept unless you replace or remove them."
+                        })()}
                       </p>
                     </div>
-                    <McpHeadersEditor
-                      storedNames={storedHeaderNames}
-                      draft={headerDraft}
-                      onChange={handleHeaderDraftChange}
-                    />
-                    {headerDraftError ? (
-                      <p className="text-xs font-medium text-destructive">
-                        {headerDraftError}
-                      </p>
+                    {!formUrlIsEmpty ? (
+                      <>
+                        <McpHeadersEditor
+                          storedNames={storedHeaderNames}
+                          draft={headerDraft}
+                          onChange={handleHeaderDraftChange}
+                          hideUntouchedStored={addressChanged}
+                        />
+                        {headerDraftError ? (
+                          <p className="text-xs font-medium text-destructive">
+                            {headerDraftError}
+                          </p>
+                        ) : null}
+                      </>
                     ) : null}
                   </div>
 

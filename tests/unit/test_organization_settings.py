@@ -12,11 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.agent.otel_config import AgentOtelConfig
+from tracecat.audit import service as audit_service_module
 from tracecat.auth.enums import AuthType
 from tracecat.auth.types import Role
+from tracecat.common import UNSET
 from tracecat.contexts import ctx_role
 from tracecat.db.models import OrganizationDomain
-from tracecat.exceptions import TracecatConflictError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.headers import HeaderPatch
 from tracecat.organization.domains import normalize_domain
 from tracecat.settings import service as settings_service_module
@@ -363,6 +365,282 @@ async def test_update_audit_custom_header_patch_merges_and_clears(
     )
     stored_cleared, _ = await service.get_stored_audit_webhook_headers()
     assert stored_cleared is None
+
+
+@pytest.mark.anyio
+async def test_update_audit_settings_clears_headers_when_url_changes(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Changing the webhook URL without headers clears saved headers and keeps payload."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old-token"},
+            audit_webhook_custom_payload={"env": "prod"},
+        )
+    )
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_url="https://new.example.com/audit")
+    )
+
+    (
+        stored_url,
+        stored_headers,
+        failed,
+        stored_payload,
+    ) = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://new.example.com/audit"
+    assert stored_headers is None
+    assert failed is False
+    assert stored_payload == {"env": "prod"}
+
+
+@pytest.mark.anyio
+async def test_update_audit_settings_keeps_submitted_headers_when_url_changes(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Changing the webhook URL with full headers stores only the submitted values."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={
+                "Authorization": "Bearer old-token",
+                "X-Old": "old",
+            },
+        )
+    )
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://new.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer new-token"},
+        )
+    )
+
+    (
+        stored_url,
+        stored_headers,
+        failed,
+        _,
+    ) = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://new.example.com/audit"
+    assert stored_headers == {"Authorization": "Bearer new-token"}
+    assert failed is False
+
+
+@pytest.mark.anyio
+async def test_update_audit_settings_rejects_header_patch_when_url_changes(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """A partial header patch together with a new URL fails without modifying state."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old-token"},
+        )
+    )
+
+    with pytest.raises(
+        TracecatValidationError,
+        match="Cannot reuse stored audit webhook headers when changing the URL",
+    ):
+        await service.update_audit_settings(
+            AuditSettingsUpdate(
+                audit_webhook_url="https://new.example.com/audit",
+                audit_webhook_custom_header_patch=HeaderPatch(
+                    set={"X-Extra": SecretStr("val")}
+                ),
+            )
+        )
+
+    stored_url, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://old.example.com/audit"
+    assert stored_headers == {"Authorization": "Bearer old-token"}
+
+
+@pytest.mark.anyio
+async def test_update_audit_settings_clears_headers_when_url_removed_and_reset(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Removing the URL clears saved headers and setting a URL later stays empty."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old-token"},
+        )
+    )
+
+    await service.update_audit_settings(AuditSettingsUpdate(audit_webhook_url=None))
+    stored_url, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_url is None
+    assert stored_headers is None
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_url="https://old.example.com/audit")
+    )
+    stored_url, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://old.example.com/audit"
+    assert stored_headers is None
+
+
+@pytest.mark.anyio
+async def test_update_audit_settings_keeps_headers_when_url_unchanged(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Resubmitting the same URL keeps stored headers, including undecryptable rows."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://same.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer keep-token"},
+        )
+    )
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_url="  https://same.example.com/audit  ")
+    )
+    _, stored_headers, failed, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_headers == {"Authorization": "Bearer keep-token"}
+    assert failed is False
+
+    # Undecryptable headers remain untouched for the same URL or when URL is omitted.
+    header_row = await service.get_org_setting("audit_webhook_custom_headers")
+    assert header_row is not None
+    header_row.value = b"not-a-valid-fernet-token"
+    await service.session.commit()
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_url="https://same.example.com/audit")
+    )
+    _, _, failed_same_url, _ = await service.get_stored_audit_webhook_secrets()
+    assert failed_same_url is True
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_verify_ssl=False)
+    )
+    _, _, failed_no_url, _ = await service.get_stored_audit_webhook_secrets()
+    assert failed_no_url is True
+
+    # Changing the URL clears the undecryptable row.
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_url="https://other.example.com/audit")
+    )
+    (
+        _,
+        cleared_headers,
+        failed_after_change,
+        _,
+    ) = await service.get_stored_audit_webhook_secrets()
+    assert cleared_headers is None
+    assert failed_after_change is False
+
+
+@pytest.mark.anyio
+async def test_update_audit_settings_change_audit_event_drops_old_headers(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The audit event emitted for a URL change does not send old headers to the new URL."""
+    actor_role = svc_admin_role.model_copy(
+        update={"type": "user", "user_id": uuid.uuid4()}
+    )
+    service = SettingsService(session=session, role=actor_role)
+    await service.init_default_settings()
+
+    deliveries: list[audit_service_module._AuditDelivery] = []
+    monkeypatch.setattr(audit_service_module, "_spawn_delivery", deliveries.append)
+    orig_get_setting = settings_service_module.get_setting
+
+    async def _get_setting_with_test_session(
+        key: str,
+        *,
+        role: Role | None = None,
+        session: AsyncSession | None = None,
+        default: Any = UNSET,
+    ) -> Any:
+        return await orig_get_setting(
+            key, role=role, session=service.session, default=default
+        )
+
+    monkeypatch.setattr(
+        settings_service_module, "get_setting", _get_setting_with_test_session
+    )
+    audit_service_module.clear_audit_setting_cache()
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old-secret"},
+        )
+    )
+    deliveries.clear()
+
+    await service.update_audit_settings(
+        AuditSettingsUpdate(audit_webhook_url="https://new.example.com/audit")
+    )
+
+    assert len(deliveries) == 2
+    assert deliveries[0].webhook_url == "https://old.example.com/audit"
+    assert deliveries[0].headers == {"Authorization": "Bearer old-secret"}
+    assert deliveries[1].webhook_url == "https://new.example.com/audit"
+    assert deliveries[1].headers is None
+
+
+@pytest.mark.anyio
+async def test_update_org_setting_clears_headers_when_audit_url_changes(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Generic setting updates to audit_webhook_url clear stored headers in the same commit."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old-token"},
+        )
+    )
+    url_setting = await service.get_org_setting("audit_webhook_url")
+    assert url_setting is not None
+
+    await service.update_org_setting(
+        url_setting, SettingUpdate(value="https://new.example.com/audit")
+    )
+
+    stored_url, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://new.example.com/audit"
+    assert stored_headers is None
+
+
+@pytest.mark.anyio
+async def test_create_org_setting_duplicate_audit_url_raises_conflict_and_keeps_headers(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Duplicate audit_webhook_url creation raises TracecatConflictError and rolls back."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old-token"},
+        )
+    )
+
+    with pytest.raises(TracecatConflictError):
+        await service.create_org_setting(
+            SettingCreate(
+                key="audit_webhook_url",
+                value="https://new.example.com/audit",
+                is_sensitive=True,
+            )
+        )
+
+    stored_url, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://old.example.com/audit"
+    assert stored_headers == {"Authorization": "Bearer old-token"}
 
 
 @pytest.mark.anyio

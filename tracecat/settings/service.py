@@ -26,6 +26,7 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
 )
 from tracecat.db.errors import is_unique_violation
+from tracecat.db.locks import lock_audit_webhook_settings
 from tracecat.db.models import OrganizationMembership, OrganizationSetting
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
@@ -52,6 +53,9 @@ from tracecat.settings.schemas import (
 
 AUDIT_SETTINGS_KEYS = frozenset(
     AuditSettingsUpdate.keys(exclude={"audit_webhook_custom_header_patch"})
+)
+_AUDIT_WEBHOOK_LOCKED_KEYS = frozenset(
+    {"audit_webhook_url", "audit_webhook_custom_headers"}
 )
 
 
@@ -88,6 +92,58 @@ def resolve_audit_webhook_header_patch(
         remove=patch.remove,
     )
     return merged or None
+
+
+def _normalize_audit_webhook_url(value: object) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def resolve_audit_webhook_header_update(
+    params: AuditSettingsUpdate,
+    *,
+    stored_url: object,
+    stored_headers: object,
+    headers_decryption_failed: bool = False,
+) -> dict[str, Any]:
+    """Scope stored audit webhook headers to the saved webhook URL."""
+    updates = params.model_dump(
+        exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
+    )
+    url_submitted = "audit_webhook_url" in params.model_fields_set
+    current_url = _normalize_audit_webhook_url(stored_url)
+    next_url = (
+        _normalize_audit_webhook_url(params.audit_webhook_url)
+        if url_submitted
+        else current_url
+    )
+    same_target = not url_submitted or (
+        current_url is not None and current_url == next_url
+    )
+    has_stored_headers = (
+        isinstance(stored_headers, dict) and bool(stored_headers)
+    ) or headers_decryption_failed
+
+    if params.audit_webhook_custom_header_patch is not None:
+        if not same_target and has_stored_headers:
+            raise TracecatValidationError(
+                "Cannot reuse stored audit webhook headers when changing the URL"
+            )
+        updates["audit_webhook_custom_headers"] = (
+            None
+            if url_submitted and next_url is None
+            else resolve_audit_webhook_header_patch(
+                stored_headers if same_target else None,
+                params.audit_webhook_custom_header_patch,
+                decryption_failed=headers_decryption_failed if same_target else False,
+            )
+        )
+    elif (url_submitted and next_url is None) or (
+        not same_target
+        and "audit_webhook_custom_headers" not in params.model_fields_set
+    ):
+        updates["audit_webhook_custom_headers"] = None
+
+    return updates
 
 
 class AgentOtelEndpointNotAllowedError(Exception):
@@ -209,6 +265,7 @@ class SettingsService(BaseOrgService):
         value_type: str | None = None,
         is_encrypted: bool | None = None,
         limit: int | None = None,
+        populate_existing: bool = False,
     ) -> Sequence[OrganizationSetting]:
         """List organization settings with optional filters.
 
@@ -217,6 +274,7 @@ class SettingsService(BaseOrgService):
             value_type: Filter settings by their value type
             is_encrypted: Filter settings by their encryption status
             limit: Maximum number of settings to return
+            populate_existing: Refresh already-loaded ORM rows from the database
 
         Returns:
             Sequence[OrganizationSetting]: List of matching organization settings
@@ -236,11 +294,15 @@ class SettingsService(BaseOrgService):
 
         if limit is not None:
             statement = statement.limit(limit)
+        if populate_existing:
+            statement = statement.execution_options(populate_existing=True)
 
         result = await self.session.execute(statement)
         return result.scalars().all()
 
-    async def get_org_setting(self, key: str) -> OrganizationSetting | None:
+    async def get_org_setting(
+        self, key: str, *, populate_existing: bool = False
+    ) -> OrganizationSetting | None:
         """Get the current organization settings.
 
         Returns:
@@ -250,6 +312,8 @@ class SettingsService(BaseOrgService):
             OrganizationSetting.organization_id == self.organization_id,
             OrganizationSetting.key == key,
         )
+        if populate_existing:
+            statement = statement.execution_options(populate_existing=True)
         result = await self.session.execute(statement)
         return result.scalar_one_or_none()
 
@@ -284,10 +348,21 @@ class SettingsService(BaseOrgService):
                 raise
             raise TracecatConflictError("Setting already exists") from exc
 
+    async def _clear_stored_audit_webhook_headers(self) -> None:
+        """Clear saved audit webhook headers in the current transaction."""
+        if headers_setting := await self.get_org_setting(
+            "audit_webhook_custom_headers", populate_existing=True
+        ):
+            await self._update_setting(headers_setting, SettingUpdate(value=None))
+
     @require_scope("org:settings:update")
     @audit_log(resource_type="organization_setting", action="create")
     async def create_org_setting(self, params: SettingCreate) -> OrganizationSetting:
         """Create a new organization setting."""
+        if params.key in _AUDIT_WEBHOOK_LOCKED_KEYS:
+            await lock_audit_webhook_settings(self.session, self.organization_id)
+            if params.key == "audit_webhook_url":
+                await self._clear_stored_audit_webhook_headers()
         setting = await self._create_org_setting(params)
         await self._commit_settings()
         if params.key in AUDIT_SETTINGS_KEYS:
@@ -333,6 +408,20 @@ class SettingsService(BaseOrgService):
         Returns:
             OrganizationSetting: The updated settings configuration
         """
+        if setting.key in _AUDIT_WEBHOOK_LOCKED_KEYS:
+            await lock_audit_webhook_settings(self.session, self.organization_id)
+            await self.session.refresh(setting)
+            if (
+                setting.key == "audit_webhook_url"
+                and "value" in params.model_fields_set
+            ):
+                stored_values, _ = self.get_values_with_decryption_fallback([setting])
+                current_url = _normalize_audit_webhook_url(
+                    stored_values.get("audit_webhook_url")
+                )
+                next_url = _normalize_audit_webhook_url(params.value)
+                if current_url is None or current_url != next_url:
+                    await self._clear_stored_audit_webhook_headers()
         updated_setting = await self._update_setting(setting, params)
         self.session.add(updated_setting)
         await self.session.commit()
@@ -439,25 +528,24 @@ class SettingsService(BaseOrgService):
     @require_scope("org:settings:update")
     @audit_log(resource_type="organization_setting", action="update")
     async def update_audit_settings(self, params: AuditSettingsUpdate) -> None:
-        audit_settings = await self.list_org_settings(keys=AUDIT_SETTINGS_KEYS)
-        resolved = params
-        if params.audit_webhook_custom_header_patch is not None:
-            values, failed = self.get_values_with_decryption_fallback(audit_settings)
-            merged = resolve_audit_webhook_header_patch(
-                values.get("audit_webhook_custom_headers"),
-                params.audit_webhook_custom_header_patch,
-                decryption_failed="audit_webhook_custom_headers" in failed,
+        await lock_audit_webhook_settings(self.session, self.organization_id)
+        audit_settings = await self.list_org_settings(
+            keys=AUDIT_SETTINGS_KEYS, populate_existing=True
+        )
+        values, failed = self.get_values_with_decryption_fallback(
+            [s for s in audit_settings if s.key in _AUDIT_WEBHOOK_LOCKED_KEYS]
+        )
+        try:
+            update_data = resolve_audit_webhook_header_update(
+                params,
+                stored_url=values.get("audit_webhook_url"),
+                stored_headers=values.get("audit_webhook_custom_headers"),
+                headers_decryption_failed="audit_webhook_custom_headers" in failed,
             )
-            update_data = params.model_dump(
-                exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
-            )
-            update_data["audit_webhook_custom_headers"] = merged
-            resolved = AuditSettingsUpdate.model_validate(update_data)
-        elif "audit_webhook_custom_header_patch" in params.model_fields_set:
-            update_data = params.model_dump(
-                exclude_unset=True, exclude={"audit_webhook_custom_header_patch"}
-            )
-            resolved = AuditSettingsUpdate.model_validate(update_data)
+        except TracecatValidationError:
+            await self.session.rollback()
+            raise
+        resolved = AuditSettingsUpdate.model_validate(update_data)
         await self._update_grouped_settings(audit_settings, resolved)
         clear_audit_setting_cache()
 
