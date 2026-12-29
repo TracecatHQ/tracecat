@@ -617,6 +617,33 @@ async def test_update_org_setting_clears_headers_when_audit_url_changes(
 
 
 @pytest.mark.anyio
+async def test_create_org_setting_duplicate_audit_url_raises_conflict_and_keeps_headers(
+    settings_service_with_defaults: SettingsService,
+) -> None:
+    """Duplicate audit_webhook_url creation raises TracecatConflictError and rolls back."""
+    service = settings_service_with_defaults
+    await service.update_audit_settings(
+        AuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old-token"},
+        )
+    )
+
+    with pytest.raises(TracecatConflictError):
+        await service.create_org_setting(
+            SettingCreate(
+                key="audit_webhook_url",
+                value="https://new.example.com/audit",
+                is_sensitive=True,
+            )
+        )
+
+    stored_url, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://old.example.com/audit"
+    assert stored_headers == {"Authorization": "Bearer old-token"}
+
+
+@pytest.mark.anyio
 async def test_update_audit_custom_payload_encrypted_at_rest(
     settings_service_with_defaults: SettingsService,
 ) -> None:

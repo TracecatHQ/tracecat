@@ -54,14 +54,20 @@ export function McpHeadersEditor({
   draft,
   onChange,
   disabled = false,
+  hideUntouchedStored = false,
 }: {
   /** Names of the headers currently stored on the integration. */
   storedNames: string[]
   draft: McpHeaderDraft
   onChange: (draft: McpHeaderDraft) => void
   disabled?: boolean
+  /** Hide untouched and removed stored rows, keeping replaced and added rows. */
+  hideUntouchedStored?: boolean
 }) {
-  const hasRows = storedNames.length > 0 || draft.added.length > 0
+  const visibleStoredNames = hideUntouchedStored
+    ? storedNames.filter((name) => name in draft.replaced)
+    : storedNames
+  const hasRows = visibleStoredNames.length > 0 || draft.added.length > 0
 
   function startReplace(name: string) {
     onChange({ ...draft, replaced: { ...draft.replaced, [name]: "" } })
@@ -140,7 +146,7 @@ export function McpHeadersEditor({
             onClick={() => cancelReplace(name)}
             className="h-7 shrink-0 px-2 text-xs"
           >
-            Cancel
+            {hideUntouchedStored ? "Remove" : "Cancel"}
           </Button>
         </li>
       )
@@ -185,7 +191,7 @@ export function McpHeadersEditor({
     <div className="space-y-2">
       {hasRows ? (
         <ul className="divide-y rounded-md border">
-          {storedNames.map(renderStoredRow)}
+          {visibleStoredNames.map(renderStoredRow)}
           {draft.added.map((row) => (
             <li key={row.id} className="flex h-14 items-center gap-3 px-3">
               <Input

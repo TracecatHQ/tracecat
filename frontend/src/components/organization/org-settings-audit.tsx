@@ -223,62 +223,6 @@ export function AuditSettingsForm({
     setHeaderDraftError(null)
   }
 
-  function handleWebhookUrlChange(nextRawUrl: string) {
-    const nextTrimmed = nextRawUrl.trim()
-    const nextUrlChanged =
-      currentWebhookUrl !== "" &&
-      nextTrimmed !== "" &&
-      nextTrimmed !== currentWebhookUrl
-    if (nextUrlChanged && Object.keys(headerDraft.replaced).length > 0) {
-      const existingNames = new Set(
-        headerDraft.added.map((row) => row.name.trim().toLowerCase())
-      )
-      const promoted = Object.entries(headerDraft.replaced)
-        .filter(
-          ([name, value]) =>
-            value.trim() !== "" && !existingNames.has(name.toLowerCase())
-        )
-        .map(([name, value]) => ({
-          id: `replaced-${name}`,
-          name,
-          value,
-        }))
-      setHeaderDraft({
-        replaced: {},
-        removed: [],
-        added: [...headerDraft.added, ...promoted],
-      })
-      setHeaderDraftError(null)
-    } else if (!nextUrlChanged && headerDraft.added.length > 0) {
-      const storedByLower = new Map(
-        storedHeaderNames.map((name) => [name.toLowerCase(), name])
-      )
-      const nextReplaced = { ...headerDraft.replaced }
-      const remainingAdded: McpHeaderDraft["added"] = []
-      let moved = false
-      for (const row of headerDraft.added) {
-        const storedName = storedByLower.get(row.name.trim().toLowerCase())
-        if (storedName && !(storedName in nextReplaced)) {
-          nextReplaced[storedName] = row.value
-          moved = true
-        } else {
-          remainingAdded.push(row)
-        }
-      }
-      if (moved) {
-        setHeaderDraft({
-          ...headerDraft,
-          replaced: nextReplaced,
-          removed: headerDraft.removed.filter(
-            (name) => !(name in nextReplaced)
-          ),
-          added: remainingAdded,
-        })
-        setHeaderDraftError(null)
-      }
-    }
-  }
-
   async function handleToggleRevealPayload() {
     if (revealedPayload !== null) {
       setRevealedPayload(null)
@@ -303,10 +247,8 @@ export function AuditSettingsForm({
   })
   const watchedUrl = form.watch("audit_webhook_url").trim()
   const formUrlIsEmpty = watchedUrl === ""
-  const urlChanged =
-    currentWebhookUrl !== "" &&
-    watchedUrl !== "" &&
-    watchedUrl !== currentWebhookUrl
+  const addressChanged = watchedUrl !== currentWebhookUrl
+  const hideUntouchedStored = addressChanged || formUrlIsEmpty
 
   const buildUpdateBody = (
     data: AuditDialogFormValues
@@ -323,28 +265,28 @@ export function AuditSettingsForm({
         audit_webhook_verify_ssl: true,
       }
     }
-    const isUrlChanged =
-      currentWebhookUrl !== "" && nextUrl !== currentWebhookUrl
-    const headerError = validateMcpHeaderDraft(
-      headerDraft,
-      isUrlChanged ? [] : storedHeaderNames,
-      { required: false }
-    )
+    const isUrlChanged = nextUrl !== currentWebhookUrl
+    const activeStoredNames = isUrlChanged
+      ? storedHeaderNames.filter((name) => name in headerDraft.replaced)
+      : storedHeaderNames
+    const headerError = validateMcpHeaderDraft(headerDraft, activeStoredNames, {
+      required: false,
+    })
     if (headerError) {
       setHeaderDraftError(headerError)
       return null
     }
     const headerUpdate: Partial<AuditSettingsUpdateBody> = {}
     if (isUrlChanged) {
+      const fullHeaders: Record<string, string> = {}
+      for (const name of activeStoredNames) {
+        fullHeaders[name] = headerDraft.replaced[name].trim()
+      }
+      for (const row of headerDraft.added) {
+        fullHeaders[row.name.trim()] = row.value.trim()
+      }
       headerUpdate.audit_webhook_custom_headers =
-        headerDraft.added.length > 0
-          ? Object.fromEntries(
-              headerDraft.added.map((row) => [
-                row.name.trim(),
-                row.value.trim(),
-              ])
-            )
-          : null
+        Object.keys(fullHeaders).length > 0 ? fullHeaders : null
     } else {
       const headerPatch = buildMcpHeaderPatch(headerDraft, storedHeaderNames)
       if (headerPatch) {
@@ -582,10 +524,6 @@ export function AuditSettingsForm({
                             type="url"
                             placeholder="https://example.com/webhooks/audit"
                             {...field}
-                            onChange={(event) => {
-                              field.onChange(event)
-                              handleWebhookUrlChange(event.target.value)
-                            }}
                           />
                         </FormControl>
                         <FormMessage />
@@ -598,20 +536,30 @@ export function AuditSettingsForm({
                       <p className="text-sm font-medium">Custom headers</p>
                       <p
                         className={
-                          urlChanged && hasStoredHeaders
+                          hideUntouchedStored && hasStoredHeaders
                             ? "text-xs font-medium text-foreground"
                             : "text-xs text-muted-foreground"
                         }
                       >
-                        {urlChanged && hasStoredHeaders
-                          ? "Changing the URL clears saved headers; enter them again."
-                          : "POST request headers. Saved values stay hidden and are kept unless you replace or remove them."}
+                        {(() => {
+                          if (!hasStoredHeaders) {
+                            return "POST request headers. Saved values stay hidden and are kept unless you replace or remove them."
+                          }
+                          if (formUrlIsEmpty) {
+                            return "Saving without a URL clears saved headers too."
+                          }
+                          if (addressChanged) {
+                            return "Changing the URL clears saved headers; enter them again."
+                          }
+                          return "POST request headers. Saved values stay hidden and are kept unless you replace or remove them."
+                        })()}
                       </p>
                     </div>
                     <McpHeadersEditor
-                      storedNames={urlChanged ? [] : storedHeaderNames}
+                      storedNames={storedHeaderNames}
                       draft={headerDraft}
                       onChange={handleHeaderDraftChange}
+                      hideUntouchedStored={hideUntouchedStored}
                     />
                     {headerDraftError ? (
                       <p className="text-xs font-medium text-destructive">

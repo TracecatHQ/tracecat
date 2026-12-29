@@ -556,7 +556,7 @@ async def test_patch_audit_settings_returns_400_for_header_patch_with_new_url(
         )
 
     async def _platform_values(
-        self: object, keys: object
+        self: object, keys: object, **kwargs: object
     ) -> tuple[dict[str, object], list[str]]:
         return (
             {

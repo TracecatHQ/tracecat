@@ -19,10 +19,9 @@ jest.mock("@/components/editor/codemirror/code-editor", () => ({
 }))
 
 describe("AuditSettingsForm", () => {
-  it("warns that saved headers are cleared when the webhook URL changes", async () => {
+  it("warns that saved headers are cleared when the webhook URL changes or is emptied", async () => {
     const user = userEvent.setup()
     const updateAuditSettings = jest.fn(async () => undefined)
-    const testAuditWebhook = jest.fn()
 
     render(
       <AuditSettingsForm
@@ -40,7 +39,7 @@ describe("AuditSettingsForm", () => {
         updateAuditSettingsIsPending={false}
         revealCustomPayload={jest.fn(async () => null)}
         revealCustomPayloadIsPending={false}
-        testAuditWebhook={testAuditWebhook}
+        testAuditWebhook={jest.fn()}
         testAuditWebhookIsPending={false}
       />
     )
@@ -56,6 +55,12 @@ describe("AuditSettingsForm", () => {
 
     const urlInput = screen.getByLabelText("Audit webhook URL")
     await user.clear(urlInput)
+
+    expect(
+      screen.getByText("Saving without a URL clears saved headers too.")
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Authorization")).not.toBeInTheDocument()
+
     await user.type(urlInput, "https://new.example.com/audit")
 
     expect(
@@ -82,7 +87,7 @@ describe("AuditSettingsForm", () => {
     })
   })
 
-  it("keeps explicitly entered header replacements when the URL changes afterwards", async () => {
+  it("keeps replaced headers on a changed URL and preserves removals on return", async () => {
     const user = userEvent.setup()
     const updateAuditSettings = jest.fn(async () => undefined)
 
@@ -113,14 +118,31 @@ describe("AuditSettingsForm", () => {
       screen.getByLabelText("New value for Authorization"),
       "Bearer fresh-token"
     )
+    await user.click(screen.getByRole("button", { name: "Remove X-Tenant" }))
+    expect(screen.getByText("Removed on save")).toBeInTheDocument()
 
     const urlInput = screen.getByLabelText("Audit webhook URL")
     await user.clear(urlInput)
     await user.type(urlInput, "https://new.example.com/audit")
 
-    expect(screen.getByDisplayValue("Authorization")).toBeInTheDocument()
+    // Replaced header remains as a fixed-name input; untouched/removed rows hide.
+    expect(screen.getByText("Authorization")).toBeInTheDocument()
+    expect(screen.getByLabelText("New value for Authorization")).toHaveValue(
+      "Bearer fresh-token"
+    )
     expect(screen.queryByText("X-Tenant")).not.toBeInTheDocument()
 
+    // Returning to the saved URL restores the pending removal and replacement.
+    await user.clear(urlInput)
+    await user.type(urlInput, "https://old.example.com/audit")
+    expect(screen.getByText("Removed on save")).toBeInTheDocument()
+    expect(screen.getByLabelText("New value for Authorization")).toHaveValue(
+      "Bearer fresh-token"
+    )
+
+    // Switching again to the new URL and saving sends one full header map.
+    await user.clear(urlInput)
+    await user.type(urlInput, "https://new.example.com/audit")
     await user.click(screen.getByRole("button", { name: "Save changes" }))
 
     await waitFor(() =>
@@ -133,5 +155,63 @@ describe("AuditSettingsForm", () => {
         }),
       })
     )
+  })
+
+  it("treats entering a URL as a change when the saved URL is empty with saved headers", async () => {
+    const user = userEvent.setup()
+    const updateAuditSettings = jest.fn(async () => undefined)
+
+    render(
+      <AuditSettingsForm
+        auditSettings={{
+          audit_webhook_url: null,
+          audit_webhook_custom_header_names: ["Authorization"],
+          audit_webhook_custom_payload_keys: [],
+          audit_webhook_payload_attribute: null,
+          audit_webhook_verify_ssl: true,
+          decryption_failed_keys: ["audit_webhook_url"],
+        }}
+        auditSettingsIsLoading={false}
+        auditSettingsError={null}
+        updateAuditSettings={updateAuditSettings}
+        updateAuditSettingsIsPending={false}
+        revealCustomPayload={jest.fn(async () => null)}
+        revealCustomPayloadIsPending={false}
+        testAuditWebhook={jest.fn()}
+        testAuditWebhookIsPending={false}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "Connect" }))
+    expect(
+      screen.getByText("Saving without a URL clears saved headers too.")
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Authorization")).not.toBeInTheDocument()
+
+    await user.type(
+      screen.getByLabelText("Audit webhook URL"),
+      "https://new.example.com/audit"
+    )
+    expect(
+      screen.getByText(
+        "Changing the URL clears saved headers; enter them again."
+      )
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(() =>
+      expect(updateAuditSettings).toHaveBeenCalledWith({
+        requestBody: expect.objectContaining({
+          audit_webhook_url: "https://new.example.com/audit",
+          audit_webhook_custom_headers: null,
+        }),
+      })
+    )
+    expect(updateAuditSettings).toHaveBeenCalledWith({
+      requestBody: expect.not.objectContaining({
+        audit_webhook_custom_header_patch: expect.anything(),
+      }),
+    })
   })
 })
