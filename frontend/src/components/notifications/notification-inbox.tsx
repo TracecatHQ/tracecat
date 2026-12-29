@@ -28,6 +28,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { SidebarTrigger } from "@/components/ui/sidebar"
 import {
   Tooltip,
   TooltipContent,
@@ -71,17 +72,23 @@ export function NotificationInbox() {
           }
         />
       ) : (
-        <Empty className="h-full">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <InboxIcon />
-            </EmptyMedia>
-            <EmptyTitle>No notification selected</EmptyTitle>
-            <EmptyDescription>
-              Select a notification to see it here.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <>
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 md:hidden">
+            <SidebarTrigger className="size-7 shrink-0" />
+            <span className="text-sm font-medium">Inbox</span>
+          </header>
+          <Empty className="min-h-0 flex-1">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <InboxIcon />
+              </EmptyMedia>
+              <EmptyTitle>No notification selected</EmptyTitle>
+              <EmptyDescription>
+                Select a notification to see it here.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </>
       )}
     </section>
   )
@@ -127,6 +134,7 @@ function NotificationDetail({
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b px-6">
+        <SidebarTrigger className="size-7 shrink-0 md:hidden" />
         <h2 className="min-w-0 truncate text-sm font-medium">{item.title}</h2>
         <div className="ml-auto flex items-center gap-1">
           <DetailAction

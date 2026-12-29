@@ -167,7 +167,7 @@ export function NotificationsFilterMenu() {
             <DropdownMenuSubTrigger className="text-xs">
               Workspace
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
+            <DropdownMenuSubContent className="max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] overflow-x-hidden overflow-y-auto">
               <DropdownMenuRadioGroup
                 value={workspaceFilter}
                 onValueChange={setWorkspaceFilter}

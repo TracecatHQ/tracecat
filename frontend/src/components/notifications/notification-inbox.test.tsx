@@ -173,4 +173,18 @@ describe("NotificationInbox", () => {
 
     expect(markAllRead).toHaveBeenCalledWith(undefined)
   })
+
+  it("renders a mobile sidebar trigger in both empty and detail states", () => {
+    renderInbox()
+
+    expect(
+      screen.getByRole("button", { name: "Toggle Sidebar" })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText("Please review case 42"))
+
+    expect(
+      screen.getByRole("button", { name: "Toggle Sidebar" })
+    ).toBeInTheDocument()
+  })
 })
