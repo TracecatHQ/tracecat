@@ -229,6 +229,7 @@ def audit_log[**P, R](
             if not should_emit:
                 return await func(*args, **kwargs)
 
+            attempt_actor_label: str | None = None
             async with AuditService.with_session(role, session=session) as svc:
                 # Log attempt
                 try:
@@ -239,6 +240,8 @@ def audit_log[**P, R](
                         status=AuditEventStatus.ATTEMPT,
                         data=dict(event_data) if event_data is not None else None,
                     )
+                    if isinstance(svc, AuditService):
+                        attempt_actor_label = svc._last_actor_label
                 except Exception as exc:
                     logger.warning(
                         "Audit attempt log failed",
@@ -308,16 +311,18 @@ def audit_log[**P, R](
                     )
                 return result
             except Exception:
-                # Log failure
+                # Log failure without opening a main-pool session: reuse the
+                # actor label from ATTEMPT (or omit it if ATTEMPT failed).
                 try:
-                    async with AuditService.with_session(role, session=None) as svc:
-                        await svc.create_event(
-                            resource_type=resource_type,
-                            action=event_action,
-                            resource_id=resource_id,
-                            status=AuditEventStatus.FAILURE,
-                            data=dict(event_data) if event_data is not None else None,
-                        )
+                    await AuditService.without_session(role).create_event(
+                        resource_type=resource_type,
+                        action=event_action,
+                        resource_id=resource_id,
+                        status=AuditEventStatus.FAILURE,
+                        data=dict(event_data) if event_data is not None else None,
+                        include_actor_label=False,
+                        actor_label=attempt_actor_label,
+                    )
                 except Exception as exc:
                     logger.warning(
                         "Audit failure log failed",

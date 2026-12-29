@@ -161,7 +161,23 @@ async def test_audit_log_lifecycle(
 
         yield Capture()
 
+    def without_session(
+        cls: type[AuditService],
+        _role: Role | None = None,
+        *,
+        audit_sink: object | None = None,
+    ) -> object:
+        del cls, audit_sink
+        audit_sessions.append(None)
+
+        class Capture:
+            async def create_event(self, **kwargs: object) -> None:
+                events.append(kwargs)
+
+        return Capture()
+
     monkeypatch.setattr(AuditService, "with_session", classmethod(with_session))
+    monkeypatch.setattr(AuditService, "without_session", classmethod(without_session))
     if scenario == "service_attributed":
         audit_role = role.model_copy(update={"type": "service"})
     elif scenario == "service_unattributed":
@@ -262,7 +278,7 @@ async def test_audit_log_failure_uses_fresh_session_after_abort(
     role: Role,
     session: AsyncSession,
 ) -> None:
-    delivered: list[tuple[AsyncSession, AuditEventStatus]] = []
+    delivered: list[tuple[AsyncSession | None, AuditEventStatus]] = []
 
     async def get_webhook_url(_self: AuditService) -> str:
         return "https://example.com/audit"
@@ -274,7 +290,7 @@ async def test_audit_log_failure_uses_fresh_session_after_abort(
         self: AuditService, *, webhook_url: str, payload: AuditEvent
     ) -> None:
         assert webhook_url == "https://example.com/audit"
-        delivered.append((self.session, payload.status))
+        delivered.append((self.session if self._has_session else None, payload.status))
 
     class FailingService(_AuditedService):
         @audit_log(
@@ -794,14 +810,34 @@ async def test_platform_role_defaults_to_platform_audit_sink(
         service_id="tracecat-api",
     )
     audit_service = AuditService(AsyncMock(), role=role)
-    fetch_platform_setting = AsyncMock(return_value="https://example.com/audit")
+    executed_stmts: list[str] = []
+
+    @asynccontextmanager
+    async def fake_audit_session():
+        fake_session = AsyncMock()
+
+        async def execute(stmt: Any) -> Any:
+            executed_stmts.append(str(stmt))
+            result = MagicMock()
+            result.tuples.return_value.all.return_value = [
+                ("audit_webhook_url", orjson.dumps("https://example.com/audit"), False)
+            ]
+            return result
+
+        fake_session.execute = execute
+        yield fake_session
+
     monkeypatch.setattr(
-        audit_service_module, "_fetch_platform_setting", fetch_platform_setting
+        audit_service_module,
+        "get_async_session_audit_context_manager",
+        fake_audit_session,
     )
 
     assert audit_service.audit_sink == "platform"
     assert await audit_service._get_webhook_url() == "https://example.com/audit"
-    fetch_platform_setting.assert_awaited_once_with("audit_webhook_url")
+    assert len(executed_stmts) == 1
+    assert "platform_settings" in executed_stmts[0]
+    assert "organization_settings" not in executed_stmts[0]
 
 
 @pytest.mark.anyio
@@ -828,24 +864,41 @@ async def test_audit_setting_cache_separates_sinks_and_orgs(
         )
 
     platform_service = AuditService(AsyncMock(), role=platform_role)
-    monkeypatch.setattr(
-        audit_service_module,
-        "_fetch_platform_setting",
-        AsyncMock(return_value="https://platform.example.com/audit"),
-    )
-
     org_values = {
         org_a: "https://org-a.example.com/audit",
         org_b: "https://org-b.example.com/audit",
     }
+    query_count = 0
 
-    async def fake_get_setting(
-        key: str, *, role: Role | None = None, session: Any = None, default: Any = None
-    ) -> Any:
-        assert role is not None and role.organization_id is not None
-        return org_values[role.organization_id]
+    @asynccontextmanager
+    async def fake_audit_session():
+        fake_session = AsyncMock()
 
-    monkeypatch.setattr("tracecat.settings.service.get_setting", fake_get_setting)
+        async def execute(stmt: Any) -> Any:
+            nonlocal query_count
+            query_count += 1
+            compiled = stmt.compile()
+            if "platform_settings" in str(compiled):
+                url = "https://platform.example.com/audit"
+            else:
+                org_id = next(
+                    v for v in compiled.params.values() if isinstance(v, uuid.UUID)
+                )
+                url = org_values[org_id]
+            result = MagicMock()
+            result.tuples.return_value.all.return_value = [
+                ("audit_webhook_url", orjson.dumps(url), False)
+            ]
+            return result
+
+        fake_session.execute = execute
+        yield fake_session
+
+    monkeypatch.setattr(
+        audit_service_module,
+        "get_async_session_audit_context_manager",
+        fake_audit_session,
+    )
 
     assert (
         await platform_service._get_webhook_url()
@@ -859,6 +912,12 @@ async def test_audit_setting_cache_separates_sinks_and_orgs(
         await make_org_service(org_b)._get_webhook_url()
         == "https://org-b.example.com/audit"
     )
+    # Second reads hit the cache (no additional DB queries).
+    assert (
+        await make_org_service(org_a)._get_webhook_url()
+        == "https://org-a.example.com/audit"
+    )
+    assert query_count == 3
 
 
 @pytest.mark.anyio

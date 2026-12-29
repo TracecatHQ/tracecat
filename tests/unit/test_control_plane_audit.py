@@ -183,7 +183,21 @@ def _capture_events(
             audit_sink=cast(Any, audit_sink),
         )
 
+    def without_session(
+        cls: type[AuditService],
+        role: Role | None = None,
+        *,
+        audit_sink: object | None = None,
+    ) -> AuditService:
+        del cls
+        return CaptureAuditService(
+            cast(Any, _session()),
+            role=role,
+            audit_sink=cast(Any, audit_sink),
+        )
+
     monkeypatch.setattr(AuditService, "with_session", classmethod(with_session))
+    monkeypatch.setattr(AuditService, "without_session", classmethod(without_session))
 
 
 def _expected_wire_event(role: Role, event: AuditCall) -> dict[str, object]:

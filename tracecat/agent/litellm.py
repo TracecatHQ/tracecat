@@ -211,6 +211,7 @@ def _assert_no_prefork_db_engines() -> None:
         for eng in (
             db_engine._async_engine,
             db_engine._async_auth_engine,
+            db_engine._async_audit_engine,
             db_engine._async_cancel_engine,
         )
     ):

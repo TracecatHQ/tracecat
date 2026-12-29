@@ -14,7 +14,7 @@ import functools
 import ssl
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Self
@@ -47,10 +47,15 @@ from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.contexts import ctx_request_audit, ctx_role
 from tracecat.db.engine import (
-    get_async_session_bypass_rls_context_manager,
+    get_async_session_audit_context_manager,
     get_async_session_context_manager,
 )
-from tracecat.db.models import PlatformSetting, ServiceAccount, User
+from tracecat.db.models import (
+    OrganizationSetting,
+    PlatformSetting,
+    ServiceAccount,
+    User,
+)
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.network import (
@@ -220,63 +225,86 @@ async def _deliver(delivery: _AuditDelivery) -> None:
     )
 
 
-async def _fetch_platform_setting(key: str) -> Any | None:
-    """Read a platform audit setting on a self-managed session; decrypt if needed."""
-    async with get_async_session_bypass_rls_context_manager() as session:
-        stmt = select(PlatformSetting).where(PlatformSetting.key == key)
-        setting = (await session.execute(stmt)).scalar_one_or_none()
-    if setting is None:
-        return None
-    value = setting.value
-    if setting.is_encrypted:
-        try:
-            value = decrypt_value(value, key=get_db_encryption_key())
-        except (InvalidToken, ValueError) as exc:
-            logger.warning(
-                "Failed to decrypt platform audit setting",
-                key=key,
-                error=redact_sensitive_text(str(exc), redact_emails=True),
-            )
-            return None
-    return orjson.loads(value)
+_AUDIT_WEBHOOK_KEYS: tuple[str, ...] = tuple(sorted(AuditSettingsUpdate.keys()))
+# Untyped value mapping: mirrors heterogeneous JSON setting values stored per key.
+type _AuditSettingsSnapshot = dict[str, Any]
+
+
+def _decode_audit_settings_rows(
+    sink: AuditSink,
+    rows: Sequence[tuple[str, bytes, bool]],
+) -> _AuditSettingsSnapshot:
+    """Decode (key, value, is_encrypted) rows; URL first, others only if URL set."""
+    raw = {key: (value, is_encrypted) for key, value, is_encrypted in rows}
+    if "audit_webhook_url" not in raw:
+        return {}
+    encryption_key: str | None = None
+
+    def _decode(key: str) -> Any:
+        nonlocal encryption_key
+        value_bytes, is_encrypted = raw[key]
+        if is_encrypted:
+            if encryption_key is None:
+                encryption_key = get_db_encryption_key()
+            try:
+                value_bytes = decrypt_value(value_bytes, key=encryption_key)
+            except (InvalidToken, ValueError) as exc:
+                if sink != "platform":
+                    raise
+                logger.warning(
+                    "Failed to decrypt platform audit setting",
+                    key=key,
+                    error=redact_sensitive_text(str(exc), redact_emails=True),
+                )
+                return None
+        return orjson.loads(value_bytes)
+
+    url_val = _decode("audit_webhook_url")
+    decoded: _AuditSettingsSnapshot = {"audit_webhook_url": url_val}
+    if isinstance(url_val, str) and url_val.strip():
+        for key in raw:
+            if key != "audit_webhook_url":
+                decoded[key] = _decode(key)
+    return decoded
 
 
 @alru_cache(ttl=30)
-async def _get_audit_setting_cached(
+async def _get_audit_settings_cached(
     sink: AuditSink,
     organization_id: OrganizationID | None,
-    key: str,
-    default: Any = None,
-) -> Any | None:
-    """Cached audit-setting read keyed by (sink, org, key, default).
+) -> _AuditSettingsSnapshot:
+    """Load and cache all five audit_webhook_* settings per (sink, org).
 
-    Runs on its own session so no request session is captured or hashed; bounded
-    30s staleness. ``organization_id`` is ``None`` for the platform sink or
-    org-sink calls with no org identity. Decrypted values live in process memory
-    only and are never logged.
+    Uses the dedicated audit pool with an RLS-bypass session so callers holding
+    main- or auth-pool connections never contend on the settings read.
+    ``organization_id`` is passed explicitly in both the query and cache key,
+    never read from ambient context.
     """
-    logger.debug("Audit setting cache miss", sink=sink, key=key)
-    if sink == "platform":
-        value = await _fetch_platform_setting(key)
-        return default if value is None and default is not None else value
-
-    from tracecat.settings.service import get_setting
-
-    if organization_id is None:
-        # No org identity: preserve get_setting(role=None) semantics.
-        return default
-    # Minimal org-bound role so get_setting opens its own org-scoped session.
-    role = Role(
-        type="service",
-        organization_id=organization_id,
-        service_id="tracecat-service",
+    logger.debug("Audit setting cache miss", sink=sink)
+    if sink == "organization" and organization_id is None:
+        return {}
+    stmt = (
+        select(
+            PlatformSetting.key, PlatformSetting.value, PlatformSetting.is_encrypted
+        ).where(PlatformSetting.key.in_(_AUDIT_WEBHOOK_KEYS))
+        if sink == "platform"
+        else select(
+            OrganizationSetting.key,
+            OrganizationSetting.value,
+            OrganizationSetting.is_encrypted,
+        ).where(
+            OrganizationSetting.organization_id == organization_id,
+            OrganizationSetting.key.in_(_AUDIT_WEBHOOK_KEYS),
+        )
     )
-    return await get_setting(key, role=role, session=None, default=default)
+    async with get_async_session_audit_context_manager() as session:
+        rows = (await session.execute(stmt)).tuples().all()
+    return _decode_audit_settings_rows(sink, rows)
 
 
 def clear_audit_setting_cache() -> None:
     """Make committed audit setting changes visible to the next event."""
-    _get_audit_setting_cached.cache_clear()
+    _get_audit_settings_cached.cache_clear()
 
 
 _AUDIT_WEBHOOK_TEST_TIMEOUT_SECONDS = 5.0
@@ -317,7 +345,31 @@ class AuditService(BaseService):
         self.audit_sink = audit_sink or (
             "platform" if isinstance(self.role, PlatformRole) else "organization"
         )
+        self._has_session = True
+        self._last_actor_label: str | None = None
         # Don't require organization_id - platform ops won't have one
+
+    @classmethod
+    def without_session(
+        cls,
+        role: AuditableRole | None = None,
+        *,
+        audit_sink: AuditSink | None = None,
+    ) -> Self:
+        """Create an AuditService without a main-pool database session.
+
+        Settings are read on the dedicated audit pool; actor-label lookups are
+        skipped because no request session is held.
+        """
+        svc = cls.__new__(cls)
+        svc.logger = logger.bind(service=cls.service_name)
+        svc.role = role or ctx_role.get()
+        svc.audit_sink = audit_sink or (
+            "platform" if isinstance(svc.role, PlatformRole) else "organization"
+        )
+        svc._has_session = False
+        svc._last_actor_label = None
+        return svc
 
     @classmethod
     @asynccontextmanager
@@ -342,9 +394,9 @@ class AuditService(BaseService):
     async def _get_audit_setting(self, key: str, *, default: Any = None) -> Any | None:
         """Fetch an audit setting from the active audit sink (30s TTL cache).
 
-        Keyed on (sink, org, key, default) so platform and per-org configs never
-        share an entry. The cache runs its own session, so this stays safe inside
-        a live request session.
+        Keyed on (sink, org) so platform and per-org configs never share an
+        entry. The cache runs on the dedicated audit pool, so this stays safe
+        inside a live request session.
         """
         if self.audit_sink == "organization" and (
             isinstance(self.role, Role) and self.role.organization_id is None
@@ -354,7 +406,10 @@ class AuditService(BaseService):
             from tracecat.settings.service import get_setting
 
             return await get_setting(
-                key, role=self.role, session=self.session, default=default
+                key,
+                role=self.role,
+                session=self.session if self._has_session else None,
+                default=default,
             )
 
         organization_id = (
@@ -362,9 +417,9 @@ class AuditService(BaseService):
             if self.audit_sink == "organization" and isinstance(self.role, Role)
             else None
         )
-        return await _get_audit_setting_cached(
-            self.audit_sink, organization_id, key, default
-        )
+        snapshot = await _get_audit_settings_cached(self.audit_sink, organization_id)
+        value = snapshot.get(key)
+        return default if value is None and default is not None else value
 
     async def _get_webhook_url(self) -> str | None:
         """Fetch the configured audit webhook URL.
@@ -616,7 +671,7 @@ class AuditService(BaseService):
         _spawn_delivery(delivery)
 
     async def _get_actor_label(self) -> str | None:
-        if self.role is None:
+        if self.role is None or not self._has_session:
             return None
         # A scim connection has no name of its own; the connection id is the label.
         if isinstance(self.role, Role) and self.role.type == "scim":
@@ -644,7 +699,7 @@ class AuditService(BaseService):
         actor_label: str | None = None
         try:
             result = await self.session.execute(
-                select(User).where(User.id == self.role.user_id)  # ty: ignore[invalid-argument-type]
+                select(User).where(User.id == self.role.user_id)  # ty: ignore[invalid-argument-type] -- role.user_id is narrowed non-None above
             )
             if (user := result.scalar_one_or_none()) is not None:
                 actor_label = user.email
@@ -751,6 +806,7 @@ class AuditService(BaseService):
             )
             return
 
+        self._last_actor_label = None
         webhook_url = await self._get_webhook_url()
         if not webhook_url:
             self.logger.debug("Skipping audit log", reason="webhook_unconfigured")
@@ -758,6 +814,7 @@ class AuditService(BaseService):
 
         if actor_label is None and include_actor_label:
             actor_label = await self._get_actor_label()
+        self._last_actor_label = actor_label
         request_audit = ctx_request_audit.get()
         payload = self._build_payload(
             resource_type=resource_type,
