@@ -6,7 +6,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 0.0000125,
         "cache_read_input_token_cost": 1e-6,
-        "default_reasoning_level": "high",
         "display_name": "Claude Fable 5",
         "input_cost_per_token": 0.00001,
         "max_input_tokens": 1000000,
@@ -36,7 +35,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 0.0000125,
         "cache_read_input_token_cost": 2.5e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Fable 5.1",
         "input_cost_per_token": 0.00001,
         "max_input_tokens": 1000000,
@@ -66,7 +64,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 0.00001,
         "cache_read_input_token_cost": 2e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Fable 5.2",
         "input_cost_per_token": 8e-6,
         "max_input_tokens": 1000000,
@@ -96,7 +93,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-6,
         "cache_read_input_token_cost": 1e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Haiku 4.5 (latest)",
         "input_cost_per_token": 1e-6,
         "max_input_tokens": 200000,
@@ -125,7 +121,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-6,
         "cache_read_input_token_cost": 1e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Haiku 4.5",
         "input_cost_per_token": 1e-6,
         "max_input_tokens": 200000,
@@ -156,7 +151,6 @@
         "cache_creation_input_token_cost_above_100k_tokens": 6.25e-7,
         "cache_read_input_token_cost": 1e-8,
         "cache_read_input_token_cost_above_100k_tokens": 5e-8,
-        "default_reasoning_level": "medium",
         "display_name": "Claude Haiku 5.5",
         "input_cost_per_token": 1e-7,
         "input_cost_per_token_above_100k_tokens": 5e-7,
@@ -189,7 +183,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-6,
         "cache_read_input_token_cost": 5e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Opus 4.5 (latest)",
         "input_cost_per_token": 5e-6,
         "lifecycle": {
@@ -223,7 +216,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-6,
         "cache_read_input_token_cost": 5e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Opus 4.5",
         "input_cost_per_token": 5e-6,
         "lifecycle": {
@@ -257,7 +249,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-6,
         "cache_read_input_token_cost": 5e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Opus 4.6",
         "input_cost_per_token": 5e-6,
         "max_input_tokens": 1000000,
@@ -287,7 +278,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-6,
         "cache_read_input_token_cost": 5e-7,
-        "default_reasoning_level": "xhigh",
         "display_name": "Claude Opus 4.7",
         "input_cost_per_token": 5e-6,
         "max_input_tokens": 1000000,
@@ -318,7 +308,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-6,
         "cache_read_input_token_cost": 5e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Opus 4.8",
         "input_cost_per_token": 5e-6,
         "max_input_tokens": 1000000,
@@ -349,7 +338,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-6,
         "cache_read_input_token_cost": 5e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Opus 5",
         "input_cost_per_token": 5e-6,
         "max_input_tokens": 1000000,
@@ -380,7 +368,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 5e-6,
         "cache_read_input_token_cost": 2e-7,
-        "default_reasoning_level": "medium",
         "display_name": "Claude Opus 5.5",
         "input_cost_per_token": 4e-6,
         "max_input_tokens": 1000000,
@@ -406,11 +393,39 @@
     },
     {
       "model_provider": "anthropic",
+      "model_name": "claude-opus-5-6",
+      "metadata": {
+        "cache_creation_input_token_cost": 5e-6,
+        "cache_read_input_token_cost": 2e-7,
+        "display_name": "Claude Opus 5.6",
+        "input_cost_per_token": 4e-6,
+        "max_input_tokens": 1000000,
+        "max_output_tokens": 128000,
+        "max_tokens": 128000,
+        "output_cost_per_token": 0.00002,
+        "provider": "anthropic",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "release_date": "2026-12-21",
+        "supports_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "supports_vision": true
+      }
+    },
+    {
+      "model_provider": "anthropic",
       "model_name": "claude-sonnet-4-6",
       "metadata": {
         "cache_creation_input_token_cost": 3.75e-6,
         "cache_read_input_token_cost": 3e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Sonnet 4.6",
         "input_cost_per_token": 3e-6,
         "max_input_tokens": 1000000,
@@ -440,7 +455,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 2.5e-6,
         "cache_read_input_token_cost": 2e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Sonnet 5",
         "input_cost_per_token": 2e-6,
         "max_input_tokens": 1000000,
@@ -471,7 +485,6 @@
       "metadata": {
         "cache_creation_input_token_cost": 2.5e-6,
         "cache_read_input_token_cost": 1e-7,
-        "default_reasoning_level": "high",
         "display_name": "Claude Sonnet 5.5",
         "input_cost_per_token": 2e-6,
         "max_input_tokens": 1000000,
@@ -487,6 +500,35 @@
           "max"
         ],
         "release_date": "2026-09-28",
+        "supports_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "supports_vision": true
+      }
+    },
+    {
+      "model_provider": "anthropic",
+      "model_name": "claude-sonnet-5-6",
+      "metadata": {
+        "cache_creation_input_token_cost": 2.5e-6,
+        "cache_read_input_token_cost": 1e-7,
+        "display_name": "Claude Sonnet 5.6",
+        "input_cost_per_token": 2e-6,
+        "max_input_tokens": 1000000,
+        "max_output_tokens": 128000,
+        "max_tokens": 128000,
+        "output_cost_per_token": 0.00001,
+        "provider": "anthropic",
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "release_date": "2026-12-21",
         "supports_function_calling": true,
         "supports_pdf_input": true,
         "supports_reasoning": true,
@@ -527,7 +569,6 @@
       "model_name": "gemini-3-flash-preview",
       "metadata": {
         "cache_read_input_token_cost": 5e-8,
-        "default_reasoning_level": "high",
         "display_name": "Gemini 3 Flash Preview",
         "input_cost_per_token": 5e-7,
         "max_input_tokens": 1048576,
@@ -552,11 +593,37 @@
     },
     {
       "model_provider": "gemini",
+      "model_name": "gemini-3.1-flash-lite",
+      "metadata": {
+        "cache_read_input_token_cost": 2.5e-8,
+        "display_name": "Gemini 3.1 Flash Lite",
+        "input_cost_per_token": 2.5e-7,
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 65536,
+        "max_tokens": 65536,
+        "output_cost_per_token": 1.5e-6,
+        "provider": "gemini",
+        "reasoning_levels": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ],
+        "release_date": "2026-05-07",
+        "supports_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "supports_vision": true
+      }
+    },
+    {
+      "model_provider": "gemini",
       "model_name": "gemini-3.1-pro-preview",
       "metadata": {
         "cache_read_input_token_cost": 2e-7,
         "cache_read_input_token_cost_above_200k_tokens": 4e-7,
-        "default_reasoning_level": "high",
         "display_name": "Gemini 3.1 Pro Preview",
         "input_cost_per_token": 2e-6,
         "input_cost_per_token_above_200k_tokens": 4e-6,
@@ -614,7 +681,6 @@
       "model_name": "gemini-3.5-flash-lite",
       "metadata": {
         "cache_read_input_token_cost": 3e-8,
-        "default_reasoning_level": "minimal",
         "display_name": "Gemini 3.5 Flash Lite",
         "input_cost_per_token": 3e-7,
         "max_input_tokens": 1048576,
@@ -642,7 +708,6 @@
       "model_name": "gemini-3.6-flash",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-8,
-        "default_reasoning_level": "medium",
         "display_name": "Gemini 3.6 Flash",
         "input_cost_per_token": 7.5e-7,
         "max_input_tokens": 1048576,
@@ -670,7 +735,6 @@
       "model_name": "gemini-3.8-flash",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-8,
-        "default_reasoning_level": "medium",
         "display_name": "Gemini 3.8 Flash",
         "input_cost_per_token": 7.5e-7,
         "max_input_tokens": 1048576,
@@ -697,12 +761,11 @@
       "model_name": "gemini-4-carbon",
       "metadata": {
         "cache_read_input_token_cost": 2e-7,
-        "default_reasoning_level": "medium",
         "display_name": "Gemini 4 Carbon",
         "input_cost_per_token": 4e-6,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 32768,
-        "max_tokens": 32768,
+        "max_output_tokens": 65536,
+        "max_tokens": 65536,
         "output_cost_per_token": 0.00002,
         "provider": "gemini",
         "reasoning_levels": [
@@ -724,7 +787,6 @@
       "model_name": "gemini-4-hydrogen",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-8,
-        "default_reasoning_level": "high",
         "display_name": "Gemini 4 Hydrogen",
         "input_cost_per_token": 1.5e-6,
         "max_input_tokens": 1048576,
@@ -752,7 +814,6 @@
       "model_name": "gemini-4-neon",
       "metadata": {
         "cache_read_input_token_cost": 1.5e-7,
-        "default_reasoning_level": "high",
         "display_name": "Gemini 4 Neon",
         "input_cost_per_token": 3e-6,
         "max_input_tokens": 1048576,
@@ -780,7 +841,6 @@
       "model_name": "gemini-flash-latest",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-8,
-        "default_reasoning_level": "medium",
         "display_name": "Gemini Flash Latest",
         "input_cost_per_token": 7.5e-7,
         "max_input_tokens": 1048576,
@@ -807,7 +867,6 @@
       "model_name": "gemini-flash-lite-latest",
       "metadata": {
         "cache_read_input_token_cost": 3e-8,
-        "default_reasoning_level": "minimal",
         "display_name": "Gemini Flash-Lite Latest",
         "input_cost_per_token": 3e-7,
         "max_input_tokens": 1048576,
@@ -832,11 +891,38 @@
     },
     {
       "model_provider": "gemini",
+      "model_name": "gemini-helium",
+      "metadata": {
+        "cache_read_input_token_cost": 7.5e-8,
+        "display_name": "Gemini Helium",
+        "input_cost_per_token": 1.5e-6,
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 65536,
+        "max_tokens": 65536,
+        "output_cost_per_token": 7.5e-6,
+        "provider": "gemini",
+        "reasoning_levels": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "release_date": "2026-12-18",
+        "supports_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "supports_vision": true
+      }
+    },
+    {
+      "model_provider": "gemini",
       "model_name": "gemini-pro-latest",
       "metadata": {
         "cache_read_input_token_cost": 2e-7,
         "cache_read_input_token_cost_above_200k_tokens": 4e-7,
-        "default_reasoning_level": "high",
         "display_name": "Gemini Pro Latest",
         "input_cost_per_token": 2e-6,
         "input_cost_per_token_above_200k_tokens": 4e-6,
@@ -1182,6 +1268,58 @@
     },
     {
       "model_provider": "mistral",
+      "model_name": "mistral-5-flash",
+      "metadata": {
+        "cache_read_input_token_cost": 2.5e-8,
+        "display_name": "Mistral 5 Flash",
+        "input_cost_per_token": 2.1e-7,
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 256000,
+        "max_tokens": 256000,
+        "output_cost_per_token": 6e-7,
+        "provider": "mistral",
+        "reasoning_levels": [
+          "low",
+          "high",
+          "max"
+        ],
+        "release_date": "2026-12-17",
+        "supports_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "supports_vision": true
+      }
+    },
+    {
+      "model_provider": "mistral",
+      "model_name": "mistral-5-nano",
+      "metadata": {
+        "cache_read_input_token_cost": 1.25e-8,
+        "display_name": "Mistral 5 Nano",
+        "input_cost_per_token": 1.05e-7,
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 256000,
+        "max_tokens": 256000,
+        "output_cost_per_token": 3e-7,
+        "provider": "mistral",
+        "reasoning_levels": [
+          "low",
+          "high",
+          "max"
+        ],
+        "release_date": "2026-12-17",
+        "supports_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "supports_vision": true
+      }
+    },
+    {
+      "model_provider": "mistral",
       "model_name": "mistral-large-2512",
       "metadata": {
         "cache_read_input_token_cost": 5e-8,
@@ -1214,7 +1352,6 @@
       "model_name": "mistral-large-4",
       "metadata": {
         "cache_read_input_token_cost": 7e-8,
-        "default_reasoning_level": "high",
         "display_name": "Mistral Large 4",
         "input_cost_per_token": 7e-7,
         "max_input_tokens": 1048576,
@@ -1241,7 +1378,6 @@
       "model_name": "mistral-large-4-0",
       "metadata": {
         "cache_read_input_token_cost": 7e-8,
-        "default_reasoning_level": "high",
         "display_name": "Mistral Large 4",
         "input_cost_per_token": 7e-7,
         "max_input_tokens": 1048576,
@@ -1268,7 +1404,6 @@
       "model_name": "mistral-large-latest",
       "metadata": {
         "cache_read_input_token_cost": 7e-8,
-        "default_reasoning_level": "high",
         "display_name": "Mistral Large (latest)",
         "input_cost_per_token": 7e-7,
         "max_input_tokens": 1048576,
@@ -1295,7 +1430,6 @@
       "model_name": "mistral-medium-latest",
       "metadata": {
         "cache_read_input_token_cost": 1.5e-7,
-        "default_reasoning_level": "off",
         "display_name": "Mistral Medium (latest)",
         "input_cost_per_token": 1.5e-6,
         "lifecycle": {
@@ -1326,7 +1460,6 @@
       "model_name": "mistral-small-2603",
       "metadata": {
         "cache_read_input_token_cost": 1.5e-8,
-        "default_reasoning_level": "off",
         "display_name": "Mistral Small 4",
         "input_cost_per_token": 1.5e-7,
         "max_input_tokens": 262144,
@@ -1352,7 +1485,6 @@
       "model_name": "mistral-small-latest",
       "metadata": {
         "cache_read_input_token_cost": 1.5e-8,
-        "default_reasoning_level": "off",
         "display_name": "Mistral Small (latest)",
         "input_cost_per_token": 1.5e-7,
         "max_input_tokens": 262144,
@@ -1367,254 +1499,6 @@
         "release_date": "2026-03-16",
         "supports_function_calling": true,
         "supports_pdf_input": true,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5",
-      "metadata": {
-        "cache_read_input_token_cost": 1.25e-7,
-        "display_name": "GPT-5",
-        "input_cost_per_token": 1.25e-6,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-sol"
-        },
-        "max_input_tokens": 272000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 0.00001,
-        "provider": "openai",
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
-        "release_date": "2025-08-07",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5-2025-08-07",
-      "metadata": {
-        "cache_read_input_token_cost": 1.25e-7,
-        "display_name": "GPT-5",
-        "input_cost_per_token": 1.25e-6,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-sol"
-        },
-        "max_input_tokens": 272000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 0.00001,
-        "provider": "openai",
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
-        "release_date": "2025-08-07",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5-mini",
-      "metadata": {
-        "cache_read_input_token_cost": 2.5e-8,
-        "display_name": "GPT-5 Mini",
-        "input_cost_per_token": 2.5e-7,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-terra"
-        },
-        "max_input_tokens": 272000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 2e-6,
-        "provider": "openai",
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
-        "release_date": "2025-08-07",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5-mini-2025-08-07",
-      "metadata": {
-        "cache_read_input_token_cost": 2.5e-8,
-        "display_name": "GPT-5 Mini",
-        "input_cost_per_token": 2.5e-7,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-terra"
-        },
-        "max_input_tokens": 272000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 2e-6,
-        "provider": "openai",
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
-        "release_date": "2025-08-07",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5-nano",
-      "metadata": {
-        "cache_read_input_token_cost": 5e-9,
-        "display_name": "GPT-5 Nano",
-        "input_cost_per_token": 5e-8,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-luna"
-        },
-        "max_input_tokens": 272000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 4e-7,
-        "provider": "openai",
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
-        "release_date": "2025-08-07",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5-nano-2025-08-07",
-      "metadata": {
-        "cache_read_input_token_cost": 5e-9,
-        "display_name": "GPT-5 Nano",
-        "input_cost_per_token": 5e-8,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-luna"
-        },
-        "max_input_tokens": 272000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
-        "output_cost_per_token": 4e-7,
-        "provider": "openai",
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
-        "release_date": "2025-08-07",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5-pro",
-      "metadata": {
-        "display_name": "GPT-5 Pro",
-        "input_cost_per_token": 0.000015,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-sol"
-        },
-        "max_input_tokens": 128000,
-        "max_output_tokens": 272000,
-        "max_tokens": 272000,
-        "output_cost_per_token": 0.00012,
-        "provider": "openai",
-        "reasoning_levels": [
-          "high"
-        ],
-        "release_date": "2025-10-06",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "supports_tool_choice": true,
-        "supports_vision": true
-      }
-    },
-    {
-      "model_provider": "openai",
-      "model_name": "gpt-5-pro-2025-10-06",
-      "metadata": {
-        "display_name": "GPT-5 Pro",
-        "input_cost_per_token": 0.000015,
-        "lifecycle": {
-          "deprecated_on": "2026-06-11",
-          "retires_on": "2026-12-11",
-          "replacement": "gpt-5.6-sol"
-        },
-        "max_input_tokens": 128000,
-        "max_output_tokens": 272000,
-        "max_tokens": 272000,
-        "output_cost_per_token": 0.00012,
-        "provider": "openai",
-        "reasoning_levels": [
-          "high"
-        ],
-        "release_date": "2025-10-06",
-        "supports_function_calling": true,
-        "supports_pdf_input": false,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
@@ -2806,6 +2690,24 @@
     },
     {
       "model_provider": "openai",
+      "model_name": "gpt-5",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
+        "replacement": "gpt-5.6-sol"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-5-2025-08-07",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
+        "replacement": "gpt-5.6-sol"
+      }
+    },
+    {
+      "model_provider": "openai",
       "model_name": "gpt-5-chat",
       "lifecycle": {
         "deprecated_on": "2026-04-22",
@@ -2828,6 +2730,60 @@
       "lifecycle": {
         "deprecated_on": "2026-04-22",
         "retires_on": "2026-07-23",
+        "replacement": "gpt-5.6-sol"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-5-mini",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
+        "replacement": "gpt-5.6-terra"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-5-mini-2025-08-07",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
+        "replacement": "gpt-5.6-terra"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-5-nano",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
+        "replacement": "gpt-5.6-luna"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-5-nano-2025-08-07",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
+        "replacement": "gpt-5.6-luna"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-5-pro",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
+        "replacement": "gpt-5.6-sol"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-5-pro-2025-10-06",
+      "lifecycle": {
+        "deprecated_on": "2026-06-11",
+        "retires_on": "2026-12-11",
         "replacement": "gpt-5.6-sol"
       }
     },

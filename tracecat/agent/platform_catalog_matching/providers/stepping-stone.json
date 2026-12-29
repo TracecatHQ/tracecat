@@ -5,7 +5,7 @@
 {"id":"NVIDIA/NVIDIA-Nemotron-3-Super-120B-A12B","base_model":"nvidia/nemotron-3-super-120b-a12b","price":{"input_cost_per_token":2.38e-6,"cache_read_input_token_cost":3.57e-7,"output_cost_per_token":5.95e-6},"context_window":131072,"output_limit":131072,"reasoning_levels":["off","low","medium"]},
 {"id":"Qwen/Qwen3-Coder-Next","base_model":"alibaba/qwen3-coder-next","price":{"input_cost_per_token":4.046e-7,"cache_read_input_token_cost":4.46e-8,"output_cost_per_token":2.023e-6}},
 {"id":"Qwen/Qwen3.5-35B-A3B-FP8","base_model":"alibaba/qwen3.5-35b-a3b","price":{"input_cost_per_token":2.023e-7,"cache_read_input_token_cost":3.03e-8,"output_cost_per_token":1.19e-6},"name":"Qwen3.5 35B-A3B FP8","context_window":131072,"reasoning_levels":["off","low","medium","high"]},
-{"id":"Qwen/Qwen3.8-27B","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":2.975e-7,"cache_read_input_token_cost":6.07e-8,"output_cost_per_token":1.785e-6},"reasoning_levels":["off","low","medium","xhigh"],"default_reasoning_level":"xhigh"},
+{"id":"Qwen/Qwen3.8-27B","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":2.975e-7,"cache_read_input_token_cost":6.07e-8,"output_cost_per_token":1.785e-6},"reasoning_levels":["off","low","medium","xhigh"]},
 {"id":"allenai/olmOCR-2-7B","base_model":"allenai/olmocr-2-7b","price":{"input_cost_per_token":7.14e-8,"cache_read_input_token_cost":1.07e-8,"output_cost_per_token":3.451e-7},"context_window":8192,"output_limit":8192},
 {"id":"apertus-ai/Apertus-v1.5-8B","base_model":"swiss-ai/apertus-v1.5-8b","price":{"input_cost_per_token":2.38e-8,"cache_read_input_token_cost":3.6e-9,"output_cost_per_token":1.19e-7},"context_window":131072,"output_limit":8192,"reasoning_levels":["off","high"]},
 {"id":"deepseek-ai/DeepSeek-V4-Flash-0731","base_model":"deepseek/deepseek-v4-flash-0731","price":{"input_cost_per_token":5.355e-7,"cache_read_input_token_cost":8.03e-8,"output_cost_per_token":2.142e-6},"context_window":524288,"reasoning_levels":["off","low","high","max"]},
@@ -15,5 +15,5 @@
 {"id":"openai/gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":4.76e-7,"cache_read_input_token_cost":7.14e-8,"output_cost_per_token":1.904e-6},"reasoning_levels":["low","medium","high"]},
 {"id":"openai/whisper-large-v3","base_model":"openai/whisper-large-v3","price":null},
 {"id":"opendatalab/MinerU2.5-2509-1.2B","base_model":"opendatalab/mineru2.5-2509-1.2b","price":{"input_cost_per_token":2.38e-8,"cache_read_input_token_cost":3.6e-9,"output_cost_per_token":7.14e-8},"output_limit":16384},
-{"id":"zai-org/GLM-5.3-Flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":3.57e-7,"cache_read_input_token_cost":5.36e-8,"output_cost_per_token":1.785e-6},"context_window":262144,"reasoning_levels":["low","high","max"],"default_reasoning_level":"max"}
+{"id":"zai-org/GLM-5.3-Flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":3.57e-7,"cache_read_input_token_cost":5.36e-8,"output_cost_per_token":1.785e-6},"context_window":262144,"reasoning_levels":["low","high","max"]}
 ]}

@@ -3,9 +3,9 @@
 # Every entry states its reason in one line.
 
 [models_dev]
-commit = "19c7dd93b12bdaf974602186cb42d0ee0912dae6"
+commit = "d5fffc2d983f0f0b5af2fde90d62cf9e5fc67bed"
 # models.dev prices scheduled by date (`[[cost.multipliers]]`) apply from this day on.
-as_of = 2026-12-11
+as_of = 2026-12-29
 
 # Families and models that pass the agent model rule but are not agent models.
 # The generator also never adds a model models.dev marks deprecated, unless it has a [[lifecycle]].
@@ -35,7 +35,17 @@ reason = "Healthcare configuration of a general model; Tracecat lists the genera
 
 [[exclude]]
 model_provider = "openai"
+model_name = "gpt-6-luna-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
 model_name = "gpt-6.1-sol-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.1-terra-healthcare"
 reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
 
 [[exclude]]
@@ -46,6 +56,11 @@ reason = "Healthcare configuration of a general model; Tracecat lists the genera
 [[exclude]]
 model_provider = "openai"
 model_name = "gpt-6.2-sol-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.3-astra-healthcare"
 reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
 
 # Provider logos that fail the generator's SVG checks; matching data shows these providers without one.
@@ -76,6 +91,11 @@ reason = "Embeds a raster image through <image href=\"data:...\">"
 # Matching rows whose price the generator knowingly leaves unmapped; the generator warns on any other,
 # and a unit test on the committed matching data fails on it.
 [[unsupported_price]]
+provider = "byteplus"
+model = "deepseek-v4-1-flash-economy-261214"
+reason = "Time-of-day price multiplier uses per-field factors instead of a uniform scalar"
+
+[[unsupported_price]]
 provider = "google-vertex"
 model = "text-embedding-005"
 reason = "Deprecated embedding model priced per character"
@@ -84,6 +104,31 @@ reason = "Deprecated embedding model priced per character"
 provider = "google-vertex"
 model = "text-multilingual-embedding-002"
 reason = "Deprecated embedding model priced per character"
+
+[[unsupported_price]]
+provider = "tencent-token-plan"
+model = "deepseek-v4-pro-0813"
+reason = "Promotional price override uses a date condition"
+
+[[unsupported_price]]
+provider = "tencent-tokenhub"
+model = "hy4"
+reason = "Price override uses a batch condition"
+
+[[unsupported_price]]
+provider = "verda"
+model = "deepseek-4-1-flash-1017"
+reason = "Promotional price override uses a date condition"
+
+[[unsupported_price]]
+provider = "verda"
+model = "deepseek-4-1-flash-1214"
+reason = "Promotional price override uses a date condition"
+
+[[unsupported_price]]
+provider = "verda"
+model = "kimi-k3-1-pro"
+reason = "Promotional price override uses a date condition"
 
 # A patch is a models.dev-shaped table merged into the provider model before mapping.
 
@@ -186,30 +231,6 @@ reason = "Earlier catalog ID of Mistral Large 4, from its docs page; models.dev 
 
 [[alias]]
 model_provider = "openai"
-model_name = "gpt-5-2025-08-07"
-source = "gpt-5"
-reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
-
-[[alias]]
-model_provider = "openai"
-model_name = "gpt-5-mini-2025-08-07"
-source = "gpt-5-mini"
-reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
-
-[[alias]]
-model_provider = "openai"
-model_name = "gpt-5-nano-2025-08-07"
-source = "gpt-5-nano"
-reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
-
-[[alias]]
-model_provider = "openai"
-model_name = "gpt-5-pro-2025-10-06"
-source = "gpt-5-pro"
-reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
-
-[[alias]]
-model_provider = "openai"
 model_name = "gpt-5.1-2025-11-13"
 source = "gpt-5.1"
 reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
@@ -297,38 +318,6 @@ deprecated_on = 2026-10-31
 retires_on = 2027-04-30
 replacement = "mistral-large-4-0"
 reason = "Alias of Mistral Medium 3.5, which Mistral deprecated"
-
-[[lifecycle]]
-model_provider = "openai"
-model_name = "gpt-5"
-deprecated_on = 2026-06-11
-retires_on = 2026-12-11
-replacement = "gpt-5.6-sol"
-reason = "OpenAI deprecation of GPT-5"
-
-[[lifecycle]]
-model_provider = "openai"
-model_name = "gpt-5-mini"
-deprecated_on = 2026-06-11
-retires_on = 2026-12-11
-replacement = "gpt-5.6-terra"
-reason = "OpenAI deprecation of GPT-5 mini"
-
-[[lifecycle]]
-model_provider = "openai"
-model_name = "gpt-5-nano"
-deprecated_on = 2026-06-11
-retires_on = 2026-12-11
-replacement = "gpt-5.6-luna"
-reason = "OpenAI deprecation of GPT-5 nano"
-
-[[lifecycle]]
-model_provider = "openai"
-model_name = "gpt-5-pro"
-deprecated_on = 2026-06-11
-retires_on = 2026-12-11
-replacement = "gpt-5.6-sol"
-reason = "OpenAI deprecation of GPT-5 pro"
 
 [[lifecycle]]
 model_provider = "openai"
@@ -549,6 +538,22 @@ reason = "Mistral retired Mistral Small 3.2"
 
 [[retired]]
 model_provider = "openai"
+model_name = "gpt-5"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-2025-08-07"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5"
+
+[[retired]]
+model_provider = "openai"
 model_name = "gpt-5-chat"
 deprecated_on = 2026-04-22
 retires_on = 2026-07-23
@@ -570,6 +575,54 @@ deprecated_on = 2026-04-22
 retires_on = 2026-07-23
 replacement = "gpt-5.6-sol"
 reason = "OpenAI retired GPT-5 Codex"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-mini"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-terra"
+reason = "OpenAI retired GPT-5 mini"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-mini-2025-08-07"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-terra"
+reason = "OpenAI retired GPT-5 mini"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-nano"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-luna"
+reason = "OpenAI retired GPT-5 nano"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-nano-2025-08-07"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-luna"
+reason = "OpenAI retired GPT-5 nano"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-pro"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5 pro"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-pro-2025-10-06"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5 pro"
 
 [[retired]]
 model_provider = "openai"

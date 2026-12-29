@@ -209,8 +209,7 @@ def test_platform_catalog_includes_current_anthropic_gemini_mistral_models() -> 
         assert metadata["max_input_tokens"] == max_input, key
         assert metadata["supports_function_calling"] is True, key
         assert "lifecycle" not in metadata, key
-    assert entries[("gemini", "gemini-4-carbon")]["max_output_tokens"] == 32768
-    for name in ("gemini-4-neon", "gemini-4-hydrogen"):
+    for name in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
         assert entries[("gemini", name)]["max_output_tokens"] == 65536
 
 
@@ -268,3 +267,38 @@ def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
         snapshot_lifecycle = retired[ModelKey("mistral", snapshot)]
         assert alias_lifecycle.retires_on == snapshot_lifecycle.retires_on, alias
         assert alias_lifecycle.replacement == snapshot_lifecycle.replacement, alias
+
+
+def test_platform_catalog_includes_claude_5_6_models() -> None:
+    entries = {
+        entry.model_name: entry.metadata
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "anthropic"
+    }
+
+    expected = {
+        "claude-opus-5-6": ("Claude Opus 5.6", 4e-06, 2e-05, 2e-07, 5e-06),
+        "claude-sonnet-5-6": ("Claude Sonnet 5.6", 2e-06, 1e-05, 1e-07, 2.5e-06),
+    }
+    for model_name, (
+        display_name,
+        input_cost,
+        output_cost,
+        cache_read,
+        cache_write,
+    ) in expected.items():
+        assert model_name in entries, model_name
+        metadata = entries[model_name]
+        assert metadata["display_name"] == display_name
+        assert metadata["release_date"] == "2026-12-21"
+        assert metadata["input_cost_per_token"] == input_cost
+        assert metadata["output_cost_per_token"] == output_cost
+        assert metadata["cache_read_input_token_cost"] == cache_read
+        assert metadata["cache_creation_input_token_cost"] == cache_write
+        assert metadata["max_input_tokens"] == 1000000
+        assert metadata["max_output_tokens"] == 128000
+        assert metadata["reasoning_levels"] == ["low", "medium", "high", "xhigh", "max"]
+        assert metadata["supports_function_calling"] is True
+        assert metadata["supports_pdf_input"] is True
+        assert metadata["supports_vision"] is True
+        assert "lifecycle" not in metadata
