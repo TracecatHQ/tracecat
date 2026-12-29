@@ -262,7 +262,9 @@ async def test_update_audit_settings(
     settings = await service.list_org_settings(keys={"audit_webhook_url"})
     settings_dict = {setting.key: service.get_value(setting) for setting in settings}
     assert settings_dict["audit_webhook_url"] == "https://example.com/audit"
-    clear_audit_cache.assert_called_once_with()
+    clear_audit_cache.assert_called_once_with(
+        sink="organization", organization_id=service.organization_id
+    )
 
 
 @pytest.mark.anyio

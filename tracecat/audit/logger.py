@@ -94,9 +94,10 @@ def audit_log[**P, R](
     The wrapper emits an ``ATTEMPT`` event before calling the function, followed
     by a ``SUCCESS`` or ``FAILURE`` event. A returned object with
     ``success=False`` or ``ok=False`` is treated as a failure even when the call
-    does not raise. If the call raises, the failure event uses a fresh database
-    session so it is not lost with the operation's aborted transaction, and the
-    original exception is re-raised.
+    does not raise. If the call raises, the failure event reuses the actor label
+    resolved during the attempt (or omits it if the attempt failed) without
+    opening a main-pool session, reads webhook settings on the dedicated audit
+    pool, and re-raises the original exception.
 
     The actor role is resolved from the service instance or a bound ``role``
     argument, then from the role context. Auditing is skipped when there is no

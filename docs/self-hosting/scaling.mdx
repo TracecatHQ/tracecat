@@ -105,8 +105,8 @@ Above that, [convert to Docker Swarm](/self-hosting/docker-compose#convert-to-do
     ```
 
     Use the `max_connections` value from the table.
-    Each executor replica can open at most `TRACECAT__DB_POOL_SIZE + TRACECAT__DB_MAX_OVERFLOW` connections per pool, and the API, worker, and agent services keep their default 10 + 60 pools.
-    Budget `max_connections ≥ 16 × executor replicas + 150` so a burst cannot exhaust PostgreSQL connection slots.
+    Each executor replica can open at most `TRACECAT__DB_POOL_SIZE + TRACECAT__DB_MAX_OVERFLOW` connections on its main pool plus up to 2 connections for audit settings, and the API, worker, and agent services keep their default 10 + 60 main pools (plus 2 each for audit settings).
+    Budget `max_connections ≥ 18 × executor replicas + 150` so a burst cannot exhaust PostgreSQL connection slots.
     Set `shared_buffers` to about 25% of the PostgreSQL memory limit.
   </Step>
   <Step title="Start with the executor replica count">

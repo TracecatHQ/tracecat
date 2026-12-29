@@ -51,6 +51,7 @@ from tracecat.db.engine import (
     get_async_session_context_manager,
 )
 from tracecat.db.models import (
+    Organization,
     OrganizationSetting,
     PlatformSetting,
     ServiceAccount,
@@ -226,85 +227,114 @@ async def _deliver(delivery: _AuditDelivery) -> None:
 
 
 _AUDIT_WEBHOOK_KEYS: tuple[str, ...] = tuple(sorted(AuditSettingsUpdate.keys()))
-# Untyped value mapping: mirrors heterogeneous JSON setting values stored per key.
-type _AuditSettingsSnapshot = dict[str, Any]
 
 
-def _decode_audit_settings_rows(
-    sink: AuditSink,
-    rows: Sequence[tuple[str, bytes, bool]],
+@dataclass(frozen=True, slots=True)
+class _AuditSettingsSnapshot:
+    """One read of audit settings: URL decoded eagerly, rest kept as raw bytes."""
+
+    sink: AuditSink
+    url_value: Any
+    ancillary: tuple[tuple[str, bytes, bool], ...] = ()
+
+
+def _decode_audit_value(
+    sink: AuditSink, key: str, value_bytes: bytes, *, is_encrypted: bool
+) -> Any:
+    if is_encrypted:
+        try:
+            value_bytes = decrypt_value(value_bytes, key=get_db_encryption_key())
+        except (InvalidToken, ValueError) as exc:
+            if sink != "platform":
+                raise
+            logger.warning(
+                "Failed to decrypt platform audit setting",
+                key=key,
+                error=redact_sensitive_text(str(exc), redact_emails=True),
+            )
+            return None
+    return orjson.loads(value_bytes)
+
+
+def _snapshot_from_rows(
+    sink: AuditSink, rows: Sequence[tuple[str, bytes, bool]]
 ) -> _AuditSettingsSnapshot:
-    """Decode (key, value, is_encrypted) rows; URL first, others only if URL set."""
-    raw = {key: (value, is_encrypted) for key, value, is_encrypted in rows}
-    if "audit_webhook_url" not in raw:
-        return {}
-    encryption_key: str | None = None
+    url_row = next((r for r in rows if r[0] == "audit_webhook_url"), None)
+    if url_row is None:
+        return _AuditSettingsSnapshot(sink=sink, url_value=None)
+    url_val = _decode_audit_value(
+        sink, "audit_webhook_url", url_row[1], is_encrypted=url_row[2]
+    )
+    if not isinstance(url_val, str) or not url_val.strip():
+        return _AuditSettingsSnapshot(sink=sink, url_value=url_val)
+    return _AuditSettingsSnapshot(
+        sink=sink,
+        url_value=url_val,
+        ancillary=tuple(r for r in rows if r[0] != "audit_webhook_url"),
+    )
 
-    def _decode(key: str) -> Any:
-        nonlocal encryption_key
-        value_bytes, is_encrypted = raw[key]
-        if is_encrypted:
-            if encryption_key is None:
-                encryption_key = get_db_encryption_key()
-            try:
-                value_bytes = decrypt_value(value_bytes, key=encryption_key)
-            except (InvalidToken, ValueError) as exc:
-                if sink != "platform":
-                    raise
-                logger.warning(
-                    "Failed to decrypt platform audit setting",
-                    key=key,
-                    error=redact_sensitive_text(str(exc), redact_emails=True),
-                )
-                return None
-        return orjson.loads(value_bytes)
 
-    url_val = _decode("audit_webhook_url")
-    decoded: _AuditSettingsSnapshot = {"audit_webhook_url": url_val}
-    if isinstance(url_val, str) and url_val.strip():
-        for key in raw:
-            if key != "audit_webhook_url":
-                decoded[key] = _decode(key)
-    return decoded
+async def _fetch_org_audit_rows(
+    session: AsyncSession, organization_id: OrganizationID
+) -> Sequence[tuple[str, bytes, bool]]:
+    stmt = select(
+        OrganizationSetting.key,
+        OrganizationSetting.value,
+        OrganizationSetting.is_encrypted,
+    ).where(
+        OrganizationSetting.organization_id == organization_id,
+        OrganizationSetting.key.in_(_AUDIT_WEBHOOK_KEYS),
+    )
+    return (await session.execute(stmt)).tuples().all()
+
+
+async def _fetch_default_org_audit_settings() -> _AuditSettingsSnapshot:
+    """Resolve the default org and read its audit settings in one audit session."""
+    async with get_async_session_audit_context_manager() as session:
+        org_id = (
+            await session.execute(
+                select(Organization.id).order_by(Organization.created_at).limit(1)
+            )
+        ).scalar_one_or_none()
+        if org_id is None:
+            return _AuditSettingsSnapshot(sink="organization", url_value=None)
+        rows = await _fetch_org_audit_rows(session, org_id)
+    return _snapshot_from_rows("organization", rows)
 
 
 @alru_cache(ttl=30)
 async def _get_audit_settings_cached(
-    sink: AuditSink,
-    organization_id: OrganizationID | None,
+    sink: AuditSink, organization_id: OrganizationID | None
 ) -> _AuditSettingsSnapshot:
-    """Load and cache all five audit_webhook_* settings per (sink, org).
-
-    Uses the dedicated audit pool with an RLS-bypass session so callers holding
-    main- or auth-pool connections never contend on the settings read.
-    ``organization_id`` is passed explicitly in both the query and cache key,
-    never read from ambient context.
-    """
+    """Load and cache all five audit_webhook_* settings per (sink, org)."""
     logger.debug("Audit setting cache miss", sink=sink)
     if sink == "organization" and organization_id is None:
-        return {}
-    stmt = (
-        select(
-            PlatformSetting.key, PlatformSetting.value, PlatformSetting.is_encrypted
-        ).where(PlatformSetting.key.in_(_AUDIT_WEBHOOK_KEYS))
-        if sink == "platform"
-        else select(
-            OrganizationSetting.key,
-            OrganizationSetting.value,
-            OrganizationSetting.is_encrypted,
-        ).where(
-            OrganizationSetting.organization_id == organization_id,
-            OrganizationSetting.key.in_(_AUDIT_WEBHOOK_KEYS),
-        )
-    )
+        return _AuditSettingsSnapshot(sink=sink, url_value=None)
     async with get_async_session_audit_context_manager() as session:
-        rows = (await session.execute(stmt)).tuples().all()
-    return _decode_audit_settings_rows(sink, rows)
+        if sink == "platform":
+            stmt = select(
+                PlatformSetting.key, PlatformSetting.value, PlatformSetting.is_encrypted
+            ).where(PlatformSetting.key.in_(_AUDIT_WEBHOOK_KEYS))
+            rows = (await session.execute(stmt)).tuples().all()
+        else:
+            if organization_id is None:
+                return _AuditSettingsSnapshot(sink=sink, url_value=None)
+            rows = await _fetch_org_audit_rows(session, organization_id)
+    return _snapshot_from_rows(sink, rows)
 
 
-def clear_audit_setting_cache() -> None:
+def clear_audit_setting_cache(
+    *,
+    sink: AuditSink | None = None,
+    organization_id: OrganizationID | None = None,
+) -> None:
     """Make committed audit setting changes visible to the next event."""
-    _get_audit_settings_cached.cache_clear()
+    if sink == "platform":
+        _get_audit_settings_cached.cache_invalidate("platform", None)
+    elif sink == "organization" and organization_id is not None:
+        _get_audit_settings_cached.cache_invalidate("organization", organization_id)
+    else:
+        _get_audit_settings_cached.cache_clear()
 
 
 _AUDIT_WEBHOOK_TEST_TIMEOUT_SECONDS = 5.0
@@ -333,6 +363,21 @@ class AuditService(BaseService):
     service_name = "audit"
     role: AuditableRole | None
 
+    def _init_audit_state(
+        self,
+        role: AuditableRole | None,
+        audit_sink: AuditSink | None,
+        *,
+        has_session: bool,
+    ) -> None:
+        self.role = role or ctx_role.get()
+        self.audit_sink = audit_sink or (
+            "platform" if isinstance(self.role, PlatformRole) else "organization"
+        )
+        self._has_session = has_session
+        self._event_snapshot: _AuditSettingsSnapshot | None = None
+        self._last_actor_label: str | None = None
+
     def __init__(
         self,
         session: AsyncSession,
@@ -341,13 +386,7 @@ class AuditService(BaseService):
         audit_sink: AuditSink | None = None,
     ):
         super().__init__(session)
-        self.role = role or ctx_role.get()
-        self.audit_sink = audit_sink or (
-            "platform" if isinstance(self.role, PlatformRole) else "organization"
-        )
-        self._has_session = True
-        self._last_actor_label: str | None = None
-        # Don't require organization_id - platform ops won't have one
+        self._init_audit_state(role, audit_sink, has_session=True)
 
     @classmethod
     def without_session(
@@ -356,19 +395,10 @@ class AuditService(BaseService):
         *,
         audit_sink: AuditSink | None = None,
     ) -> Self:
-        """Create an AuditService without a main-pool database session.
-
-        Settings are read on the dedicated audit pool; actor-label lookups are
-        skipped because no request session is held.
-        """
+        """Create an AuditService without a main-pool session (audit pool only)."""
         svc = cls.__new__(cls)
         svc.logger = logger.bind(service=cls.service_name)
-        svc.role = role or ctx_role.get()
-        svc.audit_sink = audit_sink or (
-            "platform" if isinstance(svc.role, PlatformRole) else "organization"
-        )
-        svc._has_session = False
-        svc._last_actor_label = None
+        svc._init_audit_state(role, audit_sink, has_session=False)
         return svc
 
     @classmethod
@@ -391,34 +421,39 @@ class AuditService(BaseService):
             async with get_async_session_context_manager() as session:
                 yield cls(session, role=role, audit_sink=audit_sink)
 
+    async def _get_audit_snapshot(self) -> _AuditSettingsSnapshot:
+        """Return one consistent settings snapshot for the current event."""
+        if self._event_snapshot is not None:
+            return self._event_snapshot
+        if self.audit_sink == "organization":
+            if not isinstance(self.role, Role):
+                snapshot = _AuditSettingsSnapshot(sink="organization", url_value=None)
+            elif self.role.organization_id is None:
+                snapshot = await _fetch_default_org_audit_settings()
+            else:
+                snapshot = await _get_audit_settings_cached(
+                    "organization", self.role.organization_id
+                )
+        else:
+            snapshot = await _get_audit_settings_cached("platform", None)
+        self._event_snapshot = snapshot
+        return snapshot
+
     async def _get_audit_setting(self, key: str, *, default: Any = None) -> Any | None:
-        """Fetch an audit setting from the active audit sink (30s TTL cache).
-
-        Keyed on (sink, org) so platform and per-org configs never share an
-        entry. The cache runs on the dedicated audit pool, so this stays safe
-        inside a live request session.
-        """
-        if self.audit_sink == "organization" and (
-            isinstance(self.role, Role) and self.role.organization_id is None
-        ):
-            # Rare org-sink role without an org id: skip the cache and let
-            # get_setting resolve the default org, preserving prior semantics.
-            from tracecat.settings.service import get_setting
-
-            return await get_setting(
-                key,
-                role=self.role,
-                session=self.session if self._has_session else None,
-                default=default,
+        """Fetch an audit setting from the active event's snapshot."""
+        snapshot = await self._get_audit_snapshot()
+        if key == "audit_webhook_url":
+            value = snapshot.url_value
+        else:
+            raw = next(
+                ((v, e) for k, v, e in snapshot.ancillary if k == key),
+                None,
             )
-
-        organization_id = (
-            self.role.organization_id
-            if self.audit_sink == "organization" and isinstance(self.role, Role)
-            else None
-        )
-        snapshot = await _get_audit_settings_cached(self.audit_sink, organization_id)
-        value = snapshot.get(key)
+            value = (
+                _decode_audit_value(snapshot.sink, key, raw[0], is_encrypted=raw[1])
+                if raw is not None
+                else None
+            )
         return default if value is None and default is not None else value
 
     async def _get_webhook_url(self) -> str | None:
@@ -428,7 +463,7 @@ class AuditService(BaseService):
         1. `AUDIT_WEBHOOK_URL` env var
         2. Organization setting `audit_webhook_url`
         """
-
+        self._event_snapshot = None
         value = await self._get_audit_setting("audit_webhook_url")
         if value is None:
             return None
@@ -806,9 +841,11 @@ class AuditService(BaseService):
             )
             return
 
+        self._event_snapshot = None
         self._last_actor_label = None
         webhook_url = await self._get_webhook_url()
         if not webhook_url:
+            self._event_snapshot = None
             self.logger.debug("Skipping audit log", reason="webhook_unconfigured")
             return
 
@@ -835,6 +872,7 @@ class AuditService(BaseService):
             data=sanitize_audit_metadata(data),
         )
         await self._post_event(webhook_url=webhook_url, payload=payload)
+        self._event_snapshot = None
         self.logger.debug(
             "Streamed audit event", resource_type=resource_type, action=action
         )

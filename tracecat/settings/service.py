@@ -291,7 +291,9 @@ class SettingsService(BaseOrgService):
         setting = await self._create_org_setting(params)
         await self._commit_settings()
         if params.key in AUDIT_SETTINGS_KEYS:
-            clear_audit_setting_cache()
+            clear_audit_setting_cache(
+                sink="organization", organization_id=self.organization_id
+            )
         return setting
 
     async def _update_setting(
@@ -337,7 +339,9 @@ class SettingsService(BaseOrgService):
         self.session.add(updated_setting)
         await self.session.commit()
         if setting.key in AUDIT_SETTINGS_KEYS:
-            clear_audit_setting_cache()
+            clear_audit_setting_cache(
+                sink="organization", organization_id=self.organization_id
+            )
         await self.session.refresh(updated_setting)
         return updated_setting
 
@@ -353,7 +357,9 @@ class SettingsService(BaseOrgService):
         await self.session.delete(setting)
         await self.session.commit()
         if setting.key in AUDIT_SETTINGS_KEYS:
-            clear_audit_setting_cache()
+            clear_audit_setting_cache(
+                sink="organization", organization_id=self.organization_id
+            )
 
     # Grouped settings
 
@@ -459,7 +465,9 @@ class SettingsService(BaseOrgService):
             )
             resolved = AuditSettingsUpdate.model_validate(update_data)
         await self._update_grouped_settings(audit_settings, resolved)
-        clear_audit_setting_cache()
+        clear_audit_setting_cache(
+            sink="organization", organization_id=self.organization_id
+        )
 
     @require_scope("org:settings:update")
     @audit_log(resource_type="organization_setting", action="update")

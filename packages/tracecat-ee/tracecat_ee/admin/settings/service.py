@@ -219,7 +219,7 @@ class AdminSettingsService(BasePlatformService):
         for key, value in updates.items():
             await self._upsert_setting(key, value)
         await self.session.commit()
-        clear_audit_setting_cache()
+        clear_audit_setting_cache(sink="platform")
         return await self.get_audit_settings()
 
     async def get_registry_settings(self) -> PlatformRegistrySettingsRead:

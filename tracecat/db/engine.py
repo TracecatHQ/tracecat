@@ -637,30 +637,16 @@ def get_async_session_bypass_rls_context_manager() -> (
     return contextlib.asynccontextmanager(get_async_session_bypass_rls)()
 
 
-async def get_async_session_audit() -> AsyncGenerator[AsyncSession, None]:
-    """Get a short-lived RLS-bypass session from the audit settings pool.
-
-    Only audit settings lookups may use this pool; callers holding an audit
-    connection must never acquire any other database connection.
-    """
+@contextlib.asynccontextmanager
+async def get_async_session_audit_context_manager() -> AsyncGenerator[
+    AsyncSession, None
+]:
+    """Get a short-lived RLS-bypass session from the audit settings pool."""
     async with AsyncSession(
         get_async_audit_engine(), expire_on_commit=False
     ) as session:
-        await set_rls_context(
-            session,
-            org_id=None,
-            workspace_id=None,
-            user_id=None,
-            bypass=True,
-        )
+        await set_rls_context(session, None, None, bypass=True)
         yield session
-
-
-def get_async_session_audit_context_manager() -> contextlib.AbstractAsyncContextManager[
-    AsyncSession
-]:
-    """Get a context manager for a short-lived audit-pool RLS-bypass session."""
-    return contextlib.asynccontextmanager(get_async_session_audit)()
 
 
 def get_async_session_auth_context_manager() -> contextlib.AbstractAsyncContextManager[

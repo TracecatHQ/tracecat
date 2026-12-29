@@ -15,7 +15,6 @@ import httpx
 import orjson
 import pytest
 import respx
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import wait_none
@@ -270,50 +269,6 @@ async def test_audit_log_result_derivation_failure_is_non_fatal(
         AuditEventStatus.SUCCESS,
     ]
     assert events[-1]["data"] == {"changed_fields": ["status"]}
-
-
-@pytest.mark.anyio
-async def test_audit_log_failure_uses_fresh_session_after_abort(
-    monkeypatch: pytest.MonkeyPatch,
-    role: Role,
-    session: AsyncSession,
-) -> None:
-    delivered: list[tuple[AsyncSession | None, AuditEventStatus]] = []
-
-    async def get_webhook_url(_self: AuditService) -> str:
-        return "https://example.com/audit"
-
-    async def get_actor_label(_self: AuditService) -> str:
-        return "user@example.com"
-
-    async def post_event(
-        self: AuditService, *, webhook_url: str, payload: AuditEvent
-    ) -> None:
-        assert webhook_url == "https://example.com/audit"
-        delivered.append((self.session if self._has_session else None, payload.status))
-
-    class FailingService(_AuditedService):
-        @audit_log(
-            resource_type="workflow",
-            action="update",
-        )
-        async def fail_after_aborting_session(self, workflow_id: uuid.UUID) -> None:
-            await self.session.execute(text("SELECT 1 / 0"))
-
-    monkeypatch.setattr(AuditService, "_get_webhook_url", get_webhook_url)
-    monkeypatch.setattr(AuditService, "_get_actor_label", get_actor_label)
-    monkeypatch.setattr(AuditService, "_post_event", post_event)
-
-    service = FailingService(session, role)
-    with pytest.raises(SQLAlchemyError):
-        await service.fail_after_aborting_session(uuid.uuid4())
-
-    assert [status for _, status in delivered] == [
-        AuditEventStatus.ATTEMPT,
-        AuditEventStatus.FAILURE,
-    ]
-    assert delivered[0][0] is session
-    assert delivered[1][0] is not session
 
 
 @pytest.mark.anyio
@@ -900,23 +855,28 @@ async def test_audit_setting_cache_separates_sinks_and_orgs(
         fake_audit_session,
     )
 
-    assert (
-        await platform_service._get_webhook_url()
-        == "https://platform.example.com/audit"
-    )
-    assert (
-        await make_org_service(org_a)._get_webhook_url()
-        == "https://org-a.example.com/audit"
-    )
-    assert (
-        await make_org_service(org_b)._get_webhook_url()
-        == "https://org-b.example.com/audit"
-    )
-    # Second reads hit the cache (no additional DB queries).
-    assert (
-        await make_org_service(org_a)._get_webhook_url()
-        == "https://org-a.example.com/audit"
-    )
+    # Even with ctx_role bound to org_a, org_b must still read org_b's settings.
+    token = ctx_role.set(make_org_service(org_a).role)  # ty: ignore[invalid-argument-type] -- make_org_service binds a Role
+    try:
+        assert (
+            await platform_service._get_webhook_url()
+            == "https://platform.example.com/audit"
+        )
+        assert (
+            await make_org_service(org_b)._get_webhook_url()
+            == "https://org-b.example.com/audit"
+        )
+        assert (
+            await make_org_service(org_a)._get_webhook_url()
+            == "https://org-a.example.com/audit"
+        )
+        # Second reads hit the cache (no additional DB queries).
+        assert (
+            await make_org_service(org_a)._get_webhook_url()
+            == "https://org-a.example.com/audit"
+        )
+    finally:
+        ctx_role.reset(token)
     assert query_count == 3
 
 
