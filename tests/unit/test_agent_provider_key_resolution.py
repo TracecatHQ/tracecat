@@ -661,9 +661,8 @@ async def test_catalog_run_stops_at_the_first_binding_found(
         with pytest.raises(
             AgentProviderKeyRequiredError,
             match=(
-                "This agent preset blocks the workspace's and the organization's "
-                "OpenAI credentials. Ask an organization admin to bind a key for "
-                "OpenAI to this agent preset."
+                "This agent preset doesn't have OpenAI credentials configured. "
+                "Ask an organization admin to add a key for it."
             ),
         ):
             await resolving

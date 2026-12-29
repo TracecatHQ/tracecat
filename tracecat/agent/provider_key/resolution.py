@@ -257,17 +257,12 @@ async def _resolve_without_row(
 
 
 def _blocked(bound: BoundKeyLookup, provider: str) -> AgentProviderKeyRequiredError:
-    # A preset's block also hides the workspace's key.
-    target, hidden = (
-        ("agent preset", "workspace's and the organization's")
-        if bound.bound_to_preset
-        else ("workspace", "organization's default")
-    )
+    target = "agent preset" if bound.bound_to_preset else "workspace"
     config = PROVIDER_CREDENTIAL_CONFIGS.get(provider)
     label = config.label if config is not None else provider
     return AgentProviderKeyRequiredError(
-        f"This {target} blocks the {hidden} {label} credentials. Ask an "
-        f"organization admin to bind a key for {label} to this {target}."
+        f"This {target} doesn't have {label} credentials configured. "
+        "Ask an organization admin to add a key for it."
     )
 
 
