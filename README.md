@@ -4,15 +4,14 @@
     <source media="(prefers-color-scheme: light)" srcset="img/banner-light.svg">
     <img src="img/banner-light.svg" alt="The AI-native security automation platform." width="85%">
   </picture>
-  <p align="center">
-    The agentic security automation platform.
-  </p>
+  <h1 align="center">The agentic security automation platform.</h1>
 
   <br>
 </div>
 
 <div align="center">
 
+[![Docs](https://img.shields.io/badge/Docs-docs.tracecat.com-6E7ED8?style=for-the-badge&logo=readthedocs&logoColor=white)](https://docs.tracecat.com)
 ![Commits](https://img.shields.io/github/commit-activity/m/TracecatHQ/tracecat?style=for-the-badge&logo=github&color=6E7ED8)
 ![License](https://img.shields.io/badge/License-AGPL%203.0-6E7ED8?style=for-the-badge&logo=agpl)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/H4XZwsYzY4)
@@ -21,7 +20,7 @@
 
 ## Introduction
 
-[Tracecat](https://tracecat.com) is the open source security automation platform for teams and AI agents. A unified platform with everything AI-native security teams need to build agents and automate cyber defense.
+[Tracecat](https://tracecat.com) is the open source security automation platform for teams and AI agents. A unified agentic SOAR, agent builder, and case management platform for AI-native security teams to automate cyber defense. Comes with 100+ out-of-the-box incident response agents and workflows mapped to MITRE D3FEND.
 
 ## Core Features
 
@@ -55,7 +54,7 @@
     </td>
     <td width="50%" valign="top">
       <img src="img/readme/integrations.gif" alt="Tracecat credentials, OAuth integrations, and the hosted MCP server catalog" width="100%"/>
-      <p align="center"><b>Integrations</b> — 100+ pre-built connectors and 50+ hosted MCP servers for security tools</p>
+      <p align="center"><b>Integrations</b> — 190+ pre-built connectors (CrowdStrike, Microsoft Sentinel, Splunk, Okta, VirusTotal, Jira, Slack, AWS, and more) and 50+ hosted MCP servers for security tools</p>
     </td>
   </tr>
 </table>
