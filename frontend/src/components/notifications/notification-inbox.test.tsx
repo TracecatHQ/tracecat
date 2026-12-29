@@ -195,4 +195,24 @@ describe("NotificationInbox", () => {
       screen.getByRole("button", { name: "Toggle Sidebar" })
     ).toBeInTheDocument()
   })
+
+  it("supports arrow-key navigation across filter tabs and row context menu", async () => {
+    const user = userEvent.setup()
+    renderInbox()
+
+    const allTab = screen.getByRole("tab", { name: "All" })
+    act(() => allTab.focus())
+    await user.keyboard("{ArrowRight}")
+
+    expect(screen.getByRole("tab", { name: /Unread/i })).toHaveFocus()
+
+    fireEvent.contextMenu(screen.getByText("Please review case 42"))
+
+    expect(
+      await screen.findByRole("menuitem", { name: "Mark read" })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("menuitem", { name: "Archive" })
+    ).toBeInTheDocument()
+  })
 })

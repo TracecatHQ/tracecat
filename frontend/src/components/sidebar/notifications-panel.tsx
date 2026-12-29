@@ -17,6 +17,12 @@ import {
   useNotificationInboxState,
 } from "@/components/notifications/notification-inbox-context"
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -28,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { SidebarContent } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Tooltip,
   TooltipContent,
@@ -51,6 +58,13 @@ const FILTER_TABS: { value: InboxFilter; label: string }[] = [
 
 const HEADER_ACTION_CLASS =
   "relative flex size-7 items-center justify-center rounded-md text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5"
+
+function toInboxFilter(value: string): InboxFilter {
+  if (value === "unread" || value === "archived") {
+    return value
+  }
+  return "all"
+}
 
 function compactTimeAgo(date: Date): string {
   return shortTimeAgo(date).replace(/ ago$/, "")
@@ -224,26 +238,20 @@ export function NotificationsPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div
-        role="tablist"
-        aria-label="Notification filter"
-        className="flex shrink-0 items-center gap-1 pl-3 pr-2 pb-2"
+      <Tabs
+        value={filter}
+        onValueChange={(next) => setFilter(toInboxFilter(next))}
       >
-        {FILTER_TABS.map((tab) => {
-          const active = filter === tab.value
-          return (
-            <button
+        <TabsList
+          aria-label="Notification filter"
+          className="flex h-auto shrink-0 items-center justify-start gap-1 bg-transparent pb-2 pl-3 pr-2 pt-0"
+        >
+          {FILTER_TABS.map((tab) => (
+            <TabsTrigger
               key={tab.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setFilter(tab.value)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring",
-                active
-                  ? "bg-sidebar-accent font-medium text-sidebar-foreground"
-                  : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-              )}
+              value={tab.value}
+              disableUnderline
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring data-[state=active]:bg-sidebar-accent data-[state=active]:font-medium data-[state=active]:text-sidebar-foreground"
             >
               <span>{tab.label}</span>
               {tab.value === "unread" && unreadCount > 0 ? (
@@ -251,10 +259,10 @@ export function NotificationsPanel() {
                   {unreadCount > 99 ? "99+" : unreadCount}
                 </span>
               ) : null}
-            </button>
-          )
-        })}
-      </div>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
       <SidebarContent className="px-2 pb-2">
         {isLoading ? (
           <div className="space-y-2 px-1" aria-label="Loading notifications">
@@ -328,74 +336,96 @@ function NotificationRow({
     .join(" · ")
 
   return (
-    <li className="group/notification relative">
-      <button
-        type="button"
-        onClick={onSelect}
-        className={cn(
-          "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring",
-          isSelected ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
-        )}
-      >
-        <span
-          role={unread ? "img" : undefined}
-          aria-label={unread ? "Unread" : undefined}
-          aria-hidden={unread ? undefined : true}
-          title={unread ? "Unread" : undefined}
-          className={cn(
-            "mt-1.5 size-1.5 shrink-0 rounded-full",
-            unread ? "bg-violet-500" : "bg-muted-foreground/35"
-          )}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <li className="group/notification relative">
+          <button
+            type="button"
+            onClick={onSelect}
+            className={cn(
+              "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring",
+              isSelected ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
+            )}
+          >
             <span
+              role={unread ? "img" : undefined}
+              aria-label={unread ? "Unread" : undefined}
+              aria-hidden={unread ? undefined : true}
+              title={unread ? "Unread" : undefined}
               className={cn(
-                "line-clamp-2 text-[13px] leading-snug",
-                unread
-                  ? "font-medium text-sidebar-foreground"
-                  : "font-normal text-sidebar-foreground/75"
+                "mt-1.5 size-1.5 shrink-0 rounded-full",
+                unread ? "bg-violet-500" : "bg-muted-foreground/35"
               )}
-            >
-              {item.title}
-            </span>
-            <span className="flex shrink-0 items-center gap-1.5 pt-0.5 text-[11px] tabular-nums text-muted-foreground group-hover/notification:invisible group-focus-within/notification:invisible">
-              <span>{compactTimeAgo(new Date(item.created_at))}</span>
-              {unread ? (
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
                 <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full bg-violet-500"
-                />
+                  className={cn(
+                    "line-clamp-2 text-[13px] leading-snug",
+                    unread
+                      ? "font-medium text-sidebar-foreground"
+                      : "font-normal text-sidebar-foreground/75"
+                  )}
+                >
+                  {item.title}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 pt-0.5 text-[11px] tabular-nums text-muted-foreground group-hover/notification:invisible group-focus-within/notification:invisible">
+                  <span>{compactTimeAgo(new Date(item.created_at))}</span>
+                  {unread ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 rounded-full bg-violet-500"
+                    />
+                  ) : null}
+                </span>
+              </div>
+              {item.body ? (
+                <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
+                  {item.body}
+                </p>
               ) : null}
-            </span>
+              {metadata ? (
+                <p className="mt-1 truncate text-xs text-muted-foreground/75">
+                  {metadata}
+                </p>
+              ) : null}
+            </div>
+          </button>
+          <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-0.5 rounded-md border border-sidebar-border bg-sidebar p-0.5 opacity-0 transition-opacity group-hover/notification:pointer-events-auto group-hover/notification:opacity-100 group-focus-within/notification:pointer-events-auto group-focus-within/notification:opacity-100">
+            <QuickActionButton
+              label={item.read_at ? "Mark unread" : "Mark read"}
+              onClick={onToggleRead}
+            >
+              {item.read_at ? <MailIcon /> : <MailOpenIcon />}
+            </QuickActionButton>
+            <QuickActionButton
+              label={item.archived_at ? "Restore" : "Archive"}
+              onClick={onToggleArchived}
+            >
+              {item.archived_at ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+            </QuickActionButton>
           </div>
-          {item.body ? (
-            <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
-              {item.body}
-            </p>
-          ) : null}
-          {metadata ? (
-            <p className="mt-1 truncate text-xs text-muted-foreground/75">
-              {metadata}
-            </p>
-          ) : null}
-        </div>
-      </button>
-      <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-0.5 rounded-md border border-sidebar-border bg-sidebar p-0.5 opacity-0 transition-opacity group-hover/notification:pointer-events-auto group-hover/notification:opacity-100 group-focus-within/notification:pointer-events-auto group-focus-within/notification:opacity-100">
-        <QuickActionButton
-          label={item.read_at ? "Mark unread" : "Mark read"}
-          onClick={onToggleRead}
-        >
-          {item.read_at ? <MailIcon /> : <MailOpenIcon />}
-        </QuickActionButton>
-        <QuickActionButton
-          label={item.archived_at ? "Restore" : "Archive"}
-          onClick={onToggleArchived}
-        >
-          {item.archived_at ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-        </QuickActionButton>
-      </div>
-    </li>
+        </li>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-44">
+        <ContextMenuItem className="gap-2 text-xs" onSelect={onToggleRead}>
+          {item.read_at ? (
+            <MailIcon className="size-3.5" />
+          ) : (
+            <MailOpenIcon className="size-3.5" />
+          )}
+          {item.read_at ? "Mark unread" : "Mark read"}
+        </ContextMenuItem>
+        <ContextMenuItem className="gap-2 text-xs" onSelect={onToggleArchived}>
+          {item.archived_at ? (
+            <ArchiveRestoreIcon className="size-3.5" />
+          ) : (
+            <ArchiveIcon className="size-3.5" />
+          )}
+          {item.archived_at ? "Restore" : "Archive"}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
