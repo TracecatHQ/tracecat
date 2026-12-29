@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
-from typing import Annotated, Any, Iterable, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from typing_extensions import Doc
@@ -28,12 +28,15 @@ class SplunkKVStoreError(RuntimeError):
     """Raised when a Splunk KV Store operation fails."""
 
 
-def _iter_csv_rows(csv_text: str) -> Iterable[dict[str, str]]:
-    reader = csv.DictReader(io.StringIO(csv_text))
+def _read_csv_rows(csv_text: str) -> list[dict[str, str]]:
+    # Parse everything up front so a bad CSV fails before Splunk is changed.
+    # Excel writes a UTF-8 byte order mark that would stick to the first column.
+    reader = csv.DictReader(io.StringIO(csv_text.removeprefix("\ufeff")))
     if not reader.fieldnames:
         msg = "CSV is missing a header row."
         raise ValueError(msg)
 
+    rows: list[dict[str, str]] = []
     for row in reader:
         if row is None:
             continue
@@ -42,7 +45,8 @@ def _iter_csv_rows(csv_text: str) -> Iterable[dict[str, str]]:
         if not any(value for value in row.values() if value is not None):
             continue
 
-        yield {key: value or "" for key, value in row.items()}
+        rows.append({key: value or "" for key, value in row.items()})
+    return rows
 
 
 def _raise_for_status(response: httpx.Response, action: str) -> None:
@@ -223,7 +227,7 @@ async def upload_csv_to_kv_collection(
 
     token = secrets.get("SPLUNK_API_KEY")
     csv_text = await _download_csv(csv_url, headers=csv_headers, verify_ssl=verify_ssl)
-    rows = _iter_csv_rows(csv_text)
+    rows = _read_csv_rows(csv_text)
 
     common_headers = {
         "Authorization": f"Bearer {token}",
