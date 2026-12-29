@@ -173,7 +173,7 @@ export function ProviderKeysSection({
           <h4 className="text-sm font-semibold">Keys</h4>
           <p className="text-xs text-muted-foreground">
             The default key is used by workspaces and presets that have no key
-            assigned and do not block it.
+            assigned and are not set to None.
           </p>
         </div>
         <Button

@@ -220,7 +220,7 @@ function WorkspaceAccessDetail({
           binding.key_id ? data.keysById.get(binding.key_id) : null
         )
       const presetKeys = presetBound.map((key) =>
-        key === null ? "Default blocked" : (key?.name ?? "")
+        key === null ? "None" : (key?.name ?? "")
       )
       const presetRepairs = presetBound.filter(
         (key) => key?.is_corrupted
@@ -421,8 +421,7 @@ function WorkspaceAccessDetail({
       </div>
       <div className="flex items-center justify-between gap-4">
         <p className="text-xs text-muted-foreground">
-          Select a provider to set its workspace and preset keys, or to block
-          the organization&apos;s credentials there.
+          Select a provider to choose which key its workspace and presets use.
         </p>
         {expanded.length ? (
           <Button size="sm" variant="ghost" onClick={() => setExpanded([])}>
@@ -499,7 +498,7 @@ function RouteKey({ route }: { route: ProviderRoute }) {
   if (route.missing) {
     let label = "Missing key"
     if (key.source === "blocked") {
-      label = "Default blocked"
+      label = "None"
     } else if (route.presetKeys.length) {
       label = "Preset keys only"
     }
@@ -510,11 +509,7 @@ function RouteKey({ route }: { route: ProviderRoute }) {
     )
   }
   if (key.source === "blocked") {
-    return (
-      <span className="truncate text-xs text-muted-foreground">
-        Default blocked
-      </span>
-    )
+    return <span className="truncate text-xs text-muted-foreground">None</span>
   }
   if (key.source === "workspace" && key.key) {
     return <span className="truncate text-xs font-medium">{key.key.name}</span>

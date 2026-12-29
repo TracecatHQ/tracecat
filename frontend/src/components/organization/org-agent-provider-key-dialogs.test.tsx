@@ -193,21 +193,21 @@ describe("DeleteProviderKeyDialog", () => {
     )
   }
 
-  it("says the bound workspaces and presets stay blocked, and lists them", () => {
+  it("says the bound workspaces and presets are set to None, and lists them", () => {
     renderDelete([binding("b-1", null), binding("b-2", "preset-1")])
 
     expect(
       screen.getByText(
-        "The workspaces and agent presets below will be blocked from using the organization's default Anthropic credentials. Agents that use this key may fail until an organization admin binds another key or removes the block."
+        "The workspaces and agent presets below will be set to None and won't use the organization's default Anthropic credentials. Agents that use this key may fail until an organization admin picks another key or the default."
       )
     ).toBeInTheDocument()
     expect(screen.getByText("Detection")).toBeInTheDocument()
     expect(screen.getByText("Triage agent")).toBeInTheDocument()
   })
 
-  it("leaves the blocking sentence out when the key is not bound", () => {
+  it("leaves the None sentence out when the key is not bound", () => {
     renderDelete([])
 
-    expect(screen.queryByText(/will be blocked/)).toBeNull()
+    expect(screen.queryByText(/will be set to None/)).toBeNull()
   })
 })

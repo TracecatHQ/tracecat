@@ -65,7 +65,6 @@ import { getApiErrorDetail } from "@/lib/errors"
 import { useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
 
-const ORG_CREDENTIALS = "Organization credentials"
 // Select items need a non-empty value; this one stands for "no key".
 const NO_KEY = "__none__"
 
@@ -281,7 +280,7 @@ export function DeleteProviderKeyDialog({
           <AlertDialogTitle>Delete {providerKey.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             {keyBindings.length
-              ? `The workspaces and agent presets below will be blocked from using the organization's default ${providerLabel} credentials. Agents that use this key may fail until an organization admin binds another key or removes the block.`
+              ? `The workspaces and agent presets below will be set to None and won't use the organization's default ${providerLabel} credentials. Agents that use this key may fail until an organization admin picks another key or the default.`
               : "This key is not bound to any workspace or agent preset."}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -429,13 +428,13 @@ function KeyAssignmentsForm({
   function currentKeyLabel(target: KeyTarget): string {
     const binding = findBinding(bindings, target, provider)
     if (binding && !binding.key_id) {
-      return "Default blocked"
+      return "None"
     }
     const key = binding?.key_id ? keysById.get(binding.key_id) : undefined
     if (key) {
       return key.name
     }
-    return target.presetId ? "Follows workspace" : "No key"
+    return target.presetId ? "Follows workspace" : "Organization default"
   }
 
   async function handleSave() {
@@ -682,15 +681,15 @@ function WorkspaceProviderKeysForm({
   })
 
   const fallbackLabel = defaultConfigured
-    ? `Use default · ${ORG_CREDENTIALS}`
-    : "Unset · no organization credentials"
-  let inheritLabel = "Unset · runs fail"
+    ? "Use organization default"
+    : "Use organization default · not set up"
+  let inheritLabel = "Use workspace setting · not set up"
   if (workspaceKey.source === "workspace" && workspaceKey.key) {
-    inheritLabel = `Workspace · ${workspaceKey.key.name}`
+    inheritLabel = `Use workspace setting · ${workspaceKey.key.name}`
   } else if (workspaceKey.source === "default") {
-    inheritLabel = `Default · ${ORG_CREDENTIALS}`
+    inheritLabel = "Use workspace setting · Organization default"
   } else if (workspaceKey.source === "blocked") {
-    inheritLabel = "Workspace blocks default · runs fail"
+    inheritLabel = "Use workspace setting · None"
   }
 
   let preview: string
@@ -699,10 +698,9 @@ function WorkspaceProviderKeysForm({
   } else if (workspaceKey.source === "workspace" && workspaceKey.key) {
     preview = `Runs use ${workspaceKey.key.name} from the workspace.`
   } else if (workspaceKey.source === "default") {
-    preview = `Runs use ${ORG_CREDENTIALS} by default.`
+    preview = "Runs use the organization's default credentials."
   } else if (workspaceKey.source === "blocked") {
-    preview =
-      "The workspace blocks the organization's credentials. Runs without a preset key fail."
+    preview = "The workspace is set to None. Runs without a preset key fail."
   } else {
     preview = "Runs without a preset key fail."
   }
@@ -780,12 +778,7 @@ function WorkspaceProviderKeysForm({
         </div>
         <div className="space-y-2">
           <Label>Workspace key</Label>
-          {keySelect(
-            workspaceTarget,
-            fallbackLabel,
-            `Block ${ORG_CREDENTIALS.toLowerCase()}`,
-            "Workspace key"
-          )}
+          {keySelect(workspaceTarget, fallbackLabel, "None", "Workspace key")}
           <p className="text-xs text-muted-foreground">
             {usableKeys.length
               ? `${plural(usableKeys.length, "named key")} available.`
@@ -815,7 +808,7 @@ function WorkspaceProviderKeysForm({
                     {keySelect(
                       target,
                       inheritLabel,
-                      "Block workspace and default keys",
+                      "None",
                       `Key for ${preset.name}`
                     )}
                   </div>
