@@ -15,8 +15,8 @@ from fastapi import HTTPException
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.audit.enums import AuditEventStatus
-from tracecat.audit.service import AuditService, _AuditSettingsSnapshot
-from tracecat.audit.types import AuditEvent
+from tracecat.audit.service import AuditService
+from tracecat.audit.types import AuditEvent, AuditSettingsSnapshot
 from tracecat.auth.types import Role
 from tracecat.contexts import RequestAuditContext, ctx_request_audit, ctx_role
 from tracecat.db.models import WebhookApiKey
@@ -148,8 +148,8 @@ def _capture_events(
     wire_events: list[dict[str, object]] | None = None,
 ) -> None:
     class CaptureAuditService(AuditService):
-        async def _get_audit_snapshot(self) -> _AuditSettingsSnapshot:
-            return _AuditSettingsSnapshot(sink=self.audit_sink, url_value=_WEBHOOK_URL)
+        async def _get_audit_snapshot(self) -> AuditSettingsSnapshot:
+            return AuditSettingsSnapshot(sink=self.audit_sink, url_value=_WEBHOOK_URL)
 
         async def _get_actor_label(self) -> str:
             return _ACTOR_LABEL
@@ -159,7 +159,7 @@ def _capture_events(
             *,
             webhook_url: str,
             payload: AuditEvent,
-            snapshot: _AuditSettingsSnapshot | None = None,
+            snapshot: AuditSettingsSnapshot,
         ) -> None:
             del snapshot
             assert webhook_url == _WEBHOOK_URL

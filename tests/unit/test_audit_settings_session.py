@@ -105,14 +105,17 @@ def _svc(role: Role | PlatformRole) -> AuditService:
     return AuditService.without_session(role=role)
 
 
+async def _url(role: Role | PlatformRole) -> Any:
+    return (await _svc(role)._get_audit_snapshot()).url_value
+
+
 async def _emit(
     role: Role | PlatformRole,
     *,
     rtype: Literal["workflow", "platform_setting"] = "workflow",
-    actor: bool = False,
 ) -> None:
     await _svc(role).create_event(
-        resource_type=rtype, action="update", include_actor_label=actor
+        resource_type=rtype, action="update", include_actor_label=False
     )
     await _flush()
 
@@ -366,10 +369,10 @@ async def test_decryption_errors_and_missing_key_match_main_semantics(
 
     # Direct create_event() with valid URL + corrupt org headers must NOT raise.
     await _emit(_role(o1, u1))
-    assert await _svc(_role(o2, u2))._get_webhook_url() is None
+    assert await _url(_role(o2, u2)) is None
     for _ in range(2):
         with pytest.raises(InvalidToken):
-            await _svc(_role(o3, u3))._get_webhook_url()
+            await _url(_role(o3, u3))
 
     monkeypatch.setattr(config, "TRACECAT__DB_ENCRYPTION_KEY", "")
     plat = PlatformRole(type="user", user_id=u1, service_id="tracecat-api")
@@ -400,11 +403,12 @@ async def test_single_snapshot_per_event_and_immutable_cache_across_rotation(
     oid, uid, _ = await audit_db.seed_org(_cfg("old", old_url, False))
     role = _role(oid, uid)
     svc = _svc(role)
-    assert await svc._get_webhook_url() == old_url
-    cfg1 = await svc._resolve_config(webhook_url=old_url)
+    snap = await svc._get_audit_snapshot()
+    assert snap.url_value == old_url
+    cfg1 = await svc._resolve_config(webhook_url=old_url, snapshot=snap)
     assert cfg1.custom_headers is not None and cfg1.custom_payload is not None
     cfg1.custom_headers["X-Auth"] = cfg1.custom_payload["nested"]["gen"] = "mutated"
-    cfg2 = await svc._resolve_config(webhook_url=old_url)
+    cfg2 = await svc._resolve_config(webhook_url=old_url, snapshot=snap)
     assert (cfg2.custom_headers, cfg2.custom_payload) == (
         {"X-Auth": "old"},
         {"nested": {"gen": "old"}},
@@ -465,13 +469,13 @@ async def test_targeted_cache_clear_evicts_only_updated_organization(
     org_q = _count_sql(audit_db.audit, "organization_settings")
     plat_q = _count_sql(audit_db.audit, "platform_settings")
 
-    assert all([await _svc(r)._get_webhook_url() for r in (ra, rb, plat)])
+    assert all([await _url(r) for r in (ra, rb, plat)])
     assert (len(org_q), len(plat_q)) == (2, 1)
 
     clear_audit_setting_cache(sink="organization", organization_id=org_a)
-    assert all([await _svc(r)._get_webhook_url() for r in (rb, plat)])
+    assert all([await _url(r) for r in (rb, plat)])
     assert (len(org_q), len(plat_q)) == (2, 1)
-    assert await _svc(ra)._get_webhook_url()
+    assert await _url(ra)
     assert (len(org_q), len(plat_q)) == (3, 1)
 
 
@@ -498,7 +502,7 @@ async def test_failed_audit_settings_read_is_never_cached(
 
     monkeypatch.setattr(audit_mod, "get_async_session_audit_context_manager", flaky)
     with pytest.raises(OperationalError):
-        await _svc(role)._get_webhook_url()
+        await _url(role)
     await _emit(role)
     assert route.call_count == 1
 
@@ -526,17 +530,17 @@ async def test_invalidation_race_inflight_load_does_not_repopulate_old_value(
                 await release.wait()
 
     monkeypatch.setattr(audit_mod, "get_async_session_audit_context_manager", gated)
-    in_flight = asyncio.create_task(_svc(role)._get_webhook_url())
+    in_flight = asyncio.create_task(_url(role))
     await _wait_gate(paused, in_flight)
 
     await audit_db.put_org_settings(oid, {K_URL: (new_url, True)})
     clear_audit_setting_cache(sink="organization", organization_id=oid)
 
-    replacement = asyncio.create_task(_svc(role)._get_webhook_url())
+    replacement = asyncio.create_task(_url(role))
     assert await replacement == new_url
     release.set()
     assert await in_flight == old_url
-    assert await _svc(role)._get_webhook_url() == new_url
+    assert await _url(role) == new_url
 
 
 @pytest.mark.anyio
@@ -575,7 +579,7 @@ async def test_full_audit_pool_delays_only_audit_reads_not_main_or_auth(
                 assert (await s1.execute(q)).scalar_one().endswith("-audit")
                 assert pool.checkedout() == 2
 
-                blocked = asyncio.create_task(_svc(role)._get_webhook_url())
+                blocked = asyncio.create_task(_url(role))
                 await _wait_gate(queued, blocked)
                 assert not blocked.done()
 

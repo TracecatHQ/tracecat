@@ -16,6 +16,15 @@ type AuditMetadata = Mapping[str, AuditMetadataValue]
 
 
 @dataclass(frozen=True, slots=True)
+class AuditSettingsSnapshot:
+    """One read of audit settings: URL decoded eagerly, rest kept as raw bytes."""
+
+    sink: AuditSink
+    url_value: Any
+    ancillary: tuple[tuple[str, bytes, bool], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class AuditWebhookConfig:
     """Validated settings used to assemble an audit webhook delivery."""
 
