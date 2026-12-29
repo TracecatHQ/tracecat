@@ -61,19 +61,6 @@
 
 ## Quick start
 
-### Tracecat Cloud
-
-Sign up at [platform.tracecat.com](https://platform.tracecat.com) or connect your coding agent directly via [Tracecat MCP](https://docs.tracecat.com/automations/tracecat-mcp):
-
-```bash
-# Claude Code (then run /mcp to sign in)
-claude mcp add -t http tracecat https://platform.tracecat.com/mcp
-
-# OpenAI Codex
-codex mcp add tracecat --url https://platform.tracecat.com/mcp
-codex mcp login tracecat
-```
-
 ### Self-hosted (Docker Compose)
 
 Run Tracecat locally with [Docker](https://docs.docker.com/engine/install/) (26.0.0+) and Docker Compose (2.29.0+):
@@ -92,7 +79,11 @@ curl -fL -o docker-compose.yml https://github.com/TracecatHQ/tracecat/releases/l
 docker compose up -d
 ```
 
-Access Tracecat at `http://localhost` (or your configured `PUBLIC_APP_URL`). See the [Getting Started guide](https://docs.tracecat.com/overview/getting-started) for first-login details and production setup.
+Access Tracecat at `http://localhost` (or your configured `PUBLIC_APP_URL`). See the [Getting Started guide](https://docs.tracecat.com/overview/getting-started) for first-login details, [Tracecat MCP](https://docs.tracecat.com/automations/tracecat-mcp) setup, and production configuration.
+
+### Tracecat Cloud
+
+[Book a demo](https://www.tracecat.com/contact) for managed Tracecat Cloud with US or EU hosting.
 
 ## Other Highlights
 
@@ -104,7 +95,7 @@ Access Tracecat at `http://localhost` (or your configured `PUBLIC_APP_URL`). See
 - **Variables**: reuse values across workflows and agents
 - **No SSO tax**: SAML / OIDC support
 - **Free audit logs**: exportable into your SIEM
-- **Deploy anywhere**: sign up for [Tracecat Cloud](https://platform.tracecat.com), or [self-host](#deploy-self-hosted) with Docker, AWS Fargate, or Kubernetes. Runs fully [air-gapped](https://docs.tracecat.com/self-hosting/air-gapped).
+- **Deploy anywhere**: [self-host](#deploy-self-hosted) with Docker, AWS Fargate, or Kubernetes, or [book a demo](https://www.tracecat.com/contact) for managed Tracecat Cloud. Runs fully [air-gapped](https://docs.tracecat.com/self-hosting/air-gapped).
 
 ## Deploy self-hosted
 
