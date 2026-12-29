@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Get list
+  description: Returns list details and list items based on list GUID. Calls GET /lr-admin-api/lists/{guid}.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-admin-service/lists/get-list-details-and-items
+  namespace: tools.logrhythm
+  name: get_list
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    guid:
+      type: str
+      description: The GUID stored in the database.
+    maxItemsThreshold:
+      type: str | None
+      description: The upper limit for items that can be returned in a single request. Sent as an HTTP header string.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-admin-api/lists/${{ FN.url_encode(inputs.guid) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        maxItemsThreshold: ${{ inputs.maxItemsThreshold }}
+  returns: ${{ steps.request.result }}

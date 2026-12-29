@@ -520,6 +520,13 @@
       "description": "Research exposure and breach intelligence with SpyCloud Investigations",
       "category": "Threat Intelligence",
       "icon": "https://spycloud.com/wp-content/uploads/2025/04/cropped-fav-icon-32x32.png"
+    },
+    {
+      "slug": "exabeam-mcp",
+      "name": "Exabeam (New-Scale Platform)",
+      "description": "Investigate cases, run searches, query context tables, and inspect detection rules with Exabeam",
+      "category": "SIEM",
+      "icon": "https://docs.exabeam.com/favicon.ico"
     }
   ]
 }

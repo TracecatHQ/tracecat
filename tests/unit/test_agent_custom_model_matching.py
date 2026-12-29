@@ -551,7 +551,7 @@ def test_server_limits_win_and_matched_model_supplies_the_rest() -> None:
     openrouter = _row_facts(
         decode_discovered_model_metadata(
             {
-                "id": "openai/gpt-5",
+                "id": "openai/gpt-5.4",
                 "context_length": "400000",
                 "top_provider": {"context_length": 0, "max_completion_tokens": -5},
                 "reasoning": {"supported_efforts": ["high"]},
@@ -559,10 +559,10 @@ def test_server_limits_win_and_matched_model_supplies_the_rest() -> None:
             }
         ),
         "openrouter",
-        "openai/gpt-5",
+        "openai/gpt-5.4",
     )
     assert openrouter.reasoning_levels is not None
-    assert ReasoningLevel.MINIMAL in openrouter.reasoning_levels
+    assert ReasoningLevel.LOW in openrouter.reasoning_levels
     assert openrouter.supports_vision is True
     assert openrouter.max_input_tokens is not None
 

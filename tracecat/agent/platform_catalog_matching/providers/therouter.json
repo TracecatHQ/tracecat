@@ -1,3 +1,4 @@
 {"provider": {"name":"TheRouter","api":"https://api.therouter.ai/v1","has_logo":true}, "models": [
-{"id":"openai/gpt-4o-mini","base_model":"openai/gpt-4o-mini","price":{"input_cost_per_token":1.62e-7,"output_cost_per_token":6.48e-7},"input_modalities":["text","image/jpeg","image/png","image/gif","image/webp"]}
+{"id":"anthropic/claude-haiku-4.5","base_model":"anthropic/claude-haiku-4-5","price":{"input_cost_per_token":1.15e-6,"output_cost_per_token":5.75e-6},"name":"Claude Haiku 4.5","output_limit":8192,"supports_reasoning":false,"reasoning_levels":["off"]},
+{"id":"openai/gpt-4o-mini","base_model":"openai/gpt-4o-mini","price":{"input_cost_per_token":1.725e-7,"output_cost_per_token":6.9e-7},"input_modalities":["text","image/jpeg","image/png","image/gif","image/webp"]}
 ]}

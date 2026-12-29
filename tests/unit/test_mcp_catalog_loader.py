@@ -665,6 +665,31 @@ def test_google_secops_row_ships_templated_uri_and_pinned_authorize_params() -> 
     }
 
 
+def test_exabeam_row_discovers_oauth_and_takes_regional_server_uri() -> None:
+    """Exabeam uses regional OAuth 2.1 + PKCE with published client_id and optional secret."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "exabeam-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.category == "SIEM"
+    spec = entry.connection_spec
+    assert spec is not None
+    assert spec.kind == "http_oauth2"
+    assert spec.server_uri == "https://api.{region}.exabeam.cloud/mcp"
+    assert spec.scopes == ["openid", "profile", "offline_access"]
+    assert spec.oauth_authorization_endpoint is None
+    assert spec.oauth_token_endpoint is None
+    creds = {credential.key: credential for credential in spec.credentials}
+    assert set(creds) == {"region", "client_id", "client_secret"}
+    assert creds["region"].target == "server_uri"
+    assert creds["region"].required is True
+    assert creds["client_id"].target == "oauth_client"
+    assert creds["client_id"].required is True
+    assert creds["client_secret"].target == "oauth_client"
+    assert creds["client_secret"].required is False
+
+
 def test_swif_row_discovers_oauth_and_takes_regional_server_uri() -> None:
     """Swif uses DCR on a regional host, so only the server URL is configurable."""
     _clear_catalog_cache()

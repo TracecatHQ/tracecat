@@ -720,6 +720,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.crowdstrike": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.falconpy": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.elastic_security": createCatalogIconRenderer("elastic_mcp"),
+    "tools.logrhythm": createCatalogIconRenderer("exabeam_mcp"),
     "tools.elasticsearch": createCatalogIconRenderer("elastic_mcp"),
     "tools.greynoise": createCatalogIconRenderer("greynoise_mcp"),
     "tools.incident_io": createCatalogIconRenderer("incident_io_mcp"),
@@ -1149,6 +1150,8 @@ export const providerIcons: Record<
   ),
   jamf: createCatalogIconRenderer("jamf_mcp"),
   coralogix: createCatalogIconRenderer("coralogix_mcp"),
+  exabeam: createCatalogIconRenderer("exabeam_mcp"),
+  logrhythm: createCatalogIconRenderer("exabeam_mcp"),
   google_chronicle: createCatalogIconRenderer("google_cloud_secops_mcp"),
   rapid7: createCatalogIconRenderer("rapid7_mcp"),
   zendesk: ({ className, ...rest }) => (
@@ -1382,6 +1385,8 @@ export const secretIcons: Record<
   incident_io_alert_source: createCatalogIconRenderer("incident_io_mcp"),
   jamf: createCatalogIconRenderer("jamf_mcp"),
   coralogix: createCatalogIconRenderer("coralogix_mcp"),
+  exabeam: createCatalogIconRenderer("exabeam_mcp"),
+  logrhythm: createCatalogIconRenderer("exabeam_mcp"),
   opencti: createCatalogIconRenderer("opencti_mcp"),
   iru: createCatalogIconRenderer("iru_mcp"),
   datadog: ({ className, ...rest }) => (

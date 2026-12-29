@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: Get drilldown summary
+  description: This endpoint returns drill-down summary information per rule block for a specific alarm Id that fired associated with an AIE alarm. The Summary Field type and the aggregate counts for the Summary Field type are displayed. **Prerequisites:** The alarm must be from an AIE rule with Auto Drilldown enabled. Calls GET /lr-drilldown-cache-api/drilldown/{alarmID}/summary.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-aie-drill-down/logrhythm-aie-drill-down-api/get-drill-down-summary
+  namespace: tools.logrhythm
+  name: get_drilldown_summary
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    alarmID:
+      type: int | float
+      description: An alarm Id to initiate an AI Engine drill down.
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-drilldown-cache-api/drilldown/${{ FN.url_encode(inputs.alarmID) }}/summary
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+  returns: ${{ steps.request.result }}

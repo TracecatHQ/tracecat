@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Update alarm
+  description: Update Alarm Status and RBP. Searches existing AlarmId. Returns a 404 error if the Id does not exist. Otherwise, updates the AlarmHistory table. Calls PATCH /lr-alarm-api/alarms/{alarmId}.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-alarm/alarms/update-alarm-status-and-rbp
+  namespace: tools.logrhythm
+  name: update_alarm
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    alarmId:
+      type: int | float
+      description: Numeric ID of the Alarm to get.
+    alarmStatus:
+      type: str | None
+      description: 'Can provide enum value in string or number format [New = 0, Opened = 1, Working = 2, Escalated = 3, Closed = 4, Closed_FalseAlarm = 5, Closed_Resolved = 6, Closed_Unresolved = 7, Closed_Reported = 8, Closed_Monitor = 9] (allowed values: New, Opened, Working, Escalated, Closed, Closed_FalseAlarm, Closed_Resolved, Closed_Unresolved, Closed_Reported, Closed_Monitor).'
+      default: null
+    rBP:
+      type: int | float | None
+      description: rbp must be in between 0 - 100.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-alarm-api/alarms/${{ FN.url_encode(inputs.alarmId) }}
+      method: PATCH
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        alarmStatus: ${{ inputs.alarmStatus }}
+        rBP: ${{ inputs.rBP }}
+  returns: ${{ steps.request.result }}

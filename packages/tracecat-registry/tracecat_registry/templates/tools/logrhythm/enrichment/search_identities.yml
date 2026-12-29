@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: Search identities
+  description: Searches Identity objects that contain a specified id. \* Private. For LogRhythm internal use only. Used by Cloud AI. *. Calls POST /lr-admin-api/identities/query.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-admin-service/identities/search-identities
+  namespace: tools.logrhythm
+  name: search_identities
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    ids:
+      type: list[int] | None
+      description: Request body field ids.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-admin-api/identities/query
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        ids: ${{ inputs.ids }}
+  returns: ${{ steps.request.result }}
