@@ -3,6 +3,7 @@
 import { InboxIcon } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { useSidebar } from "@/components/ui/sidebar"
 import {
   Tooltip,
   TooltipContent,
@@ -29,9 +30,10 @@ export function InboxNavItem({
   activeClassName?: string
 }) {
   const pathname = usePathname()
+  const { toggleSidebar, setOpen } = useSidebar()
   const { data: count = 0 } = useUnreadNotificationCount()
   const href = `/workspaces/${workspaceId}/inbox`
-  const isActive = pathname === href
+  const isActive = pathname === href || pathname?.startsWith(`${href}/`)
 
   return (
     <Tooltip>
@@ -41,6 +43,14 @@ export function InboxNavItem({
           aria-label="Inbox"
           aria-current={isActive ? "page" : undefined}
           className={cn("relative", className, isActive && activeClassName)}
+          onClick={(event) => {
+            if (isActive) {
+              event.preventDefault()
+              toggleSidebar()
+            } else {
+              setOpen(true)
+            }
+          }}
         >
           <InboxIcon />
           {count > 0 && (

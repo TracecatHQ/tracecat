@@ -1,6 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { NotificationRead } from "@/client"
 import { NotificationInbox } from "@/components/notifications/notification-inbox"
+import { NotificationInboxProvider } from "@/components/notifications/notification-inbox-context"
+import {
+  NotificationsFilterMenu,
+  NotificationsPanel,
+} from "@/components/sidebar/notifications-panel"
+import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 const unreadItem: NotificationRead = {
@@ -31,6 +38,7 @@ let listed: NotificationRead[] = [unreadItem]
 // When set, updates wait here until the test completes them.
 let deferUpdates = false
 let pendingUpdates: (() => void)[] = []
+const markAllRead = jest.fn()
 const updateNotification = jest.fn(
   (
     variables: { notificationId: string },
@@ -64,20 +72,34 @@ jest.mock("@/hooks/use-notifications", () => ({
   useNotificationInbox: () => ({
     data: { pages: [{ items: listed }] },
     isLoading: false,
+    error: null,
     hasNextPage: false,
     fetchNextPage: jest.fn(),
     isFetchingNextPage: false,
   }),
   useUpdateNotification: () => ({ mutate: updateNotification }),
-  useMarkAllNotificationsRead: () => ({ mutate: jest.fn(), isPending: false }),
+  useMarkAllNotificationsRead: () => ({
+    mutate: markAllRead,
+    isPending: false,
+  }),
 }))
 
-function renderInbox() {
-  return render(
+function InboxHarness() {
+  return (
     <TooltipProvider>
-      <NotificationInbox />
+      <SidebarProvider>
+        <NotificationInboxProvider>
+          <NotificationsFilterMenu />
+          <NotificationsPanel />
+          <NotificationInbox />
+        </NotificationInboxProvider>
+      </SidebarProvider>
     </TooltipProvider>
   )
+}
+
+function renderInbox() {
+  return render(<InboxHarness />)
 }
 
 function detailTitle(): string | undefined {
@@ -86,25 +108,23 @@ function detailTitle(): string | undefined {
 
 describe("NotificationInbox", () => {
   beforeEach(() => {
+    window.matchMedia = jest.fn().mockReturnValue({
+      matches: false,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    })
     listed = [unreadItem]
     deferUpdates = false
     pendingUpdates = []
     updateNotification.mockClear()
+    markAllRead.mockClear()
   })
 
   it("keeps showing an item after reading it removes it from the list", () => {
-    const { rerender } = render(
-      <TooltipProvider>
-        <NotificationInbox />
-      </TooltipProvider>
-    )
+    const { rerender } = renderInbox()
 
     fireEvent.click(screen.getByText("Please review case 42"))
-    rerender(
-      <TooltipProvider>
-        <NotificationInbox />
-      </TooltipProvider>
-    )
+    rerender(<InboxHarness />)
 
     expect(updateNotification).toHaveBeenCalledTimes(1)
     expect(
@@ -129,15 +149,28 @@ describe("NotificationInbox", () => {
     expect(detailTitle()).toBe("Weekly summary")
   })
 
-  it("keeps the selection cleared after a filter change", () => {
+  it("keeps the selection cleared after a filter change", async () => {
+    const user = userEvent.setup()
     deferUpdates = true
     renderInbox()
 
     fireEvent.click(screen.getByText("Please review case 42"))
-    fireEvent.click(screen.getByRole("button", { name: "Unread" }))
+    await user.click(
+      screen.getByRole("button", { name: "Filter notifications" })
+    )
+    await user.click(screen.getByRole("menuitemradio", { name: "Unread" }))
     act(() => pendingUpdates.forEach((complete) => complete()))
 
     expect(detailTitle()).toBeUndefined()
     expect(screen.getByText("No notification selected")).toBeInTheDocument()
+  })
+
+  it("marks all notifications read from the panel header", async () => {
+    const user = userEvent.setup()
+    renderInbox()
+
+    await user.click(screen.getByRole("button", { name: "Mark all read" }))
+
+    expect(markAllRead).toHaveBeenCalledWith(undefined)
   })
 })
