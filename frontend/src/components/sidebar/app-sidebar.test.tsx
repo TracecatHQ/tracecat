@@ -606,7 +606,7 @@ describe("AppSidebar rail and panel", () => {
     const { container } = renderSidebar()
 
     expect(
-      screen.getByRole("heading", { name: "Inbox", level: 2 })
+      screen.getByRole("heading", { name: "Notifications", level: 2 })
     ).toBeInTheDocument()
     expect(screen.getByTestId("notifications-panel")).toBeInTheDocument()
     expect(

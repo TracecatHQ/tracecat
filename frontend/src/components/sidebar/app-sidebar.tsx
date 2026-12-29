@@ -406,7 +406,7 @@ function SectionPanel({
 
 const INBOX_SECTION: NavSection = {
   id: "inbox",
-  title: "Inbox",
+  title: "Notifications",
   icon: InboxIcon,
   items: [],
 }

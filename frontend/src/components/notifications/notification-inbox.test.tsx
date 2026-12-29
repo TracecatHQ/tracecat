@@ -82,6 +82,7 @@ jest.mock("@/hooks/use-notifications", () => ({
     mutate: markAllRead,
     isPending: false,
   }),
+  useUnreadNotificationCount: () => ({ data: 3 }),
 }))
 
 function InboxHarness() {
@@ -155,23 +156,30 @@ describe("NotificationInbox", () => {
     renderInbox()
 
     fireEvent.click(screen.getByText("Please review case 42"))
-    await user.click(
-      screen.getByRole("button", { name: "Filter notifications" })
-    )
-    await user.click(screen.getByRole("menuitemradio", { name: "Unread" }))
+    await user.click(screen.getByRole("tab", { name: /Unread/i }))
     act(() => pendingUpdates.forEach((complete) => complete()))
 
     expect(detailTitle()).toBeUndefined()
     expect(screen.getByText("No notification selected")).toBeInTheDocument()
   })
 
-  it("marks all notifications read from the panel header", async () => {
+  it("marks all notifications read from the panel overflow menu", async () => {
     const user = userEvent.setup()
     renderInbox()
 
-    await user.click(screen.getByRole("button", { name: "Mark all read" }))
+    await user.click(
+      screen.getByRole("button", { name: "Notification actions" })
+    )
+    await user.click(screen.getByRole("menuitem", { name: "Mark all read" }))
 
     expect(markAllRead).toHaveBeenCalledWith(undefined)
+  })
+
+  it("shows unread count on the Unread tab and body preview in rows", () => {
+    renderInbox()
+
+    expect(screen.getByRole("tab", { name: /Unread\s*3/i })).toBeInTheDocument()
+    expect(screen.getByText("It escalated overnight.")).toBeInTheDocument()
   })
 
   it("renders a mobile sidebar trigger in both empty and detail states", () => {
