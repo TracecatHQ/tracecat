@@ -56,7 +56,7 @@ export function InboxNavItem({
           {count > 0 && (
             <span
               aria-label={describeUnreadCount(count)}
-              className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-violet-500 px-0.5 text-[9px] font-medium leading-none text-white"
+              className="absolute right-0 top-0 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-none tabular-nums text-primary-foreground"
             >
               {formatUnreadCount(count)}
             </span>

@@ -251,7 +251,12 @@ export function NotificationsPanel() {
               key={tab.value}
               value={tab.value}
               disableUnderline
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring data-[state=active]:bg-sidebar-accent data-[state=active]:font-medium data-[state=active]:text-sidebar-foreground"
+              onClick={() => {
+                if (filter !== tab.value) {
+                  setFilter(tab.value)
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring data-[state=active]:bg-sidebar-accent data-[state=active]:font-medium data-[state=active]:text-sidebar-foreground"
             >
               <span>{tab.label}</span>
               {tab.value === "unread" && unreadCount > 0 ? (
@@ -343,7 +348,7 @@ function NotificationRow({
             type="button"
             onClick={onSelect}
             className={cn(
-              "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring",
+              "flex w-full items-start gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring",
               isSelected ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
             )}
           >
@@ -354,14 +359,14 @@ function NotificationRow({
               title={unread ? "Unread" : undefined}
               className={cn(
                 "mt-1.5 size-1.5 shrink-0 rounded-full",
-                unread ? "bg-violet-500" : "bg-muted-foreground/35"
+                unread ? "bg-primary" : "bg-muted-foreground/30"
               )}
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-start justify-between gap-2">
                 <span
                   className={cn(
-                    "line-clamp-2 text-[13px] leading-snug",
+                    "line-clamp-2 text-xs leading-4",
                     unread
                       ? "font-medium text-sidebar-foreground"
                       : "font-normal text-sidebar-foreground/75"
@@ -369,29 +374,23 @@ function NotificationRow({
                 >
                   {item.title}
                 </span>
-                <span className="flex shrink-0 items-center gap-1.5 pt-0.5 text-[11px] tabular-nums text-muted-foreground group-hover/notification:invisible group-focus-within/notification:invisible">
-                  <span>{compactTimeAgo(new Date(item.created_at))}</span>
-                  {unread ? (
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full bg-violet-500"
-                    />
-                  ) : null}
+                <span className="shrink-0 pt-0.5 text-[10px] tabular-nums text-muted-foreground/80 group-hover/notification:invisible group-focus-within/notification:invisible">
+                  {compactTimeAgo(new Date(item.created_at))}
                 </span>
               </div>
               {item.body ? (
-                <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
+                <p className="mt-0.5 line-clamp-2 text-[11px] leading-[1.35] text-muted-foreground">
                   {item.body}
                 </p>
               ) : null}
               {metadata ? (
-                <p className="mt-1 truncate text-xs text-muted-foreground/75">
+                <p className="mt-1 truncate text-[10px] text-muted-foreground/70">
                   {metadata}
                 </p>
               ) : null}
             </div>
           </button>
-          <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-0.5 rounded-md border border-sidebar-border bg-sidebar p-0.5 opacity-0 transition-opacity group-hover/notification:pointer-events-auto group-hover/notification:opacity-100 group-focus-within/notification:pointer-events-auto group-focus-within/notification:opacity-100">
+          <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md border border-sidebar-border bg-sidebar p-0.5 opacity-0 transition-opacity group-hover/notification:pointer-events-auto group-hover/notification:opacity-100 group-focus-within/notification:pointer-events-auto group-focus-within/notification:opacity-100">
             <QuickActionButton
               label={item.read_at ? "Mark unread" : "Mark read"}
               onClick={onToggleRead}
@@ -445,7 +444,7 @@ function QuickActionButton({
           type="button"
           aria-label={label}
           onClick={onClick}
-          className="flex size-6 items-center justify-center rounded text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring [&>svg]:size-3.5"
+          className="flex size-5 items-center justify-center rounded text-sidebar-foreground/70 outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring [&>svg]:size-3"
         >
           {children}
         </button>
