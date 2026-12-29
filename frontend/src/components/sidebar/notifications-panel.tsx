@@ -244,7 +244,7 @@ export function NotificationsPanel() {
       >
         <TabsList
           aria-label="Notification filter"
-          className="flex h-auto shrink-0 items-center justify-start gap-1 bg-transparent pb-2 pl-3 pr-2 pt-0"
+          className="flex h-auto shrink-0 items-center justify-start gap-1 bg-transparent px-2 pb-2 pt-0"
         >
           {FILTER_TABS.map((tab) => (
             <TabsTrigger
@@ -348,7 +348,7 @@ function NotificationRow({
             type="button"
             onClick={onSelect}
             className={cn(
-              "flex w-full items-start gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring",
+              "flex w-full items-start gap-3 rounded-md py-2 pl-2 pr-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-sidebar-ring",
               isSelected ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
             )}
           >
