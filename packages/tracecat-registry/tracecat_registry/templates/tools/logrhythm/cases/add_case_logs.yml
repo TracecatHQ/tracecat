@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: Add case logs
+  description: Add logs as evidence on a case. Calls POST /lr-case-api/cases/{id}/evidence/log.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-evidence/add-log-evidence
+  namespace: tools.logrhythm
+  name: add_case_logs
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str | int
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    indexId:
+      type: str
+      description: Request body field indexId.
+    query:
+      type: str
+      description: Request body field query.
+    note:
+      type: str | None
+      description: Request body field note.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/evidence/log
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        indexId: ${{ inputs.indexId }}
+        query: ${{ inputs.query }}
+        note: ${{ inputs.note }}
+  returns: ${{ steps.request.result }}

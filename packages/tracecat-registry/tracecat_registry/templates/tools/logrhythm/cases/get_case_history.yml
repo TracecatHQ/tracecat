@@ -1,0 +1,60 @@
+type: action
+definition:
+  title: Get case history
+  description: Return history for a specific case. Supports pagination. \* *unstable (may change in a future release)*. Calls GET /lr-case-api/cases/{id}/history.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-history/list-case-history
+  namespace: tools.logrhythm
+  name: get_case_history
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str | int
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    offset:
+      type: str | None
+      description: Number of results to skip when paging. Sent as an HTTP header string.
+      default: null
+    count:
+      type: str | None
+      description: Maximum number of results to be returned when paging. Sent as an HTTP header string.
+      default: null
+    direction:
+      type: str | None
+      description: 'Sorts results in ascending or descending order (allowed values: asc, desc).'
+      default: null
+    orderBy:
+      type: str | None
+      description: 'Sorts the returned results by the specified field (allowed values: actionDate).'
+      default: null
+    createdAfter:
+      type: str | None
+      description: Filter results that were created after the specified date. Must be an RFC 3339 formatted string.
+      default: null
+    createdBefore:
+      type: str | None
+      description: Filter results that were created before the specified date. Must be an RFC 3339 formatted string.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/history
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        direction: ${{ inputs.direction }}
+        orderBy: ${{ inputs.orderBy }}
+        createdAfter: ${{ inputs.createdAfter }}
+        createdBefore: ${{ inputs.createdBefore }}
+  returns: ${{ steps.request.result }}

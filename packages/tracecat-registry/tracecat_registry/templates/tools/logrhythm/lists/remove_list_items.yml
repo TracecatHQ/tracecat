@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Remove list items
+  description: Removes items from an existing list. Calls DELETE /lr-admin-api/lists/{guid}/items.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-admin-service/lists/remove-items-from-list
+  namespace: tools.logrhythm
+  name: remove_list_items
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    guid:
+      type: str
+      description: The GUID stored in the database.
+    loadListItems:
+      type: str | None
+      description: Returns list items after items are added to or removed from an existing list if set to true. Otherwise, returns a list summary but no items. Sent as an HTTP header string.
+      default: null
+    items:
+      type: list[dict[str, Any]]
+      description: Request body field items.
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-admin-api/lists/${{ FN.url_encode(inputs.guid) }}/items
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+        loadListItems: ${{ inputs.loadListItems }}
+      payload:
+        items: ${{ inputs.items }}
+  returns: ${{ steps.request.result }}

@@ -52,6 +52,9 @@ export const mcpCatalogProviderIcons: Record<
   (props: CatalogIconProps) => JSX.Element
 > = {
   anvilogic_docs_mcp: createEmbeddedCatalogIcon("/integrations/anvilogic.svg"),
+  exabeam_mcp: createEmbeddedCatalogIcon(
+    "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgLTcuNjQ1IDY2LjYzIDY2LjYzIj48cGF0aCBmaWxsPSIjMDA5ZDAwIiBkPSJtMjEuNzQgNDQuNTMgMjMuODktMzIuOTQgNC4yIDUuNzktMTkuNjkgMjcuMTV6TTguNCA1MS4zNCA0MS40MiA1Ljc5IDM3LjIyIDAgMCA1MS4zNHoiLz48cGF0aCBmaWxsPSIjMDA2YmZmIiBkPSJtNjMuNzUgNDQuNTMgMi44OC0zLjk4LTQuMi01Ljc5LTcuMDggOS43N3ptLTIxLjc0IDYuODEgMTYuMjItMjIuMzctNC4yLTUuNzktMjAuNDIgMjguMTdoOC40WiIvPjwvc3ZnPg=="
+  ),
   flashpoint_mcp: createEmbeddedCatalogIcon("/integrations/flashpoint.svg"),
   gurucul: createEmbeddedCatalogIcon("/integrations/gurucul.svg"),
   salesforce_mcp: createEmbeddedCatalogIcon("/integrations/salesforce.svg"),

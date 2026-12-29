@@ -1,0 +1,88 @@
+type: action
+definition:
+  title: List identities
+  description: Returns Identities based on DisplayName, Login, and Domain fields. Calls GET /lr-admin-api/identities.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-admin-service/identities/get-identities
+  namespace: tools.logrhythm
+  name: list_identities
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    offset:
+      type: int | None
+      description: Skips results, allowing the client to request paged result sets.
+      default: null
+    count:
+      type: int | None
+      description: Limits the size of the result set.
+      default: null
+    name:
+      type: str | None
+      description: Filters Identity Display Names. Requires a three character minimum.
+      default: null
+    displayIdentifier:
+      type: str | None
+      description: Filters Identity Display Ids. Requires a three character minimum.
+      default: null
+    entity:
+      type: str | None
+      description: Filters Identity Entities. Requires a three character minimum.
+      default: null
+    identifier:
+      type: str | None
+      description: Filters Identity Ids. Requires a three character minimum.
+      default: null
+    recordStatus:
+      type: str | None
+      description: '\* Private. For LogRhythm internal use only. * (allowed values: Active, Retired).'
+      default: null
+    orderBy:
+      type: str | None
+      description: 'Sorts record by displayName, recordStatus, Entity, or Displayidentifier (allowed values: displayName, recordStatus, Entity, Displayidentifier, dateupdated, sourcename).'
+      default: null
+    dir:
+      type: str | None
+      description: 'Sorts records by ascending or descending (allowed values: ascending, descending).'
+      default: null
+    showRetired:
+      type: bool | None
+      description: Filters records by retired status. Defaults to returning only active Identities.
+      default: null
+    dateUpdated:
+      type: str | None
+      description: Returns results having dateupdated greater or equal to than the one provided in query parameter.
+      default: null
+    sourceName:
+      type: str | None
+      description: Filters Identities by the source name.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-admin-api/identities
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+      params:
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        name: ${{ inputs.name }}
+        displayIdentifier: ${{ inputs.displayIdentifier }}
+        entity: ${{ inputs.entity }}
+        identifier: ${{ inputs.identifier }}
+        recordStatus: ${{ inputs.recordStatus }}
+        orderBy: ${{ inputs.orderBy }}
+        dir: ${{ inputs.dir }}
+        showRetired: ${{ inputs.showRetired }}
+        dateUpdated: ${{ inputs.dateUpdated }}
+        sourceName: ${{ inputs.sourceName }}
+  returns: ${{ steps.request.result }}

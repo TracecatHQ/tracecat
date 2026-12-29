@@ -1,0 +1,78 @@
+type: action
+definition:
+  title: List alarms
+  description: Search and get alarm details by using different filter criteria. Calls GET /lr-alarm-api/alarms.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-alarm/alarms/get-alarm-details-using-filter-criteria
+  namespace: tools.logrhythm
+  name: list_alarms
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    offset:
+      type: int | None
+      description: The number of items to skip before starting to collect the result set.
+      default: null
+    count:
+      type: int | None
+      description: The numbers of items to return.
+      default: null
+    orderby:
+      type: str | None
+      description: provide field name (AlarmRuleName, AlarmStatus, DateInserted and entityName) on which user can sort the result.
+      default: null
+    dir:
+      type: str | None
+      description: provide order direction either ascending or descending.
+      default: null
+    alarmRuleName:
+      type: str | None
+      description: provide alarm rule name to get the result.
+      default: null
+    alarmStatus:
+      type: str | None
+      description: 'Can provide enum value in string or number format [New = 0, Opened = 1, Working = 2, Escalated = 3, Closed = 4, Closed_FalseAlarm = 5, Closed_Resolved = 6, Closed_Unresolved = 7, Closed_Reported = 8, Closed_Monitor = 9] (allowed values: New, Opened, Working, Escalated, Closed, Closed_FalseAlarm, Closed_Resolved, Closed_Unresolved, Closed_Reported, Closed_Monitor).'
+      default: null
+    entityName:
+      type: str | None
+      description: Filter result by entity name.
+      default: null
+    Notification:
+      type: bool | None
+      description: Filter result by notification, whether you are (true) or are not (false) in the notification list. Blank value returns all alarms regardless of who was notified.
+      default: null
+    caseAssociation:
+      type: str | None
+      description: Filter result by case associated to the alarm.
+      default: null
+    dateInserted:
+      type: str | None
+      description: Filter result by date inserted.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-alarm-api/alarms
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+      params:
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        orderby: ${{ inputs.orderby }}
+        dir: ${{ inputs.dir }}
+        alarmRuleName: ${{ inputs.alarmRuleName }}
+        alarmStatus: ${{ inputs.alarmStatus }}
+        entityName: ${{ inputs.entityName }}
+        Notification: ${{ inputs.Notification }}
+        caseAssociation: ${{ inputs.caseAssociation }}
+        dateInserted: ${{ inputs.dateInserted }}
+  returns: ${{ steps.request.result }}

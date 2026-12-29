@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: List case playbooks
+  description: Return a list of playbooks attached to a case. Calls GET /lr-case-api/cases/{id}/playbooks.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-playbooks/list-playbooks
+  namespace: tools.logrhythm
+  name: list_case_playbooks
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str | int
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/playbooks
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+  returns: ${{ steps.request.result }}

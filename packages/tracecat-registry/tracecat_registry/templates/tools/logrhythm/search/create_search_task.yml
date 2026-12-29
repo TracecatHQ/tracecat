@@ -1,0 +1,69 @@
+type: action
+definition:
+  title: Create search task
+  description: Initiate Search. Calls POST /lr-search-api/actions/search-task.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-search/search-api/initiate-search
+  namespace: tools.logrhythm
+  name: create_search_task
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    maxMsgsToQuery:
+      type: int | None
+      description: Specifies how many results to be indexed.
+      default: null
+    queryTimeout:
+      type: int | None
+      description: Time interval for the search to time-out.
+      default: null
+    searchMode:
+      type: str | None
+      description: 'Enumeration specifying paged\grouped results by Date\Risk fields order by ascending or descending (allowed values: MaxN = 0, Paged = 1, PagedSortedDateAsc = 2, PagedSortedDateDesc = 3, PagedSortedRiskAsc = 4, PagedSortedRiskDesc = 5).'
+      default: null
+    dateCriteria:
+      type: dict[str, Any] | None
+      description: By default it will search for last 24 hrs data.
+      default: null
+    queryLogSources:
+      type: list[int] | None
+      description: Array of integers accepting Message Source Id's which is not mandatory user can pass blank array as well.
+      default: null
+    logSourceIds:
+      type: list[int] | None
+      description: Array of integers accepting log Source Id's.
+      default: null
+    queryFilter:
+      type: dict[str, Any] | None
+      description: Request body field queryFilter.
+      default: null
+    queryEventManager:
+      type: bool | None
+      description: if true then search events else search logs.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Search API base URL on the Web Console host (e.g. https://web-console.example.com:8505). Falls back to workspace variable logrhythm.search_base_url, then logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.search_base_url || VARS.logrhythm.base_url }}/lr-search-api/actions/search-task
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        maxMsgsToQuery: ${{ inputs.maxMsgsToQuery }}
+        queryTimeout: ${{ inputs.queryTimeout }}
+        searchMode: ${{ inputs.searchMode }}
+        dateCriteria: ${{ inputs.dateCriteria }}
+        queryLogSources: ${{ inputs.queryLogSources }}
+        logSourceIds: ${{ inputs.logSourceIds }}
+        queryFilter: ${{ inputs.queryFilter }}
+        queryEventManager: ${{ inputs.queryEventManager }}
+  returns: ${{ steps.request.result }}

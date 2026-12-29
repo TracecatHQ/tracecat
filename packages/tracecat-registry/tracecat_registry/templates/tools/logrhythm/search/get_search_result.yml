@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: Get search result
+  description: Search Result. Calls POST /lr-search-api/actions/search-result.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-search/search-api/search-result
+  namespace: tools.logrhythm
+  name: get_search_result
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    data:
+      type: dict[str, Any] | None
+      description: Request body field data.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Search API base URL on the Web Console host (e.g. https://web-console.example.com:8505). Falls back to workspace variable logrhythm.search_base_url, then logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.search_base_url || VARS.logrhythm.base_url }}/lr-search-api/actions/search-result
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        data: ${{ inputs.data }}
+  returns: ${{ steps.request.result }}

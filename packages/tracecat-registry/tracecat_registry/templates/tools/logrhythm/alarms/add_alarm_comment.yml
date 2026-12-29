@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Add alarm comment
+  description: Updates AlarmHistory table to add comments in Comments column based on the AlarmId supplied. Searches existing AlarmId. Returns a 404 error if the Id does not exist. Otherwise, updates the AlarmHistory table. Calls POST /lr-alarm-api/alarms/{alarmId}/comment.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-alarm/alarms/update-alarm-comments
+  namespace: tools.logrhythm
+  name: add_alarm_comment
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    alarmId:
+      type: int | float
+      description: Numeric ID of the Alarm to get.
+    alarmComment:
+      type: str | None
+      description: Request body field alarmComment.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-alarm-api/alarms/${{ FN.url_encode(inputs.alarmId) }}/comment
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        alarmComment: ${{ inputs.alarmComment }}
+  returns: ${{ steps.request.result }}

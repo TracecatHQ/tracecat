@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: Update case evidence
+  description: Update an item of evidence on a case. Calls PUT /lr-case-api/cases/{id}/evidence/{number}.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-evidence/update-evidence
+  namespace: tools.logrhythm
+  name: update_case_evidence
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str | int
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    number:
+      type: int
+      description: Unique, numeric identifier for the evidence.
+    text:
+      type: str | None
+      description: Note text of evidence.
+      default: null
+    pinned:
+      type: bool | None
+      description: Pinned status of evidence.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/evidence/${{ FN.url_encode(inputs.number) }}
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        text: ${{ inputs.text }}
+        pinned: ${{ inputs.pinned }}
+  returns: ${{ steps.request.result }}
