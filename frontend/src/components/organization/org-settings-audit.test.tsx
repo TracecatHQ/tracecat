@@ -81,4 +81,57 @@ describe("AuditSettingsForm", () => {
       }),
     })
   })
+
+  it("keeps explicitly entered header replacements when the URL changes afterwards", async () => {
+    const user = userEvent.setup()
+    const updateAuditSettings = jest.fn(async () => undefined)
+
+    render(
+      <AuditSettingsForm
+        auditSettings={{
+          audit_webhook_url: "https://old.example.com/audit",
+          audit_webhook_custom_header_names: ["Authorization", "X-Tenant"],
+          audit_webhook_custom_payload_keys: [],
+          audit_webhook_payload_attribute: null,
+          audit_webhook_verify_ssl: true,
+          decryption_failed_keys: [],
+        }}
+        auditSettingsIsLoading={false}
+        auditSettingsError={null}
+        updateAuditSettings={updateAuditSettings}
+        updateAuditSettingsIsPending={false}
+        revealCustomPayload={jest.fn(async () => null)}
+        revealCustomPayloadIsPending={false}
+        testAuditWebhook={jest.fn()}
+        testAuditWebhookIsPending={false}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "Update" }))
+    await user.click(screen.getAllByRole("button", { name: "Replace" })[0])
+    await user.type(
+      screen.getByLabelText("New value for Authorization"),
+      "Bearer fresh-token"
+    )
+
+    const urlInput = screen.getByLabelText("Audit webhook URL")
+    await user.clear(urlInput)
+    await user.type(urlInput, "https://new.example.com/audit")
+
+    expect(screen.getByDisplayValue("Authorization")).toBeInTheDocument()
+    expect(screen.queryByText("X-Tenant")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(() =>
+      expect(updateAuditSettings).toHaveBeenCalledWith({
+        requestBody: expect.objectContaining({
+          audit_webhook_url: "https://new.example.com/audit",
+          audit_webhook_custom_headers: {
+            Authorization: "Bearer fresh-token",
+          },
+        }),
+      })
+    )
+  })
 })

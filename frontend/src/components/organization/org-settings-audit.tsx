@@ -223,6 +223,62 @@ export function AuditSettingsForm({
     setHeaderDraftError(null)
   }
 
+  function handleWebhookUrlChange(nextRawUrl: string) {
+    const nextTrimmed = nextRawUrl.trim()
+    const nextUrlChanged =
+      currentWebhookUrl !== "" &&
+      nextTrimmed !== "" &&
+      nextTrimmed !== currentWebhookUrl
+    if (nextUrlChanged && Object.keys(headerDraft.replaced).length > 0) {
+      const existingNames = new Set(
+        headerDraft.added.map((row) => row.name.trim().toLowerCase())
+      )
+      const promoted = Object.entries(headerDraft.replaced)
+        .filter(
+          ([name, value]) =>
+            value.trim() !== "" && !existingNames.has(name.toLowerCase())
+        )
+        .map(([name, value]) => ({
+          id: `replaced-${name}`,
+          name,
+          value,
+        }))
+      setHeaderDraft({
+        replaced: {},
+        removed: [],
+        added: [...headerDraft.added, ...promoted],
+      })
+      setHeaderDraftError(null)
+    } else if (!nextUrlChanged && headerDraft.added.length > 0) {
+      const storedByLower = new Map(
+        storedHeaderNames.map((name) => [name.toLowerCase(), name])
+      )
+      const nextReplaced = { ...headerDraft.replaced }
+      const remainingAdded: McpHeaderDraft["added"] = []
+      let moved = false
+      for (const row of headerDraft.added) {
+        const storedName = storedByLower.get(row.name.trim().toLowerCase())
+        if (storedName && !(storedName in nextReplaced)) {
+          nextReplaced[storedName] = row.value
+          moved = true
+        } else {
+          remainingAdded.push(row)
+        }
+      }
+      if (moved) {
+        setHeaderDraft({
+          ...headerDraft,
+          replaced: nextReplaced,
+          removed: headerDraft.removed.filter(
+            (name) => !(name in nextReplaced)
+          ),
+          added: remainingAdded,
+        })
+        setHeaderDraftError(null)
+      }
+    }
+  }
+
   async function handleToggleRevealPayload() {
     if (revealedPayload !== null) {
       setRevealedPayload(null)
@@ -526,6 +582,10 @@ export function AuditSettingsForm({
                             type="url"
                             placeholder="https://example.com/webhooks/audit"
                             {...field}
+                            onChange={(event) => {
+                              field.onChange(event)
+                              handleWebhookUrlChange(event.target.value)
+                            }}
                           />
                         </FormControl>
                         <FormMessage />
