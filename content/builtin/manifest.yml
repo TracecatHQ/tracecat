@@ -10,8 +10,7 @@
 #
 # Released identities (skill and agent slugs, workflow aliases, response-action refs, table names)
 # are append-only: never remove, rename or reuse one.
-# PLACEHOLDER CONTENT — DO NOT USE. Replaced by the real pack before release.
-version: 0.0.2
+version: 0.0.3
 categories:
 - id: edr
   name: EDR
@@ -275,32 +274,9 @@ connections:
     secret: runreveal
     keys:
     - RUNREVEAL_API_TOKEN
-skills:
-- slug: tc-placeholder-crowdstrike
-  title: DO NOT USE – placeholder skill
-  category: edr
-  connection: crowdstrike
-agents:
-- slug: tc-placeholder-agent
-  name: DO NOT USE – placeholder agent
-  description: Placeholder for testing onboarding. Will be removed.
-  starter_prompt: List CrowdStrike Falcon alerts from the last 24 hours and summarize them.
-  instructions: 'Placeholder agent for testing onboarding. Do not use.
-
-    Use your EDR skill to read CrowdStrike Falcon alerts and hosts. Never contain a host.
-
-    Never pass base_url in tool calls; workspace connections supply the URL automatically.
-
-    '
-  slots:
-  - category: edr
-    required: true
+skills: []
+agents: []
 workflows:
-- alias: tc_placeholder_crowdstrike
-  title: DO NOT USE – placeholder workflow
-  description: Placeholder for testing onboarding. Will be removed.
-  requires:
-  - crowdstrike
 - alias: tc_crowdstrike_block_hash
   title: Endpoint Response — Falcon Block Hash
   description: 'Creates one Falcon custom IOC for a SHA-256 hash, then reads it again to confirm. Mode prevent blocks the
