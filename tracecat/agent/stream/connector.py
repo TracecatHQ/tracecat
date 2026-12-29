@@ -52,6 +52,7 @@ class AgentStream:
 
     KEEPALIVE_INTERVAL_SECONDS = 10
     COMPLETED_STREAM_TTL_SECONDS = 5 * 60
+    FINISHED_STREAM_TTL_SECONDS = 60 * 60
     CONTINUATION_START_KIND = "approval-continuation-start"
     SESSION_EVENT_KIND = "session-event"
     CACHE_USAGE_KIND = "pi-cache-usage"
@@ -102,8 +103,9 @@ class AgentStream:
         await self.append({"kind": "error", "error": error})
 
     async def done(self) -> None:
-        """Emit an end-of-turn marker."""
+        """Emit an end-of-turn marker and cap the stream TTL."""
         await self.append({tokens.END_TOKEN: tokens.END_TOKEN_VALUE})
+        await self._shorten_stream_ttl(self.FINISHED_STREAM_TTL_SECONDS)
 
     async def mark_approval_continuation(
         self,
@@ -213,20 +215,26 @@ class AgentStream:
         entries = await self.client.xrange(self._stream_key, count=1)
         return entries[0][0] if entries else None
 
-    async def _expire_completed_stream(self) -> None:
-        """Keep completed streams briefly for reconnects, then let Redis evict them."""
+    async def _shorten_stream_ttl(self, ttl_seconds: int) -> None:
+        """Cap the stream TTL without lengthening an already-shorter expiry."""
         try:
             redis_client = await self.client._get_client()
             await redis_client.expire(
                 name=self._stream_key,
-                time=self.COMPLETED_STREAM_TTL_SECONDS,
+                time=ttl_seconds,
+                lt=True,
             )
         except Exception as exc:
             logger.warning(
-                "Failed to shorten completed stream TTL",
+                "Failed to shorten stream TTL",
                 stream_key=self._stream_key,
+                ttl_seconds=ttl_seconds,
                 error=str(exc),
             )
+
+    async def _expire_completed_stream(self) -> None:
+        """Keep completed streams briefly for reconnects, then let Redis evict them."""
+        await self._shorten_stream_ttl(self.COMPLETED_STREAM_TTL_SECONDS)
 
     async def _stream_events(
         self,
