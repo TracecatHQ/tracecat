@@ -1,7 +1,7 @@
 """add agent provider keys and bindings
 
 Revision ID: 7e170362a768
-Revises: d7e2b9a4f1c8
+Revises: a4c81f7e2d96
 Create Date: 2026-12-07 12:00:00.000000
 
 Additive only: creates agent_provider_key and agent_provider_key_binding. The
@@ -23,7 +23,7 @@ from tracecat.db.tenant_rls import (
 
 # revision identifiers, used by Alembic.
 revision: str = "7e170362a768"
-down_revision: str | None = "d7e2b9a4f1c8"
+down_revision: str | None = "a4c81f7e2d96"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
