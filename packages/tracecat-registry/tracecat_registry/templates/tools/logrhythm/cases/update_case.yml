@@ -12,7 +12,7 @@ definition:
     - LOGRHYTHM_API_TOKEN
   expects:
     id:
-      type: str
+      type: str | int
       description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
     externalId:
       type: str | None

@@ -64,7 +64,7 @@ The numeric Ids for the alarms to add as evidence on a case.
 
 </ParamField>
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -94,7 +94,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -152,7 +152,7 @@ Filename for the uploaded evidence file, including its extension.
 
 </ParamField>
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -190,7 +190,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -240,7 +240,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -276,7 +276,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -312,7 +312,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -392,7 +392,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -428,7 +428,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -464,53 +464,15 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="name" type="string" required>
+<ParamField path="payload" type="object" required>
 
-Name of the case.
-
-</ParamField>
-
-<ParamField path="priority" type="integer" required>
-
-Priority of the case (allowed values: 1, 2, 3, 4, 5).
+API-native request body for POST /lr-case-api/cases. Documented fields: name (str, required), priority (int, required; allowed values: 1, 2, 3, 4, 5), externalId (str, optional), dueDate (str, optional, RFC 3339), summary (str, optional), entityId (int, optional; omit to assign the caller's default entity, pass null only to create an entity-unrestricted case).
 
 </ParamField>
 
 <ParamField path="base_url" type="string | null">
 
 LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="dueDate" type="string | null">
-
-When the case is due, as an RFC 3339 formatted string.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="entityId" type="integer | null">
-
-Entity to assign to the case. Not setting this property will assign the case to the user's default entity. A null value creates a case unrestricted by entity.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="externalId" type="string | null">
-
-Externally defined identifier for the case.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="summary" type="string | null">
-
-Note summarizing the case.
 
 Default: `null`.
 
@@ -650,7 +612,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -886,7 +848,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -916,7 +878,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -952,7 +914,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -1354,7 +1316,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -1400,7 +1362,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -2030,7 +1992,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -2188,7 +2150,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 
@@ -2274,7 +2236,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="id" type="string" required>
+<ParamField path="id" type="string | integer" required>
 
 Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
 

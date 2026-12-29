@@ -12,7 +12,7 @@ definition:
     - LOGRHYTHM_API_TOKEN
   expects:
     id:
-      type: str
+      type: str | int
       description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
     number:
       type: int
@@ -27,6 +27,7 @@ definition:
     args:
       url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/evidence/${{ FN.url_encode(inputs.number) }}/download
       method: GET
+      base64_encode_data: true
       headers:
         Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
   returns: ${{ steps.request.result }}

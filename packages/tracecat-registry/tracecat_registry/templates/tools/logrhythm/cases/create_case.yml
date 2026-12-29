@@ -11,28 +11,17 @@ definition:
     keys:
     - LOGRHYTHM_API_TOKEN
   expects:
-    externalId:
-      type: str | None
-      description: Externally defined identifier for the case.
-      default: null
-    name:
-      type: str
-      description: Name of the case.
-    priority:
-      type: int
-      description: 'Priority of the case (allowed values: 1, 2, 3, 4, 5).'
-    dueDate:
-      type: str | None
-      description: When the case is due, as an RFC 3339 formatted string.
-      default: null
-    summary:
-      type: str | None
-      description: Note summarizing the case.
-      default: null
-    entityId:
-      type: int | None
-      description: Entity to assign to the case. Not setting this property will assign the case to the user's default entity. A null value creates a case unrestricted by entity.
-      default: null
+    payload:
+      # Generic: LogRhythm assigns the caller's default entity only when entityId
+      # is omitted from the JSON body; sending an explicit entityId: null creates
+      # an unrestricted case, and a literal payload map cannot omit unset optionals.
+      type: dict[str, Any]
+      description: >-
+        API-native request body for POST /lr-case-api/cases. Documented fields:
+        name (str, required), priority (int, required; allowed values: 1, 2, 3, 4, 5),
+        externalId (str, optional), dueDate (str, optional, RFC 3339),
+        summary (str, optional), entityId (int, optional; omit to assign the
+        caller's default entity, pass null only to create an entity-unrestricted case).
     base_url:
       type: str | None
       description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
@@ -47,11 +36,5 @@ definition:
         Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
         Accept: application/json
         Content-Type: application/json
-      payload:
-        externalId: ${{ inputs.externalId }}
-        name: ${{ inputs.name }}
-        priority: ${{ inputs.priority }}
-        dueDate: ${{ inputs.dueDate }}
-        summary: ${{ inputs.summary }}
-        entityId: ${{ inputs.entityId }}
+      payload: ${{ inputs.payload }}
   returns: ${{ steps.request.result }}
