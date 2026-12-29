@@ -308,17 +308,16 @@ async def _get_audit_settings_cached(
 ) -> _AuditSettingsSnapshot:
     """Load and cache all five audit_webhook_* settings per (sink, org)."""
     logger.debug("Audit setting cache miss", sink=sink)
-    if sink == "organization" and organization_id is None:
-        return _AuditSettingsSnapshot(sink=sink, url_value=None)
-    async with get_async_session_audit_context_manager() as session:
-        if sink == "platform":
+    if sink == "platform":
+        async with get_async_session_audit_context_manager() as session:
             stmt = select(
                 PlatformSetting.key, PlatformSetting.value, PlatformSetting.is_encrypted
             ).where(PlatformSetting.key.in_(_AUDIT_WEBHOOK_KEYS))
             rows = (await session.execute(stmt)).tuples().all()
-        else:
-            if organization_id is None:
-                return _AuditSettingsSnapshot(sink=sink, url_value=None)
+    elif organization_id is None:
+        return _AuditSettingsSnapshot(sink=sink, url_value=None)
+    else:
+        async with get_async_session_audit_context_manager() as session:
             rows = await _fetch_org_audit_rows(session, organization_id)
     return _snapshot_from_rows(sink, rows)
 
@@ -375,7 +374,6 @@ class AuditService(BaseService):
             "platform" if isinstance(self.role, PlatformRole) else "organization"
         )
         self._has_session = has_session
-        self._event_snapshot: _AuditSettingsSnapshot | None = None
         self._last_actor_label: str | None = None
 
     def __init__(
@@ -422,33 +420,25 @@ class AuditService(BaseService):
                 yield cls(session, role=role, audit_sink=audit_sink)
 
     async def _get_audit_snapshot(self) -> _AuditSettingsSnapshot:
-        """Return one consistent settings snapshot for the current event."""
-        if self._event_snapshot is not None:
-            return self._event_snapshot
+        """Read one consistent settings snapshot for an audit event."""
         if self.audit_sink == "organization":
             if not isinstance(self.role, Role):
-                snapshot = _AuditSettingsSnapshot(sink="organization", url_value=None)
-            elif self.role.organization_id is None:
-                snapshot = await _fetch_default_org_audit_settings()
-            else:
-                snapshot = await _get_audit_settings_cached(
-                    "organization", self.role.organization_id
-                )
-        else:
-            snapshot = await _get_audit_settings_cached("platform", None)
-        self._event_snapshot = snapshot
-        return snapshot
+                return _AuditSettingsSnapshot(sink="organization", url_value=None)
+            if self.role.organization_id is None:
+                return await _fetch_default_org_audit_settings()
+            return await _get_audit_settings_cached(
+                "organization", self.role.organization_id
+            )
+        return await _get_audit_settings_cached("platform", None)
 
-    async def _get_audit_setting(self, key: str, *, default: Any = None) -> Any | None:
-        """Fetch an audit setting from the active event's snapshot."""
-        snapshot = await self._get_audit_snapshot()
+    @staticmethod
+    def _decode_from_snapshot(
+        snapshot: _AuditSettingsSnapshot, key: str, *, default: Any = None
+    ) -> Any | None:
         if key == "audit_webhook_url":
             value = snapshot.url_value
         else:
-            raw = next(
-                ((v, e) for k, v, e in snapshot.ancillary if k == key),
-                None,
-            )
+            raw = next(((v, e) for k, v, e in snapshot.ancillary if k == key), None)
             value = (
                 _decode_audit_value(snapshot.sink, key, raw[0], is_encrypted=raw[1])
                 if raw is not None
@@ -456,15 +446,19 @@ class AuditService(BaseService):
             )
         return default if value is None and default is not None else value
 
-    async def _get_webhook_url(self) -> str | None:
-        """Fetch the configured audit webhook URL.
+    async def _get_audit_setting(
+        self,
+        key: str,
+        *,
+        default: Any = None,
+        snapshot: _AuditSettingsSnapshot | None = None,
+    ) -> Any | None:
+        """Fetch an audit setting from a snapshot (or a fresh read if omitted)."""
+        snap = snapshot if snapshot is not None else await self._get_audit_snapshot()
+        return self._decode_from_snapshot(snap, key, default=default)
 
-        Precedence:
-        1. `AUDIT_WEBHOOK_URL` env var
-        2. Organization setting `audit_webhook_url`
-        """
-        self._event_snapshot = None
-        value = await self._get_audit_setting("audit_webhook_url")
+    def _extract_webhook_url(self, snapshot: _AuditSettingsSnapshot) -> str | None:
+        value = snapshot.url_value
         if value is None:
             return None
         if not isinstance(value, str):
@@ -473,13 +467,23 @@ class AuditService(BaseService):
                 value_type=type(value),
             )
             return None
+        return value.strip() or None
 
-        cleaned = value.strip()
-        return cleaned or None
+    async def _get_webhook_url(self) -> str | None:
+        """Fetch the configured audit webhook URL."""
+        return self._extract_webhook_url(await self._get_audit_snapshot())
 
-    async def _resolve_config(self, *, webhook_url: str) -> AuditWebhookConfig:
+    async def _resolve_config(
+        self,
+        *,
+        webhook_url: str,
+        snapshot: _AuditSettingsSnapshot | None = None,
+    ) -> AuditWebhookConfig:
         """Resolve loosely typed stored settings into one delivery config."""
-        custom_headers = await self._get_audit_setting("audit_webhook_custom_headers")
+        snap = snapshot if snapshot is not None else await self._get_audit_snapshot()
+        custom_headers = self._decode_from_snapshot(
+            snap, "audit_webhook_custom_headers"
+        )
         if custom_headers is not None and not isinstance(custom_headers, dict):
             self.logger.warning(
                 "audit_webhook_custom_headers must be a dict",
@@ -487,7 +491,9 @@ class AuditService(BaseService):
             )
             custom_headers = None
 
-        custom_payload = await self._get_audit_setting("audit_webhook_custom_payload")
+        custom_payload = self._decode_from_snapshot(
+            snap, "audit_webhook_custom_payload"
+        )
         if custom_payload is not None and not isinstance(custom_payload, dict):
             self.logger.warning(
                 "audit_webhook_custom_payload must be a dict",
@@ -495,8 +501,8 @@ class AuditService(BaseService):
             )
             custom_payload = None
 
-        verify_ssl = await self._get_audit_setting(
-            "audit_webhook_verify_ssl", default=True
+        verify_ssl = self._decode_from_snapshot(
+            snap, "audit_webhook_verify_ssl", default=True
         )
         if not isinstance(verify_ssl, bool):
             self.logger.warning(
@@ -505,8 +511,8 @@ class AuditService(BaseService):
             )
             verify_ssl = True
 
-        payload_attribute = await self._get_audit_setting(
-            "audit_webhook_payload_attribute"
+        payload_attribute = self._decode_from_snapshot(
+            snap, "audit_webhook_payload_attribute"
         )
         if payload_attribute is not None and not isinstance(payload_attribute, str):
             self.logger.warning(
@@ -526,14 +532,18 @@ class AuditService(BaseService):
         )
 
     async def _build_delivery(
-        self, *, webhook_url: str, payload: AuditEvent
+        self,
+        *,
+        webhook_url: str,
+        payload: AuditEvent,
+        snapshot: _AuditSettingsSnapshot | None = None,
     ) -> _AuditDelivery:
         """Resolve webhook settings and assemble the request body.
 
         Runs while the request session is live; the returned delivery needs no
         session and is safe to post from a detached background task.
         """
-        config = await self._resolve_config(webhook_url=webhook_url)
+        config = await self._resolve_config(webhook_url=webhook_url, snapshot=snapshot)
         return self._assemble_delivery(config=config, payload=payload)
 
     @staticmethod
@@ -689,11 +699,17 @@ class AuditService(BaseService):
             data={"test": True},
         )
 
-    async def _post_event(self, *, webhook_url: str, payload: AuditEvent) -> None:
+    async def _post_event(
+        self,
+        *,
+        webhook_url: str,
+        payload: AuditEvent,
+        snapshot: _AuditSettingsSnapshot | None = None,
+    ) -> None:
         """Resolve the delivery synchronously, then spawn its delivery task."""
         try:
             delivery = await self._build_delivery(
-                webhook_url=webhook_url, payload=payload
+                webhook_url=webhook_url, payload=payload, snapshot=snapshot
             )
         except Exception as exc:
             # Best-effort: a failed settings lookup must never abort the audited
@@ -841,11 +857,10 @@ class AuditService(BaseService):
             )
             return
 
-        self._event_snapshot = None
         self._last_actor_label = None
-        webhook_url = await self._get_webhook_url()
+        snapshot = await self._get_audit_snapshot()
+        webhook_url = self._extract_webhook_url(snapshot)
         if not webhook_url:
-            self._event_snapshot = None
             self.logger.debug("Skipping audit log", reason="webhook_unconfigured")
             return
 
@@ -871,8 +886,9 @@ class AuditService(BaseService):
             ),
             data=sanitize_audit_metadata(data),
         )
-        await self._post_event(webhook_url=webhook_url, payload=payload)
-        self._event_snapshot = None
+        await self._post_event(
+            webhook_url=webhook_url, payload=payload, snapshot=snapshot
+        )
         self.logger.debug(
             "Streamed audit event", resource_type=resource_type, action=action
         )

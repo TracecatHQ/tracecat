@@ -29,6 +29,7 @@ from tracecat.audit.sanitization import sanitize_audit_metadata
 from tracecat.audit.service import (
     AuditService,
     _AuditDelivery,
+    _AuditSettingsSnapshot,
     _spawn_delivery,
 )
 from tracecat.audit.types import (
@@ -275,7 +276,13 @@ async def test_audit_log_result_derivation_failure_is_non_fatal(
 async def test_create_event_skips_without_webhook(
     monkeypatch: pytest.MonkeyPatch, audit_service: AuditService
 ) -> None:
-    monkeypatch.setattr(audit_service, "_get_webhook_url", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=_AuditSettingsSnapshot(sink="organization", url_value=None)
+        ),
+    )
     post_mock = AsyncMock()
     monkeypatch.setattr(audit_service, "_post_event", post_mock)
 
@@ -295,7 +302,13 @@ async def test_create_event_streams_exact_payload_contract(
     client_ip = "192.0.2.10"
     user_agent = "TracecatAuditTest/1.0"
     monkeypatch.setattr(
-        audit_service, "_get_webhook_url", AsyncMock(return_value=webhook_url)
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=_AuditSettingsSnapshot(
+                sink="organization", url_value=webhook_url
+            )
+        ),
     )
     monkeypatch.setattr(
         audit_service,
@@ -389,7 +402,13 @@ async def test_create_event_enforces_audit_metadata_policy(
         "after": "secret-bearing new value",
     }
     monkeypatch.setattr(
-        audit_service, "_get_webhook_url", AsyncMock(return_value=webhook_url)
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=_AuditSettingsSnapshot(
+                sink="organization", url_value=webhook_url
+            )
+        ),
     )
     monkeypatch.setattr(
         audit_service, "_get_actor_label", AsyncMock(return_value="user@example.com")
@@ -432,7 +451,11 @@ async def test_create_event_can_emit_sanitized_platform_org_auth_event(
     post_mock = AsyncMock()
     actor_label_mock = AsyncMock()
     monkeypatch.setattr(
-        audit_service, "_get_webhook_url", AsyncMock(return_value=webhook_url)
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=_AuditSettingsSnapshot(sink="platform", url_value=webhook_url)
+        ),
     )
     monkeypatch.setattr(audit_service, "_get_actor_label", actor_label_mock)
     monkeypatch.setattr(audit_service, "_post_event", post_mock)
@@ -1089,8 +1112,13 @@ async def test_create_event_settings_failure_does_not_raise(
     """
     monkeypatch.setattr(
         audit_service,
-        "_get_webhook_url",
-        AsyncMock(return_value="https://secret-host.example.com/audit-hook"),
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=_AuditSettingsSnapshot(
+                sink="organization",
+                url_value="https://secret-host.example.com/audit-hook",
+            )
+        ),
     )
     monkeypatch.setattr(
         audit_service,
@@ -1374,8 +1402,8 @@ async def test_decorator_delivers_attempt_and_terminal(
     webhook_url = "https://example.com/audit"
     received: list[str] = []
 
-    async def get_webhook_url(_self: AuditService) -> str:
-        return webhook_url
+    async def get_audit_snapshot(_self: AuditService) -> _AuditSettingsSnapshot:
+        return _AuditSettingsSnapshot(sink="organization", url_value=webhook_url)
 
     async def get_actor_label(_self: AuditService) -> str | None:
         return None
@@ -1383,7 +1411,7 @@ async def test_decorator_delivers_attempt_and_terminal(
     async def deliver(delivery: _AuditDelivery) -> None:
         received.append(delivery.request_payload["status"])
 
-    monkeypatch.setattr(AuditService, "_get_webhook_url", get_webhook_url)
+    monkeypatch.setattr(AuditService, "_get_audit_snapshot", get_audit_snapshot)
     monkeypatch.setattr(AuditService, "_get_actor_label", get_actor_label)
     monkeypatch.setattr(
         AuditService,
@@ -1413,21 +1441,25 @@ async def test_settings_resolution_failure_is_non_fatal_and_leaks_no_url(
     webhook_url = "https://secret-host.example.com/audit-hook"
     delivered: list[_AuditDelivery] = []
 
-    async def get_webhook_url(_self: AuditService) -> str:
-        return webhook_url
+    async def get_audit_snapshot(_self: AuditService) -> _AuditSettingsSnapshot:
+        return _AuditSettingsSnapshot(sink="organization", url_value=webhook_url)
 
     async def get_actor_label(_self: AuditService) -> str | None:
         return None
 
     async def broken_resolve_config(
-        _self: AuditService, *, webhook_url: str
+        _self: AuditService,
+        *,
+        webhook_url: str,
+        snapshot: _AuditSettingsSnapshot | None = None,
     ) -> AuditWebhookConfig:
+        del snapshot
         raise RuntimeError("settings backend down")
 
     async def deliver(delivery: _AuditDelivery) -> None:
         delivered.append(delivery)
 
-    monkeypatch.setattr(AuditService, "_get_webhook_url", get_webhook_url)
+    monkeypatch.setattr(AuditService, "_get_audit_snapshot", get_audit_snapshot)
     monkeypatch.setattr(AuditService, "_get_actor_label", get_actor_label)
     monkeypatch.setattr(AuditService, "_resolve_config", broken_resolve_config)
 

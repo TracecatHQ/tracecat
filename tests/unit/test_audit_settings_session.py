@@ -410,29 +410,46 @@ async def test_single_snapshot_per_event_and_immutable_cache_across_rotation(
         {"nested": {"gen": "old"}},
     )
 
-    seen_verify: list[bool] = []
+    seen_verify: dict[str, bool] = {}
     orig_deliver = audit_mod._deliver
 
     async def rec_deliver(delivery: Any) -> None:
-        seen_verify.append(delivery.verify_ssl)
+        seen_verify[delivery.webhook_url] = delivery.verify_ssl
         await orig_deliver(delivery)
 
-    async def rotate_mid_event(_self: AuditService) -> str:
-        await audit_db.put_org_settings(oid, _cfg("new", new_url, True))
-        clear_audit_setting_cache(sink="organization", organization_id=oid)
-        return "actor@example.test"
+    paused_a, release_a = asyncio.Event(), asyncio.Event()
+
+    async def pause_event_a(_self: AuditService) -> str:
+        paused_a.set()
+        await release_a.wait()
+        return "actor-a@example.test"
 
     monkeypatch.setattr(audit_mod, "_deliver", rec_deliver)
-    monkeypatch.setattr(AuditService, "_get_actor_label", rotate_mid_event)
-    await _emit(role, actor=True)
-    await _emit(role)
+    monkeypatch.setattr(AuditService, "_get_actor_label", pause_event_a)
+
+    # Reuse ONE AuditService instance across concurrent events A and B:
+    # pause A after its URL read, rotate settings, let B finish, then release A.
+    event_a = asyncio.create_task(
+        svc.create_event(resource_type="workflow", action="update")
+    )
+    await _wait_gate(paused_a, event_a)
+
+    await audit_db.put_org_settings(oid, _cfg("new", new_url, True))
+    clear_audit_setting_cache(sink="organization", organization_id=oid)
+
+    await svc.create_event(
+        resource_type="workflow", action="update", include_actor_label=False
+    )
+    release_a.set()
+    await event_a
+    await _flush()
 
     for route, tag in ((old_route, "old"), (new_route, "new")):
         assert route.call_count == 1
         req = route.calls[0].request
         assert req.headers["X-Auth"] == tag
         assert orjson.loads(req.content)[f"{tag}_wrap"]["nested"] == {"gen": tag}
-    assert seen_verify == [False, True]
+    assert seen_verify == {old_url: False, new_url: True}
 
 
 @pytest.mark.anyio
