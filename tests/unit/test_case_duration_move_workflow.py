@@ -2,9 +2,11 @@
 
 import asyncio
 import uuid
+from typing import Any
 
 import pytest
 from temporalio import activity
+from temporalio.api.failure.v1 import Failure
 from temporalio.client import Client, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -77,13 +79,39 @@ def worker(
     )
 
 
-async def failed_workflow_tasks(handle: WorkflowHandle) -> list[str]:
+def _failure_chain(failure: Failure) -> str:
+    messages: list[str] = []
+    current: Failure | None = failure
+    while current is not None:
+        if current.message:
+            messages.append(current.message)
+        current = current.cause if current.HasField("cause") else None
+    return " -> ".join(messages)
+
+
+async def failed_workflow_tasks(handle: WorkflowHandle[Any, Any]) -> list[str]:
     history = await handle.fetch_history()
     return [
-        event.workflow_task_failed_event_attributes.failure.message
+        _failure_chain(event.workflow_task_failed_event_attributes.failure)
         for event in history.events
         if event.HasField("workflow_task_failed_event_attributes")
     ]
+
+
+async def _await_result(
+    handle: WorkflowHandle[Any, CaseDurationMoveReport],
+    *,
+    timeout_seconds: float = 30,
+) -> CaseDurationMoveReport:
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            return await handle.result()
+    except TimeoutError as exc:
+        failures = await failed_workflow_tasks(handle)
+        raise AssertionError(
+            f"CaseDurationMoveWorkflow did not finish within {timeout_seconds:g}s; "
+            f"workflow task failures: {failures}"
+        ) from exc
 
 
 def assert_moved(report: CaseDurationMoveReport, activities: MoveActivities) -> None:
@@ -110,8 +138,7 @@ async def test_move_decodes_the_backfill_report_in_the_background_sandbox() -> N
                 task_queue=queue,
             )
             # A workflow task that can't decode fails and retries forever.
-            async with asyncio.timeout(60):
-                report = await handle.result()
+            report = await _await_result(handle)
             assert await failed_workflow_tasks(handle) == []
 
     assert_moved(report, activities)
@@ -140,14 +167,15 @@ async def test_run_stuck_on_a_worker_without_the_passthrough_resumes() -> None:
             )
         )
         async with worker(env.client, queue, activities, reimporting):
-            async with asyncio.timeout(60):
+            async with asyncio.timeout(30):
                 while not (failures := await failed_workflow_tasks(handle)):
                     await asyncio.sleep(0.1)
         assert "CaseEventChangeBackfillReport" in failures[0]
         assert activities.moved_with == []
 
         async with worker(env.client, queue, activities, new_sandbox_runner()):
-            async with asyncio.timeout(60):
-                report = await handle.result()
+            report = await _await_result(handle)
 
     assert_moved(report, activities)
+    # First backfill was replayed from history; only the post-window backfill ran again.
+    assert activities.backfills == 2
