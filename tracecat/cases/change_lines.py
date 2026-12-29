@@ -55,6 +55,7 @@ from tracecat.cases.event_schemas import (
     TaskUpdatedEvent,
     TaskWorkflowChangedEvent,
     UpdatedEvent,
+    UserMentionedEvent,
     VerdictChangedEvent,
 )
 from tracecat.cases.types import CaseSnapshotDict, FixedFieldLineKey
@@ -347,7 +348,7 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
             ]
         case DurationChangedEvent(duration_id=duration_id, old=old, new=new):
             return [(f"duration:{duration_id}", old, new)]
-        case CaseViewedEvent() | ResponseActivityEvent():
+        case CaseViewedEvent() | UserMentionedEvent() | ResponseActivityEvent():
             return []
         case _:
             assert_never(event)

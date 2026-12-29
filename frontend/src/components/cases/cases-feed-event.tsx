@@ -1,4 +1,5 @@
 import {
+  AtSignIcon,
   BracesIcon,
   CircleDashedIcon,
   EyeIcon,
@@ -47,6 +48,7 @@ import type {
   TaskStatusChangedEventRead,
   TaskWorkflowChangedEventRead,
   UpdatedEventRead,
+  UserMentionedEventRead,
   VerdictChangedEventRead,
 } from "@/client"
 import { EventActor, type FeedActor } from "@/components/audit/change-actor"
@@ -485,6 +487,33 @@ export function CommentReplyCreatedEvent({
       <EventIcon icon={MessageSquareIcon} />
       <span>
         <EventActor user={actor} /> replied to a comment
+      </span>
+    </div>
+  )
+}
+
+/** A comment that mentioned one or more workspace members. */
+export function UserMentionedEvent({
+  event,
+  actor,
+  userMap,
+}: {
+  event: UserMentionedEventRead
+  actor: FeedActor
+  userMap: Record<string, User>
+}) {
+  return (
+    <div className="flex items-center space-x-2 text-xs">
+      <EventIcon icon={AtSignIcon} />
+      <span>
+        <EventActor user={actor} /> mentioned{" "}
+        {event.user_ids.map((userId, index) => (
+          <Fragment key={userId}>
+            {index > 0 && ", "}
+            <EventActor user={userMap[userId]} />
+          </Fragment>
+        ))}{" "}
+        in a comment
       </span>
     </div>
   )

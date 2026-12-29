@@ -10540,8 +10540,9 @@ async def list_workspace_members(
 ) -> list[MCPWorkspaceMember]:
     """List the people in a workspace with their role, all in one response.
 
-    Use a member's `user_id` as `assignee_id` on cases and tasks, or to
-    filter cases and runs by person. Requires `workspace:member:read`.
+    Use a member's `user_id` as `assignee_id` on cases and tasks, to mention
+    them in a case comment, or to filter cases and runs by person. Requires
+    `workspace:member:read`.
     """
 
     try:
@@ -10625,7 +10626,9 @@ async def create_case_comment(
         Field(
             description=(
                 "Comment text, up to 25,000 characters. May be empty when "
-                "`response_action_id` is set."
+                "`response_action_id` is set. Mention a workspace member with "
+                "`[@Name](mention://user/<user_id>)`, using a `user_id` from "
+                "list_workspace_members."
             )
         ),
     ],
@@ -10650,7 +10653,10 @@ async def create_case_comment(
     add-ons entitlement. Running a response action also needs
     `workflow:execute` and case add-ons; the result's `execution_id` is its
     run, readable with get_workflow_execution. Mentioning an agent preset in
-    `content` can start that agent. Returns the new comment's `id`.
+    `content` can start that agent. Mentioning workspace members notifies
+    them in their inbox and adds one `user_mentioned` case event, which case
+    triggers can start on; editing a comment later notifies nobody. Returns
+    the new comment's `id`.
     """
 
     try:
@@ -12828,7 +12834,8 @@ async def create_case_duration_definition(
       task_deleted, task_status_changed, task_priority_changed,
       task_workflow_changed, task_assignee_changed, comment_created,
       comment_updated, comment_deleted, comment_reply_created,
-      comment_reply_updated, comment_reply_deleted, response_action_run,
+      comment_reply_updated, comment_reply_deleted, user_mentioned,
+      response_action_run,
       response_action_pre_check, response_action_post_check,
       response_action_revert.
     - `filters`, required for and limited to: priority_changed,

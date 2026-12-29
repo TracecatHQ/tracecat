@@ -389,6 +389,20 @@ class CommentReplyDeletedEvent(CaseCommentEventBase):
     )
 
 
+class UserMentionedEvent(CaseEventBase):
+    """One event per comment, however many people the comment mentions."""
+
+    type: Literal[CaseEventType.USER_MENTIONED] = Field(
+        default=CaseEventType.USER_MENTIONED
+    )
+    comment_id: uuid.UUID
+    parent_id: uuid.UUID | None = Field(default=None)
+    thread_root_id: uuid.UUID
+    user_ids: list[uuid.UUID] = Field(
+        ..., description="The mentioned workspace members, in the order mentioned."
+    )
+
+
 class TableRowLinkedEvent(CaseEventBase):
     type: Literal[CaseEventType.TABLE_ROW_LINKED] = CaseEventType.TABLE_ROW_LINKED
     table_id: uuid.UUID
@@ -486,6 +500,10 @@ class CommentReplyUpdatedEventRead(CaseEventReadBase, CommentReplyUpdatedEvent):
 
 class CommentReplyDeletedEventRead(CaseEventReadBase, CommentReplyDeletedEvent):
     """Event for when a reply is deleted."""
+
+
+class UserMentionedEventRead(CaseEventReadBase, UserMentionedEvent):
+    """Event for when a comment mentions workspace members."""
 
 
 class AttachmentCreatedEvent(CaseEventBase):
@@ -778,6 +796,7 @@ type CaseEventVariant = Annotated[
     | CommentReplyCreatedEvent
     | CommentReplyUpdatedEvent
     | CommentReplyDeletedEvent
+    | UserMentionedEvent
     | TaskCreatedEvent
     | TaskStatusChangedEvent
     | TaskDeletedEvent
@@ -829,6 +848,7 @@ class CaseEventRead(RootModel):
         | CommentReplyCreatedEventRead
         | CommentReplyUpdatedEventRead
         | CommentReplyDeletedEventRead
+        | UserMentionedEventRead
         | TaskCreatedEventRead
         | TaskStatusChangedEventRead
         | TaskPriorityChangedEventRead

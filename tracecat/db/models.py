@@ -4942,7 +4942,7 @@ class CaseCommentMention(WorkspaceModel):
     target_type: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
-        doc='Polymorphic target kind, e.g. "agent". Currently only "agent" is supported.',
+        doc='Polymorphic target kind: "agent" (an agent preset) or "user".',
     )
     target_id: Mapped[uuid.UUID] = mapped_column(
         UUID,

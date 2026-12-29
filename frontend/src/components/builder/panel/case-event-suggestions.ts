@@ -69,6 +69,12 @@ export const CASE_EVENT_SUGGESTIONS: Suggestion[] = [
     group: "Comments",
   },
   {
+    id: "user_mentioned",
+    label: "User mentioned",
+    value: "user_mentioned",
+    group: "Comments",
+  },
+  {
     id: "status_changed",
     label: "Status changed",
     value: "status_changed",

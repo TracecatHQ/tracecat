@@ -759,6 +759,20 @@ class DropdownValueChangedEvent(TypedDict, total=False):
     new_option_label: str | None
 
 
+class UserMentionedEvent(TypedDict, total=False):
+    """Event for when a comment mentions workspace members."""
+
+    user_id: UUID | None
+    created_at: str
+    wf_exec_id: str | None
+    actor: ChangeSetActor
+    type: str  # "user_mentioned"
+    comment_id: str
+    parent_id: str | None
+    thread_root_id: str
+    user_ids: list[str]
+
+
 class TableRowLinkedEvent(TypedDict, total=False):
     user_id: UUID | None
     created_at: str
@@ -810,6 +824,7 @@ type CaseEvent = (
     | TaskUpdatedEvent
     | DurationChangedEvent
     | DropdownValueChangedEvent
+    | UserMentionedEvent
     | TableRowLinkedEvent
     | TableRowUnlinkedEvent
 )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Any, Self, TypedDict
+from typing import Any, NotRequired, Self, TypedDict
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -45,6 +45,14 @@ class CaseTriggerEvent(TypedDict):
     wf_exec_id: str | None
 
 
+class CaseTriggerMentionedUser(TypedDict):
+    """A person a comment mentioned, as case-triggered runs receive them."""
+
+    id: str
+    email: str
+    name: str | None
+
+
 class CaseTriggerPayload(TypedDict):
     """Trigger inputs for a run started by a configured case trigger."""
 
@@ -52,6 +60,8 @@ class CaseTriggerPayload(TypedDict):
     event: CaseTriggerEvent
     tags: list[CaseTriggerTag]
     workspace_id: str
+    # Only on ``user_mentioned`` events.
+    mentioned_users: NotRequired[list[CaseTriggerMentionedUser]]
 
 
 class CommentWorkflowTriggeredBy(TypedDict):

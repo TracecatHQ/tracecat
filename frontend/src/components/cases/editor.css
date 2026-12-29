@@ -204,6 +204,10 @@
 .case-comment-editor
   .simple-editor-content
   .tiptap.ProseMirror.simple-editor
+  a[href^="mention://user/"],
+.case-comment-editor
+  .simple-editor-content
+  .tiptap.ProseMirror.simple-editor
   a[href^="workflow-mention://"] {
   border-radius: 0.125rem;
   background: hsl(var(--primary) / 0.1);

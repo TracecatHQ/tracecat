@@ -7,12 +7,18 @@ types here.
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only, raiseload
 
+from tracecat.cases.mentions import render_mentions_as_text
+from tracecat.db.models import Case, CaseComment
+from tracecat.notifications.enums import NotificationResourceType
 from tracecat.notifications.registry import (
     BODY_MAX_LENGTH,
     LINK_MAX_LENGTH,
@@ -24,6 +30,7 @@ from tracecat.notifications.registry import (
 from tracecat.notifications.types import (
     Audience,
     Rendered,
+    ResourceRef,
     UsersAudience,
     WorkspaceAudience,
 )
@@ -101,5 +108,76 @@ class MessageType(NotificationType[MessagePayload]):
         return Rendered(title=payload.title, body=payload.body, link=payload.link)
 
 
+# Characters the comment editor escapes with a backslash when it saves Markdown.
+_MARKDOWN_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
+
+
+def _comment_text(content: str) -> str:
+    """A comment as inbox text, which is shown as is and not as Markdown.
+
+    Undoes the editor's escaping, so ``file\\_name`` reads ``file_name``. It
+    writes only these three entities; ``html.unescape`` would also turn the
+    ``&region=`` of a URL into ``®ion=``.
+    """
+    text = _MARKDOWN_ESCAPE.sub(r"\1", render_mentions_as_text(content))
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+class UserMentionedPayload(BaseModel):
+    """People mentioned in one case comment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    case_id: uuid.UUID
+    comment_id: uuid.UUID
+    user_ids: list[uuid.UUID] = Field(min_length=1)
+
+
+class CaseUserMentionedType(NotificationType[UserMentionedPayload]):
+    """The ``case.user_mentioned`` type: a case comment mentioned the user.
+
+    The mentioned people are direct targets, so muting the case does not
+    silence it. Fan-out drops anyone who can't read the case.
+    """
+
+    key = "case.user_mentioned"
+    payload_model = UserMentionedPayload
+
+    def resource(self, payload: UserMentionedPayload) -> ResourceRef:
+        return ResourceRef(NotificationResourceType.CASE, payload.case_id)
+
+    def audiences(self, payload: UserMentionedPayload) -> list[Audience]:
+        return [UsersAudience(user_ids=tuple(payload.user_ids))]
+
+    async def render(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        payload: UserMentionedPayload,
+    ) -> Rendered:
+        case = await session.scalar(
+            select(Case)
+            .options(load_only(Case.id, Case.case_number, Case.summary), raiseload("*"))
+            .where(Case.workspace_id == workspace_id, Case.id == payload.case_id)
+        )
+        if case is None:
+            return Rendered(title="Mentioned you in a deleted case")
+        # Deleting a comment keeps its row and its text; don't show the text.
+        content = await session.scalar(
+            select(CaseComment.content).where(
+                CaseComment.workspace_id == workspace_id,
+                CaseComment.id == payload.comment_id,
+                CaseComment.deleted_at.is_(None),
+            )
+        )
+        return Rendered(
+            title=f"Mentioned you in {case.short_id}: {case.summary}",
+            body=_comment_text(content) if content else None,
+            link=f"/workspaces/{workspace_id}/cases/{case.id}?tab=comments",
+        )
+
+
 MESSAGE = MessageType()
 register(MESSAGE)
+CASE_USER_MENTIONED = CaseUserMentionedType()
+register(CASE_USER_MENTIONED)

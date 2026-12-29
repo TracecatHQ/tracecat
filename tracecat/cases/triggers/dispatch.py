@@ -30,7 +30,7 @@ from tracecat.audit.enums import AuditEventStatus
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.enums import CaseEventType
-from tracecat.cases.event_schemas import ResponseRunEvent
+from tracecat.cases.event_schemas import ResponseRunEvent, UserMentionedEvent
 from tracecat.cases.schemas import CaseCommentWorkflowStatus
 from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.outbox import (
@@ -40,6 +40,7 @@ from tracecat.cases.triggers.outbox import (
 from tracecat.cases.triggers.types import (
     AGENT_CASE_EVENT_NOTICE,
     CaseCommentWorkflowTrigger,
+    CaseTriggerMentionedUser,
     CaseTriggerOutboxExtras,
     CaseTriggerPayload,
     CaseTriggerTag,
@@ -54,6 +55,7 @@ from tracecat.db.models import (
     CaseTriggerOutbox,
     Trigger,
     TriggerBinding,
+    User,
     Workspace,
 )
 from tracecat.dsl.common import DSLInput
@@ -216,9 +218,37 @@ def _tags_payload(case: Case) -> list[CaseTriggerTag]:
     ]
 
 
-def build_case_trigger_payload(*, case: Case, event: CaseEvent) -> CaseTriggerPayload:
+async def _mentioned_users(
+    session: AsyncSession, event: CaseEvent
+) -> list[CaseTriggerMentionedUser]:
+    """The people a ``user_mentioned`` event names, in the order mentioned.
+
+    Read at dispatch, so the event stores no emails. A user deleted since is
+    left out.
+    """
+    user_ids = UserMentionedEvent.model_validate(event.data).user_ids
+    users = {
+        user.id: user
+        for user in await session.scalars(
+            select(User).where(User.__table__.c.id.in_(user_ids))
+        )
+    }
+    return [
+        {
+            "id": str(user.id),
+            "email": user.email,
+            "name": " ".join(filter(None, (user.first_name, user.last_name))) or None,
+        }
+        for user_id in user_ids
+        if (user := users.get(user_id)) is not None
+    ]
+
+
+async def build_case_trigger_payload(
+    session: AsyncSession, *, case: Case, event: CaseEvent
+) -> CaseTriggerPayload:
     """Trigger inputs for a run started by a configured case trigger."""
-    return {
+    payload: CaseTriggerPayload = {
         "case_id": str(case.id),
         "event": {
             "id": str(event.id),
@@ -231,6 +261,9 @@ def build_case_trigger_payload(*, case: Case, event: CaseEvent) -> CaseTriggerPa
         "tags": _tags_payload(case),
         "workspace_id": str(case.workspace_id),
     }
+    if event.type is CaseEventType.USER_MENTIONED:
+        payload["mentioned_users"] = await _mentioned_users(session, event)
+    return payload
 
 
 def build_comment_workflow_payload(
@@ -742,7 +775,7 @@ class CaseTriggerOutboxDispatcher:
             session,
             {t.agent_preset_id for t in targets if isinstance(t, AgentTarget)},
         )
-        payload = build_case_trigger_payload(case=case, event=event)
+        payload = await build_case_trigger_payload(session, case=case, event=event)
         occurrence_key = str(event.id)
         executions: WorkflowExecutionsService | None = None
         for target in targets:
@@ -954,7 +987,9 @@ class CaseTriggerOutboxDispatcher:
                 dsl=dsl,
                 wf_id=wf_id,
                 wf_exec_id=wf_exec_id,
-                payload=build_case_trigger_payload(case=case, event=event),
+                payload=await build_case_trigger_payload(
+                    session, case=case, event=event
+                ),
                 trigger_type=TriggerType.CASE,
                 registry_lock=RegistryLock.model_validate(defn.registry_lock)
                 if defn.registry_lock

@@ -18,8 +18,8 @@ Your workspace role needs:
 - `agent:execute` to invoke the selected agent.
 - `case:update` to create the comment.
 
-Without `agent:read` and `agent:execute`, `@` behaves as regular comment text and never starts an agent run.
-Without Enterprise, `@` still opens the list, showing an Enterprise notice in place of agent names.
+Without `agent:read` and `agent:execute`, `@` lists only the [people you can mention](/automations/cases/user-mentions) and never starts an agent run.
+Without Enterprise, `@` still lists people, with an Enterprise notice in place of agent names.
 
 ## Mention an agent
 
@@ -67,6 +67,7 @@ A mentioned agent can run workflows configured as tools on its preset. When you 
 
 ## Related pages
 
+- See [User mentions](/automations/cases/user-mentions) to notify a workspace member from a comment.
 - See [Case management](/automations/cases) to configure and manage case records.
 - See [AI agent](/agents/ai-agent) to configure agent tools, outputs, and approvals.
 - See [Comment triggers](/automations/triggers/comment-triggers) to run a workflow from a case comment instead of invoking a preset agent.

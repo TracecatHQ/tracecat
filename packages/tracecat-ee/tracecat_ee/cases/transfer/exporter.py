@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
+from tracecat.cases.enums import MentionTargetType
 from tracecat.cases.rows.hydration import CaseRowHydrator
 from tracecat.cases.service import CaseFieldsService
 from tracecat.change_sets.enums import ChangeActorType
@@ -319,7 +320,7 @@ class CaseExporter(BaseWorkspaceService):
             ),
             state,
         )
-        await self._write(
+        mentions = await self._write(
             writer,
             t.CASE_COMMENT_MENTIONS,
             select(
@@ -338,6 +339,12 @@ class CaseExporter(BaseWorkspaceService):
             )
             .order_by(CaseCommentMention.case_id, CaseCommentMention.id),
             state,
+        )
+        # `target_id` names a user or an agent, so its column has no user ref.
+        state.user_ids.update(
+            mention["target_id"]
+            for mention in mentions
+            if mention["target_type"] == MentionTargetType.USER
         )
         await self._write(
             writer,

@@ -116,6 +116,7 @@
               "automations/cases/linked-rows",
               "automations/cases/sub-cases",
               "automations/cases/tasks",
+              "automations/cases/user-mentions",
               "automations/cases/correlations",
               "automations/cases/views"
             ]

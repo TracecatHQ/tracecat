@@ -66,6 +66,7 @@ import {
   TaskPriorityChangedEvent,
   TaskStatusChangedEvent,
   TaskWorkflowChangedEvent,
+  UserMentionedEvent,
   VerdictChangedEvent,
 } from "@/components/cases/cases-feed-event"
 import { CreatedAtTimestamp } from "@/components/timestamps"
@@ -118,6 +119,7 @@ const HANDLED_FEED_EVENT_TYPES = new Set([
   "comment_reply_updated",
   "comment_deleted",
   "comment_reply_deleted",
+  "user_mentioned",
   "dropdown_value_changed",
   "table_row_linked",
   "table_row_unlinked",
@@ -330,6 +332,10 @@ function CaseFeedEvent({
           />
         )}
 
+        {event.type === "user_mentioned" && (
+          <UserMentionedEvent event={event} actor={actor} userMap={users} />
+        )}
+
         {event.type === "dropdown_value_changed" && (
           <DropdownValueChangedEvent event={event} actor={actor} />
         )}
@@ -423,10 +429,9 @@ function CaseFeedEvent({
 }
 
 function groupEventsByDate(events: CaseEventRead[]) {
-  const sorted = [...events].sort(
-    (a, b) =>
-      new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-  )
+  // The API returns newest first and breaks ties by insert order, so reversing
+  // gives the order events were written, such as a comment before its mention.
+  const sorted = [...events].reverse()
   const primaryRuns = new Set(
     sorted.flatMap((event) =>
       event.type === "response_action_run" ? [event.execution_id] : []

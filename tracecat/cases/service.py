@@ -87,6 +87,7 @@ from tracecat.cases.event_schemas import (
     TaskUpdatedEvent,
     TaskWorkflowChangedEvent,
     UpdatedEvent,
+    UserMentionedEvent,
     VerdictChangedEvent,
 )
 from tracecat.cases.events import CaseEventsService
@@ -140,6 +141,7 @@ from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.cases.versions.schemas import CaseVersionRestoreRead
 from tracecat.cases.versions.service import CaseVersionsService
+from tracecat.change_sets.actors import current_actor_identity
 from tracecat.change_sets.values import (
     cap_jsonable,
     cap_value,
@@ -163,6 +165,7 @@ from tracecat.db.models import (
     CaseTag,
     CaseTagLink,
     CaseTask,
+    Membership,
     ResponseAction,
     User,
     Workflow,
@@ -189,6 +192,8 @@ from tracecat.managed_resources.guard import (
     ensure_unmanaged,
     hold_for_customer_write,
 )
+from tracecat.notifications.builtin import CASE_USER_MENTIONED, UserMentionedPayload
+from tracecat.notifications.outbox import enqueue_notification
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
@@ -3305,8 +3310,12 @@ class CaseCommentsService(BaseWorkspaceService):
         *,
         comment: CaseComment,
         content: str,
-    ) -> bool:
-        """Persist live agent mentions and report whether any were added."""
+    ) -> list[MentionToken]:
+        """Persist and return mentions of live agents and workspace members.
+
+        Tokens naming anything else (a deleted agent, a user outside the
+        workspace) stay plain text: they get no row and nobody is notified.
+        """
         unique_tokens: list[MentionToken] = []
         seen_targets: set[tuple[MentionTargetType, uuid.UUID]] = set()
         for token in parse_mentions(content):
@@ -3321,24 +3330,38 @@ class CaseCommentsService(BaseWorkspaceService):
             for token in unique_tokens
             if token.target_type == MentionTargetType.AGENT
         }
-        if not agent_ids:
-            return False
-
-        result = await self.session.execute(
-            select(AgentPreset.id).where(
-                AgentPreset.workspace_id == self.workspace_id,
-                AgentPreset.id.in_(agent_ids),
-                AgentPreset.deleted_at.is_(None),
+        user_ids: set[uuid.UUID] = {
+            token.target_id
+            for token in unique_tokens
+            if token.target_type == MentionTargetType.USER
+        }
+        live_targets: set[tuple[MentionTargetType, uuid.UUID]] = set()
+        if agent_ids:
+            live_agent_ids = await self.session.scalars(
+                select(AgentPreset.id).where(
+                    AgentPreset.workspace_id == self.workspace_id,
+                    AgentPreset.id.in_(agent_ids),
+                    AgentPreset.deleted_at.is_(None),
+                )
             )
-        )
-        live_agent_ids: set[uuid.UUID] = set(result.scalars().all())
-        persisted_agent_mention = False
-        for token in unique_tokens:
-            if (
-                token.target_type != MentionTargetType.AGENT
-                or token.target_id not in live_agent_ids
-            ):
-                continue
+            live_targets.update(
+                (MentionTargetType.AGENT, id_) for id_ in live_agent_ids
+            )
+        if user_ids:
+            member_ids = await self.session.scalars(
+                select(Membership.user_id).where(
+                    Membership.workspace_id == self.workspace_id,
+                    Membership.user_id.in_(user_ids),
+                )
+            )
+            live_targets.update((MentionTargetType.USER, id_) for id_ in member_ids)
+
+        persisted = [
+            token
+            for token in unique_tokens
+            if (token.target_type, token.target_id) in live_targets
+        ]
+        for token in persisted:
             self.session.add(
                 CaseCommentMention(
                     workspace_id=self.workspace_id,
@@ -3349,8 +3372,35 @@ class CaseCommentsService(BaseWorkspaceService):
                     label=token.label,
                 )
             )
-            persisted_agent_mention = True
-        return persisted_agent_mention
+        return persisted
+
+    async def _record_user_mentions(
+        self, *, case: Case, comment: CaseComment, user_ids: list[uuid.UUID]
+    ) -> None:
+        """Add the ``user_mentioned`` event and queue the inbox notification.
+
+        Both join the comment's transaction, so they exist only if it commits.
+        """
+        await CaseEventsService(session=self.session, role=self.role).create_event(
+            case=case,
+            event=UserMentionedEvent(
+                comment_id=comment.id,
+                parent_id=comment.parent_id,
+                thread_root_id=self._thread_root_id(
+                    comment_id=comment.id, parent_id=comment.parent_id
+                ),
+                user_ids=user_ids,
+            ),
+        )
+        await enqueue_notification(
+            self.session,
+            workspace_id=self.workspace_id,
+            notification_type=CASE_USER_MENTIONED,
+            payload=UserMentionedPayload(
+                case_id=case.id, comment_id=comment.id, user_ids=user_ids
+            ),
+            actor=current_actor_identity(self.role),
+        )
 
     async def _can_invoke_comment_agents(self) -> bool:
         """Return whether this actor may turn a persisted mention into a run.
@@ -3432,7 +3482,7 @@ class CaseCommentsService(BaseWorkspaceService):
             )
 
             self.session.add(comment)
-            has_agent_mention = await self._persist_comment_mentions(
+            mentions = await self._persist_comment_mentions(
                 comment=comment, content=params.content
             )
             await self.session.flush()
@@ -3440,7 +3490,11 @@ class CaseCommentsService(BaseWorkspaceService):
                 await CaseCommentAgentInvocationService(
                     session=self.session, role=self.role
                 ).create_pending_for_comment(comment.id)
-                if has_agent_mention and await self._can_invoke_comment_agents()
+                if any(
+                    mention.target_type == MentionTargetType.AGENT
+                    for mention in mentions
+                )
+                and await self._can_invoke_comment_agents()
                 else []
             )
             invoke_comment_agent_turns_after_commit(
@@ -3473,6 +3527,15 @@ class CaseCommentsService(BaseWorkspaceService):
                 ),
                 comment_workflow=comment_workflow,
             )
+            mentioned_user_ids = [
+                mention.target_id
+                for mention in mentions
+                if mention.target_type == MentionTargetType.USER
+            ]
+            if mentioned_user_ids:
+                await self._record_user_mentions(
+                    case=case, comment=comment, user_ids=mentioned_user_ids
+                )
             if workflow is not None and wf_exec_id is not None:
                 await audit_comment_workflow_execution(
                     self.session,
