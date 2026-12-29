@@ -61,8 +61,6 @@
 
 ## Quick start
 
-### Self-hosted (Docker Compose)
-
 Run Tracecat locally with [Docker](https://docs.docker.com/engine/install/) (26.0.0+) and Docker Compose (2.29.0+):
 
 ```bash
