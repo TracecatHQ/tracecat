@@ -1,5 +1,5 @@
 {"provider": {"name":"Model Oracle AI","api":"https://api.modeloracle.com/api/v1","has_logo":true}, "models": [
-{"id":"auto","base_model":null,"price":null,"name":"Auto","type":"chat","context_window":1000000,"input_limit":null,"output_limit":128000,"input_modalities":["text","image","application/pdf"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":true,"supports_reasoning":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"],"default_reasoning_level":null},
+{"id":"auto","base_model":null,"price":null,"name":"Auto","type":"chat","context_window":1000000,"input_limit":null,"output_limit":128000,"input_modalities":["text","image","application/pdf"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":true,"supports_reasoning":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]},
 {"id":"claude-fable-5","base_model":"anthropic/claude-fable-5","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
 {"id":"claude-haiku-4.5","base_model":"anthropic/claude-haiku-4-5","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
 {"id":"claude-opus-4.8","base_model":"anthropic/claude-opus-4-8","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
