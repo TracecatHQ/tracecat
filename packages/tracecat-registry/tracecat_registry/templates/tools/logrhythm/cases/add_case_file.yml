@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Add case file
+  description: Upload a file as evidence on a case. Calls POST /lr-case-api/cases/{id}/evidence/file.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-evidence/add-file-evidence
+  namespace: tools.logrhythm
+  name: add_case_file
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    file:
+      type: str
+      description: Base64-encoded file content to upload as case evidence.
+    filename:
+      type: str
+      description: Filename for the uploaded evidence file, including its extension.
+    note:
+      type: str | None
+      description: Optional note describing the file evidence (up to 20,000 characters).
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/evidence/file
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+      files:
+        file:
+          filename: ${{ inputs.filename }}
+          content_base64: ${{ inputs.file }}
+      form_data:
+        note: ${{ inputs.note }}
+  returns: ${{ steps.request.result }}

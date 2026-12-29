@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: Get alarm summary
+  description: Get alarm summary in detail for provided alarmId. Calls GET /lr-alarm-api/alarms/{alarmId}/summary.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-alarm/alarms/get-alarm-summary-by-alarmid
+  namespace: tools.logrhythm
+  name: get_alarm_summary
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    alarmId:
+      type: int | float
+      description: Numeric ID of the Alarm to get.
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-alarm-api/alarms/${{ FN.url_encode(inputs.alarmId) }}/summary
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: List case evidence
+  description: Return a list of evidence summaries for a case. Calls GET /lr-case-api/cases/{id}/evidence.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-evidence/list-evidence
+  namespace: tools.logrhythm
+  name: list_case_evidence
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    type:
+      type: str | None
+      description: Filter results that have evidence of the specified type. Comma-separated values.
+      default: null
+    status:
+      type: str | None
+      description: Filter results that have a specific evidence status. Comma-separated values.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/evidence
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+      params:
+        type: ${{ inputs.type }}
+        status: ${{ inputs.status }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,123 @@
+type: action
+definition:
+  title: List cases
+  description: Returns a filtered list of cases. Supports pagination. Calls GET /lr-case-api/cases.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-summary/list-cases
+  namespace: tools.logrhythm
+  name: list_cases
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    offset:
+      type: str | None
+      description: Number of results to skip when paging. Sent as an HTTP header string.
+      default: null
+    count:
+      type: str | None
+      description: Maximum number of results to be returned when paging. Sent as an HTTP header string.
+      default: null
+    orderBy:
+      type: str | None
+      description: 'Sorts the returned results by the specified field (allowed values: dateCreated, dateClosed, dateUpdated, name, number, priority, dueDate, age, statusNumber).'
+      default: null
+    direction:
+      type: str | None
+      description: 'Sorts results in ascending or descending order (allowed values: asc, desc).'
+      default: null
+    updatedAfter:
+      type: str | None
+      description: Filter results that were updated after the specified date. Must be an RFC 3339 formatted string.
+      default: null
+    updatedBefore:
+      type: str | None
+      description: Filter results that were updated before the specified date. Must be an RFC 3339 formatted string.
+      default: null
+    createdAfter:
+      type: str | None
+      description: Filter results that were created after the specified date. Must be an RFC 3339 formatted string.
+      default: null
+    createdBefore:
+      type: str | None
+      description: Filter results that were created before the specified date. Must be an RFC 3339 formatted string.
+      default: null
+    dueBefore:
+      type: str | None
+      description: Filter results that have a due date before the specified date. Must be an RFC 3339 formatted string.
+      default: null
+    priority:
+      type: str | None
+      description: Filter results that have a specific case priority. Comma-separated values.
+      default: null
+    statusNumber:
+      type: str | None
+      description: Filter results that have a specific case status. Comma-separated values.
+      default: null
+    ownerNumber:
+      type: str | None
+      description: Filter results that have a specific case owner, by person numbers. Comma-separated values.
+      default: null
+    collaboratorNumber:
+      type: int | None
+      description: Filter results that have a specific case collaborator, by person number.
+      default: null
+    tagNumber:
+      type: str | None
+      description: Filter results that are tagged, by tag numbers. Comma-separated values.
+      default: null
+    text:
+      type: str | None
+      description: Filter results that have a case number or name that contains the specified value.
+      default: null
+    evidenceType:
+      type: str | None
+      description: Filter results that have evidence of the specified type. Comma-separated values.
+      default: null
+    referenceId:
+      type: str | None
+      description: Filter results that have evidence with the given reference identifier. For example, an alarm Id.
+      default: null
+    externalId:
+      type: str | None
+      description: Filter results that have the specified unique, external identifier.
+      default: null
+    entityNumber:
+      type: str | None
+      description: Filter results that have the specified assigned entity number. Comma-separated values.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        orderBy: ${{ inputs.orderBy }}
+        direction: ${{ inputs.direction }}
+        updatedAfter: ${{ inputs.updatedAfter }}
+        updatedBefore: ${{ inputs.updatedBefore }}
+        createdAfter: ${{ inputs.createdAfter }}
+        createdBefore: ${{ inputs.createdBefore }}
+      params:
+        dueBefore: ${{ inputs.dueBefore }}
+        priority: ${{ inputs.priority }}
+        statusNumber: ${{ inputs.statusNumber }}
+        ownerNumber: ${{ inputs.ownerNumber }}
+        collaboratorNumber: ${{ inputs.collaboratorNumber }}
+        tagNumber: ${{ inputs.tagNumber }}
+        text: ${{ inputs.text }}
+        evidenceType: ${{ inputs.evidenceType }}
+        referenceId: ${{ inputs.referenceId }}
+        externalId: ${{ inputs.externalId }}
+        entityNumber: ${{ inputs.entityNumber }}
+  returns: ${{ steps.request.result }}

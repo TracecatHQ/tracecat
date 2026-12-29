@@ -3282,6 +3282,56 @@
         "scopes": ["openid", "mcp:breach", "mcp:stats", "mcp:infostealer", "mcp:idlink", "mcp:chatter", "mcp:reports"],
         "credentials": []
       }
+    },
+    {
+      "slug": "exabeam-mcp",
+      "status": "available",
+      "docs": "https://docs.exabeam.com/platform/platform/connect-to-mcp-server",
+      "connection_spec": {
+        "server_type": "http",
+        "server_uri": "https://api.{region}.exabeam.cloud/mcp",
+        "auth_type": "OAUTH2",
+        "scopes": ["openid", "profile", "offline_access"],
+        "oauth_authorization_endpoint": null,
+        "oauth_token_endpoint": null,
+        "credentials": [
+          {
+            "key": "region",
+            "label": "Exabeam region",
+            "description": "Exabeam New-Scale region subdomain: us-west, us-east, ca, eu, sa, sg, ch, jp, or au. Resolves to https://api.{region}.exabeam.cloud/mcp.",
+            "required": true,
+            "secret": false,
+            "placeholder": "us-west",
+            "target": "server_uri"
+          },
+          {
+            "key": "client_id",
+            "label": "OAuth client ID",
+            "description": "Exabeam OAuth client ID. For user-delegated OAuth + PKCE (recommended by Exabeam), use the published public client ID a45c8b47-56b1-4b20-82d2-bb16fd548746; for API-key OAuth clients, enter your Exabeam API Key.",
+            "required": true,
+            "secret": false,
+            "placeholder": "a45c8b47-56b1-4b20-82d2-bb16fd548746",
+            "target": "oauth_client"
+          },
+          {
+            "key": "client_secret",
+            "label": "OAuth client secret (optional)",
+            "description": "Optional OAuth client secret. Leave blank for user-delegated auth with Exabeam's public PKCE client; enter your Exabeam API Key Secret if using a confidential OAuth client.",
+            "required": false,
+            "secret": true,
+            "target": "oauth_client"
+          }
+        ]
+      },
+      "_research": {
+        "confidence": "high",
+        "docker_only": false,
+        "notes": "Exabeam hosts a regional Streamable HTTP MCP Server at https://api.{region}.exabeam.cloud/mcp across 9 documented regions (us-west, us-east, ca, eu, sa, sg, ch, jp, au). Every regional origin serves /.well-known/oauth-authorization-server (verified 200 across all 9 regions) advertising authorization_endpoint https://api.{region}.exabeam.cloud/oauth/authorize, token_endpoint https://api.{region}.exabeam.cloud/oauth/token, grant_types_supported ['authorization_code'], code_challenge_methods_supported ['S256'], and scope 'openid profile offline_access', with no registration_endpoint (no DCR). Exabeam recommends user-delegated OAuth 2.1 + PKCE using its published public client ID a45c8b47-56b1-4b20-82d2-bb16fd548746 (no client_secret). OAuth endpoints are left null so they are discovered per region from /.well-known/oauth-authorization-server. Optional client_secret is included for confidential OAuth clients while avoiding an undocumented custom bearer-token assumption.",
+        "sources": [
+          "https://docs.exabeam.com/platform/platform/connect-to-mcp-server",
+          "https://api.us-west.exabeam.cloud/.well-known/oauth-authorization-server"
+        ]
+      }
     }
   ]
 }

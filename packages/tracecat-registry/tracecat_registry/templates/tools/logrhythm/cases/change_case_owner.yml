@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Change case owner
+  description: Update the owner of a case. The new owner must already be a collaborator on the case. \* *unstable (may change in a future release)*. Calls PUT /lr-case-api/cases/{id}/actions/changeOwner.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-collaborators/change-case-owner
+  namespace: tools.logrhythm
+  name: change_case_owner
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    number:
+      type: int
+      description: Unique, numeric identifier for the person.
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/actions/changeOwner
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        number: ${{ inputs.number }}
+  returns: ${{ steps.request.result }}

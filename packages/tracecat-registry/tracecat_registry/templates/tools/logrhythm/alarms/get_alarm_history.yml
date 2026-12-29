@@ -1,0 +1,66 @@
+type: action
+definition:
+  title: Get alarm history
+  description: Get alarm history details for provided alarmId and other filter criteria. Calls GET /lr-alarm-api/alarms/{alarmId}/history.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-alarm/alarms/get-alarm-history-details-by-id-and-filter-criteria
+  namespace: tools.logrhythm
+  name: get_alarm_history
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    alarmId:
+      type: int | float
+      description: Numeric ID of the Alarm to get.
+    offset:
+      type: int | None
+      description: The number of items to skip before starting to collect the result set.
+      default: null
+    count:
+      type: int | None
+      description: The numbers of items to return.
+      default: null
+    orderby:
+      type: str | None
+      description: field name on which we want to sort the result.
+      default: null
+    dir:
+      type: str | None
+      description: provide order direction either ascending or descending.
+      default: null
+    personId:
+      type: int | None
+      description: filter criteria to get the result on the basis og provided personId.
+      default: null
+    dateUpdated:
+      type: str | None
+      description: filter criteria return value greater than or equal to the provided datetime.
+      default: null
+    type:
+      type: str | None
+      description: User can provide comment/status/rbp.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-alarm-api/alarms/${{ FN.url_encode(inputs.alarmId) }}/history
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+      params:
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        orderby: ${{ inputs.orderby }}
+        dir: ${{ inputs.dir }}
+        personId: ${{ inputs.personId }}
+        dateUpdated: ${{ inputs.dateUpdated }}
+        type: ${{ inputs.type }}
+  returns: ${{ steps.request.result }}

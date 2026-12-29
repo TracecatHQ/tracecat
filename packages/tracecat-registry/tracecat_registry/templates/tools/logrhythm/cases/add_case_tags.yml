@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Add case tags
+  description: Add tags to a case. \* *unstable (may change in a future release)*. Calls PUT /lr-case-api/cases/{id}/actions/addTags.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/case-tags/add-case-tags
+  namespace: tools.logrhythm
+  name: add_case_tags
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    id:
+      type: str
+      description: Unique identifier for the case, either as an RFC 4122 formatted string, or as a number.
+    numbers:
+      type: list[int]
+      description: List of numeric tag identifiers.
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/cases/${{ FN.url_encode(inputs.id) }}/actions/addTags
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        Content-Type: application/json
+      payload:
+        numbers: ${{ inputs.numbers }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: List entities
+  description: Returns all Entities that match the specified criteria. Calls GET /lr-admin-api/entities.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-admin-service/entities/list-entities
+  namespace: tools.logrhythm
+  name: list_entities
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    offset:
+      type: int | None
+      description: The starting point of records to be returned.
+      default: null
+    count:
+      type: int | None
+      description: The number of results to be returned.
+      default: null
+    dir:
+      type: str | None
+      description: 'Sorts records by ascending or descending (allowed values: ascending, descending).'
+      default: null
+    name:
+      type: str | None
+      description: Object name filter.
+      default: null
+    parentEntityId:
+      type: str | None
+      description: Filters records by Object parentEntityId.
+      default: null
+    orderBy:
+      type: str | None
+      description: 'Sorts records by name or Id (allowed values: name, id).'
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-admin-api/entities
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+      params:
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        dir: ${{ inputs.dir }}
+        name: ${{ inputs.name }}
+        parentEntityId: ${{ inputs.parentEntityId }}
+        orderBy: ${{ inputs.orderBy }}
+  returns: ${{ steps.request.result }}

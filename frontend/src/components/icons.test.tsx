@@ -672,3 +672,25 @@ describe("Okta secret icon", () => {
     expect(svgTitle(<Icon />)).toBe("Okta")
   })
 })
+
+describe("Exabeam and LogRhythm icons", () => {
+  it("renders the Exabeam catalog mark for exabeam-mcp, tools.logrhythm, and logrhythm secret", () => {
+    expect(getMcpProviderIconId("exabeam-mcp")).toBe("exabeam_mcp")
+    const McpIcon = providerIcons.exabeam_mcp
+    expect(McpIcon).toBeDefined()
+
+    const mcpIcon = renderIcon(<McpIcon />)
+    const toolIcon = renderIcon(getIcon("tools.logrhythm.list_alarms"))
+    const secretIcon = renderIcon(<SecretIcon secretName="logrhythm" />)
+
+    expect(mcpIcon.querySelector("image")?.getAttribute("href")).toMatch(
+      /^data:image\/svg\+xml;base64,/
+    )
+    expect(toolIcon.querySelector("image")?.getAttribute("href")).toBe(
+      mcpIcon.querySelector("image")?.getAttribute("href")
+    )
+    expect(secretIcon.querySelector("image")?.getAttribute("href")).toBe(
+      mcpIcon.querySelector("image")?.getAttribute("href")
+    )
+  })
+})

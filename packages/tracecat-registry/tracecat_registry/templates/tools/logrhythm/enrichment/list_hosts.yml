@@ -1,0 +1,83 @@
+type: action
+definition:
+  title: List hosts
+  description: Returns all Hosts that match the specified criteria. Calls GET /lr-admin-api/hosts.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-admin-service/hosts/fetch-hosts-details
+  namespace: tools.logrhythm
+  name: list_hosts
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    offset:
+      type: int | None
+      description: The starting point of records to be returned.
+      default: null
+    count:
+      type: int | None
+      description: The number of results to be returned.
+      default: null
+    orderBy:
+      type: str | None
+      description: 'Sorts records by name or Id (allowed values: name, id).'
+      default: null
+    dir:
+      type: str | None
+      description: 'Sorts records by ascending or descending (allowed values: ascending, descending).'
+      default: null
+    name:
+      type: str | None
+      description: Object name filter.
+      default: null
+    entity:
+      type: str | None
+      description: Filters records by Entity name.
+      default: null
+    recordStatus:
+      type: str | None
+      description: 'Filters records by object recordStatus (allowed values: all, active, retired).'
+      default: null
+    hostEntityId:
+      type: str | None
+      description: A collection of non-zero entityID. Comma-separated values.
+      default: null
+    parentEntityId:
+      type: str | None
+      description: A collection of non-zero parent entityID. Comma-separated values.
+      default: null
+    hostIdentifier:
+      type: str | None
+      description: Host Identifier Filter. This will be used to filter hosts by its identifiers. Comma-separated values.
+      default: null
+    excludeAIERecords:
+      type: bool | None
+      description: Exclude AIE records from the collection.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-admin-api/hosts
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+      params:
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        orderBy: ${{ inputs.orderBy }}
+        dir: ${{ inputs.dir }}
+        name: ${{ inputs.name }}
+        entity: ${{ inputs.entity }}
+        recordStatus: ${{ inputs.recordStatus }}
+        hostEntityId: ${{ inputs.hostEntityId }}
+        parentEntityId: ${{ inputs.parentEntityId }}
+        hostIdentifier: ${{ inputs.hostIdentifier }}
+        excludeAIERecords: ${{ inputs.excludeAIERecords }}
+  returns: ${{ steps.request.result }}

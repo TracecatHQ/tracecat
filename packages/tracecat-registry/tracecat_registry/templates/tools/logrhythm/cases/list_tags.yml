@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: List case tags
+  description: Return a list of tags. Supports pagination. Calls GET /lr-case-api/tags.
+  display_group: Exabeam (LogRhythm)
+  doc_url: https://docs.exabeam.com/logrhythm-api-reference/logrhythm-case/tags/list-tags
+  namespace: tools.logrhythm
+  name: list_tags
+  secrets:
+  - name: logrhythm
+    keys:
+    - LOGRHYTHM_API_TOKEN
+  expects:
+    offset:
+      type: str | None
+      description: Number of results to skip when paging. Sent as an HTTP header string.
+      default: null
+    count:
+      type: str | None
+      description: Maximum number of results to be returned when paging. Sent as an HTTP header string.
+      default: null
+    direction:
+      type: str | None
+      description: 'Sorts results in ascending or descending order (allowed values: asc, desc).'
+      default: null
+    tag:
+      type: str | None
+      description: Filter results that have a tag name that contains the specified value.
+      default: null
+    base_url:
+      type: str | None
+      description: LogRhythm Platform Manager API base URL (e.g. https://platform-manager.example.com:8501). Falls back to the workspace variable logrhythm.base_url.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.logrhythm.base_url }}/lr-case-api/tags
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.logrhythm.LOGRHYTHM_API_TOKEN }}
+        Accept: application/json
+        offset: ${{ inputs.offset }}
+        count: ${{ inputs.count }}
+        direction: ${{ inputs.direction }}
+      params:
+        tag: ${{ inputs.tag }}
+  returns: ${{ steps.request.result }}

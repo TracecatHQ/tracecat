@@ -363,6 +363,7 @@
               "tools/kubernetes_sdk",
               "tools/ldap",
               "tools/leakcheck",
+              "tools/logrhythm",
               "tools/malwarebazaar",
               "tools/microsoft_defender_cloud",
               "tools/microsoft_defender_endpoint",
