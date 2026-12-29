@@ -104,18 +104,7 @@ class AgentStream:
 
     async def done(self) -> None:
         """Emit an end-of-turn marker and cap the stream TTL."""
-        await self.client.xadd(
-            self._stream_key,
-            {
-                tokens.DATA_KEY: orjson.dumps(
-                    {tokens.END_TOKEN: tokens.END_TOKEN_VALUE},
-                    default=to_jsonable_python,
-                ).decode()
-            },
-            maxlen=10000,
-            approximate=True,
-            expire_seconds=None,
-        )
+        await self.append({tokens.END_TOKEN: tokens.END_TOKEN_VALUE})
         await self._shorten_stream_ttl(self.FINISHED_STREAM_TTL_SECONDS)
 
     async def mark_approval_continuation(

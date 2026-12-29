@@ -65,9 +65,8 @@ class _ApprovalContinuationRedis:
         *,
         maxlen: int,
         approximate: bool,
-        expire_seconds: int | None = None,
     ) -> str:
-        _ = (maxlen, approximate, expire_seconds)
+        _ = (maxlen, approximate)
         if self.fail_next_xadd:
             self.fail_next_xadd = False
             raise RuntimeError("stream write unavailable")

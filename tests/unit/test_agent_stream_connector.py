@@ -683,6 +683,7 @@ class _FakeRawRedis:
         self.ttls: dict[str, int | None] = {}
         self.expire_calls: list[tuple[str, int, bool]] = []
         self.expire_error: Exception | None = None
+        self.lt_expire_error: Exception | None = None
 
     async def xadd(
         self,
@@ -708,6 +709,8 @@ class _FakeRawRedis:
         self.expire_calls.append((key, time, lt))
         if self.expire_error is not None:
             raise self.expire_error
+        if lt and self.lt_expire_error is not None:
+            raise self.lt_expire_error
         if key not in self.streams:
             return 0
         current = self.ttls[key]
@@ -781,8 +784,8 @@ async def test_done_shortens_stream_ttl_to_one_hour() -> None:
     assert raw.ttls[key] == 3600
     assert raw.ttls[key] == AgentStream.FINISHED_STREAM_TTL_SECONDS
     assert raw.expire_calls[-1] == (key, AgentStream.FINISHED_STREAM_TTL_SECONDS, True)
-    # done() must not issue an unconditional 3-day expire before the 1-hour LT cap.
     assert raw.expire_calls == [
+        (key, REDIS_CHAT_TTL_SECONDS, False),
         (key, REDIS_CHAT_TTL_SECONDS, False),
         (key, AgentStream.FINISHED_STREAM_TTL_SECONDS, True),
     ]
@@ -800,7 +803,10 @@ async def test_done_caps_ttl_on_empty_stream_without_prior_writes() -> None:
 
     assert raw.ttls[key] == 3600
     assert raw.ttls[key] == AgentStream.FINISHED_STREAM_TTL_SECONDS
-    assert raw.expire_calls == [(key, AgentStream.FINISHED_STREAM_TTL_SECONDS, True)]
+    assert raw.expire_calls == [
+        (key, REDIS_CHAT_TTL_SECONDS, False),
+        (key, AgentStream.FINISHED_STREAM_TTL_SECONDS, True),
+    ]
 
 
 @pytest.mark.anyio
@@ -809,20 +815,24 @@ async def test_done_never_lengthens_shorter_ttl() -> None:
     key = str(stream._stream_key)
 
     await stream.append({"type": "text_delta", "text": "hello"})
-    await stream.done()
-    assert raw.ttls[key] == AgentStream.FINISHED_STREAM_TTL_SECONDS
 
-    # A reader drains to END and drops the TTL to 5 minutes.
-    events = [
-        event
-        async for event in stream._stream_events(
-            AsyncMock(side_effect=[False, True]), last_id="0-0"
-        )
-    ]
-    assert isinstance(events[-1], StreamEnd)
-    assert raw.ttls[key] == AgentStream.COMPLETED_STREAM_TTL_SECONDS
+    # Simulate a reader draining [TURN_END] and setting the 5-minute TTL before
+    # done()'s 1-hour EXPIRE ... LT lands.
+    original_append = stream.append
 
-    # A duplicate done() (e.g., activity retry) must keep the 5-minute TTL.
+    async def append_then_reader_drains(event: object) -> None:
+        await original_append(event)
+        events = [
+            ev
+            async for ev in stream._stream_events(
+                AsyncMock(side_effect=[False, True]), last_id="0-0"
+            )
+        ]
+        assert isinstance(events[-1], StreamEnd)
+        assert raw.ttls[key] == AgentStream.COMPLETED_STREAM_TTL_SECONDS
+
+    stream.append = append_then_reader_drains  # type: ignore[method-assign] -- test interleaves reader completion before LT cap
+
     await stream.done()
     assert raw.ttls[key] == AgentStream.COMPLETED_STREAM_TTL_SECONDS
     assert raw.expire_calls[-1] == (key, AgentStream.FINISHED_STREAM_TTL_SECONDS, True)
@@ -842,11 +852,39 @@ async def test_done_swallows_ttl_failure(monkeypatch: pytest.MonkeyPatch) -> Non
     key = str(stream._stream_key)
 
     await stream.append({"type": "text_delta", "text": "hello"})
-    raw.expire_error = RuntimeError("redis expire unavailable")
+    raw.lt_expire_error = RuntimeError("redis expire unavailable")
 
     await stream.done()
 
     # The terminal marker still landed and the existing 3-day TTL stayed intact.
+    assert orjson.loads(raw.streams[key][-1][1][tokens.DATA_KEY]) == {
+        tokens.END_TOKEN: tokens.END_TOKEN_VALUE
+    }
+    assert raw.ttls[key] == REDIS_CHAT_TTL_SECONDS
+    warning.assert_called_once_with(
+        "Failed to shorten stream TTL",
+        stream_key=stream._stream_key,
+        ttl_seconds=AgentStream.FINISHED_STREAM_TTL_SECONDS,
+        error="redis expire unavailable",
+    )
+
+
+@pytest.mark.anyio
+async def test_done_keeps_three_day_ttl_on_missing_key_when_shorten_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warning = MagicMock()
+    monkeypatch.setattr(stream_connector.logger, "warning", warning)
+    stream, raw = _stream_with_fake_redis()
+    key = str(stream._stream_key)
+    assert key not in raw.streams
+
+    raw.lt_expire_error = RuntimeError("redis expire unavailable")
+
+    await stream.done()
+
+    # Recreating an expired/missing key via append() still applies the 3-day TTL
+    # so Redis can always evict it even when the 1-hour EXPIRE ... LT fails.
     assert orjson.loads(raw.streams[key][-1][1][tokens.DATA_KEY]) == {
         tokens.END_TOKEN: tokens.END_TOKEN_VALUE
     }
