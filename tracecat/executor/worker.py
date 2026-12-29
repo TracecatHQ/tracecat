@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import gc
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -216,6 +217,13 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 workflows=[w.__name__ for w in workflows],
             )
 
+            # A full collection stops every thread and rescans all startup
+            # objects; freeze them out of cyclic GC before polling starts.
+            # Tradeoff: a frozen object that later dies in a cycle is never
+            # freed, and keeps whatever it points to alive until exit.
+            gc.collect()
+            gc.freeze()
+
             with ThreadPoolExecutor(max_workers=threadpool_max_workers) as executor:
                 async with (
                     Worker(
@@ -244,6 +252,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     logger.info("ExecutorWorker shutdown requested")
                 logger.info("Temporal Worker context exited")
         finally:
+            gc.unfreeze()
             try:
                 logger.info("Shutting down executor backend")
                 await shutdown_executor_backend()
