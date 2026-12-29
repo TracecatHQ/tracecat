@@ -10,7 +10,7 @@
 #
 # Released identities (skill and agent slugs, workflow aliases, response-action refs, table names)
 # are append-only: never remove, rename or reuse one.
-version: 0.0.2
+version: 0.0.3
 categories:
 - id: edr
   name: EDR
