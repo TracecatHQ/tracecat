@@ -13,8 +13,10 @@ import signal
 import subprocess
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from pathlib import Path
 
 from tracecat.concurrency import rejoin_future_through_cancellation
+from tracecat.logger import logger
 
 _PID_NAMESPACE_AVAILABLE: bool | None = None
 _PID_NAMESPACE_PROBE_ERROR: str | None = None
@@ -23,14 +25,102 @@ _PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS = 0.1
 _PROCESS_EXIT_POLL_INTERVAL_SECONDS = 0.01
 
 
-async def terminate_process_group(process: asyncio.subprocess.Process) -> None:
+def _kill_direct_children(parent_pid: int) -> None:
+    """SIGKILL direct non-zombie children of ``parent_pid`` via pidfd on Linux."""
+    pidfd_open = getattr(os, "pidfd_open", None)  # Linux-only stdlib syscall
+    pidfd_send = getattr(signal, "pidfd_send_signal", None)  # Linux-only stdlib syscall
+    if pidfd_open is None or pidfd_send is None:
+        return
+    try:
+        task_entries = list(Path(f"/proc/{parent_pid}/task").iterdir())
+    except OSError:
+        return
+    child_pids: set[int] = set()
+    for entry in task_entries:
+        with suppress(OSError):
+            child_pids.update(
+                int(t) for t in (entry / "children").read_bytes().split() if t.isdigit()
+            )
+    parent_bytes = str(parent_pid).encode("ascii")
+    for child_pid in child_pids:
+        try:
+            pidfd = pidfd_open(child_pid, 0)
+        except OSError:
+            continue
+        try:
+            with suppress(OSError):
+                fields = dict(
+                    line.split(b":", 1)
+                    for line in Path(f"/proc/{child_pid}/status")
+                    .read_bytes()
+                    .split(b"\n")
+                    if b":" in line
+                )
+                if fields.get(b"PPid", b"").strip() == parent_bytes and not fields.get(
+                    b"State", b""
+                ).lstrip().startswith(b"Z"):
+                    pidfd_send(pidfd, signal.SIGKILL)
+        finally:
+            os.close(pidfd)
+
+
+async def _wait_for_exit(
+    process: asyncio.subprocess.Process,
+    timeout: float,
+    *,
+    on_poll: Callable[[], None] | None = None,
+) -> bool:
+    """Poll ``process.returncode`` until exit or ``timeout``, running ``on_poll``."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    fast_deadline = loop.time() + _PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS
+    while process.returncode is None:
+        if on_poll is not None:
+            on_poll()
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return False
+        interval = (
+            _PROCESS_EXIT_FAST_POLL_INTERVAL_SECONDS
+            if loop.time() < fast_deadline
+            else _PROCESS_EXIT_POLL_INTERVAL_SECONDS
+        )
+        await asyncio.sleep(min(interval, remaining))
+    return True
+
+
+async def terminate_process_group(
+    process: asyncio.subprocess.Process,
+    *,
+    grace_seconds: float = 0.0,
+) -> None:
     """Kill and reap a subprocess session, including any surviving descendants.
 
     The subprocess must have been started with ``start_new_session=True``, which
     makes its PID the process-group ID. Calling this after normal completion is
     intentional: a subprocess can exit while leaving background descendants
-    alive.
+    alive. When ``grace_seconds > 0`` and the leader is still running, sends
+    ``SIGTERM`` to the leader and ``SIGKILL``s direct children via pidfd on
+    every poll so jailed workloads stop immediately while ``nsjail`` reaps them.
     """
+    if grace_seconds > 0 and process.returncode is None:
+        try:
+            os.kill(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        else:
+            if not await _wait_for_exit(
+                process,
+                grace_seconds,
+                on_poll=lambda: _kill_direct_children(process.pid),
+            ):
+                logger.warning(
+                    "Process did not exit after SIGTERM; falling back to SIGKILL",
+                    pid=process.pid,
+                    grace_seconds=grace_seconds,
+                )
+                if process.returncode is None:
+                    _kill_direct_children(process.pid)
     with suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
     if process.returncode is None:

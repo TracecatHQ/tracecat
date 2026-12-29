@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -54,9 +55,21 @@ from tracecat.executor.schemas import (
 from tracecat.executor.secret_preprocessors import SecretEnvProjection
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.sandbox.executor import ActionSandboxConfig, NsjailExecutor
+from tracecat.sandbox.cgroup import sandbox_cgroup
+from tracecat.sandbox.exceptions import SandboxTimeoutError
+from tracecat.sandbox.executor import (
+    _WORKLOAD_LAUNCHER_NAME,
+    _WORKLOAD_LAUNCHER_SCRIPT,
+    _WORKLOAD_STARTED_MARKER,
+    ActionSandboxConfig,
+    NsjailExecutor,
+)
 from tracecat.sandbox.networking import NSTUN_GATEWAY_IP4, write_sandbox_network_files
 from tracecat.sandbox.nsjail_protocol import NsjailCompletedProcess, invoke_nsjail
+from tracecat.sandbox.subprocess_loop import (
+    shutdown_subprocess_loop,
+    start_subprocess_loop,
+)
 from tracecat.sandbox.types import (
     ResourceLimits,
     SandboxConfig,
@@ -91,6 +104,7 @@ class SmokeCase(StrEnum):
     NSJAIL_NETWORK_POLICY = "nsjail-network-policy"
     NSJAIL_SOCKET_BUDGET = "nsjail-socket-budget"
     NSJAIL_FATAL_SIGNAL = "nsjail-fatal-signal"
+    NSJAIL_STOP_NO_ZOMBIES = "nsjail-stop-no-zombies"
     NSJAIL_CURRENT_BUILTIN = "nsjail-current-builtin"
 
     @property
@@ -1089,6 +1103,275 @@ async def _run_nsjail_fatal_signal_smoke_case(tmp_path: Path) -> None:
     assert result.error == "Sandbox host stopped before the workload finished"
 
 
+def _read_direct_children(parent_pid: int) -> set[int]:
+    children: set[int] = set()
+    task_dir = Path(f"/proc/{parent_pid}/task")
+    if not task_dir.is_dir():
+        return children
+    for entry in task_dir.iterdir():
+        with contextlib.suppress(OSError):
+            children.update(
+                int(tok)
+                for tok in (entry / "children").read_text().split()
+                if tok.isdigit()
+            )
+    return children
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """Return whether ``pid`` is running (zombies and missing PIDs return False)."""
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return False
+    for line in status.splitlines():
+        if line.startswith("State:"):
+            return not line.split(":", 1)[1].lstrip().startswith("Z")
+    return False
+
+
+async def _run_nsjail_stop_no_zombies_smoke_case(tmp_path: Path) -> None:
+    """Cancelling or timing out real NsJail stops jailed code fast with no leaks."""
+    smoke_case = SmokeCase.NSJAIL_STOP_NO_ZOMBIES
+    if reason := _missing_prerequisite(smoke_case):
+        _skip_smoke(reason)
+
+    cgroup_root = sandbox_cgroup()
+    executor = NsjailExecutor(cgroup_mount=cgroup_root)
+    real_create_subprocess_exec = asyncio.create_subprocess_exec
+    spawned_nsjail: list[asyncio.subprocess.Process] = []
+    tracked_child_pids: list[int] = []
+
+    async def capture_nsjail(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        proc = await real_create_subprocess_exec(*args, **kwargs)
+        spawned_nsjail.append(proc)
+        return proc
+
+    counter_script = (
+        "import ctypes, os, pathlib, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        'ctypes.CDLL("libc.so.6").prctl(1, 0)\n'
+        'subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])\n'
+        'fd = os.open("/work/counter", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)\n'
+        'os.write(fd, b".")\n'
+        'pathlib.Path("/work/started").write_text("1")\n'
+        "while True:\n"
+        '    os.write(fd, b".")\n'
+        "    time.sleep(0.005)\n"
+    )
+
+    start_subprocess_loop()
+    try:
+        # Owned sibling child running concurrently must retain its exact exit code.
+        sibling = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import sys, time; time.sleep(0.2); sys.exit(42)",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        with patch(
+            "tracecat.sandbox.nsjail_protocol.asyncio.create_subprocess_exec",
+            side_effect=capture_nsjail,
+        ):
+            # 1. Cancelled jailed loop writing to a bind mount stops within ~100 ms.
+            cancel_dir = tmp_path / "cancel-job"
+            cancel_dir.mkdir()
+            (cancel_dir / "wrapper.py").write_text(counter_script)
+            cancel_task = asyncio.create_task(
+                executor.execute(
+                    cancel_dir,
+                    SandboxConfig(
+                        network=None,
+                        resources=ResourceLimits(timeout_seconds=30),
+                    ),
+                )
+            )
+            counter_path = cancel_dir / "counter"
+            for _ in range(300):
+                if (cancel_dir / "started").exists() and counter_path.exists():
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                cancel_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await cancel_task
+                pytest.fail("cancelled sandbox workload did not start")
+
+            cancel_nsjail = spawned_nsjail[-1]
+            cancel_children = _read_direct_children(cancel_nsjail.pid)
+            assert cancel_children, "expected jailed init child under nsjail"
+            tracked_child_pids.extend(cancel_children)
+
+            size_at_cancel = counter_path.stat().st_size
+            t_cancel = time.monotonic()
+            cancel_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await cancel_task
+            stop_elapsed = time.monotonic() - t_cancel
+            size_after_cancel = counter_path.stat().st_size
+            await asyncio.sleep(0.15)
+            assert counter_path.stat().st_size == size_after_cancel, (
+                "jailed loop kept writing after cancellation finished"
+            )
+            post_cancel_ticks = size_after_cancel - size_at_cancel
+            assert post_cancel_ticks <= 20, (
+                f"jailed loop ran too long after cancel: {post_cancel_ticks} ticks "
+                f"(stop took {stop_elapsed * 1000:.1f} ms)"
+            )
+            assert stop_elapsed < 0.5, f"cancel took too long: {stop_elapsed:.2f}s"
+
+            # 2. Host timeout fires after workload start and cleans up its jail.
+            timeout_dir = tmp_path / "timeout-job"
+            timeout_dir.mkdir()
+            (timeout_dir / "wrapper.py").write_text(
+                "import pathlib, time\n"
+                'pathlib.Path("/work/started").write_text("1")\n'
+                "time.sleep(60)\n"
+            )
+            timeout_cfg = SandboxConfig(
+                network=None,
+                resources=ResourceLimits(timeout_seconds=30),
+            )
+            timeout_children: set[int] = set()
+
+            async def watch_timeout_child() -> None:
+                prior_count = len(spawned_nsjail)
+                for _ in range(300):
+                    if (
+                        len(spawned_nsjail) > prior_count
+                        and (timeout_dir / "started").exists()
+                    ):
+                        timeout_children.update(
+                            _read_direct_children(spawned_nsjail[-1].pid)
+                        )
+                        if timeout_children:
+                            return
+                    await asyncio.sleep(0.01)
+
+            watcher = asyncio.create_task(watch_timeout_child())
+            try:
+                with pytest.raises(SandboxTimeoutError):
+                    await invoke_nsjail(
+                        nsjail_path=executor.nsjail_path,
+                        job_dir=timeout_dir,
+                        config_text=executor._build_config(
+                            timeout_dir, "execute", timeout_cfg
+                        ),
+                        env=executor._build_env_map(timeout_cfg, "execute"),
+                        timeout_seconds=1.5,
+                        timeout_message="host timeout smoke",
+                        workload_launcher_name=_WORKLOAD_LAUNCHER_NAME,
+                        workload_launcher_script=_WORKLOAD_LAUNCHER_SCRIPT,
+                        workload_started_marker=_WORKLOAD_STARTED_MARKER,
+                    )
+            finally:
+                watcher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await watcher
+
+            assert (timeout_dir / "started").exists(), (
+                "timeout workload did not start before host timeout fired"
+            )
+            assert timeout_children, "expected jailed child during timeout run"
+            tracked_child_pids.extend(timeout_children)
+
+            # 3. Normal exit still completes cleanly with exit code 0.
+            normal_dir = tmp_path / "normal-job"
+            normal_dir.mkdir()
+            (normal_dir / "wrapper.py").write_text(
+                "import json, pathlib\n"
+                'pathlib.Path("/work/result.json").write_text('
+                'json.dumps({"success": True, "output": "ok", "stdout": "", "stderr": ""}))\n'
+            )
+            normal_result = await executor.execute(
+                normal_dir,
+                SandboxConfig(
+                    network=None,
+                    resources=ResourceLimits(timeout_seconds=30),
+                ),
+            )
+            assert normal_result.success is True, normal_result
+            assert normal_result.exit_code == 0
+
+            await sibling.wait()
+            assert sibling.returncode == 42
+
+            # Own-jail check: none of our stopped jailed children exist (no zombies)
+            # and none of their NSJAIL.<pid> cgroups remain.
+            await asyncio.sleep(0.1)
+            leaked_pids = [
+                pid for pid in tracked_child_pids if Path(f"/proc/{pid}").exists()
+            ]
+            leaked_cgroups = [
+                f"NSJAIL.{pid}"
+                for pid in tracked_child_pids
+                if (cgroup_root / f"NSJAIL.{pid}").exists()
+            ]
+            assert leaked_pids == [], f"leaked jailed PIDs/zombies: {leaked_pids}"
+            assert leaked_cgroups == [], f"leaked nsjail cgroups: {leaked_cgroups}"
+
+            # 4. A SIGSTOPped nsjail still stops the jailed workload immediately and
+            # leaves nothing alive after fallback.
+            stopped_dir = tmp_path / "sigstopped-job"
+            stopped_dir.mkdir()
+            (stopped_dir / "wrapper.py").write_text(counter_script)
+            stopped_task = asyncio.create_task(
+                executor.execute(
+                    stopped_dir,
+                    SandboxConfig(
+                        network=None,
+                        resources=ResourceLimits(timeout_seconds=30),
+                    ),
+                )
+            )
+            stopped_counter = stopped_dir / "counter"
+            for _ in range(300):
+                if (stopped_dir / "started").exists() and stopped_counter.exists():
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                stopped_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await stopped_task
+                pytest.fail("SIGSTOPped sandbox workload did not start")
+
+            stopped_nsjail = spawned_nsjail[-1]
+            stopped_children = _read_direct_children(stopped_nsjail.pid)
+            assert stopped_children, "expected jailed child under SIGSTOPped nsjail"
+            os.kill(stopped_nsjail.pid, signal.SIGSTOP)
+            for _ in range(200):
+                status = Path(f"/proc/{stopped_nsjail.pid}/status").read_text()
+                if any(
+                    line.startswith("State:")
+                    and line.split(":", 1)[1].lstrip().startswith("T")
+                    for line in status.splitlines()
+                ):
+                    break
+                await asyncio.sleep(0.005)
+            size_before_stop = stopped_counter.stat().st_size
+            stopped_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await stopped_task
+            size_after_stop = stopped_counter.stat().st_size
+            await asyncio.sleep(0.15)
+            assert stopped_counter.stat().st_size == size_after_stop, (
+                "jailed loop kept writing after SIGSTOPped nsjail cancel"
+            )
+            assert (size_after_stop - size_before_stop) <= 20, (
+                f"jailed loop ran too long under SIGSTOPped nsjail: "
+                f"{size_after_stop - size_before_stop} ticks"
+            )
+            assert stopped_nsjail.returncode == -signal.SIGKILL
+            alive_children = [pid for pid in stopped_children if _pid_is_alive(pid)]
+            assert alive_children == [], (
+                f"jailed children still alive after SIGSTOPped nsjail: {alive_children}"
+            )
+    finally:
+        await shutdown_subprocess_loop()
+
+
 _CURRENT_BUILTIN_CASES = {
     SmokeCase.DIRECT_CURRENT_BUILTIN,
     SmokeCase.NSJAIL_CURRENT_BUILTIN,
@@ -1215,6 +1498,15 @@ async def test_nsjail_sigterm_is_attributed_to_the_platform(tmp_path: Path) -> N
     await _run_nsjail_fatal_signal_smoke_case(tmp_path)
 
 
+@pytest.mark.anyio
+async def test_nsjail_stop_leaves_no_zombies(tmp_path: Path) -> None:
+    smoke_case = SmokeCase.NSJAIL_STOP_NO_ZOMBIES
+    if _missing_prerequisite(smoke_case):
+        _run_executor_action_smoke_in_docker_or_skip(smoke_case)
+        return
+    await _run_nsjail_stop_no_zombies_smoke_case(tmp_path)
+
+
 @pytest.mark.parametrize(
     "smoke_case",
     [
@@ -1274,6 +1566,8 @@ def _run_smoke_from_cli(smoke_case: SmokeCase) -> None:
                 await _run_nstun_socket_budget_smoke_case(tmp_path)
             elif smoke_case is SmokeCase.NSJAIL_FATAL_SIGNAL:
                 await _run_nsjail_fatal_signal_smoke_case(tmp_path)
+            elif smoke_case is SmokeCase.NSJAIL_STOP_NO_ZOMBIES:
+                await _run_nsjail_stop_no_zombies_smoke_case(tmp_path)
             elif smoke_case in _CURRENT_BUILTIN_CASES:
                 await _run_current_builtin_smoke_case(
                     smoke_case=smoke_case,

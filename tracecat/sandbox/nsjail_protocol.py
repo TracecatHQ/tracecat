@@ -24,7 +24,15 @@ from tracecat.sandbox.subprocess_loop import (
     run_on_subprocess_loop,
     spawn_rejoin_on_cancel,
 )
-from tracecat.sandbox.utils import communicate_process_group
+from tracecat.sandbox.utils import (
+    communicate_process_group,
+    terminate_process_group,
+)
+
+# Grace window for nsjail to reap its killed child and remove its per-jail
+# cgroup (measured <= 60 ms with direct child SIGKILL; 1.5 s leaves margin
+# under load and still clears nsjail's 1 s tick without /proc/.../children).
+NSJAIL_SIGTERM_GRACE_SECONDS = 1.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +149,10 @@ async def invoke_nsjail(
             executor=blocking_executor,
         )
         env_args = [arg for key in env for arg in ("--env", key)]
+        terminator = functools.partial(
+            terminate_process_group,
+            grace_seconds=NSJAIL_SIGTERM_GRACE_SECONDS,
+        )
 
         async def _run_nsjail_process() -> tuple[int | None, bytes, bytes, int, int]:
             spawned = time.time_ns()
@@ -156,11 +168,13 @@ async def invoke_nsjail(
                     env=env,
                     pass_fds=(log_file.fileno(),),
                     start_new_session=True,
-                )
+                ),
+                terminate=terminator,
             )
             proc_stdout, proc_stderr = await communicate_process_group(
                 process,
                 timeout=timeout_seconds,
+                terminate=terminator,
             )
             return process.returncode, proc_stdout, proc_stderr, spawned, time.time_ns()
 
