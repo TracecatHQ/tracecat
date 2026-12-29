@@ -172,11 +172,17 @@ async def test_audit_webhook_url_change_and_header_patch_are_serialized(
             first_service = SettingsService(first_session, role)
             second_service = SettingsService(second_session, role)
 
-            # Preload stale rows into second_session before either update starts
-            # to verify it reads fresh committed state after acquiring the lock.
-            await second_service.list_org_settings(
-                keys={"audit_webhook_url", "audit_webhook_custom_headers"}
+            # Preload stale rows into second_session and keep strong references
+            # through the race so SQLAlchemy's weak identity map cannot evict them.
+            preloaded_rows = list(
+                await second_service.list_org_settings(
+                    keys={"audit_webhook_url", "audit_webhook_custom_headers"}
+                )
             )
+            assert {row.key for row in preloaded_rows} == {
+                "audit_webhook_url",
+                "audit_webhook_custom_headers",
+            }
             await second_session.commit()
 
             first_pid = await first_session.scalar(text("SELECT pg_backend_pid()"))
@@ -229,6 +235,7 @@ async def test_audit_webhook_url_change_and_header_patch_are_serialized(
                 release_first.set()
 
             await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=10)
+            assert len(preloaded_rows) == 2
 
             (
                 stored_url,
@@ -278,7 +285,17 @@ async def test_platform_audit_webhook_url_change_and_header_patch_are_serialized
 
             first_service = AdminSettingsService(first_session, role)
             second_service = AdminSettingsService(second_session, role)
-            await second_service.get_stored_audit_webhook_secrets()
+            # Keep strong references to preloaded platform rows through the race.
+            preloaded_rows = list(
+                (
+                    await second_session.scalars(
+                        select(PlatformSetting).where(
+                            PlatformSetting.key.in_(platform_keys)
+                        )
+                    )
+                ).all()
+            )
+            assert {row.key for row in preloaded_rows} == set(platform_keys)
             await second_session.commit()
 
             first_pid = await first_session.scalar(text("SELECT pg_backend_pid()"))
@@ -333,6 +350,7 @@ async def test_platform_audit_webhook_url_change_and_header_patch_are_serialized
                 release_first.set()
 
             await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=10)
+            assert len(preloaded_rows) == 2
 
             (
                 stored_url,

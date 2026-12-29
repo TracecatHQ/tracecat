@@ -1,6 +1,7 @@
 "use client"
 
 import { Plus, Trash2, Undo2 } from "lucide-react"
+import { useState } from "react"
 import type {
   McpHeaderDraft,
   McpHeaderDraftRow,
@@ -64,12 +65,14 @@ export function McpHeadersEditor({
   /** Hide untouched and removed stored rows, keeping replaced and added rows. */
   hideUntouchedStored?: boolean
 }) {
+  const [focusedReplace, setFocusedReplace] = useState<string | null>(null)
   const visibleStoredNames = hideUntouchedStored
-    ? storedNames.filter((name) => name in draft.replaced)
+    ? storedNames.filter((name) => Object.hasOwn(draft.replaced, name))
     : storedNames
   const hasRows = visibleStoredNames.length > 0 || draft.added.length > 0
 
   function startReplace(name: string) {
+    setFocusedReplace(name)
     onChange({ ...draft, replaced: { ...draft.replaced, [name]: "" } })
   }
 
@@ -78,11 +81,17 @@ export function McpHeadersEditor({
   }
 
   function cancelReplace(name: string) {
+    if (focusedReplace === name) {
+      setFocusedReplace(null)
+    }
     const { [name]: _dropped, ...replaced } = draft.replaced
     onChange({ ...draft, replaced })
   }
 
   function removeStored(name: string) {
+    if (focusedReplace === name) {
+      setFocusedReplace(null)
+    }
     const { [name]: _dropped, ...replaced } = draft.replaced
     onChange({ ...draft, replaced, removed: [...draft.removed, name] })
   }
@@ -127,7 +136,7 @@ export function McpHeadersEditor({
         </li>
       )
     }
-    if (name in draft.replaced) {
+    if (Object.hasOwn(draft.replaced, name)) {
       return (
         <li key={name} className="flex h-14 items-center gap-3 px-3">
           <span className="w-2/5 shrink-0 truncate font-mono text-xs">
@@ -137,7 +146,7 @@ export function McpHeadersEditor({
             label={`New value for ${name}`}
             value={draft.replaced[name]}
             onChange={(value) => setReplacement(name, value)}
-            autoFocus
+            autoFocus={focusedReplace === name}
           />
           <Button
             type="button"

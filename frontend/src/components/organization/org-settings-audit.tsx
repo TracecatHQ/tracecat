@@ -248,7 +248,6 @@ export function AuditSettingsForm({
   const watchedUrl = form.watch("audit_webhook_url").trim()
   const formUrlIsEmpty = watchedUrl === ""
   const addressChanged = watchedUrl !== currentWebhookUrl
-  const hideUntouchedStored = addressChanged || formUrlIsEmpty
 
   const buildUpdateBody = (
     data: AuditDialogFormValues
@@ -267,7 +266,9 @@ export function AuditSettingsForm({
     }
     const isUrlChanged = nextUrl !== currentWebhookUrl
     const activeStoredNames = isUrlChanged
-      ? storedHeaderNames.filter((name) => name in headerDraft.replaced)
+      ? storedHeaderNames.filter((name) =>
+          Object.hasOwn(headerDraft.replaced, name)
+        )
       : storedHeaderNames
     const headerError = validateMcpHeaderDraft(headerDraft, activeStoredNames, {
       required: false,
@@ -278,15 +279,18 @@ export function AuditSettingsForm({
     }
     const headerUpdate: Partial<AuditSettingsUpdateBody> = {}
     if (isUrlChanged) {
-      const fullHeaders: Record<string, string> = {}
-      for (const name of activeStoredNames) {
-        fullHeaders[name] = headerDraft.replaced[name].trim()
-      }
-      for (const row of headerDraft.added) {
-        fullHeaders[row.name.trim()] = row.value.trim()
-      }
+      const headerEntries: Array<[string, string]> = [
+        ...activeStoredNames.map((name): [string, string] => [
+          name,
+          headerDraft.replaced[name].trim(),
+        ]),
+        ...headerDraft.added.map((row): [string, string] => [
+          row.name.trim(),
+          row.value.trim(),
+        ]),
+      ]
       headerUpdate.audit_webhook_custom_headers =
-        Object.keys(fullHeaders).length > 0 ? fullHeaders : null
+        headerEntries.length > 0 ? Object.fromEntries(headerEntries) : null
     } else {
       const headerPatch = buildMcpHeaderPatch(headerDraft, storedHeaderNames)
       if (headerPatch) {
@@ -536,35 +540,36 @@ export function AuditSettingsForm({
                       <p className="text-sm font-medium">Custom headers</p>
                       <p
                         className={
-                          hideUntouchedStored && hasStoredHeaders
+                          formUrlIsEmpty || (addressChanged && hasStoredHeaders)
                             ? "text-xs font-medium text-foreground"
                             : "text-xs text-muted-foreground"
                         }
                       >
                         {(() => {
-                          if (!hasStoredHeaders) {
-                            return "POST request headers. Saved values stay hidden and are kept unless you replace or remove them."
-                          }
                           if (formUrlIsEmpty) {
-                            return "Saving without a URL clears saved headers too."
+                            return "Saving without a URL clears custom headers too."
                           }
-                          if (addressChanged) {
+                          if (addressChanged && hasStoredHeaders) {
                             return "Changing the URL clears saved headers; enter them again."
                           }
                           return "POST request headers. Saved values stay hidden and are kept unless you replace or remove them."
                         })()}
                       </p>
                     </div>
-                    <McpHeadersEditor
-                      storedNames={storedHeaderNames}
-                      draft={headerDraft}
-                      onChange={handleHeaderDraftChange}
-                      hideUntouchedStored={hideUntouchedStored}
-                    />
-                    {headerDraftError ? (
-                      <p className="text-xs font-medium text-destructive">
-                        {headerDraftError}
-                      </p>
+                    {!formUrlIsEmpty ? (
+                      <>
+                        <McpHeadersEditor
+                          storedNames={storedHeaderNames}
+                          draft={headerDraft}
+                          onChange={handleHeaderDraftChange}
+                          hideUntouchedStored={addressChanged}
+                        />
+                        {headerDraftError ? (
+                          <p className="text-xs font-medium text-destructive">
+                            {headerDraftError}
+                          </p>
+                        ) : null}
+                      </>
                     ) : null}
                   </div>
 
