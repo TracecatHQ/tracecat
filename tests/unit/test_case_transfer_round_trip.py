@@ -37,6 +37,7 @@ from tracecat_ee.cases.transfer.types import (
     TransferTooLargeError,
 )
 
+from tests._notification_utils import create_workspace_member
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
@@ -68,6 +69,7 @@ from tracecat.db.models import (
     Case,
     CaseAgentSessionInteraction,
     CaseComment,
+    CaseCommentMention,
     CaseDropdownDefinition,
     CaseDropdownOption,
     CaseDropdownValue,
@@ -503,6 +505,38 @@ async def test_authors_match_organization_members_without_workspace_membership(
     assert imported_case.assignee_id is None
     assert report.users_unmatched == 1
     assert any(issue.code == "user_unmatched" for issue in report.issues)
+
+
+async def test_a_member_named_only_in_a_mention_keeps_the_mention(
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    target_role: Role,
+    source_case: Case,
+    tmp_path: Path,
+) -> None:
+    member = await create_workspace_member(session, svc_workspace)
+    await CaseCommentsService(session, svc_role).create_comment(
+        source_case,
+        CaseCommentCreate(content=f"[@Analyst](mention://user/{member.id}) look"),
+    )
+    work = tmp_path / "import"
+    work.mkdir()
+    bundle = await _export(session, svc_role, tmp_path)
+
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as opened:
+        report = await _import(session, target_role, opened, uuid.uuid4())
+
+    assert not any(issue.code == "mention_dropped" for issue in report.issues)
+    [imported_case] = await _cases(session, target_role)
+    [mention] = (
+        await session.scalars(
+            select(CaseCommentMention).where(
+                CaseCommentMention.case_id == imported_case.id
+            )
+        )
+    ).all()
+    assert mention.target_id == member.id
 
 
 async def test_history_keeps_its_actors_and_names_ids_of_the_target_workspace(

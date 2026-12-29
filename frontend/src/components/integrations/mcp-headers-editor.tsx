@@ -1,6 +1,7 @@
 "use client"
 
 import { Plus, Trash2, Undo2 } from "lucide-react"
+import { useState } from "react"
 import type {
   McpHeaderDraft,
   McpHeaderDraftRow,
@@ -54,16 +55,24 @@ export function McpHeadersEditor({
   draft,
   onChange,
   disabled = false,
+  hideUntouchedStored = false,
 }: {
   /** Names of the headers currently stored on the integration. */
   storedNames: string[]
   draft: McpHeaderDraft
   onChange: (draft: McpHeaderDraft) => void
   disabled?: boolean
+  /** Hide untouched and removed stored rows, keeping replaced and added rows. */
+  hideUntouchedStored?: boolean
 }) {
-  const hasRows = storedNames.length > 0 || draft.added.length > 0
+  const [focusedReplace, setFocusedReplace] = useState<string | null>(null)
+  const visibleStoredNames = hideUntouchedStored
+    ? storedNames.filter((name) => Object.hasOwn(draft.replaced, name))
+    : storedNames
+  const hasRows = visibleStoredNames.length > 0 || draft.added.length > 0
 
   function startReplace(name: string) {
+    setFocusedReplace(name)
     onChange({ ...draft, replaced: { ...draft.replaced, [name]: "" } })
   }
 
@@ -72,11 +81,17 @@ export function McpHeadersEditor({
   }
 
   function cancelReplace(name: string) {
+    if (focusedReplace === name) {
+      setFocusedReplace(null)
+    }
     const { [name]: _dropped, ...replaced } = draft.replaced
     onChange({ ...draft, replaced })
   }
 
   function removeStored(name: string) {
+    if (focusedReplace === name) {
+      setFocusedReplace(null)
+    }
     const { [name]: _dropped, ...replaced } = draft.replaced
     onChange({ ...draft, replaced, removed: [...draft.removed, name] })
   }
@@ -121,7 +136,7 @@ export function McpHeadersEditor({
         </li>
       )
     }
-    if (name in draft.replaced) {
+    if (Object.hasOwn(draft.replaced, name)) {
       return (
         <li key={name} className="flex h-14 items-center gap-3 px-3">
           <span className="w-2/5 shrink-0 truncate font-mono text-xs">
@@ -131,7 +146,7 @@ export function McpHeadersEditor({
             label={`New value for ${name}`}
             value={draft.replaced[name]}
             onChange={(value) => setReplacement(name, value)}
-            autoFocus
+            autoFocus={focusedReplace === name}
           />
           <Button
             type="button"
@@ -140,7 +155,7 @@ export function McpHeadersEditor({
             onClick={() => cancelReplace(name)}
             className="h-7 shrink-0 px-2 text-xs"
           >
-            Cancel
+            {hideUntouchedStored ? "Remove" : "Cancel"}
           </Button>
         </li>
       )
@@ -185,7 +200,7 @@ export function McpHeadersEditor({
     <div className="space-y-2">
       {hasRows ? (
         <ul className="divide-y rounded-md border">
-          {storedNames.map(renderStoredRow)}
+          {visibleStoredNames.map(renderStoredRow)}
           {draft.added.map((row) => (
             <li key={row.id} className="flex h-14 items-center gap-3 px-3">
               <Input

@@ -3893,6 +3893,7 @@ export type CaseEventRead =
   | CommentReplyCreatedEventRead
   | CommentReplyUpdatedEventRead
   | CommentReplyDeletedEventRead
+  | UserMentionedEventRead
   | TaskCreatedEventRead
   | TaskStatusChangedEventRead
   | TaskPriorityChangedEventRead
@@ -4008,6 +4009,7 @@ export type CaseEventType =
   | "comment_reply_created"
   | "comment_reply_updated"
   | "comment_reply_deleted"
+  | "user_mentioned"
   | "parent_changed"
   | "sub_cases_added"
   | "sub_cases_removed"
@@ -11023,12 +11025,12 @@ export type MemberRoleSourceType = "direct" | "group" | "idp_group"
 /**
  * Polymorphic target kind for a parsed case-comment mention.
  *
- * Only ``AGENT`` is supported today. The finite set lives here (rather than
- * as a bare ``str`` checked at runtime) so every mention-aware call site —
- * the parser, persistence, and API read schema — shares one exhaustive,
- * type-checked domain of valid target kinds.
+ * ``AGENT`` names an agent preset, ``USER`` a member of the workspace. The
+ * finite set lives here (rather than as a bare ``str`` checked at runtime) so
+ * every mention-aware call site — the parser, persistence, and API read
+ * schema — shares one exhaustive, type-checked domain of valid target kinds.
  */
-export type MentionTargetType = "agent"
+export type MentionTargetType = "agent" | "user"
 
 /**
  * The Tracecat user who sent a message.
@@ -18242,6 +18244,44 @@ export type UserCreate = {
   first_name?: string | null
   last_name?: string | null
   invitation_token?: string | null
+}
+
+/**
+ * Event for when a comment mentions workspace members.
+ */
+export type UserMentionedEventRead = {
+  /**
+   * The execution ID of the workflow that triggered the event.
+   */
+  wf_exec_id?: string | null
+  type?: "user_mentioned"
+  comment_id: string
+  parent_id?: string | null
+  thread_root_id: string
+  /**
+   * The mentioned workspace members, in the order mentioned.
+   */
+  user_ids: Array<string>
+  /**
+   * The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.
+   */
+  user_id?: string | null
+  /**
+   * The timestamp of the event.
+   */
+  created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
+  /**
+   * For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.
+   */
+  overridden_by?: ChangeSetRead | null
+  /**
+   * A person's direct change that replaced a value an agent or a workflow set.
+   */
+  is_override?: boolean
 }
 
 export type UserMessage = {

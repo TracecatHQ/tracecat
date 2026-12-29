@@ -281,7 +281,7 @@
 
   Requires `workflow:update`. Only the arguments you pass change; an empty list clears `event_types` or `tag_filters`. `"online"` is refused unless the event types (saved or passed) are non-empty and the workflow is published, so publish first. Read the result with `get_case_trigger`.
 
-  Valid `event_types` values: case_created, case_updated, case_closed, case_reopened, case_viewed, priority_changed, severity_changed, verdict_changed, status_changed, fields_changed, assignee_changed, attachment_created, attachment_deleted, tag_added, tag_removed, payload_changed, task_created, task_deleted, task_status_changed, task_priority_changed, task_workflow_changed, task_assignee_changed, dropdown_value_changed, table_row_linked, table_row_unlinked, comment_created, comment_updated, comment_deleted, comment_reply_created, comment_reply_updated, comment_reply_deleted, parent_changed, sub_cases_added, sub_cases_removed, case_deleted, description_changed, task_updated, duration_changed.
+  Valid `event_types` values: case_created, case_updated, case_closed, case_reopened, case_viewed, priority_changed, severity_changed, verdict_changed, status_changed, fields_changed, assignee_changed, attachment_created, attachment_deleted, tag_added, tag_removed, payload_changed, task_created, task_deleted, task_status_changed, task_priority_changed, task_workflow_changed, task_assignee_changed, dropdown_value_changed, table_row_linked, table_row_unlinked, comment_created, comment_updated, comment_deleted, comment_reply_created, comment_reply_updated, comment_reply_deleted, user_mentioned, parent_changed, sub_cases_added, sub_cases_removed, case_deleted, description_changed, task_updated, duration_changed.
 </ResponseField>
 
 <ResponseField name="list_forms" type="tool">
@@ -569,7 +569,7 @@
 <ResponseField name="list_workspace_members" type="tool">
   List the people in a workspace with their role, all in one response.
 
-  Use a member's `user_id` as `assignee_id` on cases and tasks, or to filter cases and runs by person. Requires `workspace:member:read`.
+  Use a member's `user_id` as `assignee_id` on cases and tasks, to mention them in a case comment, or to filter cases and runs by person. Requires `workspace:member:read`.
 </ResponseField>
 
 <ResponseField name="list_case_comments" type="tool">
@@ -581,7 +581,7 @@
 <ResponseField name="create_case_comment" type="tool">
   Add a comment or a reply to a case, optionally running a response action from it the way a `/` command does.
 
-  Needs `case:update`. Replies are one level deep and need the case add-ons entitlement. Running a response action also needs `workflow:execute` and case add-ons; the result's `execution_id` is its run, readable with get_workflow_execution. Mentioning an agent preset in `content` can start that agent. Returns the new comment's `id`.
+  Needs `case:update`. Replies are one level deep and need the case add-ons entitlement. Running a response action also needs `workflow:execute` and case add-ons; the result's `execution_id` is its run, readable with get_workflow_execution. Mentioning an agent preset in `content` can start that agent. Mentioning workspace members notifies them in their inbox and adds one `user_mentioned` case event, which case triggers can start on; editing a comment later notifies nobody. Returns the new comment's `id`.
 </ResponseField>
 
 <ResponseField name="update_case_comment" type="tool">
@@ -803,7 +803,7 @@
   Rejected until `get_case_duration_capabilities` reports `change_anchors`, and matches only cases with recorded change lines.
 
   Event anchor: {"kind": "event", "event_type": "case_closed"}
-  -> `event_type`: case_created, case_updated, case_closed, case_reopened, case_viewed, case_deleted, priority_changed, severity_changed, status_changed, verdict_changed, fields_changed, assignee_changed, description_changed, payload_changed, parent_changed, duration_changed, tag_added, tag_removed, dropdown_value_changed, attachment_created, attachment_deleted, table_row_linked, table_row_unlinked, sub_cases_added, sub_cases_removed, task_created, task_updated, task_deleted, task_status_changed, task_priority_changed, task_workflow_changed, task_assignee_changed, comment_created, comment_updated, comment_deleted, comment_reply_created, comment_reply_updated, comment_reply_deleted, response_action_run, response_action_pre_check, response_action_post_check, response_action_revert.
+  -> `event_type`: case_created, case_updated, case_closed, case_reopened, case_viewed, case_deleted, priority_changed, severity_changed, status_changed, verdict_changed, fields_changed, assignee_changed, description_changed, payload_changed, parent_changed, duration_changed, tag_added, tag_removed, dropdown_value_changed, attachment_created, attachment_deleted, table_row_linked, table_row_unlinked, sub_cases_added, sub_cases_removed, task_created, task_updated, task_deleted, task_status_changed, task_priority_changed, task_workflow_changed, task_assignee_changed, comment_created, comment_updated, comment_deleted, comment_reply_created, comment_reply_updated, comment_reply_deleted, user_mentioned, response_action_run, response_action_pre_check, response_action_post_check, response_action_revert.
   -> `filters`, required for and limited to: priority_changed, severity_changed, status_changed {"new_values": [...]}; tag_added, tag_removed {"tag_refs": [...]}; fields_changed {"field_ids": [...]}; dropdown_value_changed {"dropdown_definition_id": "...", "dropdown_option_ids": [...]}.
 </ResponseField>
 

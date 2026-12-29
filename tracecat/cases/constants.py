@@ -70,6 +70,7 @@ OCCURRENCE_EVENT_TYPES = frozenset(
         CaseEventType.COMMENT_REPLY_CREATED,
         CaseEventType.COMMENT_REPLY_UPDATED,
         CaseEventType.COMMENT_REPLY_DELETED,
+        CaseEventType.USER_MENTIONED,
     }
 )
 """Case event types that are occurrences, not changes to a field. Duration

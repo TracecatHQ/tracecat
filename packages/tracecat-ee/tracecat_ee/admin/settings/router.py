@@ -58,7 +58,12 @@ async def update_audit_settings(
 ) -> PlatformAuditSettingsRead:
     """Update platform audit settings."""
     service = AdminSettingsService(session, role)
-    return await service.update_audit_settings(params)
+    try:
+        return await service.update_audit_settings(params)
+    except TracecatValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
 
 
 @router.post("/audit/custom-payload/reveal", response_model=AuditCustomPayloadReveal)

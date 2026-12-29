@@ -475,6 +475,7 @@ Response actions are the workflows, registry actions and agents that case tasks 
 - `list_response_action_runs(workspace_id, status=None, limit=20, cursor=None)` lists the runs started from case tasks across the workspace, newest first: runs of response actions with their reverts and checks; `status` keeps the given run statuses, such as `RUNNING` or `FAILED`
 - `list_defend_techniques(workspace_id, tactic=None, search=None)` lists the MITRE D3FEND techniques bundled with Tracecat (catalog `version` plus `id`, `name`, `tactic`, `parent_id` and `url`), filtered by tactic and by text matched against ID and name; it needs no network access
 - `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action by ref or ID, and `create_case_comment(..., response_action_id=None)` runs one; `run_case_task` runs a response action that runs a registry action or an agent as a one-step workflow run; the result of an agent's run, read with `get_workflow_execution`, holds the `session_id` of the session it ran in; `create_case_comment` returns the new comment's `id` and, when it ran a response action, that run's `execution_id`
+- `create_case_comment` mentions a workspace member with `[@Name](mention://user/<user_id>)` in `content`, using a `user_id` from `list_workspace_members`; each mentioned member who can read the case gets an inbox notification, and the comment adds one `user_mentioned` case event
 
 There is no tool to remove a response action; use the Response actions page.
 

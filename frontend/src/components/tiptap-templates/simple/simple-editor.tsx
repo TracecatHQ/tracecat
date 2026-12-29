@@ -106,12 +106,11 @@ import {
   extractImageFiles,
 } from "@/lib/cases/use-case-image-upload"
 import {
-  AGENT_MENTION_URI_SCHEME,
   type CommentMentionLinkRange,
   findCommentMentionLinkRanges,
   findEditedCommentMentionIndexes,
+  isCommentMentionHref,
   preventCommentMentionNavigation,
-  WORKFLOW_MENTION_URI_SCHEME,
 } from "@/lib/tiptap-comment-mentions"
 import {
   mapImageUploadPosition,
@@ -671,9 +670,7 @@ export function SimpleEditor({
           enableClickSelection: true,
           ...getAutomaticLinkOptions(disableAutoLink),
           isAllowedUri: (url, { defaultValidate }) =>
-            (allowCommentMentionUris &&
-              (url.startsWith(AGENT_MENTION_URI_SCHEME) ||
-                url.startsWith(WORKFLOW_MENTION_URI_SCHEME))) ||
+            (allowCommentMentionUris && isCommentMentionHref(url)) ||
             defaultValidate(url),
         },
       }),

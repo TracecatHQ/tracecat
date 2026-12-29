@@ -6,6 +6,14 @@ export const WORKFLOW_MENTION_URI_SCHEME = "workflow-mention://"
 /** Existing agent-mention URI prefix persisted in comment Markdown. */
 export const AGENT_MENTION_URI_SCHEME = "mention://agent/"
 
+/** URI prefix persisted in comment Markdown for a mentioned person. */
+export const USER_MENTION_URI_SCHEME = "mention://user/"
+
+/** Build the link target persisted for a mentioned person. */
+export function buildUserMentionHref(userId: string): string {
+  return `${USER_MENTION_URI_SCHEME}${userId}`
+}
+
 /** Build the link target persisted for an agent mention. */
 export function buildAgentMentionHref(targetId: string): string {
   return `${AGENT_MENTION_URI_SCHEME}${targetId}`
@@ -16,10 +24,11 @@ export function buildWorkflowMentionHref(targetId: string): string {
   return `${WORKFLOW_MENTION_URI_SCHEME}${targetId}`
 }
 
-/** Return whether a link belongs to either comment mention kind. */
+/** Return whether a link belongs to any comment mention kind. */
 export function isCommentMentionHref(href: string | null | undefined): boolean {
   return Boolean(
     href?.startsWith(AGENT_MENTION_URI_SCHEME) ||
+      href?.startsWith(USER_MENTION_URI_SCHEME) ||
       href?.startsWith(WORKFLOW_MENTION_URI_SCHEME)
   )
 }
@@ -212,8 +221,8 @@ const EMPTY_MARKDOWN_CONTAINER_PATTERN =
 /**
  * Remove TipTap-only workflow links and return the selected workflow id.
  *
- * Agent mention links intentionally remain byte-for-byte Markdown links; the
- * backend already parses their `mention://agent/...` targets. Workflows use a
+ * Agent and person mention links intentionally remain byte-for-byte Markdown
+ * links; the backend parses their `mention://...` targets. Workflows use a
  * separate request field, so their editor marker must never reach storage.
  */
 export function serializeTiptapComment(

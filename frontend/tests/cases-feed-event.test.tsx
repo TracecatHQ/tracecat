@@ -10,6 +10,7 @@ import type {
   CommentReplyDeletedEventRead,
   CommentReplyUpdatedEventRead,
   TaskAssigneeChangedEventRead,
+  UserMentionedEventRead,
 } from "@/client"
 import { CASE_EVENT_SUGGESTIONS } from "@/components/builder/panel/case-event-suggestions"
 import {
@@ -22,6 +23,7 @@ import {
   CommentReplyDeletedEvent,
   CommentReplyUpdatedEvent,
   TaskAssigneeChangedEvent,
+  UserMentionedEvent,
 } from "@/components/cases/cases-feed-event"
 import { User } from "@/lib/auth"
 
@@ -205,6 +207,46 @@ describe("case feed assignee events", () => {
     )
     expect(container.textContent?.replace(/\s+/g, " ")).toContain(
       "assigned Isolate host to Deleted user"
+    )
+  })
+})
+
+describe("UserMentionedEvent", () => {
+  it("names everyone the comment mentioned", () => {
+    const event: UserMentionedEventRead = {
+      type: "user_mentioned",
+      comment_id: "comment-1",
+      parent_id: null,
+      thread_root_id: "comment-1",
+      user_ids: ["user-2", "user-3"],
+      created_at: "2026-03-08T00:00:00Z",
+      user_id: "user-1",
+      wf_exec_id: null,
+      actor: { actor_type: "user", actor_id: "user-1" },
+    }
+    const person = (id: string, firstName: string) =>
+      new User({
+        id,
+        email: `${id}@example.com`,
+        role: "basic",
+        first_name: firstName,
+        last_name: "Analyst",
+        settings: {},
+      })
+
+    const { container } = render(
+      <UserMentionedEvent
+        event={event}
+        actor={actor}
+        userMap={{
+          "user-2": person("user-2", "Second"),
+          "user-3": person("user-3", "Third"),
+        }}
+      />
+    )
+
+    expect(container).toHaveTextContent(
+      "Owner One mentioned Second Analyst, Third Analyst in a comment"
     )
   })
 })

@@ -21,6 +21,7 @@ from tracecat.audit.service import AuditService
 from tracecat.auth import ip_allowlist_enforcement
 from tracecat.auth.types import PlatformRole
 from tracecat.db.models import OrganizationSetting, PlatformSetting
+from tracecat.exceptions import TracecatValidationError
 from tracecat.headers import HeaderPatch
 from tracecat.settings.schemas import IPAllowlist
 
@@ -187,6 +188,85 @@ async def test_platform_audit_settings_header_patch_merges_and_clears(
     assert cleared.audit_webhook_custom_header_names == []
     stored_after, _ = await service.get_stored_audit_webhook_headers()
     assert stored_after is None
+
+
+@pytest.mark.anyio
+async def test_platform_audit_settings_clears_headers_when_url_changes(
+    session: AsyncSession,
+    platform_role: PlatformRole,
+) -> None:
+    """Platform audit webhook headers stay scoped to the saved URL."""
+    service = AdminSettingsService(session, platform_role)
+    await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_url="https://old.example.com/platform-audit",
+            audit_webhook_custom_headers={"Authorization": "Bearer old"},
+            audit_webhook_custom_payload={"source": "platform"},
+        )
+    )
+
+    # Same URL keeps saved headers.
+    same = await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_url="  https://old.example.com/platform-audit  "
+        )
+    )
+    assert same.audit_webhook_custom_header_names == ["Authorization"]
+
+    # Partial patch with a new URL fails and leaves stored values intact.
+    with pytest.raises(
+        TracecatValidationError,
+        match="Cannot reuse stored audit webhook headers when changing the URL",
+    ):
+        await service.update_audit_settings(
+            PlatformAuditSettingsUpdate(
+                audit_webhook_url="https://new.example.com/platform-audit",
+                audit_webhook_custom_header_patch=HeaderPatch(
+                    set={"X-Extra": SecretStr("val")}
+                ),
+            )
+        )
+    stored_url, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_url == "https://old.example.com/platform-audit"
+    assert stored_headers == {"Authorization": "Bearer old"}
+
+    # New URL without headers clears saved headers and preserves custom payload.
+    changed = await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_url="https://new.example.com/platform-audit"
+        )
+    )
+    assert changed.audit_webhook_custom_header_names == []
+    assert changed.audit_webhook_custom_payload_keys == ["source"]
+    _, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_headers is None
+
+    # New URL with full headers stores only the submitted values.
+    replaced = await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_url="https://third.example.com/platform-audit",
+            audit_webhook_custom_headers={"X-Token": "fresh"},
+        )
+    )
+    assert replaced.audit_webhook_custom_header_names == ["X-Token"]
+    _, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_headers == {"X-Token": "fresh"}
+
+    # Removing the URL clears headers; setting it again does not restore them.
+    await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(audit_webhook_url=None)
+    )
+    _, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_headers is None
+
+    reconnected = await service.update_audit_settings(
+        PlatformAuditSettingsUpdate(
+            audit_webhook_url="https://third.example.com/platform-audit"
+        )
+    )
+    assert reconnected.audit_webhook_custom_header_names == []
+    _, stored_headers, _, _ = await service.get_stored_audit_webhook_secrets()
+    assert stored_headers is None
 
 
 @pytest.mark.anyio

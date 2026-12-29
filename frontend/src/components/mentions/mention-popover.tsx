@@ -5,12 +5,12 @@ import type { ReactNode } from "react"
 import { useMemo } from "react"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import type { MentionSection, MentionSuggestion } from "@/hooks/use-mentions"
-import type { MentionKind } from "@/lib/mentions"
+import type { MentionTrigger } from "@/lib/mentions"
 import type { CaretCoordinates } from "@/lib/textarea-caret"
 import { cn } from "@/lib/utils"
 
 const POPOVER_COPY: Record<
-  MentionKind,
+  MentionTrigger | "people",
   { loading: string; empty: string; locked: string; error: string }
 > = {
   agent: {
@@ -18,6 +18,13 @@ const POPOVER_COPY: Record<
     empty: "No agents found",
     locked: "Agent mentions are an Enterprise feature",
     error: "Could not load agents. Try again.",
+  },
+  // `@` where it lists people, and agents when the org has them.
+  people: {
+    loading: "Loading suggestions...",
+    empty: "No matches found",
+    locked: "Agent mentions are an Enterprise feature",
+    error: "Could not load suggestions. Try again.",
   },
   workflow: {
     loading: "Loading workflows...",
@@ -28,7 +35,7 @@ const POPOVER_COPY: Record<
 }
 
 /**
- * Suggestion list for the `@` agent and `/` workflow autocomplete.
+ * Suggestion list for the `@` people and agent, and `/` workflow autocomplete.
  *
  * Anchors to a marker pinned at the trigger character so the popover holds
  * still for the whole mention session, and portals out of containers that clip
@@ -47,21 +54,27 @@ export function MentionPopover({
   itemCount,
   activeIndex,
   isLoading,
+  listsPeople = false,
   locked = false,
+  agentsLocked = false,
   hasError = false,
   onSelect,
   children,
 }: {
   open: boolean
   /** Which trigger opened the popover; picks the loading and empty copy. */
-  kind: MentionKind | undefined
+  kind: MentionTrigger | undefined
   caret: CaretCoordinates | undefined
   sections: MentionSection[]
   itemCount: number
   activeIndex: number
   isLoading: boolean
+  /** `@` lists people here, not only agents. */
+  listsPeople?: boolean
   /** Show the Enterprise lock row instead of suggestions. */
   locked?: boolean
+  /** Add the agent lock row under the people list. */
+  agentsLocked?: boolean
   /** Say the lookup failed rather than claiming there is nothing to show. */
   hasError?: boolean
   onSelect: (item: MentionSuggestion) => void
@@ -76,7 +89,10 @@ export function MentionPopover({
       return { section, startIndex }
     })
   }, [sections])
-  const copy = POPOVER_COPY[kind ?? "agent"]
+  const copy =
+    POPOVER_COPY[
+      kind !== "workflow" && listsPeople ? "people" : (kind ?? "agent")
+    ]
 
   // One discriminant rather than a guard per branch: the states are mutually
   // exclusive, and re-testing `isLoading` and `locked` in every arm is how the
@@ -126,12 +142,6 @@ export function MentionPopover({
             {copy.loading}
           </div>
         ) : null}
-        {view === "locked" ? (
-          <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-            <Lock className="size-3 shrink-0" />
-            {copy.locked}
-          </div>
-        ) : null}
         {view === "error" ? (
           <div className="px-2 py-1.5 text-xs text-muted-foreground">
             {copy.error}
@@ -172,6 +182,12 @@ export function MentionPopover({
                 ))}
               </div>
             ))}
+          </div>
+        ) : null}
+        {view === "locked" || agentsLocked ? (
+          <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+            <Lock className="size-3 shrink-0" />
+            {copy.locked}
           </div>
         ) : null}
       </PopoverContent>

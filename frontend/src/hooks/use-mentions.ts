@@ -2,11 +2,13 @@
 
 import type { KeyboardEvent, RefObject } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { AgentPresetReadMinimal } from "@/client"
+import type { AgentPresetReadMinimal, WorkspaceMember } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useCommentWorkflows } from "@/hooks/use-comment-workflows"
 import { type EntitlementKey, useEntitlements } from "@/hooks/use-entitlements"
+import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { getDisplayName } from "@/lib/auth"
 import {
   applyMentionInsertion,
   applyMentionRemoval,
@@ -17,6 +19,7 @@ import {
   type MentionEdit,
   type MentionKind,
   type MentionRange,
+  type MentionTrigger,
   remapMentions,
   serializeMentions,
   shiftMentionsAfterPrefix,
@@ -27,12 +30,15 @@ import {
   getTextareaCaretCoordinates,
 } from "@/lib/textarea-caret"
 
-/** Maximum number of rows listed in the mention popover. */
+/** Maximum number of rows listed per section of the mention popover. */
 const MAX_MENTION_RESULTS = 8
 
+/** The backend rejects longer labels, leaving the mention as plain text. */
+const MAX_MENTION_LABEL_LENGTH = 255
+
 /**
- * Mention sources the popover can group by. `agents` and `workflows` are
- * populated today; the rest are declared so later sources slot in without
+ * Mention sources the popover can group by. `users`, `agents` and `workflows`
+ * are populated today; the rest are declared so later sources slot in without
  * reshaping the model.
  */
 export type MentionSectionKey =
@@ -80,23 +86,29 @@ export interface MentionSection {
 
 /** The mention query currently active at an editor caret. */
 export interface MentionQuery {
-  kind: MentionKind
+  kind: MentionTrigger
   query: string
 }
 
 interface UseMentionSuggestionsOptions {
   workspaceId: string
   activeMention?: MentionQuery
+  /** People to mention with `@`; only for surfaces that notify them. */
+  users?: MentionSourceConfig
   agents?: MentionSourceConfig
   workflows?: MentionSourceConfig
 }
 
 /** Shared suggestion data used by textarea and TipTap mention adapters. */
 export interface MentionSuggestions {
+  users: MentionSourceState
   agents: MentionSourceState
   workflows: MentionSourceState
   sections: MentionSection[]
+  /** True when every source behind the open trigger is entitlement-locked. */
   locked: boolean
+  /** True when `@` lists people while agents still need an entitlement. */
+  agentsLocked: boolean
   isLoading: boolean
   hasError: boolean
 }
@@ -136,7 +148,7 @@ export interface Mentions {
   /** True when the open session's source is entitlement-locked. */
   locked: boolean
   /** Which trigger opened the popover, for its copy. */
-  kind: MentionKind | undefined
+  kind: MentionTrigger | undefined
   /** Grouped suggestions; sections with no items are omitted. */
   sections: MentionSection[]
   /** Total selectable items across every section. */
@@ -178,7 +190,7 @@ type ActiveSession = {
   start: number
   end: number
   query: string
-  kind: MentionKind
+  kind: MentionTrigger
   activeIndex: number
   caret: CaretCoordinates
 }
@@ -201,10 +213,58 @@ function resolveSourceState(
   entitlementsKnown: boolean,
   hasEntitlement: (key: EntitlementKey) => boolean
 ): MentionSourceState {
-  if (!config || !hasScopes || !entitlementsKnown) {
+  if (!config || !hasScopes) {
+    return "unavailable"
+  }
+  if (config.entitlements.length === 0) {
+    return "enabled"
+  }
+  if (!entitlementsKnown) {
     return "unavailable"
   }
   return config.entitlements.every(hasEntitlement) ? "enabled" : "locked"
+}
+
+/**
+ * How a trigger behaves given its sources. `@` opens both people and agents,
+ * so it works when either does, and is locked only when neither works and
+ * agents need an entitlement.
+ */
+export function resolveTriggerState(
+  kind: MentionTrigger,
+  sources: Pick<MentionSuggestions, "users" | "agents" | "workflows">
+): MentionSourceState {
+  if (kind === "workflow") {
+    return sources.workflows
+  }
+  return sources.users === "enabled" ? "enabled" : sources.agents
+}
+
+/** A member's name, without the brackets that would end a mention token. */
+function memberLabel(member: WorkspaceMember): string {
+  return getDisplayName(member)
+    .replace(/[[\]]/g, "")
+    .slice(0, MAX_MENTION_LABEL_LENGTH)
+}
+
+/** The members whose name or email matches a lowercase query. */
+function matchMembers(
+  members: WorkspaceMember[],
+  query: string
+): MentionSuggestion[] {
+  return members
+    .filter(
+      (member) =>
+        getDisplayName(member).toLowerCase().includes(query) ||
+        member.email.toLowerCase().includes(query)
+    )
+    .slice(0, MAX_MENTION_RESULTS)
+    .map((member) => ({
+      id: member.user_id,
+      kind: "user",
+      label: memberLabel(member),
+      hint: member.email,
+    }))
 }
 
 /**
@@ -217,9 +277,11 @@ function resolveSourceState(
 export function useMentionSuggestions({
   workspaceId,
   activeMention,
+  users: usersConfig,
   agents: agentsConfig,
   workflows: workflowsConfig,
 }: UseMentionSuggestionsOptions): MentionSuggestions {
+  const canReadMembers = useScopeCheck("workspace:member:read")
   const canUseAgents = useScopeCheck(
     undefined,
     ["agent:execute", "agent:read"],
@@ -231,6 +293,12 @@ export function useMentionSuggestions({
     { all: true }
   )
   const { hasEntitlement, hasEntitlementData } = useEntitlements()
+  const users = resolveSourceState(
+    usersConfig,
+    canReadMembers === true,
+    hasEntitlementData,
+    hasEntitlement
+  )
   const agents = resolveSourceState(
     agentsConfig,
     canUseAgents === true,
@@ -244,6 +312,10 @@ export function useMentionSuggestions({
     hasEntitlement
   )
 
+  const { members, membersLoading, membersError } = useWorkspaceMembers(
+    workspaceId,
+    { enabled: users === "enabled" }
+  )
   const { presets, presetsIsLoading, presetsError } = useAgentPresets(
     workspaceId,
     { enabled: agents === "enabled", useInChat: true }
@@ -251,14 +323,19 @@ export function useMentionSuggestions({
   const { items: workflowItems, isLoading: workflowsIsLoading } =
     useCommentWorkflows(workspaceId, workflows === "enabled")
 
-  let activeState: MentionSourceState | undefined
-  if (activeMention) {
-    activeState = activeMention.kind === "agent" ? agents : workflows
-  }
+  const activeState = activeMention
+    ? resolveTriggerState(activeMention.kind, { users, agents, workflows })
+    : undefined
   const locked = activeState === "locked"
+  // `@` waits for both lists, so rows don't move under the highlighted one.
+  const activeIsLoading =
+    activeMention?.kind === "workflow"
+      ? workflowsIsLoading
+      : membersLoading || presetsIsLoading
 
   const sections = useMemo<MentionSection[]>(() => {
-    if (!activeMention || activeState === "locked") {
+    // No rows while loading: the popover hides them, but Enter would pick one.
+    if (!activeMention || activeState === "locked" || activeIsLoading) {
       return []
     }
     const query = activeMention.query.toLowerCase()
@@ -283,7 +360,8 @@ export function useMentionSuggestions({
       }
       return [{ section: "workflows", label: "Response actions", items }]
     }
-    const items = (presets ?? [])
+    const people = users === "enabled" ? matchMembers(members ?? [], query) : []
+    const agentItems = (agents === "enabled" ? (presets ?? []) : [])
       .filter(
         (preset) =>
           preset.use_in_chat === true &&
@@ -299,28 +377,38 @@ export function useMentionSuggestions({
           label: preset.name,
         })
       )
-    if (items.length === 0) {
-      return []
-    }
-    return [{ section: "agents", label: "Agents", items }]
-  }, [activeMention, activeState, presets, workflowItems])
+    const mentionSections: MentionSection[] = [
+      { section: "users", label: "People", items: people },
+      { section: "agents", label: "Agents", items: agentItems },
+    ]
+    return mentionSections.filter((section) => section.items.length > 0)
+  }, [
+    activeIsLoading,
+    activeMention,
+    activeState,
+    agents,
+    members,
+    presets,
+    users,
+    workflowItems,
+  ])
 
-  let isLoading = false
-  if (!locked && activeMention?.kind === "agent") {
-    isLoading = presetsIsLoading
-  } else if (!locked && activeMention?.kind === "workflow") {
-    isLoading = workflowsIsLoading
-  }
-
+  const isSuggesting = activeMention !== undefined && !locked
+  const isSuggestingAt = isSuggesting && activeMention.kind !== "workflow"
+  // One list failing must not hide matches from the other.
   const hasError =
-    !locked && activeMention?.kind === "agent" && Boolean(presetsError)
+    isSuggestingAt &&
+    sections.length === 0 &&
+    (Boolean(membersError) || Boolean(presetsError))
 
   return {
+    users,
     agents,
     workflows,
     sections,
     locked,
-    isLoading,
+    agentsLocked: isSuggestingAt && agents === "locked",
+    isLoading: isSuggesting && activeIsLoading,
     hasError,
   }
 }
@@ -495,7 +583,7 @@ export function useMentions({
       }
       setSession(undefined)
       const config =
-        suggestion.kind === "agent" ? agentsConfig : workflowsConfig
+        suggestion.kind === "workflow" ? workflowsConfig : agentsConfig
       commitEdit(
         applyMentionInsertion(
           getText(),

@@ -3,18 +3,21 @@
  *
  * The composer's textarea holds *display* text — an agent mention reads as
  * `@Label` and a workflow command as `/Label` — while the value sent to the
- * API uses the wire token `[@Label](mention://agent/<preset_id>)` for agents
- * and no text at all for workflows, which travel as `workflow_id` instead. The
- * bridge between the two is a list of `MentionRange` offsets into the display
- * text, maintained as the user edits and converted by `serializeMentions` on
- * submit.
+ * API uses the wire token `[@Label](mention://<kind>/<id>)` for agents and
+ * people, and no text at all for workflows, which travel as `workflow_id`
+ * instead. The bridge between the two is a list of `MentionRange` offsets into
+ * the display text, maintained as the user edits and converted by
+ * `serializeMentions` on submit.
  */
 
 /**
  * What a mention points at. Distinct from the generated `MentionTargetType`,
- * which is the backend wire enum and only knows `agent`.
+ * which is the backend wire enum and has no workflows.
  */
-export type MentionKind = "agent" | "workflow"
+export type MentionKind = "agent" | "user" | "workflow"
+
+/** What the user typed: `agent` for `@`, which may also list people. */
+export type MentionTrigger = Exclude<MentionKind, "user">
 
 /** A mention occupying `[start, end)` of the display text. */
 export interface MentionRange {
@@ -42,6 +45,7 @@ export interface MentionSegment {
 /** The character that opens a mention session for each kind. */
 const MENTION_TRIGGERS: Record<MentionKind, string> = {
   agent: "@",
+  user: "@",
   workflow: "/",
 }
 
@@ -51,16 +55,17 @@ export function mentionDisplayText(kind: MentionKind, label: string): string {
 }
 
 /**
- * Render an agent mention as its wire token.
+ * Render an agent or person mention as its wire token.
  *
  * This shape is a shared contract with the comment renderer, so keep it
  * byte-for-byte stable.
  */
-export function formatAgentMentionToken(mention: {
+export function formatMentionToken(mention: {
+  kind: Exclude<MentionKind, "workflow">
   label: string
   targetId: string
 }): string {
-  return `[@${mention.label}](mention://agent/${mention.targetId})`
+  return `[@${mention.label}](mention://${mention.kind}/${mention.targetId})`
 }
 
 function sortMentions(mentions: MentionRange[]): MentionRange[] {
@@ -70,9 +75,9 @@ function sortMentions(mentions: MentionRange[]): MentionRange[] {
 /**
  * Convert display text plus mention ranges into the value sent to the API.
  *
- * Agent ranges become wire tokens. Workflow ranges are dropped along with one
- * following space, if present, so the surrounding text closes up cleanly; the
- * workflow itself is sent as `workflow_id`, not as text.
+ * Agent and person ranges become wire tokens. Workflow ranges are dropped along
+ * with one following space, if present, so the surrounding text closes up
+ * cleanly; the workflow itself is sent as `workflow_id`, not as text.
  */
 export function serializeMentions(
   text: string,
@@ -85,8 +90,12 @@ export function serializeMentions(
       continue
     }
     result += text.slice(cursor, mention.start)
-    if (mention.kind === "agent") {
-      result += formatAgentMentionToken(mention)
+    if (mention.kind !== "workflow") {
+      result += formatMentionToken({
+        kind: mention.kind,
+        label: mention.label,
+        targetId: mention.targetId,
+      })
       cursor = mention.end
       continue
     }
@@ -256,7 +265,7 @@ export interface MentionToken {
   start: number
   end: number
   query: string
-  kind: MentionKind
+  kind: MentionTrigger
 }
 
 /**
@@ -271,7 +280,7 @@ const MAX_MENTION_QUERY_LENGTH = 160
 function getTokenForKind(
   beforeCaret: string,
   caret: number,
-  kind: MentionKind
+  kind: MentionTrigger
 ): MentionToken | undefined {
   const triggerIndex = beforeCaret.lastIndexOf(MENTION_TRIGGERS[kind])
   if (triggerIndex < 0) {
