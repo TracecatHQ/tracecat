@@ -1661,6 +1661,9 @@ class DurableAgentWorkflow:
             agent_preset_version_id=args.agent_preset_version_id,
             entity_type=args.entity_type,
             entity_id=args.entity_id,
+            root_session_id=self.session_id,
+            # A fork names no preset; its config keeps the source's, so usage stays on that agent.
+            root_preset_id=args.agent_preset_id or cfg.preset_id,
         )
         load_result: LoadSessionResult | None = None
         if prep_result is not None:

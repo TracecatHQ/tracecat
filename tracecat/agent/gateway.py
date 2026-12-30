@@ -7,6 +7,7 @@ import math
 import time
 import uuid
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -1104,6 +1105,9 @@ class TracecatCallbackHandler(CustomLogger):
                 agent_preset=selected_route.get("agent_preset")
                 if selected_route
                 else None,
+                credential_id=(str(resolved.key_id) if resolved.key_id else None),
+                call_id=str(uuid.uuid4()),
+                created_at=datetime.now(UTC).isoformat(),
             ),
         )
 
@@ -1147,6 +1151,9 @@ class TracecatCallbackHandler(CustomLogger):
                     "provider": str(provider),
                     "catalog_id": str() | None as catalog_id,
                     "model_name": str(model_name),
+                    "credential_id": str() | None as credential_id,
+                    "call_id": str(raw_call_id),
+                    "created_at": str(raw_created_at),
                 } as usage_route,
                 {"metadata": {"usage_object": dict() as usage_object}},
             ):
@@ -1170,8 +1177,11 @@ class TracecatCallbackHandler(CustomLogger):
                 subagent_preset=AgentPresetVersionRef.model_validate(agent_preset)
                 if agent_preset
                 else None,
+                credential_id=uuid.UUID(credential_id) if credential_id else None,
             ),
             usage=usage_from_chat_completions(usage_object),
+            call_id=uuid.UUID(raw_call_id),
+            created_at=datetime.fromisoformat(raw_created_at),
         )
 
     async def async_post_call_response_headers_hook(

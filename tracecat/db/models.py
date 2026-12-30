@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
@@ -25,6 +25,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     Enum,
     FetchedValue,
     Float,
@@ -6052,7 +6053,8 @@ class AgentUsageEvent(Base):
     organization, so deleting it deletes its usage. Session, run, user, preset
     and catalog identifiers are copied at write time with no foreign key, so
     the history outlives their deletes until retention drops it. The insert
-    also adds the call to its session's ``agent_session_usage`` totals.
+    also adds the call to its session's ``agent_session_usage`` totals, and a
+    trigger queues the row in ``agent_usage_pending`` for the counter rollup.
     """
 
     __tablename__ = "agent_usage_event"
@@ -6062,6 +6064,28 @@ class AgentUsageEvent(Base):
             "ix_agent_usage_event_organization_id_created_at",
             "organization_id",
             "created_at",
+        ),
+        Index(
+            "ix_agent_usage_event_org_workspace_created_at",
+            "organization_id",
+            "workspace_id",
+            "created_at",
+        ),
+        Index(
+            "ix_agent_usage_event_org_root_session",
+            "organization_id",
+            "root_session_id",
+        ),
+        Index(
+            "ix_agent_usage_event_org_session",
+            "organization_id",
+            "session_id",
+        ),
+        Index(
+            "uq_agent_usage_event_call_id_created_at",
+            "call_id",
+            "created_at",
+            unique=True,
         ),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
@@ -6075,11 +6099,31 @@ class AgentUsageEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
     )
+    call_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Idempotency key stamped before the provider call; paired with created_at.",
+    )
     organization_id: Mapped[OrganizationID] = mapped_column(
         UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
     )
     workspace_id: Mapped[WorkspaceID] = mapped_column(UUID, nullable=False)
     session_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    root_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Root session for subagent rollups; matches session_id for root calls.",
+    )
+    root_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Root session's preset for counter rollups; matches agent_preset_id for root calls.",
+    )
+    credential_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Named provider key backing the call when resolved from a provider key.",
+    )
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, nullable=True, doc="The agent run (turn) that made the call."
     )
@@ -6110,6 +6154,14 @@ class AgentUsageEvent(Base):
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    reasoning_tokens: Mapped[int | None] = mapped_column(
+        BigInteger,
+        nullable=True,
+        doc=(
+            "Reasoning tokens, already counted in output_tokens; null for rows "
+            "from writers that predate the column."
+        ),
+    )
     cost_usd: Mapped[Decimal | None] = mapped_column(
         Numeric(20, 10),
         nullable=True,
@@ -6159,6 +6211,90 @@ class AgentSessionUsage(Base):
         Numeric(20, 10),
         nullable=True,
         doc="Sum of the session's priced calls; null until a call is priced.",
+    )
+
+
+class AgentUsageCounter(Base):
+    """Per-scope monthly spend and token counter rolled up from ``agent_usage_pending``.
+
+    Monthly reports read one month's row; cumulative reports sum all months
+    for the scope. Totals lag completed calls by ~1-2 seconds while the
+    background rollup drains ``agent_usage_pending``.
+    """
+
+    __tablename__ = "agent_usage_counter"
+    __table_args__ = (
+        Index(
+            "ix_agent_usage_counter_org_period_scope",
+            "organization_id",
+            "period_start",
+            "scope_type",
+            postgresql_where=text("scope_type != 'session'"),
+        ),
+        Index(
+            "ix_agent_usage_counter_org_workspace_period",
+            "organization_id",
+            "workspace_id",
+            "period_start",
+            postgresql_where=text("scope_type != 'session'"),
+        ),
+    )
+
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID,
+        ForeignKey("organization.id", ondelete="CASCADE"),
+        primary_key=True,
+        nullable=False,
+    )
+    scope_type: Mapped[str] = mapped_column(
+        String(32), primary_key=True, nullable=False
+    )
+    scope_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, primary_key=True, nullable=False)
+    workspace_id: Mapped[WorkspaceID | None] = mapped_column(UUID, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_write_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(20, 10), nullable=False, server_default="0"
+    )
+    call_count: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    unpriced_call_count: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+
+
+class AgentUsagePending(Base):
+    """Ledger rows not yet added to ``agent_usage_counter``.
+
+    An ``AFTER INSERT`` trigger on ``agent_usage_event`` adds each new row's
+    key here in the writer's transaction. The background rollup deletes keys in
+    batches and adds their ledger rows to the counters in the same transaction.
+    Only the RLS-bypass rollup can read or delete rows.
+    """
+
+    __tablename__ = "agent_usage_pending"
+
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), primary_key=True
+    )
+    enqueued_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        doc="When the ledger row was written; measures rollup lag.",
     )
 
 

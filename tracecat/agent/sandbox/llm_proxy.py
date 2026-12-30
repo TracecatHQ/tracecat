@@ -19,6 +19,7 @@ import uuid
 from collections.abc import AsyncIterable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
@@ -672,6 +673,7 @@ class LLMRoute:
     mode: Literal["managed", "direct"] = "direct"
     catalog_id: uuid.UUID | None = None
     preset_id: uuid.UUID | None = None
+    credential_id: uuid.UUID | None = None
     authorization: str | None = field(default=None, repr=False)
     local_provider_cleanup: bool = True
 
@@ -724,7 +726,10 @@ class LLMRoute:
             raise AgentSandboxValidationError(
                 f"Model provider {provider} is not available for this workspace."
             ) from exc
-        return resolve_gateway_provider_config(provider, resolved.values)
+        runtime = resolve_gateway_provider_config(provider, resolved.values)
+        if runtime is None:
+            return None
+        return replace(runtime, credential_id=resolved.key_id)
 
     def forward_url(self, path: str) -> str:
         """Build the upstream URL for a sandbox request path.
@@ -2166,6 +2171,9 @@ class LLMSocketProxy:
         route = self.routing_plan.resolve(request_model)
         # The gateway records managed calls; the proxy meters direct ones.
         recorder = self._usage_recorder if route.is_direct else None
+        # Stamp idempotency key and partition timestamp before the provider call.
+        call_id = uuid4()
+        call_created_at = datetime.now(UTC)
         if recorder is not None and data is not None:
             metered = prepare_metered_request(route_path, data)
             if metered is not data:
@@ -2376,7 +2384,10 @@ class LLMSocketProxy:
                                             model_name=route.upstream_model_name
                                             or str(request_model),
                                             catalog_id=route.catalog_id,
+                                            credential_id=route.credential_id,
                                         ),
+                                        call_id=call_id,
+                                        created_at=call_created_at,
                                     )
 
                             await self._write_response(

@@ -7893,6 +7893,126 @@ export const $AgentTagRead = {
   description: "Tag data.",
 } as const
 
+export const $AgentUsageModelBreakdown = {
+  properties: {
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    catalog_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Catalog Id",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+  },
+  type: "object",
+  required: ["model_provider", "model_name", "totals"],
+  title: "AgentUsageModelBreakdown",
+  description: "Usage totals attributed to one model.",
+} as const
+
+export const $AgentUsagePeriod = {
+  type: "string",
+  enum: ["monthly", "cumulative"],
+  title: "AgentUsagePeriod",
+  description: "Window a usage counter total covers.",
+} as const
+
+export const $AgentUsageScopeBreakdown = {
+  properties: {
+    scope_id: {
+      type: "string",
+      format: "uuid",
+      title: "Scope Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+  },
+  type: "object",
+  required: ["scope_id", "totals"],
+  title: "AgentUsageScopeBreakdown",
+  description:
+    "Usage totals attributed to one workspace, provider key, or preset.",
+} as const
+
+export const $AgentUsageTotals = {
+  properties: {
+    input_tokens: {
+      type: "integer",
+      title: "Input Tokens",
+      default: 0,
+    },
+    output_tokens: {
+      type: "integer",
+      title: "Output Tokens",
+      default: 0,
+    },
+    cache_read_tokens: {
+      type: "integer",
+      title: "Cache Read Tokens",
+      default: 0,
+    },
+    cache_write_tokens: {
+      type: "integer",
+      title: "Cache Write Tokens",
+      default: 0,
+    },
+    cost_usd: {
+      type: "string",
+      pattern: "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+      title: "Cost Usd",
+      default: "0",
+    },
+    call_count: {
+      type: "integer",
+      title: "Call Count",
+      default: 0,
+    },
+    unpriced_call_count: {
+      type: "integer",
+      title: "Unpriced Call Count",
+      default: 0,
+    },
+    total_tokens: {
+      type: "integer",
+      title: "Total Tokens",
+      description:
+        "Input, output, cache read, and cache write tokens combined.",
+      readOnly: true,
+    },
+  },
+  type: "object",
+  required: ["total_tokens"],
+  title: "AgentUsageTotals",
+  description: "Aggregated token counts, priced spend, and call counts.",
+} as const
+
 export const $AgentWithdrawControl = {
   properties: {
     type: {
@@ -37017,6 +37137,73 @@ export const $OrgUpdate = {
   description: "Update organization request.",
 } as const
 
+export const $OrganizationAgentUsageRead = {
+  properties: {
+    organization_id: {
+      type: "string",
+      format: "uuid",
+      title: "Organization Id",
+    },
+    period: {
+      $ref: "#/components/schemas/AgentUsagePeriod",
+    },
+    period_start: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Period Start",
+    },
+    observed_at: {
+      type: "string",
+      format: "date-time",
+      title: "Observed At",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    by_workspace: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Workspace",
+    },
+    by_credential: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Credential",
+    },
+    by_preset: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Preset",
+    },
+    by_model: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageModelBreakdown",
+      },
+      type: "array",
+      title: "By Model",
+      description:
+        "Per-model breakdown aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.",
+    },
+  },
+  type: "object",
+  required: ["organization_id", "period", "observed_at", "totals"],
+  title: "OrganizationAgentUsageRead",
+  description: "Organization LLM usage summary and breakdowns.",
+} as const
+
 export const $OrganizationLimitsRead = {
   properties: {
     concurrency: {
@@ -48466,6 +48653,59 @@ export const $ServiceAccountUpdate = {
   },
   type: "object",
   title: "ServiceAccountUpdate",
+} as const
+
+export const $SessionAgentUsageRead = {
+  properties: {
+    session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Session Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+    },
+    observed_at: {
+      type: "string",
+      format: "date-time",
+      title: "Observed At",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    own_totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+      description:
+        "The session's own calls. Subagents that run inside the session are split out from retained ledger partitions only; once pruned, their usage counts here.",
+    },
+    subagent_totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+      description:
+        "Spawned child sessions plus subagents that ran inside the session, the latter from retained ledger partitions only.",
+    },
+    by_model: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageModelBreakdown",
+      },
+      type: "array",
+      title: "By Model",
+      description:
+        "Per-model breakdown aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.",
+    },
+  },
+  type: "object",
+  required: [
+    "session_id",
+    "workspace_id",
+    "observed_at",
+    "totals",
+    "own_totals",
+    "subagent_totals",
+  ],
+  title: "SessionAgentUsageRead",
+  description: "Session LLM usage totals including spawned subagents.",
 } as const
 
 export const $SessionChannelThread = {
@@ -64777,6 +65017,79 @@ export const $WorkspaceAgentModelRead = {
   title: "WorkspaceAgentModelRead",
   description:
     "Catalog entry a workspace can use, with its provider's runtime URL.",
+} as const
+
+export const $WorkspaceAgentUsageRead = {
+  properties: {
+    organization_id: {
+      type: "string",
+      format: "uuid",
+      title: "Organization Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+    },
+    period: {
+      $ref: "#/components/schemas/AgentUsagePeriod",
+    },
+    period_start: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Period Start",
+    },
+    observed_at: {
+      type: "string",
+      format: "date-time",
+      title: "Observed At",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    by_credential: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Credential",
+      description:
+        "Per-credential breakdown within this workspace aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.",
+    },
+    by_preset: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Preset",
+    },
+    by_model: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageModelBreakdown",
+      },
+      type: "array",
+      title: "By Model",
+      description:
+        "Per-model breakdown aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.",
+    },
+  },
+  type: "object",
+  required: [
+    "organization_id",
+    "workspace_id",
+    "period",
+    "observed_at",
+    "totals",
+  ],
+  title: "WorkspaceAgentUsageRead",
+  description: "Workspace LLM usage summary and breakdowns.",
 } as const
 
 export const $WorkspaceAssignee = {

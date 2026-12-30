@@ -5,12 +5,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import litellm
 import pytest
+import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from litellm.caching.dual_cache import DualCache
 from litellm.llms.openai.openai import OpenAIChatCompletion
@@ -32,9 +34,12 @@ from tracecat.agent.provider_key.schemas import (
 from tracecat.agent.provider_key.service import AgentProviderKeyService
 from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.usage.enums import AgentUsageScope
+from tracecat.agent.usage.reporting import AgentUsageReportingService
+from tracecat.agent.usage.rollup import rollup_usage_pending_batch
 from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.auth.types import Role
-from tracecat.db.models import Workspace
+from tracecat.db.models import AgentUsageCounter, AgentUsageEvent, Workspace
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -196,3 +201,168 @@ async def test_each_preset_sends_its_own_bound_key_upstream(
         "Bearer sk-synthetic-beta",
         "Bearer sk-synthetic-alpha",
     ]
+
+
+@pytest.mark.anyio
+async def test_run_on_named_key_x_attributes_usage_to_key_x(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    isolate: list[httpx.Request],
+) -> None:
+    """A run on named key X attributes its ledger row, counter, and reports to X."""
+    del isolate
+    await gateway._credential_cache.clear()
+
+    presets = AgentPresetService(session=session, role=svc_admin_role)
+    keys = AgentProviderKeyService(session, role=svc_admin_role)
+
+    preset_x = await presets.create_preset(
+        AgentPresetCreate(
+            name="Preset X",
+            slug="preset-x",
+            instructions="Answer briefly.",
+            model_name="gpt-5",
+            model_provider="openai",
+        )
+    )
+    preset_y = await presets.create_preset(
+        AgentPresetCreate(
+            name="Preset Y",
+            slug="preset-y",
+            instructions="Answer briefly.",
+            model_name="gpt-5",
+            model_provider="openai",
+        )
+    )
+    key_x = await keys.create_key(
+        AgentProviderKeyCreate(
+            provider="openai",
+            name="key-x",
+            credentials={"OPENAI_API_KEY": SecretStr("sk-synthetic-x")},
+        )
+    )
+    key_y = await keys.create_key(
+        AgentProviderKeyCreate(
+            provider="openai",
+            name="key-y",
+            credentials={"OPENAI_API_KEY": SecretStr("sk-synthetic-y")},
+        )
+    )
+    await keys.create_binding(
+        AgentProviderKeyBindingCreate(
+            key_id=key_x.id, workspace_id=svc_workspace.id, preset_id=preset_x.id
+        )
+    )
+    await keys.create_binding(
+        AgentProviderKeyBindingCreate(
+            key_id=key_y.id, workspace_id=svc_workspace.id, preset_id=preset_y.id
+        )
+    )
+
+    # Prepare and execute one managed call on preset X (bound to key X).
+    assert svc_admin_role.organization_id is not None
+    session_x_id = uuid.uuid4()
+    args_x = AgentWorkflowArgs(
+        role=svc_admin_role,
+        agent_args=RunAgentArgs(
+            session_id=session_x_id, user_prompt="hello", preset_slug=preset_x.slug
+        ),
+        entity_type=AgentSessionEntity.WORKFLOW,
+        entity_id=uuid.uuid4(),
+    )
+    wf_x = DurableAgentWorkflow(args_x)
+    wf_x.workspace_id = svc_workspace.id
+    wf_x.organization_id = svc_admin_role.organization_id
+
+    async def _run_activity(activity_fn, arg, **_kwargs):  # noqa: ANN001, ANN202
+        return await activity_fn(arg)
+
+    with patch.object(wf_x, "_execute_prep", AsyncMock(side_effect=_run_activity)):
+        cfg_x, _ = await wf_x._prepare_agent_run(args_x)
+    wf_x._llm_usage_claim = LLMUsageClaim(
+        root_session_id=session_x_id,
+        root_preset_id=preset_x.id,
+        agent_preset_id=preset_x.id,
+    )
+    token_x = wf_x._mint_llm_gateway_token(cfg_x, routes={}, ttl_seconds=None)
+    auth_x = await user_api_key_auth(request=_gateway_request(), api_key=token_x)
+
+    handler = TracecatCallbackHandler()
+    data_x = await handler.async_pre_call_hook(
+        user_api_key_dict=auth_x,
+        cache=cast(DualCache, object()),
+        data={"model": cfg_x.model_name},
+        call_type="completion",
+    )
+    assert isinstance(data_x, dict)
+    usage_route = data_x["metadata"][gateway._USAGE_ROUTE_METADATA_KEY]
+    assert usage_route["credential_id"] == str(key_x.id)
+
+    # Record completion usage and roll it up.
+    await handler.async_log_success_event(
+        kwargs={
+            "litellm_params": {
+                "metadata": {
+                    "user_api_key_metadata": auth_x.metadata,
+                    gateway._USAGE_ROUTE_METADATA_KEY: usage_route,
+                }
+            },
+            "standard_logging_object": {
+                "metadata": {
+                    "usage_object": {
+                        "prompt_tokens": 80,
+                        "completion_tokens": 40,
+                        "total_tokens": 120,
+                    }
+                }
+            },
+        },
+        response_obj=None,
+        start_time=None,
+        end_time=None,
+    )
+    # Other tests in the worker's database may leave rows queued too.
+    assert await rollup_usage_pending_batch(session) >= 1
+
+    # Ledger, counter, and both org + workspace usage reports attribute spend to key X.
+    event = await session.scalar(
+        sa.select(AgentUsageEvent).where(
+            AgentUsageEvent.organization_id == svc_admin_role.organization_id,
+            AgentUsageEvent.session_id == session_x_id,
+        )
+    )
+    assert event is not None
+    assert event.credential_id == key_x.id
+
+    counter_x = await session.scalar(
+        sa.select(AgentUsageCounter).where(
+            AgentUsageCounter.organization_id == svc_admin_role.organization_id,
+            AgentUsageCounter.scope_type == AgentUsageScope.CREDENTIAL.value,
+            AgentUsageCounter.scope_id == key_x.id,
+        )
+    )
+    assert counter_x is not None
+    assert counter_x.input_tokens == 80
+    assert counter_x.output_tokens == 40
+    assert counter_x.call_count == 1
+
+    counter_y = await session.scalar(
+        sa.select(AgentUsageCounter).where(
+            AgentUsageCounter.organization_id == svc_admin_role.organization_id,
+            AgentUsageCounter.scope_type == AgentUsageScope.CREDENTIAL.value,
+            AgentUsageCounter.scope_id == key_y.id,
+        )
+    )
+    assert counter_y is None
+
+    reporting = AgentUsageReportingService(session=session, role=svc_admin_role)
+    org_report = await reporting.get_organization_usage()
+    ws_report = await reporting.get_workspace_usage(svc_workspace.id)
+    for report in (org_report, ws_report):
+        by_cred = {row.scope_id: row for row in report.by_credential}
+        assert key_x.id in by_cred
+        assert key_y.id not in by_cred
+        assert by_cred[key_x.id].name == "key-x"
+        assert by_cred[key_x.id].totals.total_tokens == 120
+        assert by_cred[key_x.id].totals.cost_usd == Decimal(0)

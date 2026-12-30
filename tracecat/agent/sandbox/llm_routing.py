@@ -87,6 +87,7 @@ async def materialize_routing_plan(
                     base_url=strip_openai_version_suffix(runtime.base_url),
                     authorization=authorization,
                     upstream_model_name=runtime.model_name or route.upstream_model_name,
+                    credential_id=runtime.credential_id,
                 )
     else:
         for route_key, route in plan.direct_routes.items():

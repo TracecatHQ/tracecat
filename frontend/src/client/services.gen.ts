@@ -737,6 +737,12 @@ import type {
   GetCatalogModelMatchResponse,
   GetCustomProviderData,
   GetCustomProviderResponse,
+  GetOrganizationAgentUsageData,
+  GetOrganizationAgentUsageResponse,
+  GetSessionAgentUsageData,
+  GetSessionAgentUsageResponse,
+  GetWorkspaceAgentUsageData,
+  GetWorkspaceAgentUsageResponse,
   GetWorkspaceModelAccessData,
   GetWorkspaceModelAccessResponse,
   GetWorkspaceModelsData,
@@ -7843,6 +7849,85 @@ export const agentTagsDeleteAgentTag = (
     url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
     path: {
       tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Organization Agent Usage
+ * Get organization LLM usage totals and breakdowns by workspace, key, preset, and model.
+ * @param data The data for the request.
+ * @param data.period
+ * @param data.month
+ * @returns OrganizationAgentUsageRead Successful Response
+ * @throws ApiError
+ */
+export const getOrganizationAgentUsage = (
+  data: GetOrganizationAgentUsageData = {}
+): CancelablePromise<GetOrganizationAgentUsageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-usage",
+    query: {
+      period: data.period,
+      month: data.month,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workspace Agent Usage
+ * Get workspace LLM usage totals and breakdowns by key, preset, and model.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.period
+ * @param data.month
+ * @returns WorkspaceAgentUsageRead Successful Response
+ * @throws ApiError
+ */
+export const getWorkspaceAgentUsage = (
+  data: GetWorkspaceAgentUsageData
+): CancelablePromise<GetWorkspaceAgentUsageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-usage",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      period: data.period,
+      month: data.month,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Session Agent Usage
+ * Get an agent session's cumulative LLM usage including its subagents.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns SessionAgentUsageRead Successful Response
+ * @throws ApiError
+ */
+export const getSessionAgentUsage = (
+  data: GetSessionAgentUsageData
+): CancelablePromise<GetSessionAgentUsageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/usage",
+    path: {
+      session_id: data.sessionId,
       workspace_id: data.workspaceId,
     },
     errors: {

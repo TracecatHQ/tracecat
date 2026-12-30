@@ -22144,3 +22144,151 @@ async def test_provider_key_tools_carry_their_annotations() -> None:
     for name, preset in expected.items():
         assert tools[name].annotations == preset, name
         assert "Args:" not in (tools[name].description or ""), name
+
+
+@pytest.mark.anyio
+async def test_get_agent_usage_routes_by_scope_and_flattens_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+    from decimal import Decimal
+
+    from tracecat.agent.usage.schemas import (
+        AgentUsageModelBreakdown,
+        AgentUsageTotals,
+        SessionAgentUsageRead,
+    )
+
+    workspace_id = uuid.uuid4()
+    session_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"agent:read"}))
+    own = AgentUsageTotals(input_tokens=10, output_tokens=5, cost_usd=Decimal("0.25"))
+    sub = AgentUsageTotals(input_tokens=4, output_tokens=1, cost_usd=Decimal("0.05"))
+
+    class _Reporting:
+        async def get_session_usage(
+            self, ws_id: uuid.UUID, sess_id: uuid.UUID
+        ) -> SessionAgentUsageRead:
+            assert (ws_id, sess_id) == (workspace_id, session_id)
+            return SessionAgentUsageRead(
+                session_id=sess_id,
+                workspace_id=ws_id,
+                observed_at=datetime.now(UTC),
+                totals=own + sub,
+                own_totals=own,
+                subagent_totals=sub,
+                by_model=[
+                    AgentUsageModelBreakdown(
+                        model_provider="openai",
+                        model_name="gpt-5",
+                        catalog_id=catalog_id,
+                        totals=own + sub,
+                    )
+                ],
+            )
+
+    @asynccontextmanager
+    async def _with_session(*, role: Any):
+        yield _Reporting()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentUsageReportingService, "with_session", _with_session
+    )
+    get_usage = _tool(mcp_server.get_agent_usage)
+
+    with pytest.raises(ToolError, match="workspace_id is required"):
+        await get_usage(scope="workspace")
+    with pytest.raises(ToolError, match="session_id is required"):
+        await get_usage(scope="session", workspace_id=workspace_id)
+
+    usage = await get_usage(
+        scope="session", workspace_id=workspace_id, session_id=session_id
+    )
+    assert usage.totals.total_tokens == 20
+    assert usage.totals.cost_usd == pytest.approx(0.30)
+    assert [
+        (row.group, row.id, row.name, row.total_tokens) for row in usage.breakdown
+    ] == [
+        ("own", session_id, None, 15),
+        ("subagents", None, None, 5),
+        ("model", catalog_id, "openai/gpt-5", 20),
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "workspace", "scopes", "missing"),
+    [
+        (
+            "get_agent_usage",
+            {"scope": "organization"},
+            False,
+            VIEWER_SCOPES,
+            "org:settings:read",
+        ),
+        ("get_agent_usage", {"scope": "workspace"}, True, frozenset(), "agent:read"),
+        (
+            "get_agent_usage",
+            {"scope": "session", "session_id": str(uuid.uuid4())},
+            True,
+            frozenset(),
+            "agent:read",
+        ),
+    ],
+)
+async def test_agent_usage_tool_checks_scopes_before_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    arguments: dict[str, Any],
+    workspace: bool,
+    scopes: frozenset[str],
+    missing: str,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(
+        workspace_id=workspace_id if workspace else None,
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+    entered: list[str] = []
+
+    def _with_session(*, role: Any) -> Any:
+        entered.append(tool_name)
+        raise AssertionError("service ran before the scope check")
+
+    async def _resolve_ws(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
+        return workspace_id, role
+
+    async def _resolve_org(_org_id: Any = None) -> Any:
+        return role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_ws)
+    monkeypatch.setattr(mcp_server, "_resolve_org_role", _resolve_org)
+    monkeypatch.setattr(
+        mcp_server.AgentUsageReportingService, "with_session", _with_session
+    )
+    if workspace:
+        arguments = {**arguments, "workspace_id": str(workspace_id)}
+
+    with pytest.raises(ToolError, match=f"Missing required scope.*{missing}"):
+        await _tool(getattr(mcp_server, tool_name))(**arguments)
+    assert entered == []
+
+
+@pytest.mark.anyio
+async def test_agent_usage_tool_carries_its_annotations() -> None:
+    tools = {
+        tool.name: tool.to_mcp_tool() for tool in await mcp_server.mcp.list_tools()
+    }
+    tool = tools["get_agent_usage"]
+    assert tool.annotations == mcp_server._READ_ONLY
+    # Parameter help lives in the input schema, not in the description.
+    assert "Args:" not in (tool.description or "")
+    assert all(
+        prop.get("description") for prop in tool.input_schema["properties"].values()
+    )

@@ -24,7 +24,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager, contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import (
@@ -162,6 +162,13 @@ from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import StreamDelta, StreamEnd, StreamError
 from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
 from tracecat.agent.tools import create_tool_from_registry
+from tracecat.agent.usage.enums import AgentUsagePeriod
+from tracecat.agent.usage.reporting import AgentUsageReportingService
+from tracecat.agent.usage.schemas import (
+    AgentUsageModelBreakdown,
+    AgentUsageScopeBreakdown,
+    AgentUsageTotals,
+)
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
@@ -19044,6 +19051,181 @@ async def issue_tunnel_enroll_code(
         return _mcp_tunnel_enrollment(enrollment)
     except Exception as e:
         raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
+
+
+def _agent_usage_tool_error(exc: Exception, action: str) -> ToolError:
+    """Map an agent usage tool failure to a caller-safe ToolError."""
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case TracecatValidationError() | TracecatNotFoundError():
+            return ToolError(str(exc))
+    logger.error(f"Failed to {action}", error=str(exc))
+    return ToolError(f"Failed to {action}")
+
+
+class MCPAgentUsageTotals(BaseModel):
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    total_tokens: int
+    cost_usd: float
+    call_count: int
+    unpriced_call_count: int
+
+
+_AgentUsageRowGroup = Literal[
+    "workspace", "credential", "preset", "model", "own", "subagents"
+]
+_AgentUsageScopeValue = Literal["organization", "workspace", "session"]
+
+
+class MCPAgentUsageRow(BaseModel):
+    group: _AgentUsageRowGroup
+    id: uuid.UUID | None = Field(default=None)
+    name: str | None = Field(default=None)
+    total_tokens: int
+    cost_usd: float
+    call_count: int
+
+
+class MCPAgentUsage(BaseModel):
+    scope: _AgentUsageScopeValue
+    period: AgentUsagePeriod | None = Field(default=None)
+    period_start: date | None = Field(default=None)
+    observed_at: datetime
+    totals: MCPAgentUsageTotals
+    breakdown: list[MCPAgentUsageRow]
+
+
+def _mcp_usage_row(
+    group: _AgentUsageRowGroup,
+    totals: AgentUsageTotals,
+    id: uuid.UUID | None,
+    name: str | None,
+) -> MCPAgentUsageRow:
+    return MCPAgentUsageRow(
+        group=group,
+        id=id,
+        name=name,
+        total_tokens=totals.total_tokens,
+        cost_usd=float(totals.cost_usd),
+        call_count=totals.call_count,
+    )
+
+
+def _mcp_usage_rows(
+    group: _AgentUsageRowGroup, rows: Sequence[AgentUsageScopeBreakdown]
+) -> list[MCPAgentUsageRow]:
+    return [_mcp_usage_row(group, row.totals, row.scope_id, row.name) for row in rows]
+
+
+def _mcp_model_rows(rows: Sequence[AgentUsageModelBreakdown]) -> list[MCPAgentUsageRow]:
+    return [
+        _mcp_usage_row(
+            "model",
+            row.totals,
+            row.catalog_id,
+            f"{row.model_provider}/{row.model_name}",
+        )
+        for row in rows
+    ]
+
+
+_AgentUsageOrgId = Annotated[
+    uuid.UUID | None,
+    Field(description="Required when the connection spans several organizations."),
+]
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_agent_usage(
+    scope: Annotated[
+        _AgentUsageScopeValue,
+        Field(description="`session` needs `workspace_id` and `session_id`."),
+    ],
+    workspace_id: Annotated[
+        uuid.UUID | None, Field(description="For `workspace` and `session`.")
+    ] = None,
+    session_id: Annotated[uuid.UUID | None, Field(description="For `session`.")] = None,
+    period: Annotated[
+        AgentUsagePeriod,
+        Field(description="UTC month or all time; sessions are always cumulative."),
+    ] = AgentUsagePeriod.MONTHLY,
+    month: Annotated[
+        date | None, Field(description="Any date in the UTC month to read.")
+    ] = None,
+    org_id: _AgentUsageOrgId = None,
+) -> MCPAgentUsage:
+    """Read LLM usage totals and per-workspace, key, preset, and model breakdowns.
+    Organization needs `org:settings:read`; workspace needs `agent:read` or
+    `org:settings:read`; session needs `agent:read`.
+    """
+    try:
+        if scope == "organization":
+            role = await _resolve_org_role(org_id)
+            _role_organization_id(role)
+            check_scopes(role, "org:settings:read")
+            async with AgentUsageReportingService.with_session(role=role) as service:
+                org = await service.get_organization_usage(period=period, month=month)
+            return MCPAgentUsage(
+                scope=scope,
+                period=period,
+                period_start=org.period_start,
+                observed_at=org.observed_at,
+                totals=MCPAgentUsageTotals.model_validate(org.totals.model_dump()),
+                breakdown=[
+                    *_mcp_usage_rows("workspace", org.by_workspace),
+                    *_mcp_usage_rows("credential", org.by_credential),
+                    *_mcp_usage_rows("preset", org.by_preset),
+                    *_mcp_model_rows(org.by_model),
+                ],
+            )
+        if workspace_id is None:
+            raise ToolError(f"workspace_id is required for scope {scope!r}")
+        ws_id, role = await _resolve_workspace_role(workspace_id)
+        if scope == "workspace":
+            check_scopes(role, "agent:read", "org:settings:read", require_all=False)
+            async with AgentUsageReportingService.with_session(role=role) as service:
+                ws = await service.get_workspace_usage(
+                    ws_id, period=period, month=month
+                )
+            return MCPAgentUsage(
+                scope=scope,
+                period=period,
+                period_start=ws.period_start,
+                observed_at=ws.observed_at,
+                totals=MCPAgentUsageTotals.model_validate(ws.totals.model_dump()),
+                breakdown=[
+                    *_mcp_usage_rows("credential", ws.by_credential),
+                    *_mcp_usage_rows("preset", ws.by_preset),
+                    *_mcp_model_rows(ws.by_model),
+                ],
+            )
+        if session_id is None:
+            raise ToolError("session_id is required for scope 'session'")
+        check_scopes(role, "agent:read")
+        async with AgentUsageReportingService.with_session(role=role) as service:
+            sess = await service.get_session_usage(
+                ws_id, _coerce_uuid_arg(session_id, "session_id")
+            )
+        return MCPAgentUsage(
+            scope=scope,
+            observed_at=sess.observed_at,
+            totals=MCPAgentUsageTotals.model_validate(sess.totals.model_dump()),
+            breakdown=[
+                _mcp_usage_row("own", sess.own_totals, sess.session_id, None),
+                _mcp_usage_row("subagents", sess.subagent_totals, None, None),
+                *_mcp_model_rows(sess.by_model),
+            ],
+        )
+    except Exception as e:
+        raise _agent_usage_tool_error(e, "get agent usage") from None
 
 
 # Load optional installed MCP extensions after all built-in tools are registered
