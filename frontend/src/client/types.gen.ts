@@ -2308,6 +2308,28 @@ export type ArtifactScope = {
 }
 
 /**
+ * How one fact bears on one hypothesis.
+ */
+export type AssessmentRead = {
+  id: string
+  fact_id: string
+  hypothesis_id: string
+  stance: AssessmentStance
+  level: EvidenceLevel
+  reasoning: string
+  counted?: boolean
+  counted_direction?: EvidenceDirection | null
+  fact: FactRead
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * How a fact bears on one hypothesis.
+ */
+export type AssessmentStance = "supports" | "refutes" | "neutral"
+
+/**
  * Event for when a case assignee is changed.
  */
 export type AssigneeChangedEventRead = {
@@ -5172,6 +5194,8 @@ export type CaseTriageRead = {
   time_to_verdict_seconds?: number | null
   hypotheses?: Array<HypothesisRead>
   queries?: Array<TriageQueryRead>
+  facts?: Array<FactRead>
+  intents?: Array<IntentRead>
 }
 
 export type CaseTriageSettingsRead = {
@@ -6109,7 +6133,7 @@ export type Citation = {
 }
 
 /**
- * Where the evidence behind an observation lives.
+ * Where the record behind a fact lives.
  */
 export type CitationType = "payload_path" | "linked_row" | "query_result"
 
@@ -8448,14 +8472,19 @@ export type EventSourceUpdate = {
 }
 
 /**
- * Strength of a card or observation.
+ * Which way counted evidence moves the chance the case is malicious.
+ */
+export type EvidenceDirection = "malicious" | "benign"
+
+/**
+ * Strength of a card or of a fact's support for a hypothesis.
  *
  * The first five are the Sigma rule levels, which map one-to-one onto the
  * OCSF severity values ``CaseSeverity`` already uses. Unknown, fatal and
  * other are not valid evidence levels.
  *
  * ``DECISIVE`` is not a Sigma level or a severity. Only a person can give it
- * to a hypothesis card, and an observation can only be decisive when its
+ * to a hypothesis card, and an assessment can only be decisive when its
  * hypothesis is linked to an enabled decisive card.
  */
 export type EvidenceLevel =
@@ -8593,6 +8622,21 @@ export type ExternalObject = {
   typename?: string | null
   type: "external"
   ref: ObjectRef
+}
+
+/**
+ * One cited record of the case. It carries no direction, level or tactic.
+ */
+export type FactRead = {
+  id: string
+  intent_id: string | null
+  statement: string
+  citation: Citation
+  cited: boolean
+  counted?: boolean
+  query_id?: string | null
+  query_row_index?: number | null
+  created_at: string
 }
 
 /**
@@ -9855,7 +9899,7 @@ export type HypothesisRead = {
   created_by: string | null
   created_at: string
   updated_at: string
-  observations?: Array<ObservationRead>
+  assessments?: Array<AssessmentRead>
   queries?: Array<TriageQueryRead>
 }
 
@@ -10108,6 +10152,21 @@ export type IntegrationUpdate = {
    */
   scopes?: Array<string> | null
 }
+
+export type IntentRead = {
+  id: string
+  hypothesis_id: string | null
+  question: string
+  supports_if: string
+  refutes_if: string
+  status: IntentStatus
+  created_at: string
+}
+
+/**
+ * Where a stated check stands.
+ */
+export type IntentStatus = "pending" | "completed" | "failed"
 
 /**
  * Request body for accepting an invitation via token.
@@ -11739,28 +11798,6 @@ export type ObjectStorageTriggerConfigRead = {
    * The event source's display name
    */
   source_name: string
-}
-
-/**
- * Whether an observation raises or lowers the odds of a malicious verdict.
- */
-export type ObservationDirection = "supports_malicious" | "supports_benign"
-
-export type ObservationRead = {
-  id: string
-  hypothesis_id: string
-  tag: string
-  summary: string
-  mitre_tactic: MitreTactic
-  mitre_technique: string | null
-  direction: ObservationDirection
-  level: EvidenceLevel
-  citation: Citation
-  cited: boolean
-  counted?: boolean
-  query_id?: string | null
-  query_row_index?: number | null
-  created_at: string
 }
 
 /**
@@ -18014,7 +18051,7 @@ export type TriageEvalRowRead = {
   overridden_at: string | null
   auto_closed: boolean
   hypothesis_count: number
-  observation_count: number
+  fact_count: number
   completed_at: string | null
   time_to_verdict_seconds: number | null
 }
@@ -18066,6 +18103,7 @@ export type TriageFunnelRead = {
 export type TriageQueryRead = {
   id: string
   hypothesis_id: string | null
+  intent_id?: string | null
   title: string
   sql: string
   columns: Array<string>

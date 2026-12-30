@@ -109,7 +109,7 @@ const ROW = {
   overridden_at: "2026-01-02T10:00:00Z",
   auto_closed: false,
   hypothesis_count: 3,
-  observation_count: 5,
+  fact_count: 5,
   completed_at: "2026-01-01T10:00:00Z",
   time_to_verdict_seconds: 102,
 }

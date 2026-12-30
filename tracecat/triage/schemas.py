@@ -15,16 +15,24 @@ from pydantic import Field, StringConstraints
 from tracecat.cases.enums import CaseSeverity, CaseStatus, CaseVerdict
 from tracecat.core.schemas import Schema
 from tracecat.pagination import Page
-from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
+from tracecat.triage.constants import (
+    MAX_ASSESSMENT_REASONING_CHARS,
+    MAX_FACT_STATEMENT_CHARS,
+    MAX_INTENT_EXPECTATION_CHARS,
+    MAX_QUERY_TITLE_CHARS,
+    MITRE_TECHNIQUE_PATTERN,
+)
 from tracecat.triage.enums import (
+    AssessmentStance,
     CitationType,
+    EvidenceDirection,
     EvidenceLevel,
     HypothesisCardSource,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
+    IntentStatus,
     MitreTactic,
-    ObservationDirection,
     TriageStatus,
     TriageTrigger,
 )
@@ -60,7 +68,7 @@ class CaseTriageSettingsUpdate(Schema):
     auto_close_rules: list[AutoCloseRule] | None = Field(default=None)
 
 
-# === Observations and hypotheses ===
+# === Intents, facts, assessments and hypotheses ===
 
 
 class Citation(Schema):
@@ -68,34 +76,79 @@ class Citation(Schema):
     ref: str = Field(min_length=1, max_length=2000)
 
 
-class ObservationCreate(Schema):
-    tag: str = Field(min_length=1, max_length=128)
-    summary: str = Field(default="", max_length=2000)
-    mitre_tactic: MitreTactic
-    mitre_technique: MitreTechnique | None = Field(default=None)
-    direction: ObservationDirection
-    level: EvidenceLevel
+class IntentCreate(Schema):
+    """What a check is for, stated before it runs."""
+
+    question: str = Field(min_length=1, max_length=MAX_QUERY_TITLE_CHARS)
+    hypothesis_id: uuid.UUID | None = Field(default=None)
+    supports_if: str = Field(default="", max_length=MAX_INTENT_EXPECTATION_CHARS)
+    refutes_if: str = Field(default="", max_length=MAX_INTENT_EXPECTATION_CHARS)
+
+
+class IntentRead(Schema):
+    id: uuid.UUID
+    hypothesis_id: uuid.UUID | None
+    """The hypothesis the check tests; null for an exploratory check."""
+    question: str
+    supports_if: str
+    """The result that would support the hypothesis, stated before the check ran."""
+    refutes_if: str
+    """The result that would refute the hypothesis, stated before the check ran."""
+    status: IntentStatus
+    created_at: datetime
+
+
+class FactCreate(Schema):
+    statement: str = Field(min_length=1, max_length=MAX_FACT_STATEMENT_CHARS)
+    """One neutral line saying what the cited record shows."""
     citation: Citation
 
 
-class ObservationRead(Schema):
-    id: uuid.UUID
+class AssessmentCreate(Schema):
     hypothesis_id: uuid.UUID
-    tag: str
-    summary: str
-    mitre_tactic: MitreTactic
-    mitre_technique: str | None
-    direction: ObservationDirection
-    level: EvidenceLevel
+    stance: AssessmentStance
+    level: EvidenceLevel = Field(default=EvidenceLevel.INFORMATIONAL)
+    """How strongly the fact bears on the hypothesis; unused for a neutral stance."""
+    reasoning: str = Field(default="", max_length=MAX_ASSESSMENT_REASONING_CHARS)
+
+
+class FactRead(Schema):
+    """One cited record of the case. It carries no direction, level or tactic."""
+
+    id: uuid.UUID
+    intent_id: uuid.UUID | None
+    """The check whose result the fact came from; null for case data."""
+    statement: str
     citation: Citation
     cited: bool
-    counted: bool = Field(default=True)
-    """False when the engine dropped it (uncited, duplicate, or not the tactic's strongest)."""
+    """False once the cited evidence is gone; such a fact is not scored."""
+    counted: bool = Field(default=False)
+    """Whether one of the fact's assessments moved the case score."""
     query_id: uuid.UUID | None = Field(default=None)
     """The stored query a ``query_result`` citation points into."""
     query_row_index: int | None = Field(default=None)
     """Index of the cited row in that query's ``rows``."""
     created_at: datetime
+
+
+class AssessmentRead(Schema):
+    """How one fact bears on one hypothesis."""
+
+    id: uuid.UUID
+    fact_id: uuid.UUID
+    hypothesis_id: uuid.UUID
+    stance: AssessmentStance
+    level: EvidenceLevel
+    reasoning: str
+    counted: bool = Field(default=False)
+    """Whether this assessment is the one through which its fact moved the case
+    score. A fact counts once, so its other assessments are not counted; refuting
+    and neutral assessments never are."""
+    counted_direction: EvidenceDirection | None = Field(default=None)
+    """Which way a counted assessment moved the score."""
+    fact: FactRead
+    created_at: datetime
+    updated_at: datetime
 
 
 class TriageQueryRead(Schema):
@@ -106,6 +159,8 @@ class TriageQueryRead(Schema):
 
     id: uuid.UUID
     hypothesis_id: uuid.UUID | None
+    intent_id: uuid.UUID | None = Field(default=None)
+    """The intent stated before the query ran."""
     title: str
     sql: str
     columns: list[str]
@@ -118,7 +173,7 @@ class TriageQueryRead(Schema):
     duration_ms: int
     created_at: datetime
     cited_row_indexes: list[int] = Field(default_factory=list)
-    """Indexes into ``rows`` that an observation cites, ascending."""
+    """Indexes into ``rows`` that a fact cites, ascending."""
 
 
 class HypothesisCreate(Schema):
@@ -150,7 +205,8 @@ class HypothesisRead(Schema):
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
-    observations: list[ObservationRead] = Field(default_factory=list)
+    assessments: list[AssessmentRead] = Field(default_factory=list)
+    """Facts assessed against this hypothesis, oldest first."""
     queries: list[TriageQueryRead] = Field(default_factory=list)
     """Queries the agent ran to test this hypothesis, oldest first."""
 
@@ -178,6 +234,10 @@ class CaseTriageRead(Schema):
     hypotheses: list[HypothesisRead] = Field(default_factory=list)
     queries: list[TriageQueryRead] = Field(default_factory=list)
     """Queries the agent ran that are not attached to a hypothesis, oldest first."""
+    facts: list[FactRead] = Field(default_factory=list)
+    """Every fact recorded on the case, oldest first, assessed or not."""
+    intents: list[IntentRead] = Field(default_factory=list)
+    """Every check the agent stated before running it, oldest first."""
 
 
 class PastHypothesisRead(Schema):
@@ -342,7 +402,7 @@ class TriageEvalRowRead(Schema):
     overridden_at: datetime | None
     auto_closed: bool
     hypothesis_count: int
-    observation_count: int
+    fact_count: int
     completed_at: datetime | None
     time_to_verdict_seconds: int | None
 

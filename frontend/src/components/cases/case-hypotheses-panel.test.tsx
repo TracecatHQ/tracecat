@@ -44,24 +44,36 @@ const TRIAGE = {
       source: "agent",
       mitre_tactic: "execution",
       mitre_technique: "T1059",
-      observations: [
+      assessments: [
         {
           id: "obs-1",
-          summary: "Encoded command line seen",
-          direction: "supports_malicious",
+          fact_id: "fact-1",
+          hypothesis_id: "hyp-1",
+          stance: "supports",
           level: "high",
-          citation: { type: "payload_path", ref: "$.process.command_line" },
-          cited: true,
+          reasoning: "",
           counted: true,
+          fact: {
+            id: "fact-1",
+            statement: "Encoded command line seen",
+            citation: { type: "payload_path", ref: "$.process.command_line" },
+            cited: true,
+          },
         },
         {
           id: "obs-2",
-          summary: "Same command line again",
-          direction: "supports_malicious",
+          fact_id: "fact-2",
+          hypothesis_id: "hyp-1",
+          stance: "supports",
           level: "medium",
-          citation: { type: "payload_path", ref: "$.process.command_line" },
-          cited: true,
+          reasoning: "",
           counted: false,
+          fact: {
+            id: "fact-2",
+            statement: "Same command line again",
+            citation: { type: "payload_path", ref: "$.process.command_line" },
+            cited: true,
+          },
         },
       ],
     },
@@ -77,7 +89,7 @@ const TRIAGE = {
       source: "analyst",
       mitre_tactic: null,
       mitre_technique: null,
-      observations: [],
+      assessments: [],
     },
   ],
 }
@@ -105,8 +117,8 @@ describe("CaseHypothesesPanel", () => {
     expect(child.parentElement).toHaveAttribute("data-depth", "1")
     expect(parent).toHaveAttribute("aria-current", "true")
     expect(screen.getByText("Agent")).toBeInTheDocument()
-    expect(screen.getByText("Execution")).toBeInTheDocument()
-    expect(screen.getByText("T1059")).toBeInTheDocument()
+    expect(screen.getAllByText("Execution").length).toBeGreaterThan(0)
+    expect(screen.getAllByText("T1059").length).toBeGreaterThan(0)
     expect(screen.getByText("Encoded command line")).toBeInTheDocument()
     expect(screen.queryByText("Analyst")).not.toBeInTheDocument()
 
@@ -160,13 +172,16 @@ describe("CaseHypothesesPanel", () => {
         {
           ...first,
           queries: [query, failed],
-          observations: [
+          assessments: [
             {
-              ...first.observations[0],
-              query_id: "query-1",
-              query_row_index: 0,
+              ...first.assessments[0],
+              fact: {
+                ...first.assessments[0].fact,
+                query_id: "query-1",
+                query_row_index: 0,
+              },
             },
-            first.observations[1],
+            first.assessments[1],
           ],
         },
         second,

@@ -188,12 +188,23 @@ Pass the same `--dataset`, `--limit` and `--seed` as the seed. It reads
 from `GET /cases/{id}/triage`, then prints:
 
 1. Accuracy, precision, recall and a per-scenario table, from the stored
-   verdicts.
+   verdicts, with:
+   - the false-positive rate: cases called `true_positive` over the cases
+     that are not malicious;
+   - the always-escalate baseline: the accuracy of calling every case
+     `true_positive`, which triage has to beat;
+   - the Brier score: the mean squared error of the posterior against the
+     0/1 answer over triaged malicious and benign cases (lower is better;
+     always answering 50% scores 0.25);
+   - the share of benign cases triage left `unknown`.
 2. A calibration table: triaged cases grouped by posterior, with the fraction
    that is actually malicious next to the mean posterior of the bucket.
 3. One line per `--benign-threshold-bps` value (default `100 500`), with
    verdicts re-derived from the stored posteriors. This compares benign
    thresholds without re-running triage; it does not change the posteriors.
+   A re-derived verdict still needs counted evidence on its side, read from
+   the counted assessments: a case with no counted benign fact stays
+   `unknown` at every benign threshold.
 
 - Ground truth `true_positive` expects `true_positive`; `benign` expects
   `benign`; anything else (`inconclusive`) is correct for `suspicious` or

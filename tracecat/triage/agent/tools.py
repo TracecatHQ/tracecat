@@ -15,10 +15,10 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Self
 
 import sqlalchemy as sa
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from tracecat.agent.common.types import MCPToolDefinition
 from tracecat.agent.mcp.executor import (
@@ -59,36 +59,44 @@ from tracecat.triage.cards.service import HypothesisCardService
 from tracecat.triage.constants import (
     BENIGN_THRESHOLD_BPS,
     MALICIOUS_THRESHOLD_BPS,
+    MAX_ASSESSMENT_REASONING_CHARS,
+    MAX_FACT_ASSESSMENTS,
+    MAX_FACT_STATEMENT_CHARS,
     MAX_HYPOTHESIS_DEPTH,
+    MAX_INTENT_EXPECTATION_CHARS,
     MAX_QUERY_SQL_CHARS,
     MAX_QUERY_TITLE_CHARS,
     MAX_ROOT_HYPOTHESES,
     MIN_ROOT_HYPOTHESES,
+    VERDICT_BENIGN,
+    VERDICT_MALICIOUS,
 )
 from tracecat.triage.enums import (
+    AssessmentStance,
     CitationType,
     EvidenceLevel,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
     MitreTactic,
-    ObservationDirection,
     TriageStatus,
 )
-from tracecat.triage.hooks import get_settings_row
 from tracecat.triage.mitre import parent_technique_id, validate_mitre
 from tracecat.triage.schemas import (
+    AssessmentCreate,
     Citation,
+    FactCreate,
     HypothesisCreate,
     HypothesisRead,
-    ObservationCreate,
+    IntentCreate,
 )
-from tracecat.triage.service import CaseTriageService, citation_key
+from tracecat.triage.service import CaseTriageService
 
 TRIAGE_TOOL_PREFIX = "internal.triage."
 LIST_HYPOTHESES_TOOL = f"{TRIAGE_TOOL_PREFIX}list_hypotheses"
 OPEN_HYPOTHESIS_TOOL = f"{TRIAGE_TOOL_PREFIX}open_hypothesis"
-RECORD_OBSERVATION_TOOL = f"{TRIAGE_TOOL_PREFIX}record_observation"
+RECORD_FACT_TOOL = f"{TRIAGE_TOOL_PREFIX}record_fact"
+ASSESS_FACT_TOOL = f"{TRIAGE_TOOL_PREFIX}assess_fact"
 SET_HYPOTHESIS_STATUS_TOOL = f"{TRIAGE_TOOL_PREFIX}set_hypothesis_status"
 SEARCH_KNOWN_HYPOTHESES_TOOL = f"{TRIAGE_TOOL_PREFIX}search_known_hypotheses"
 SEARCH_PAST_HYPOTHESES_TOOL = f"{TRIAGE_TOOL_PREFIX}search_past_hypotheses"
@@ -164,27 +172,64 @@ class _CitationParams(_Params):
     ref: str = Field(min_length=1, max_length=2000)
 
 
-class _RecordObservationParams(_Params):
+_STANCE_DESCRIPTION = (
+    "supports: the fact is what you would expect if the hypothesis were true. "
+    "refutes: the fact is hard to explain if the hypothesis were true. "
+    "neutral: you checked and the fact says nothing either way."
+)
+_LEVEL_DESCRIPTION = (
+    "How strongly the fact bears on the hypothesis. Required unless the stance "
+    "is neutral. decisive is only accepted when the hypothesis is based on an "
+    "enabled known hypothesis card whose level is decisive."
+)
+
+
+class _AssessmentParams(_Params):
     hypothesis_id: uuid.UUID
-    tag: str = Field(
-        min_length=1, max_length=128, description="Short label for the evidence."
+    stance: AssessmentStance = Field(description=_STANCE_DESCRIPTION)
+    level: EvidenceLevel | None = Field(default=None, description=_LEVEL_DESCRIPTION)
+    reasoning: str = Field(
+        default="",
+        max_length=MAX_ASSESSMENT_REASONING_CHARS,
+        description="Why the fact bears on this hypothesis that way.",
     )
-    summary: str = Field(default="", max_length=2000)
-    mitre_tactic: MitreTactic
-    mitre_technique: str | None = Field(
-        default=None,
-        max_length=16,
-        description="Parent technique ID such as T1059. Sub-techniques are truncated.",
-    )
-    direction: ObservationDirection
-    level: EvidenceLevel = Field(
+
+    @model_validator(mode="after")
+    def _level_unless_neutral(self) -> Self:
+        if self.level is None and self.stance is not AssessmentStance.NEUTRAL:
+            raise ValueError("level is required unless the stance is neutral")
+        return self
+
+
+class _RecordFactParams(_Params):
+    statement: str = Field(
+        min_length=1,
+        max_length=MAX_FACT_STATEMENT_CHARS,
         description=(
-            "How strong the evidence is. decisive is only accepted when the "
-            "hypothesis is based on an enabled known hypothesis card whose "
-            "level is decisive."
-        )
+            "One neutral line saying what the cited record shows, without "
+            "saying what it means for any hypothesis."
+        ),
     )
     citation: _CitationParams
+    assessments: list[_AssessmentParams] = Field(
+        default_factory=list,
+        max_length=MAX_FACT_ASSESSMENTS,
+        description=(
+            "How the fact bears on each hypothesis it bears on, one entry per "
+            "hypothesis."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _one_assessment_per_hypothesis(self) -> Self:
+        ids = [assessment.hypothesis_id for assessment in self.assessments]
+        if len(ids) != len(set(ids)):
+            raise ValueError("assessments name the same hypothesis more than once")
+        return self
+
+
+class _AssessFactParams(_AssessmentParams):
+    fact_id: uuid.UUID = Field(description="A fact_id record_fact returned.")
 
 
 class _SetHypothesisStatusParams(_Params):
@@ -232,6 +277,22 @@ class _ExecuteSqlParams(_Params):
             "exploratory queries run before any hypothesis fits."
         ),
     )
+    supports_if: str = Field(
+        default="",
+        max_length=MAX_INTENT_EXPECTATION_CHARS,
+        description=(
+            "The result that would support the hypothesis, decided before you "
+            "see the result. Required with hypothesis_id."
+        ),
+    )
+    refutes_if: str = Field(
+        default="",
+        max_length=MAX_INTENT_EXPECTATION_CHARS,
+        description=(
+            "The result that would refute the hypothesis, decided before you "
+            "see the result. Required with hypothesis_id."
+        ),
+    )
     sql: str = Field(
         min_length=1,
         max_length=MAX_SQL_CHARS,
@@ -245,6 +306,16 @@ class _ExecuteSqlParams(_Params):
     role_session_name: str | None = Field(default=None, max_length=64)
     external_id: str | None = Field(default=None, max_length=1224)
     duration_seconds: int | None = Field(default=None, ge=900, le=43_200)
+
+    @model_validator(mode="after")
+    def _expectations_with_hypothesis(self) -> Self:
+        if self.hypothesis_id is not None and not (
+            self.supports_if and self.refutes_if
+        ):
+            raise ValueError(
+                "supports_if and refutes_if are required with hypothesis_id"
+            )
+        return self
 
 
 class _UpdateCaseParams(_Params):
@@ -344,59 +415,20 @@ def _breadth_gap(hypotheses: Sequence[HypothesisRead]) -> str | None:
     return None
 
 
-def _score(
-    hypotheses: Sequence[HypothesisRead], prior_bps: int
-) -> tuple[engine.ScoreResult, StopReason | None]:
-    """Score the recorded observations and say whether to stop."""
-    observations = [
-        observation
-        for hypothesis in hypotheses
-        for observation in hypothesis.observations
-    ]
-    result = engine.score(
-        prior_bps,
-        [
-            engine.ScoringObservation(
-                id=observation.id,
-                mitre_tactic=observation.mitre_tactic,
-                direction=observation.direction,
-                level=observation.level,
-                citation_key=citation_key(
-                    observation.citation.type, observation.citation.ref
-                ),
-                cited=observation.cited,
-            )
-            for observation in observations
-        ],
-    )
-    counted_benign = any(
-        observation.id in result.counted_ids
-        and observation.direction is ObservationDirection.SUPPORTS_BENIGN
-        for observation in observations
-    )
-    stop: StopReason | None = None
-    if result.counted_ids and result.posterior_bps >= MALICIOUS_THRESHOLD_BPS:
-        stop = StopReason.MALICIOUS_THRESHOLD
-    # A low-severity prior starts under the benign threshold; evidence must agree.
-    elif counted_benign and result.posterior_bps <= BENIGN_THRESHOLD_BPS:
-        stop = StopReason.BENIGN_THRESHOLD
-    return result, stop
+def _stop_reason(result: engine.ScoreResult) -> StopReason | None:
+    """Whether the score has crossed a band on evidence for that side."""
+    # A posterior inside a band on the prior alone gives no verdict.
+    if result.verdict is VERDICT_MALICIOUS:
+        return StopReason.MALICIOUS_THRESHOLD
+    if result.verdict is VERDICT_BENIGN:
+        return StopReason.BENIGN_THRESHOLD
+    return None
 
 
-async def _preview(
-    run: _Run, hypotheses: Sequence[HypothesisRead] | None = None
-) -> tuple[engine.ScoreResult, StopReason | None]:
+async def _preview(run: _Run) -> tuple[engine.ScoreResult, StopReason | None]:
     """The score the engine would give now, without writing anything."""
-    case = await run.service.cases.get_case(run.case_id)
-    if case is None:
-        raise TracecatNotFoundError(f"Case '{run.case_id}' not found")
-    settings = await get_settings_row(run.service.session, run.service.workspace_id)
-    if hypotheses is None:
-        hypotheses = await run.service.list_hypotheses(run.case_id)
-    prior_bps = engine.resolve_prior_bps(
-        case.severity, settings.severity_priors_bps if settings else None
-    )
-    return _score(hypotheses, prior_bps)
+    result = await run.service.preview_score(run.case_id)
+    return result, _stop_reason(result)
 
 
 def _score_payload(
@@ -407,7 +439,7 @@ def _score_payload(
         "posterior_bps": result.posterior_bps,
         "confidence_bps": result.confidence_bps,
         "verdict": result.verdict.value,
-        "counted_observations": len(result.counted_ids),
+        "counted_facts": len(result.counted_ids),
         "malicious_threshold_bps": MALICIOUS_THRESHOLD_BPS,
         "benign_threshold_bps": BENIGN_THRESHOLD_BPS,
         "stop": stop is not None,
@@ -427,21 +459,20 @@ def _hypothesis_summary(hypothesis: HypothesisRead) -> dict[str, Any]:
         "source": hypothesis.source.value,
         "mitre_tactic": hypothesis.mitre_tactic,
         "mitre_technique": hypothesis.mitre_technique,
-        "observations": [
+        "assessments": [
             {
-                "id": str(observation.id),
-                "tag": observation.tag,
-                "summary": observation.summary,
-                "mitre_tactic": observation.mitre_tactic.value,
-                "direction": observation.direction.value,
-                "level": observation.level.value,
+                "fact_id": str(assessment.fact_id),
+                "statement": assessment.fact.statement,
                 "citation": {
-                    "type": observation.citation.type.value,
-                    "ref": observation.citation.ref,
+                    "type": assessment.fact.citation.type.value,
+                    "ref": assessment.fact.citation.ref,
                 },
-                "counted": observation.counted,
+                "stance": assessment.stance.value,
+                "level": assessment.level.value,
+                "reasoning": assessment.reasoning,
+                "counted": assessment.counted,
             }
-            for observation in hypothesis.observations
+            for assessment in hypothesis.assessments
         ],
     }
 
@@ -484,7 +515,7 @@ async def open_hypothesis(
             # Breadth first: no refinement until the roots cover the case.
             if (gap := _breadth_gap(hypotheses)) is not None:
                 raise InternalToolError(f"{gap} before refining a hypothesis")
-            _, stop = await _preview(run, hypotheses)
+            _, stop = await _preview(run)
             if stop is not None:
                 raise InternalToolError(
                     f"Stop expanding: {stop.value} reached. Write the case projections "
@@ -552,44 +583,86 @@ async def _resolved_citation(
                 )
             ref = query.citation_ref
         case CitationType.LINKED_ROW:
-            # ``add_observation`` rejects a row that is not linked to the case.
+            # ``record_fact`` rejects a row that is not linked to the case.
             pass
     return Citation(type=citation.type, ref=ref), query
 
 
-async def record_observation(
-    args: dict[str, Any], claims: MCPTokenClaims
-) -> dict[str, Any]:
-    params = _parse(_RecordObservationParams, args)
+async def _check_assessable(run: _Run, hypothesis_ids: Sequence[uuid.UUID]) -> None:
+    """Raise unless the roots cover the case and the hypotheses are on it."""
+    hypotheses = await run.service.list_hypotheses(run.case_id)
+    if (gap := _breadth_gap(hypotheses)) is not None:
+        raise InternalToolError(f"{gap} before assessing facts")
+    on_case = {hypothesis.id for hypothesis in hypotheses}
+    for hypothesis_id in hypothesis_ids:
+        if hypothesis_id not in on_case:
+            raise InternalToolError(f"Hypothesis '{hypothesis_id}' is not on this case")
+
+
+def _assessment_create(params: _AssessmentParams) -> AssessmentCreate:
+    return AssessmentCreate(
+        hypothesis_id=params.hypothesis_id,
+        stance=params.stance,
+        level=params.level or EvidenceLevel.INFORMATIONAL,
+        reasoning=params.reasoning,
+    )
+
+
+async def record_fact(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str, Any]:
+    params = _parse(_RecordFactParams, args)
     async with _triage_run(claims) as run:
-        hypotheses = await run.service.list_hypotheses(run.case_id)
-        if (gap := _breadth_gap(hypotheses)) is not None:
-            raise InternalToolError(f"{gap} before recording observations")
-        if params.hypothesis_id not in {hypothesis.id for hypothesis in hypotheses}:
-            raise InternalToolError(
-                f"Hypothesis '{params.hypothesis_id}' is not on this case"
+        if params.assessments:
+            await _check_assessable(
+                run, [assessment.hypothesis_id for assessment in params.assessments]
             )
-        technique = _technique(params.mitre_technique)
-        validate_mitre(params.mitre_tactic, technique)
         citation, query = await _resolved_citation(run, params.citation)
-        observation = await run.service.add_observation(
-            params.hypothesis_id,
-            ObservationCreate(
-                tag=params.tag,
-                summary=params.summary,
-                mitre_tactic=params.mitre_tactic,
-                mitre_technique=technique,
-                direction=params.direction,
-                level=params.level,
-                citation=citation,
-            ),
+        recorded = await run.service.record_fact(
+            run.case_id,
+            FactCreate(statement=params.statement, citation=citation),
             query_id=query.query_id if query else None,
             query_row_index=query.row_index if query else None,
         )
+        fact_id = recorded.fact.id
+        assessed: list[uuid.UUID] = []
+        for assessment in params.assessments:
+            try:
+                stored = await run.service.assess_fact(
+                    fact_id, _assessment_create(assessment)
+                )
+            except TracecatException as e:
+                raise InternalToolError(
+                    f"{e} (hypothesis_id: {assessment.hypothesis_id}). The fact "
+                    f"is recorded as fact_id {fact_id}; assess it with "
+                    f"{ASSESS_FACT_TOOL.removeprefix(TRIAGE_TOOL_PREFIX)}."
+                ) from e
+            assessed.append(stored.id)
         result, stop = await _preview(run)
         return {
-            "observation_id": str(observation.id),
-            "counted": observation.id in result.counted_ids,
+            "fact_id": str(fact_id),
+            "reused": not recorded.created,
+            "assessments": [
+                {
+                    "assessment_id": str(assessment_id),
+                    "counted": assessment_id in result.counted_ids,
+                }
+                for assessment_id in assessed
+            ],
+            **_score_payload(result, stop),
+        }
+
+
+async def assess_fact(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str, Any]:
+    params = _parse(_AssessFactParams, args)
+    async with _triage_run(claims) as run:
+        await _check_assessable(run, [params.hypothesis_id])
+        assessment = await run.service.assess_fact(
+            params.fact_id, _assessment_create(params)
+        )
+        result, stop = await _preview(run)
+        return {
+            "assessment_id": str(assessment.id),
+            "fact_id": str(assessment.fact_id),
+            "counted": assessment.id in result.counted_ids,
             **_score_payload(result, stop),
         }
 
@@ -706,14 +779,26 @@ async def get_triage_score(
 
 async def execute_sql(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str, Any]:
     params = _parse(_ExecuteSqlParams, args)
-    async with _triage_run(claims) as run:
-        # Refuse a hypothesis from another case before anything runs.
-        await run.service.check_query_hypothesis(run.case_id, params.hypothesis_id)
     lock = claims.registry_lock
     if lock is None or DUCKDB_ACTION not in lock.actions:
         raise InternalToolError("Telemetry queries are not available in this run")
+    async with _triage_run(claims) as run:
+        # The intent is stored before the query runs, so what would support
+        # or refute the hypothesis is on record before the result is seen. It
+        # also refuses a hypothesis from another case before anything runs.
+        intent = await run.service.record_intent(
+            run.case_id,
+            IntentCreate(
+                question=params.title,
+                hypothesis_id=params.hypothesis_id,
+                supports_if=params.supports_if,
+                refutes_if=params.refutes_if,
+            ),
+            agent_session_id=run.session_id,
+        )
     action_args = params.model_dump(
-        exclude_none=True, exclude={"title", "hypothesis_id"}
+        exclude_none=True,
+        exclude={"title", "hypothesis_id", "supports_if", "refutes_if"},
     )
     result: object = None
     error: str | None = None
@@ -732,6 +817,7 @@ async def execute_sql(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
             title=params.title,
             sql=params.sql,
             hypothesis_id=params.hypothesis_id,
+            intent_id=intent.id,
             agent_session_id=run.session_id,
             records=records,
             error=error,
@@ -741,7 +827,11 @@ async def execute_sql(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
     if error is not None:
         raise InternalToolError(f"{error} (query_id: {query.id})")
     if not isinstance(result, list):
-        return {"query_id": str(query.id), "rows_affected": result}
+        return {
+            "query_id": str(query.id),
+            "intent_id": str(intent.id),
+            "rows_affected": result,
+        }
     # Only stored rows are citable, so only those are shown.
     tagged = tag_query_records(session_id, query.id, records[: len(query.rows)])
     rendered = wrap_untrusted(
@@ -749,6 +839,7 @@ async def execute_sql(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
     )
     return {
         "query_id": str(query.id),
+        "intent_id": str(intent.id),
         "record_count": len(records),
         "records_returned": len(tagged),
         "truncated": rendered.truncated or len(records) > len(tagged),
@@ -823,8 +914,8 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
     _tool(
         LIST_HYPOTHESES_TOOL,
         "List hypotheses",
-        "List the case's hypotheses with their observations, including any an "
-        "analyst wrote. breadth_gap says what the root hypotheses still lack.",
+        "List the case's hypotheses with the facts assessed against them, "
+        "including any an analyst wrote. breadth_gap says what the root hypotheses still lack.",
         _NoParams,
         list_hypotheses,
     ),
@@ -839,14 +930,26 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
         open_hypothesis,
     ),
     _tool(
-        RECORD_OBSERVATION_TOOL,
-        "Record observation",
-        "Record one piece of evidence for or against a hypothesis. It must cite "
-        "where the evidence is: a payload path that exists, a table row linked "
-        "to this case, or a record execute_sql returned in this run. Returns the "
-        "current score and whether to stop.",
-        _RecordObservationParams,
-        record_observation,
+        RECORD_FACT_TOOL,
+        "Record fact",
+        "Record one fact: a neutral statement of what one cited record shows. "
+        "It must cite where the record is: a payload path that exists, a table "
+        "row linked to this case, or a record execute_sql returned in this "
+        "run. Citing a record that is already a fact reuses that fact. Pass "
+        "`assessments` to say how the fact bears on each hypothesis it bears "
+        "on. Returns the fact_id, the current score and whether to stop.",
+        _RecordFactParams,
+        record_fact,
+    ),
+    _tool(
+        ASSESS_FACT_TOOL,
+        "Assess fact",
+        "Say how a recorded fact bears on one hypothesis: supports, refutes or "
+        "neutral, and how strongly. Assessing the same fact against the same "
+        "hypothesis again replaces the earlier assessment. Returns the current "
+        "score and whether to stop.",
+        _AssessFactParams,
+        assess_fact,
     ),
     _tool(
         SET_HYPOTHESIS_STATUS_TOOL,
@@ -874,7 +977,7 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
     _tool(
         GET_TRIAGE_SCORE_TOOL,
         "Get triage score",
-        "Preview the score of the observations recorded so far: posterior_bps "
+        "Preview the score of the facts assessed so far: posterior_bps "
         "(chance the case is malicious), the verdict it would give, "
         "confidence_bps (set only for a benign or true positive verdict) and "
         "whether to stop. Nothing is saved; the engine scores the case and "
@@ -885,9 +988,12 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
     _tool(
         EXECUTE_SQL_TOOL,
         "Query telemetry",
-        "Run SQL in DuckDB to query telemetry. Give every query a short title "
-        "saying what it checks and the hypothesis_id it tests; analysts see the "
-        "title, the SQL and the result under that hypothesis. Select only the "
+        "Run SQL in DuckDB to query telemetry. State the intent with the "
+        "query: a short title saying what it checks, the hypothesis_id it "
+        "tests, and supports_if and refutes_if saying which result would "
+        "support and which would refute that hypothesis. The intent is saved "
+        "before the query runs; analysts see it, the SQL and the result under "
+        "that hypothesis. Select only the "
         "named columns the hypothesis needs rather than SELECT *, add ORDER BY "
         "and LIMIT, and put each clause on its own line. Each returned "
         "record carries a _result_id you can cite as a query_result. Results "

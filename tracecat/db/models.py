@@ -4723,24 +4723,24 @@ class CaseHypothesis(WorkspaceModel):
         ),
     )
 
-    observations: Mapped[list[CaseObservation]] = relationship(
-        "CaseObservation",
+    assessments: Mapped[list[CaseAssessment]] = relationship(
+        "CaseAssessment",
         back_populates="hypothesis",
         cascade="all, delete-orphan",
         lazy="selectin",
     )
 
 
-class CaseObservation(WorkspaceModel):
-    """One cited piece of evidence for or against a hypothesis.
+class CaseIntent(WorkspaceModel):
+    """What the triage agent is about to check, stated before the check runs.
 
-    Observations are the only input to the Bayesian engine.
+    Saying up front which result would support and which would refute the
+    hypothesis keeps the reading of the result from being fitted afterwards.
     """
 
-    __tablename__ = "case_observation"
+    __tablename__ = "case_intent"
     __table_args__ = (
-        Index("ix_case_observation_case", "workspace_id", "case_id"),
-        Index("ix_case_observation_hypothesis", "hypothesis_id"),
+        Index("ix_case_intent_case", "workspace_id", "case_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4749,19 +4749,51 @@ class CaseObservation(WorkspaceModel):
     case_id: Mapped[uuid.UUID] = mapped_column(
         UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
     )
-    hypothesis_id: Mapped[uuid.UUID] = mapped_column(
-        UUID, ForeignKey("case_hypothesis.id", ondelete="CASCADE"), nullable=False
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("case_hypothesis.id", ondelete="SET NULL"), nullable=True
     )
-    tag: Mapped[str] = mapped_column(String(128), nullable=False)
-    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    mitre_tactic: Mapped[str] = mapped_column(String(64), nullable=False)
-    mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    direction: Mapped[str] = mapped_column(String(32), nullable=False)
-    level: Mapped[str] = mapped_column(String(32), nullable=False)
+    """The hypothesis the check tests; null for an exploratory check."""
+    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
+    )
+    question: Mapped[str] = mapped_column(String(200), nullable=False)
+    """What the check asks, in plain language."""
+    supports_if: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    """The result that would support the hypothesis."""
+    refutes_if: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    """The result that would refute the hypothesis."""
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class CaseFact(WorkspaceModel):
+    """One cited record of a case, stated neutrally. One row per citation.
+
+    A fact says what the record shows, not what it means: direction, strength
+    and MITRE tactic belong to its assessments and their hypotheses.
+    """
+
+    __tablename__ = "case_fact"
+    __table_args__ = (
+        UniqueConstraint("case_id", "citation_key", name="uq_case_fact_citation"),
+        Index("ix_case_fact_case", "workspace_id", "case_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
+    )
+    intent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("case_intent.id", ondelete="SET NULL"), nullable=True
+    )
+    """The check whose result this fact came from; null for case data."""
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    """One neutral line saying what the cited record shows."""
     citation_type: Mapped[str] = mapped_column(String(32), nullable=False)
     citation_ref: Mapped[str] = mapped_column(Text, nullable=False)
     citation_key: Mapped[str] = mapped_column(String(512), nullable=False)
-    """Normalized ``<type>:<ref>``; observations sharing a key count once."""
+    """Normalized ``<type>:<ref>``; identifies the fact within its case."""
     cited: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
@@ -4773,8 +4805,43 @@ class CaseObservation(WorkspaceModel):
     query_row_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     """Index of the cited row in that query's stored ``rows``."""
 
+
+class CaseAssessment(WorkspaceModel):
+    """How one fact bears on one hypothesis.
+
+    Facts and their assessments are the only input to the Bayesian engine.
+    The MITRE tactic and technique come from the hypothesis.
+    """
+
+    __tablename__ = "case_assessment"
+    __table_args__ = (
+        UniqueConstraint(
+            "fact_id", "hypothesis_id", name="uq_case_assessment_fact_hypothesis"
+        ),
+        Index("ix_case_assessment_case", "workspace_id", "case_id"),
+        Index("ix_case_assessment_hypothesis", "hypothesis_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
+    )
+    fact_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case_fact.id", ondelete="CASCADE"), nullable=False
+    )
+    hypothesis_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case_hypothesis.id", ondelete="CASCADE"), nullable=False
+    )
+    stance: Mapped[str] = mapped_column(String(32), nullable=False)
+    level: Mapped[str] = mapped_column(String(32), nullable=False)
+    """How strongly the fact bears on the hypothesis."""
+    reasoning: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    fact: Mapped[CaseFact] = relationship("CaseFact", lazy="joined", innerjoin=True)
     hypothesis: Mapped[CaseHypothesis] = relationship(
-        "CaseHypothesis", back_populates="observations"
+        "CaseHypothesis", back_populates="assessments"
     )
 
 
@@ -4800,6 +4867,10 @@ class CaseTriageQuery(WorkspaceModel):
         UUID, ForeignKey("case_hypothesis.id", ondelete="SET NULL"), nullable=True
     )
     """The hypothesis the query tests; null for exploratory queries."""
+    intent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("case_intent.id", ondelete="SET NULL"), nullable=True
+    )
+    """The intent stated before the query ran."""
     agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
     )

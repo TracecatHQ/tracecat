@@ -580,13 +580,10 @@ function EvalRow({
       </TableCell>
       <TableCell
         className={cn(cellClass, "tabular-nums")}
-        title={`${row.hypothesis_count} hypotheses, ${row.observation_count} observations`}
+        title={`${row.hypothesis_count} hypotheses, ${row.fact_count} facts`}
       >
         {row.hypothesis_count}
-        <span className="text-muted-foreground">
-          {" "}
-          / {row.observation_count}
-        </span>
+        <span className="text-muted-foreground"> / {row.fact_count}</span>
       </TableCell>
     </TableRow>
   )

@@ -1,5 +1,6 @@
 """Scenario-to-case mapping, answer-key isolation and metric maths for the dev seed."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
@@ -213,6 +214,12 @@ def test_evaluate_metrics() -> None:
     assert report.precision_bps == 5_000
     assert report.recall_bps == 2_500
     assert report.mean_confidence_bps == 7_000
+    # Four cases are not malicious (one inconclusive); one was called malicious.
+    assert report.false_positive_rate_bps == ratio_bps(1, 3)
+    # Calling everything a true positive is right for the four malicious cases.
+    assert report.always_escalate_accuracy_bps == ratio_bps(4, 7)
+    assert (report.benign_cases, report.benign_unknown) == (2, 0)
+    assert report.benign_unknown_bps == 0
     assert [row.correct for row in report.rows] == [
         True,
         False,
@@ -231,6 +238,47 @@ def test_evaluate_without_positives_reports_undefined_metrics() -> None:
     assert report.accuracy_bps == 10_000
     assert report.precision_bps is None
     assert report.recall_bps is None
+
+
+def test_brier_score_and_benign_cases_left_unknown() -> None:
+    truths = [
+        _truth("tp", "true_positive"),
+        _truth("benign-unknown", "benign"),
+        _truth("benign-hit", "benign"),
+        _truth("unsure", "inconclusive"),
+        _truth("failed", "true_positive"),
+    ]
+    results = {
+        "tp": replace(_result("tp", CaseVerdict.TRUE_POSITIVE), posterior_bps=9_000),
+        "benign-unknown": replace(
+            _result("benign-unknown", CaseVerdict.UNKNOWN, None), posterior_bps=100
+        ),
+        "benign-hit": replace(
+            _result("benign-hit", CaseVerdict.BENIGN), posterior_bps=0
+        ),
+        # Neither inconclusive answers nor failed runs enter the Brier score.
+        "unsure": replace(
+            _result("unsure", CaseVerdict.SUSPICIOUS, None), posterior_bps=6_000
+        ),
+        "failed": replace(
+            _result("failed", None, None, TriageStatus.FAILED), posterior_bps=5_000
+        ),
+    }
+
+    report = evaluate(truths, results)
+
+    # ((1 - 0.9)^2 + 0.01^2 + 0^2) / 3
+    assert report.brier_bps == round((0.01 + 0.0001) / 3 * 10_000)
+    assert (report.benign_cases, report.benign_unknown) == (2, 1)
+    assert report.benign_unknown_bps == 5_000
+    assert report.false_positive_rate_bps == 0
+    assert report.always_escalate_accuracy_bps == ratio_bps(2, 5)
+    text = format_report(report)
+    assert "always-escalate baseline accuracy: 40.0%" in text
+    assert "false-positive rate: 0.0%" in text
+    assert "Brier score: 0.0034" in text
+    assert "benign cases left unknown: 1/2 (50.0%)" in text
+    assert evaluate([], {}).brier_bps is None
 
 
 def test_format_report_lists_every_scenario() -> None:

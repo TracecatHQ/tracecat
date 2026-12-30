@@ -142,8 +142,10 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_triage",
     "hypothesis_card",
     "case_hypothesis",
+    "case_intent",
     "case_triage_query",
-    "case_observation",
+    "case_fact",
+    "case_assessment",
     "notification_subscription",
     "notification_outbox",
 )

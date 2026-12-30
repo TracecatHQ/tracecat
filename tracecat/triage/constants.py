@@ -1,8 +1,8 @@
 """Scoring constants for agentic case triage.
 
-Everything the Bayesian engine needs to turn stored observations into a
-verdict lives here, so the model can be replaced and every score recomputed
-from the raw observations.
+Everything the Bayesian engine needs to turn stored facts and assessments
+into a verdict lives here, so the model can be replaced and every score
+recomputed from the raw records.
 
 Probabilities are stored and compared as integer basis points (0-10000).
 Floats are used only inside the log-odds arithmetic.
@@ -44,9 +44,9 @@ LEVEL_LIKELIHOOD_RATIOS: Final[dict[EvidenceLevel, float]] = {
     EvidenceLevel.CRITICAL: 12.0,
     EvidenceLevel.DECISIVE: 100.0,
 }
-"""Likelihood ratio of one observation at each level.
+"""Likelihood ratio of one counted fact at each level.
 
-An observation that supports a benign explanation uses the reciprocal.
+A fact that supports a benign hypothesis uses the reciprocal.
 """
 
 MALICIOUS_THRESHOLD_BPS: Final = 9_000
@@ -71,6 +71,12 @@ MAX_QUERY_COLUMNS: Final = 100
 MAX_QUERY_TITLE_CHARS: Final = 200
 MAX_QUERY_SQL_CHARS: Final = 20_000
 MAX_QUERY_ERROR_CHARS: Final = 2_000
+MAX_INTENT_EXPECTATION_CHARS: Final = 1_000
+"""Longest ``supports_if`` or ``refutes_if`` of an intent."""
+MAX_FACT_STATEMENT_CHARS: Final = 500
+MAX_ASSESSMENT_REASONING_CHARS: Final = 2_000
+MAX_FACT_ASSESSMENTS: Final = 10
+"""Most hypotheses one tool call can assess a fact against."""
 
 TRIAGE_EVAL_ERROR_MAX_CHARS: Final = 300
 """Longest run error shown on an evals row."""

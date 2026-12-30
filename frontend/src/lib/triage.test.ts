@@ -1,9 +1,9 @@
-import type { ObservationRead } from "@/client"
 import {
   bpsToPercent,
   formatBps,
   isTriageActive,
   isTriageRerun,
+  type ObservationRead,
   orderHypothesisTree,
   percentToBps,
   uncountedReason,
@@ -14,6 +14,7 @@ function observation(overrides: Partial<ObservationRead>): ObservationRead {
     id: "obs-1",
     cited: true,
     counted: true,
+    direction: "supports_malicious",
     citation: { type: "payload_path", ref: "$.process.name" },
     ...overrides,
   } as ObservationRead
@@ -73,6 +74,11 @@ describe("uncountedReason", () => {
     const counted = observation({ id: "obs-1" })
     const repeat = observation({ id: "obs-2", counted: false })
     expect(uncountedReason(repeat, [counted, repeat])).toMatch(/same citation/)
+  })
+
+  it("explains that a refutation does not move the score", () => {
+    const refuted = observation({ direction: "refutes", counted: false })
+    expect(uncountedReason(refuted, [refuted])).toMatch(/only support/)
   })
 
   it("falls back to the per-tactic limit", () => {

@@ -13,11 +13,7 @@ import {
   UserIcon,
 } from "lucide-react"
 import { type ReactNode, useState } from "react"
-import type {
-  HypothesisRead,
-  HypothesisStatus,
-  ObservationRead,
-} from "@/client"
+import type { HypothesisRead, HypothesisStatus } from "@/client"
 import { AddHypothesisDialog } from "@/components/cases/add-hypothesis-dialog"
 import {
   getCategoryTextClass,
@@ -36,9 +32,11 @@ import { useHypothesisCards } from "@/hooks/use-hypothesis-cards"
 import {
   HYPOTHESIS_KIND_LABELS,
   HYPOTHESIS_STATUS_LABELS,
+  hypothesisObservations,
   isTriageActive,
   isTriageRerun,
   MITRE_TACTIC_LABELS,
+  type ObservationRead,
   orderHypothesisTree,
 } from "@/lib/triage"
 import { cn } from "@/lib/utils"
@@ -110,9 +108,7 @@ export function CaseHypothesesPanel({
 
   const hypotheses = orderHypothesisTree(caseTriage?.hypotheses ?? [])
   const unattached = caseTriage?.queries ?? []
-  const caseObservations = hypotheses.flatMap(
-    (hypothesis) => hypothesis.observations ?? []
-  )
+  const caseObservations = hypotheses.flatMap(hypothesisObservations)
   const cards = cardsPage?.items ?? []
   const cardTitles = new Map(cards.map((card) => [card.id, card.title]))
   const selected =
@@ -343,7 +339,7 @@ function NavButton({
 /** Observations of a hypothesis that do not cite one of its queries. */
 function unlinkedObservations(hypothesis: HypothesisRead): ObservationRead[] {
   const queryIds = new Set((hypothesis.queries ?? []).map((query) => query.id))
-  return (hypothesis.observations ?? []).filter(
+  return hypothesisObservations(hypothesis).filter(
     (observation) =>
       !observation.query_id || !queryIds.has(observation.query_id)
   )
@@ -403,7 +399,7 @@ function HypothesisDetail({
 }) {
   const SourceIcon =
     hypothesis.source === "agent" ? MousePointerClickIcon : UserIcon
-  const observations = hypothesis.observations ?? []
+  const observations = hypothesisObservations(hypothesis)
   const queries = hypothesis.queries ?? []
   const unlinked = unlinkedObservations(hypothesis)
   return (

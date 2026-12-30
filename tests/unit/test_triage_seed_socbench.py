@@ -453,14 +453,20 @@ def _truth(key: str, label: str) -> GroundTruth:
     )
 
 
-def _result(key: str, posterior_bps: int | None) -> CaseResult:
+def _result(key: str, posterior_bps: int | None, evidence: bool = True) -> CaseResult:
     return CaseResult(
         key=key,
         case_id=key,
-        verdict=verdict_for(posterior_bps) if posterior_bps is not None else None,
+        verdict=verdict_for(
+            posterior_bps, malicious_evidence=evidence, benign_evidence=evidence
+        )
+        if posterior_bps is not None
+        else None,
         confidence_bps=5_000,
         posterior_bps=posterior_bps,
         status=TriageStatus.COMPLETED,
+        malicious_evidence=evidence,
+        benign_evidence=evidence,
     )
 
 
@@ -524,8 +530,32 @@ def test_calibration_skips_untriaged_and_inconclusive() -> None:
 
 
 @pytest.mark.parametrize("posterior_bps", [0, 100, 500, 501, 4_999, 5_000, 9_000])
-def test_verdict_at_matches_the_engine(posterior_bps: int) -> None:
-    assert verdict_at(posterior_bps, BENIGN_THRESHOLD_BPS) == verdict_for(posterior_bps)
+@pytest.mark.parametrize("malicious_evidence", [True, False])
+@pytest.mark.parametrize("benign_evidence", [True, False])
+def test_verdict_at_matches_the_engine(
+    posterior_bps: int, malicious_evidence: bool, benign_evidence: bool
+) -> None:
+    evidence = {
+        "malicious_evidence": malicious_evidence,
+        "benign_evidence": benign_evidence,
+    }
+    assert verdict_at(posterior_bps, BENIGN_THRESHOLD_BPS, **evidence) == verdict_for(
+        posterior_bps, **evidence
+    )
+
+
+def test_re_derived_benign_verdict_needs_benign_evidence() -> None:
+    """A wider benign threshold cannot call a case with no benign fact benign."""
+    truths = [_truth("a", "benign"), _truth("b", "benign")]
+    results = {"a": _result("a", 300), "b": _result("b", 300, evidence=False)}
+    report = evaluate(truths, results, benign_threshold_bps=500)
+    assert [row.verdict for row in report.rows] == [
+        CaseVerdict.BENIGN,
+        CaseVerdict.UNKNOWN,
+    ]
+    assert [row.confidence_bps for row in report.rows] == [9_700, None]
+    assert (report.benign_cases, report.benign_unknown) == (2, 1)
+    assert report.benign_unknown_bps == 5_000
 
 
 def test_benign_threshold_is_re_derived_from_posteriors(
@@ -555,7 +585,15 @@ def test_benign_threshold_is_re_derived_from_posteriors(
             assert row.confidence_bps == (
                 None
                 if posterior_bps is None
-                else confidence_for(posterior_bps, benign_threshold_bps=threshold_bps)
+                else confidence_for(
+                    posterior_bps,
+                    verdict_at(
+                        posterior_bps,
+                        threshold_bps,
+                        malicious_evidence=True,
+                        benign_evidence=True,
+                    ),
+                )
             )
             assert (row.confidence_bps is None) == (
                 row.verdict not in (CaseVerdict.BENIGN, CaseVerdict.TRUE_POSITIVE)

@@ -272,12 +272,12 @@ class TriageRunService(BaseWorkspaceService):
     async def _tag_counted_tactics(
         self, case_id: uuid.UUID, scored: CaseTriageRead
     ) -> None:
-        """Tag the case with the MITRE tactic of every counted observation."""
+        """Tag the case with the MITRE tactic of every hypothesis a counted fact supports."""
         tactics = {
-            observation.mitre_tactic
+            hypothesis.mitre_tactic
             for hypothesis in scored.hypotheses
-            for observation in hypothesis.observations
-            if observation.counted
+            if hypothesis.mitre_tactic is not None
+            and any(assessment.counted for assessment in hypothesis.assessments)
         }
         if not tactics:
             return

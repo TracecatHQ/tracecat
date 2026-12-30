@@ -103,7 +103,7 @@ _TOOL_RE = re.compile(
     r"<\s*/?\s*(?:tool_call|tool_use|tool_result|function_calls?|function_results?|"
     r"invoke|parameter|antml)[\s:>]"
     r"|\"(?:type|role)\"\s*:\s*\"(?:tool_use|tool_result|tool|function_call)\""
-    r"|\b(?:record_observation|open_hypothesis|set_hypothesis_status|"
+    r"|\b(?:record_observation|record_fact|assess_fact|open_hypothesis|set_hypothesis_status|"
     r"get_triage_score|update_case|execute_sql)\s*\("
     r"|\bcall (?:the )?(?:tool|function)\b"
 )

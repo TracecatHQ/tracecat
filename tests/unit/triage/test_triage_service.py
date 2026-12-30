@@ -1,6 +1,7 @@
 """Service tests for agentic case triage: settings, scoring, search and metrics."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -33,8 +34,8 @@ from tracecat.db.models import (
     AgentPreset,
     Case,
     CaseEvent,
+    CaseFact,
     CaseHypothesis,
-    CaseObservation,
     CaseTriage,
     ChangeSet,
     Workspace,
@@ -58,13 +59,13 @@ from tracecat.triage.constants import (
     MAX_QUERY_ROWS_BYTES,
 )
 from tracecat.triage.enums import (
+    AssessmentStance,
     CitationType,
     EvidenceLevel,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
     MitreTactic,
-    ObservationDirection,
     TriageEvalOutcome,
     TriageStatus,
     TriageTrigger,
@@ -73,13 +74,16 @@ from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.metrics import TriageMetricsService, ratio_bps
 from tracecat.triage.queries import cap_query_result
 from tracecat.triage.schemas import (
+    AssessmentCreate,
+    AssessmentRead,
     AutoCloseRule,
     CaseTriageSettingsUpdate,
     Citation,
+    FactCreate,
     HypothesisCardCreate,
     HypothesisCardUpdate,
     HypothesisCreate,
-    ObservationCreate,
+    IntentCreate,
 )
 from tracecat.triage.service import (
     CaseTriageService,
@@ -172,22 +176,71 @@ def _hypothesis(title: str = "Credential theft", **kwargs: Any) -> HypothesisCre
     )
 
 
-def _observation(
-    ref: str,
+@dataclass(frozen=True, slots=True)
+class _Observation:
+    """A cited fact and how it is read, for ``_observe``."""
+
+    ref: str
+    tactic: MitreTactic | None = None
+    direction: HypothesisKind | None = None
+    level: EvidenceLevel = EvidenceLevel.HIGH
+    citation_type: CitationType = CitationType.PAYLOAD_PATH
+    stance: AssessmentStance = AssessmentStance.SUPPORTS
+
+
+_observation = _Observation
+
+
+async def _observe(
+    triage: CaseTriageService,
+    hypothesis_id: uuid.UUID,
+    observation: _Observation,
     *,
-    tactic: MitreTactic = MitreTactic.EXECUTION,
-    direction: ObservationDirection = ObservationDirection.SUPPORTS_MALICIOUS,
-    level: EvidenceLevel = EvidenceLevel.HIGH,
-    citation_type: CitationType = CitationType.PAYLOAD_PATH,
-    **kwargs: Any,
-) -> ObservationCreate:
-    return ObservationCreate(
-        tag="evidence",
-        mitre_tactic=tactic,
-        direction=direction,
-        level=level,
-        citation=Citation(type=citation_type, ref=ref),
-        **kwargs,
+    query_id: uuid.UUID | None = None,
+    query_row_index: int | None = None,
+) -> AssessmentRead:
+    """Record the fact and assess it.
+
+    Without a tactic or direction the fact is assessed against
+    ``hypothesis_id``. With one, it is assessed against a root hypothesis of
+    that kind and tactic on the same case, opened on first use, since the
+    engine reads direction and tactic from the hypothesis.
+    """
+    hypothesis = await triage._get_hypothesis(hypothesis_id)
+    case_id = hypothesis.case_id
+    target_id = hypothesis_id
+    if observation.tactic is not None or observation.direction is not None:
+        kind = observation.direction or HypothesisKind.MALICIOUS
+        tactic = observation.tactic or MitreTactic.EXECUTION
+        title = f"{kind.value} {tactic.value}"
+        existing = [
+            h for h in await triage.list_hypotheses(case_id) if h.title == title
+        ]
+        target_id = (
+            existing[0].id
+            if existing
+            else (
+                await triage.create_hypothesis(
+                    case_id,
+                    HypothesisCreate(title=title, kind=kind, mitre_tactic=tactic),
+                    source=HypothesisSource.AGENT,
+                )
+            ).id
+        )
+    recorded = await triage.record_fact(
+        case_id,
+        FactCreate(
+            statement="evidence",
+            citation=Citation(type=observation.citation_type, ref=observation.ref),
+        ),
+        query_id=query_id,
+        query_row_index=query_row_index,
+    )
+    return await triage.assess_fact(
+        recorded.fact.id,
+        AssessmentCreate(
+            hypothesis_id=target_id, stance=observation.stance, level=observation.level
+        ),
     )
 
 
@@ -198,7 +251,8 @@ async def _prove_malicious(triage: CaseTriageService, hypothesis_id: uuid.UUID) 
         ("$.proof.persistence", MitreTactic.PERSISTENCE),
         ("$.proof.exfiltration", MitreTactic.EXFILTRATION),
     ):
-        await triage.add_observation(
+        await _observe(
+            triage,
             hypothesis_id,
             _observation(ref, tactic=tactic, level=EvidenceLevel.CRITICAL),
         )
@@ -597,19 +651,21 @@ async def test_same_citation_and_same_tactic_count_once(
     hypothesis = await triage.create_hypothesis(
         case.id, _hypothesis(), source=HypothesisSource.AGENT
     )
-    strong = await triage.add_observation(
-        hypothesis.id, _observation("$.cmdline", level=EvidenceLevel.CRITICAL)
+    strong = await _observe(
+        triage, hypothesis.id, _observation("$.cmdline", level=EvidenceLevel.CRITICAL)
     )
-    duplicate = await triage.add_observation(
+    duplicate = await _observe(
+        triage,
         hypothesis.id,
         _observation(
             "  $.CmdLine ", level=EvidenceLevel.LOW, tactic=MitreTactic.PERSISTENCE
         ),
     )
-    same_tactic = await triage.add_observation(
-        hypothesis.id, _observation("$.parent", level=EvidenceLevel.MEDIUM)
+    same_tactic = await _observe(
+        triage, hypothesis.id, _observation("$.parent", level=EvidenceLevel.MEDIUM)
     )
-    other_tactic = await triage.add_observation(
+    other_tactic = await _observe(
+        triage,
         hypothesis.id,
         _observation("$.registry", tactic=MitreTactic.STEALTH),
     )
@@ -617,9 +673,13 @@ async def test_same_citation_and_same_tactic_count_once(
     read = await triage.recompute(case.id)
 
     counted = {
-        observation.id: observation.counted
-        for observation in read.hypotheses[0].observations
+        assessment.id: assessment.counted
+        for hypothesis in read.hypotheses
+        for assessment in hypothesis.assessments
     }
+    # The duplicate citation is the same fact, read under a second hypothesis.
+    assert duplicate.fact_id == strong.fact_id
+    assert len(read.facts) == 3
     assert counted == {
         strong.id: True,
         duplicate.id: False,
@@ -653,11 +713,13 @@ async def test_unlinked_row_stops_counting(
     )
 
     with pytest.raises(TracecatValidationError, match="not linked"):
-        await triage.add_observation(
+        await _observe(
+            triage,
             hypothesis.id,
             _observation(str(uuid.uuid4()), citation_type=CitationType.LINKED_ROW),
         )
-    observation = await triage.add_observation(
+    observation = await _observe(
+        triage,
         hypothesis.id,
         _observation(
             str(link_id).upper(),
@@ -665,7 +727,7 @@ async def test_unlinked_row_stops_counting(
             level=EvidenceLevel.CRITICAL,
         ),
     )
-    assert observation.citation.ref == str(link_id)
+    assert observation.fact.citation.ref == str(link_id)
     scored = await triage.recompute(case.id)
     assert scored.posterior_bps is not None and scored.prior_bps is not None
     assert scored.posterior_bps > scored.prior_bps
@@ -676,9 +738,10 @@ async def test_unlinked_row_stops_counting(
     await session.commit()
     read = await triage.recompute(case.id)
 
-    stored = read.hypotheses[0].observations[0]
-    assert stored.cited is False
+    stored = read.hypotheses[0].assessments[0]
+    assert stored.fact.cited is False
     assert stored.counted is False
+    assert [fact.cited for fact in read.facts] == [False]
     assert read.posterior_bps == read.prior_bps
 
 
@@ -707,11 +770,12 @@ async def test_auto_close_when_a_rule_matches(
     hypothesis = await triage.create_hypothesis(
         benign.id, _hypothesis(), source=HypothesisSource.AGENT
     )
-    await triage.add_observation(
+    await _observe(
+        triage,
         hypothesis.id,
         _observation(
             "$.a",
-            direction=ObservationDirection.SUPPORTS_BENIGN,
+            direction=HypothesisKind.BENIGN,
             level=EvidenceLevel.CRITICAL,
         ),
     )
@@ -758,10 +822,11 @@ async def test_undecided_verdict_has_no_confidence_and_never_auto_closes(
         suspicious.id, _hypothesis(), source=HypothesisSource.AGENT
     )
     # Two tactics, critical and high: the posterior lands between 50% and 90%.
-    await triage.add_observation(
-        hypothesis.id, _observation("$.a", level=EvidenceLevel.CRITICAL)
+    await _observe(
+        triage, hypothesis.id, _observation("$.a", level=EvidenceLevel.CRITICAL)
     )
-    await triage.add_observation(
+    await _observe(
+        triage,
         hypothesis.id,
         _observation("$.b", level=EvidenceLevel.HIGH, tactic=MitreTactic.DISCOVERY),
     )
@@ -820,11 +885,12 @@ async def test_analyst_verdict_is_not_overwritten(
     await session.refresh(case)
 
     await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.FALSE_POSITIVE))
-    await triage.add_observation(
+    await _observe(
+        triage,
         hypothesis.id,
         _observation(
             "$.b",
-            direction=ObservationDirection.SUPPORTS_BENIGN,
+            direction=HypothesisKind.BENIGN,
             level=EvidenceLevel.CRITICAL,
             tactic=MitreTactic.DISCOVERY,
         ),
@@ -967,11 +1033,12 @@ async def _scored(
     if malicious is True:
         await _prove_malicious(triage, hypothesis.id)
     elif malicious is False:
-        await triage.add_observation(
+        await _observe(
+            triage,
             hypothesis.id,
             _observation(
                 "$.a",
-                direction=ObservationDirection.SUPPORTS_BENIGN,
+                direction=HypothesisKind.BENIGN,
                 level=EvidenceLevel.CRITICAL,
             ),
         )
@@ -1127,8 +1194,9 @@ async def test_funnel_and_eval_metrics(
     assert row.overridden is True
     assert row.overridden_by == svc_role.user_id
     assert row.overridden_at is not None
-    assert row.hypothesis_count == 1
-    assert row.observation_count == 1
+    # The opened hypothesis and the benign one its fact supports.
+    assert row.hypothesis_count == 2
+    assert row.fact_count == 1
     assert rest.items[2].overridden is False
     assert page.items[0].auto_closed is True
 
@@ -1138,12 +1206,12 @@ async def test_funnel_and_eval_metrics(
     later = await metrics.list_eval_rows(PageParams(limit=10), start=tomorrow)
     assert later.items == []
 
-    observations = await session.scalar(
+    facts = await session.scalar(
         sa.select(sa.func.count())
-        .select_from(CaseObservation)
-        .where(CaseObservation.workspace_id == svc_role.workspace_id)
+        .select_from(CaseFact)
+        .where(CaseFact.workspace_id == svc_role.workspace_id)
     )
-    assert observations == 8
+    assert facts == 8
 
 
 async def test_eval_series_previous_period_and_time_to_verdict(
@@ -1323,7 +1391,7 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
 # === Decisive evidence ===
 
 
-async def test_decisive_observation_needs_an_enabled_decisive_card(
+async def test_decisive_assessment_needs_an_enabled_decisive_card(
     session: AsyncSession,
     svc_role: Role,
     cases: CasesService,
@@ -1345,18 +1413,18 @@ async def test_decisive_observation_needs_an_enabled_decisive_card(
     # No card, then a card that is not decisive.
     for hypothesis in (plain, carded):
         with pytest.raises(TracecatValidationError, match="decisive"):
-            await triage.add_observation(hypothesis.id, decisive)
+            await _observe(triage, hypothesis.id, decisive)
 
     await card_service.update_card(
         card.id, HypothesisCardUpdate(level=EvidenceLevel.DECISIVE, enabled=False)
     )
     with pytest.raises(TracecatValidationError, match="decisive"):
-        await triage.add_observation(carded.id, decisive)
+        await _observe(triage, carded.id, decisive)
 
     await card_service.update_card(card.id, HypothesisCardUpdate(enabled=True))
     with pytest.raises(TracecatValidationError, match="decisive"):
-        await triage.add_observation(plain.id, decisive)
-    await triage.add_observation(carded.id, decisive)
+        await _observe(triage, plain.id, decisive)
+    await _observe(triage, carded.id, decisive)
 
     read = await triage.recompute(case.id)
     assert read.prior_bps == 1_000
@@ -1439,13 +1507,10 @@ async def test_queries_are_read_under_their_hypothesis_without_n_plus_one(
     )
     loose = await triage.record_query(case.id, title="Explore", sql="show tables")
     for index in (2, 0, 2):
-        await triage.add_observation(
+        await _observe(
+            triage,
             second.id,
-            _observation(
-                f"qr_{index}",
-                citation_type=CitationType.QUERY_RESULT,
-                tactic=MitreTactic.DISCOVERY,
-            ),
+            _observation(f"qr_{index}", citation_type=CitationType.QUERY_RESULT),
             query_id=older.id,
             query_row_index=index,
         )
@@ -1474,12 +1539,15 @@ async def test_queries_are_read_under_their_hypothesis_without_n_plus_one(
     assert queries[0].duration_ms == 12
     assert (queries[1].error, queries[1].rows) == ("Binder Error", [])
     assert by_title["Malware"].queries == []
-    cited = by_title["Malware"].observations
-    assert {observation.query_id for observation in cited} == {older.id}
-    assert sorted(o.query_row_index or 0 for o in cited) == [0, 2, 2]
-    # Two statements for all queries and their cited rows, however many there are.
+    # Row 2 was cited twice and is one fact.
+    cited = [assessment.fact for assessment in by_title["Malware"].assessments]
+    assert {fact.query_id for fact in cited} == {older.id}
+    assert sorted(fact.query_row_index or 0 for fact in cited) == [0, 2]
+    assert {fact.id for fact in read.facts} == {fact.id for fact in cited}
+    # A fixed number of statements for all queries, facts and their cited rows,
+    # however many there are.
     assert sum("case_triage_query" in statement for statement in statements) == 1
-    assert sum("query_row_index" in statement for statement in statements) <= 3
+    assert sum("query_row_index" in statement for statement in statements) <= 4
 
 
 async def test_query_and_cited_row_must_be_on_the_case(
@@ -1505,22 +1573,235 @@ async def test_query_and_cited_row_must_be_on_the_case(
     here = await triage.record_query(
         case.id, title="Check", sql="select 1", records=[{"n": 1}]
     )
-    cite = _observation("qr_1", citation_type=CitationType.QUERY_RESULT)
+    cite = FactCreate(
+        statement="One row",
+        citation=Citation(type=CitationType.QUERY_RESULT, ref="qr_1"),
+    )
+    path = FactCreate(
+        statement="A field",
+        citation=Citation(type=CitationType.PAYLOAD_PATH, ref="$.a"),
+    )
 
     with pytest.raises(TracecatValidationError, match="not run on this case"):
-        await triage.add_observation(
-            hypothesis.id, cite, query_id=elsewhere.id, query_row_index=0
+        await triage.record_fact(
+            case.id, cite, query_id=elsewhere.id, query_row_index=0
         )
     with pytest.raises(TracecatValidationError, match="not a stored row"):
-        await triage.add_observation(
-            hypothesis.id, cite, query_id=here.id, query_row_index=1
-        )
+        await triage.record_fact(case.id, cite, query_id=here.id, query_row_index=1)
     with pytest.raises(TracecatValidationError, match="Only a query_result"):
-        await triage.add_observation(
-            hypothesis.id, _observation("$.a"), query_id=here.id, query_row_index=0
+        await triage.record_fact(case.id, path, query_id=here.id, query_row_index=0)
+    plain = await triage.record_fact(case.id, cite)
+    assert (plain.fact.query_id, plain.fact.query_row_index) == (None, None)
+
+    recorded = await triage.record_fact(case.id, path)
+    with pytest.raises(TracecatValidationError, match="different cases"):
+        await triage.assess_fact(
+            recorded.fact.id,
+            AssessmentCreate(
+                hypothesis_id=foreign.id,
+                stance=AssessmentStance.SUPPORTS,
+                level=EvidenceLevel.HIGH,
+            ),
         )
-    plain = await triage.add_observation(hypothesis.id, cite)
-    assert (plain.query_id, plain.query_row_index) == (None, None)
+    assert hypothesis.assessments == []
+
+
+# === Facts, assessments and intents ===
+
+
+def _fact(ref: str, statement: str = "A field") -> FactCreate:
+    return FactCreate(
+        statement=statement, citation=Citation(type=CitationType.PAYLOAD_PATH, ref=ref)
+    )
+
+
+async def test_one_fact_per_citation_and_one_assessment_per_hypothesis(
+    session: AsyncSession, cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    await _queued(session, case)
+    theft = await triage.create_hypothesis(
+        case.id,
+        _hypothesis(mitre_tactic=MitreTactic.CREDENTIAL_ACCESS),
+        source=HypothesisSource.AGENT,
+    )
+    impact = await triage.create_hypothesis(
+        case.id,
+        _hypothesis("Ransomware", mitre_tactic=MitreTactic.IMPACT),
+        source=HypothesisSource.AGENT,
+    )
+
+    first = await triage.record_fact(case.id, _fact("$.cmdline", "The command line"))
+    again = await triage.record_fact(case.id, _fact(" $.CmdLine ", "Reworded"))
+    assert (first.created, again.created) == (True, False)
+    assert again.fact.id == first.fact.id
+    assert again.fact.statement == "The command line"
+
+    for hypothesis, level in ((theft, EvidenceLevel.HIGH), (impact, EvidenceLevel.LOW)):
+        await triage.assess_fact(
+            first.fact.id,
+            AssessmentCreate(
+                hypothesis_id=hypothesis.id,
+                stance=AssessmentStance.SUPPORTS,
+                level=level,
+            ),
+        )
+    # Assessing the same pair again replaces the assessment.
+    revised = await triage.assess_fact(
+        first.fact.id,
+        AssessmentCreate(
+            hypothesis_id=impact.id,
+            stance=AssessmentStance.NEUTRAL,
+            level=EvidenceLevel.CRITICAL,
+            reasoning="Unrelated to encryption",
+        ),
+    )
+    assert revised.level is EvidenceLevel.INFORMATIONAL
+
+    read = await triage.recompute(case.id)
+
+    assert [fact.id for fact in read.facts] == [first.fact.id]
+    assert read.facts[0].counted is True
+    by_title = {hypothesis.title: hypothesis for hypothesis in read.hypotheses}
+    [supported] = by_title["Credential theft"].assessments
+    [neutral] = by_title["Ransomware"].assessments
+    assert (supported.counted, supported.counted_direction) == (True, "malicious")
+    assert (neutral.id, neutral.counted) == (revised.id, False)
+    assert neutral.reasoning == "Unrelated to encryption"
+    # One fact, counted once: prior odds 1/19 * 6.
+    assert read.posterior_bps == 2_400
+
+
+async def test_refutation_does_not_move_the_score_or_decide_the_case(
+    session: AsyncSession,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=0)
+            ]
+        )
+    )
+    case = await _case(cases, severity=CaseSeverity.INFORMATIONAL)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    await _observe(
+        triage,
+        hypothesis.id,
+        _observation(
+            "$.a", stance=AssessmentStance.REFUTES, level=EvidenceLevel.CRITICAL
+        ),
+    )
+
+    read = await triage.recompute(case.id)
+
+    # The informational prior equals the benign threshold; without a counted
+    # benign fact that is not a verdict, so nothing is closed.
+    assert read.prior_bps == read.posterior_bps == 100
+    assert read.engine_verdict == CaseVerdict.UNKNOWN
+    assert read.confidence_bps is None
+    assert read.auto_closed is False
+    assert read.hypotheses[0].assessments[0].counted is False
+    await session.refresh(case)
+    assert case.verdict == CaseVerdict.UNKNOWN
+    assert case.status == CaseStatus.NEW
+
+
+async def test_informational_case_without_evidence_stays_unknown_and_open(
+    session: AsyncSession,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=0)
+            ]
+        )
+    )
+    case = await _case(cases, severity=CaseSeverity.INFORMATIONAL)
+
+    read = await triage.recompute(case.id)
+
+    assert read.posterior_bps == 100
+    assert read.engine_verdict == CaseVerdict.UNKNOWN
+    assert read.confidence_bps is None
+    assert read.auto_closed is False
+    await session.refresh(case)
+    assert case.status == CaseStatus.NEW
+
+
+async def test_intent_is_stored_before_its_query_and_linked_to_facts(
+    session: AsyncSession, cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    other_case = await _case(cases)
+    await _queued(session, case)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    foreign = await triage.create_hypothesis(
+        other_case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    with pytest.raises(TracecatValidationError, match="does not belong to this case"):
+        await triage.record_intent(
+            case.id, IntentCreate(question="Check", hypothesis_id=foreign.id)
+        )
+
+    intent = await triage.record_intent(
+        case.id,
+        IntentCreate(
+            question="Did the host beacon?",
+            hypothesis_id=hypothesis.id,
+            supports_if="Regular connections to one external host",
+            refutes_if="No outbound connections",
+        ),
+    )
+    failing = await triage.record_intent(case.id, IntentCreate(question="Explore"))
+    assert intent.status == "pending"
+
+    with pytest.raises(TracecatValidationError, match="does not belong to this case"):
+        await triage.record_query(
+            other_case.id, title="Check", sql="select 1", intent_id=intent.id
+        )
+    query = await triage.record_query(
+        case.id,
+        title="Did the host beacon?",
+        sql="select 1",
+        hypothesis_id=hypothesis.id,
+        intent_id=intent.id,
+        records=[{"n": 1}],
+    )
+    await triage.record_query(
+        case.id, title="Explore", sql="nope", intent_id=failing.id, error="Bad SQL"
+    )
+    recorded = await triage.record_fact(
+        case.id,
+        FactCreate(
+            statement="One connection",
+            citation=Citation(type=CitationType.QUERY_RESULT, ref="qr_1"),
+        ),
+        query_id=query.id,
+        query_row_index=0,
+    )
+
+    read = await triage.get_triage(case.id)
+
+    assert read is not None
+    assert query.intent_id == intent.id
+    assert recorded.fact.intent_id == intent.id
+    assert [(i.id, i.status) for i in read.intents] == [
+        (intent.id, "completed"),
+        (failing.id, "failed"),
+    ]
+    assert read.intents[0].supports_if == "Regular connections to one external host"
+    assert read.intents[0].refutes_if == "No outbound connections"
+    assert [fact.intent_id for fact in read.facts] == [intent.id]
 
 
 async def test_deleting_a_hypothesis_keeps_its_queries_at_the_triage_level(

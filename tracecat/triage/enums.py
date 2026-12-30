@@ -41,15 +41,35 @@ class HypothesisSource(StrEnum):
     ANALYST = "analyst"
 
 
-class ObservationDirection(StrEnum):
-    """Whether an observation raises or lowers the odds of a malicious verdict."""
+class AssessmentStance(StrEnum):
+    """How a fact bears on one hypothesis."""
 
-    SUPPORTS_MALICIOUS = "supports_malicious"
-    SUPPORTS_BENIGN = "supports_benign"
+    SUPPORTS = "supports"
+    REFUTES = "refutes"
+    NEUTRAL = "neutral"
+    """Checked and found to say nothing either way."""
+
+
+class EvidenceDirection(StrEnum):
+    """Which way counted evidence moves the chance the case is malicious."""
+
+    MALICIOUS = "malicious"
+    BENIGN = "benign"
+
+
+class IntentStatus(StrEnum):
+    """Where a stated check stands."""
+
+    PENDING = "pending"
+    """Stated; its query has not finished."""
+    COMPLETED = "completed"
+    """Its query ran and the result is stored."""
+    FAILED = "failed"
+    """Its query failed."""
 
 
 class CitationType(StrEnum):
-    """Where the evidence behind an observation lives."""
+    """Where the record behind a fact lives."""
 
     PAYLOAD_PATH = "payload_path"
     """JSONPath-like path into the case payload."""
@@ -60,14 +80,14 @@ class CitationType(StrEnum):
 
 
 class EvidenceLevel(StrEnum):
-    """Strength of a card or observation.
+    """Strength of a card or of a fact's support for a hypothesis.
 
     The first five are the Sigma rule levels, which map one-to-one onto the
     OCSF severity values ``CaseSeverity`` already uses. Unknown, fatal and
     other are not valid evidence levels.
 
     ``DECISIVE`` is not a Sigma level or a severity. Only a person can give it
-    to a hypothesis card, and an observation can only be decisive when its
+    to a hypothesis card, and an assessment can only be decisive when its
     hypothesis is linked to an enabled decisive card.
     """
 

@@ -26,8 +26,8 @@ from tracecat.db.models import (
     Case,
     CaseEvent,
     CaseEventChange,
+    CaseFact,
     CaseHypothesis,
-    CaseObservation,
     CaseTriage,
     ChangeSet,
 )
@@ -401,16 +401,16 @@ class TriageMetricsService(BaseWorkspaceService):
         """
         analyst = analyst_verdicts(self.workspace_id)
         hypothesis = aliased(CaseHypothesis)
-        observation = aliased(CaseObservation)
+        fact = aliased(CaseFact)
         hypothesis_count = (
             sa.select(sa.func.count())
             .where(hypothesis.case_id == Case.id)
             .correlate(Case)
             .scalar_subquery()
         )
-        observation_count = (
+        fact_count = (
             sa.select(sa.func.count())
-            .where(observation.case_id == Case.id)
+            .where(fact.case_id == Case.id)
             .correlate(Case)
             .scalar_subquery()
         )
@@ -421,7 +421,7 @@ class TriageMetricsService(BaseWorkspaceService):
                 analyst.c.user_id,
                 analyst.c.changed_at,
                 hypothesis_count,
-                observation_count,
+                fact_count,
             )
             .join(CaseTriage, CaseTriage.case_id == Case.id)
             .outerjoin(analyst, analyst.c.case_id == Case.id)
@@ -456,7 +456,7 @@ class TriageMetricsService(BaseWorkspaceService):
 
 
 def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
-    case, triage, user_id, changed_at, hypothesis_count, observation_count = row
+    case, triage, user_id, changed_at, hypothesis_count, fact_count = row
     if not isinstance(case, Case) or not isinstance(triage, CaseTriage):
         raise TypeError("Unexpected triage eval row")
     return TriageEvalRowRead.model_validate(
@@ -476,7 +476,7 @@ def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
             "overridden_at": changed_at,
             "auto_closed": triage.auto_closed,
             "hypothesis_count": hypothesis_count,
-            "observation_count": observation_count,
+            "fact_count": fact_count,
             "completed_at": triage.completed_at,
             "time_to_verdict_seconds": _seconds_between(
                 triage.first_started_at, triage.first_scored_at

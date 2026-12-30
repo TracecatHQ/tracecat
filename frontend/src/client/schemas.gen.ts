@@ -8171,6 +8171,85 @@ export const $ArtifactScope = {
   description: "Attribution scope for artifact data parts.",
 } as const
 
+export const $AssessmentRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    fact_id: {
+      type: "string",
+      format: "uuid",
+      title: "Fact Id",
+    },
+    hypothesis_id: {
+      type: "string",
+      format: "uuid",
+      title: "Hypothesis Id",
+    },
+    stance: {
+      $ref: "#/components/schemas/AssessmentStance",
+    },
+    level: {
+      $ref: "#/components/schemas/EvidenceLevel",
+    },
+    reasoning: {
+      type: "string",
+      title: "Reasoning",
+    },
+    counted: {
+      type: "boolean",
+      title: "Counted",
+      default: false,
+    },
+    counted_direction: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/EvidenceDirection",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    fact: {
+      $ref: "#/components/schemas/FactRead",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "fact_id",
+    "hypothesis_id",
+    "stance",
+    "level",
+    "reasoning",
+    "fact",
+    "created_at",
+    "updated_at",
+  ],
+  title: "AssessmentRead",
+  description: "How one fact bears on one hypothesis.",
+} as const
+
+export const $AssessmentStance = {
+  type: "string",
+  enum: ["supports", "refutes", "neutral"],
+  title: "AssessmentStance",
+  description: "How a fact bears on one hypothesis.",
+} as const
+
 export const $AssigneeChangedEventRead = {
   properties: {
     wf_exec_id: {
@@ -17735,6 +17814,20 @@ export const $CaseTriageRead = {
       type: "array",
       title: "Queries",
     },
+    facts: {
+      items: {
+        $ref: "#/components/schemas/FactRead",
+      },
+      type: "array",
+      title: "Facts",
+    },
+    intents: {
+      items: {
+        $ref: "#/components/schemas/IntentRead",
+      },
+      type: "array",
+      title: "Intents",
+    },
   },
   type: "object",
   required: [
@@ -20457,7 +20550,7 @@ export const $CitationType = {
   type: "string",
   enum: ["payload_path", "linked_row", "query_result"],
   title: "CitationType",
-  description: "Where the evidence behind an observation lives.",
+  description: "Where the record behind a fact lives.",
 } as const
 
 export const $ClosedEventRead = {
@@ -26654,18 +26747,26 @@ export const $EventSourceUpdate = {
   title: "EventSourceUpdate",
 } as const
 
+export const $EvidenceDirection = {
+  type: "string",
+  enum: ["malicious", "benign"],
+  title: "EvidenceDirection",
+  description:
+    "Which way counted evidence moves the chance the case is malicious.",
+} as const
+
 export const $EvidenceLevel = {
   type: "string",
   enum: ["informational", "low", "medium", "high", "critical", "decisive"],
   title: "EvidenceLevel",
-  description: `Strength of a card or observation.
+  description: `Strength of a card or of a fact's support for a hypothesis.
 
 The first five are the Sigma rule levels, which map one-to-one onto the
 OCSF severity values \`\`CaseSeverity\`\` already uses. Unknown, fatal and
 other are not valid evidence levels.
 
 \`\`DECISIVE\`\` is not a Sigma level or a severity. Only a person can give it
-to a hypothesis card, and an observation can only be decisive when its
+to a hypothesis card, and an assessment can only be decisive when its
 hypothesis is linked to an enabled decisive card.`,
 } as const
 
@@ -27048,6 +27149,77 @@ export const $ExternalObject = {
   required: ["type", "ref"],
   title: "ExternalObject",
   description: "Data externalized to blob storage.",
+} as const
+
+export const $FactRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    intent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Intent Id",
+    },
+    statement: {
+      type: "string",
+      title: "Statement",
+    },
+    citation: {
+      $ref: "#/components/schemas/Citation",
+    },
+    cited: {
+      type: "boolean",
+      title: "Cited",
+    },
+    counted: {
+      type: "boolean",
+      title: "Counted",
+      default: false,
+    },
+    query_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Query Id",
+    },
+    query_row_index: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Query Row Index",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["id", "intent_id", "statement", "citation", "cited", "created_at"],
+  title: "FactRead",
+  description:
+    "One cited record of the case. It carries no direction, level or tactic.",
 } as const
 
 export const $FeatureFlag = {
@@ -30998,12 +31170,12 @@ export const $HypothesisRead = {
       format: "date-time",
       title: "Updated At",
     },
-    observations: {
+    assessments: {
       items: {
-        $ref: "#/components/schemas/ObservationRead",
+        $ref: "#/components/schemas/AssessmentRead",
       },
       type: "array",
-      title: "Observations",
+      title: "Assessments",
     },
     queries: {
       items: {
@@ -31692,6 +31864,66 @@ export const $IntegrationUpdate = {
   required: ["grant_type"],
   title: "IntegrationUpdate",
   description: "Request model for updating an integration.",
+} as const
+
+export const $IntentRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    hypothesis_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Hypothesis Id",
+    },
+    question: {
+      type: "string",
+      title: "Question",
+    },
+    supports_if: {
+      type: "string",
+      title: "Supports If",
+    },
+    refutes_if: {
+      type: "string",
+      title: "Refutes If",
+    },
+    status: {
+      $ref: "#/components/schemas/IntentStatus",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "hypothesis_id",
+    "question",
+    "supports_if",
+    "refutes_if",
+    "status",
+    "created_at",
+  ],
+  title: "IntentRead",
+} as const
+
+export const $IntentStatus = {
+  type: "string",
+  enum: ["pending", "completed", "failed"],
+  title: "IntentStatus",
+  description: "Where a stated check stands.",
 } as const
 
 export const $InvitationAccept = {
@@ -36968,112 +37200,6 @@ export const $ObjectStorageTriggerConfigRead = {
   type: "object",
   required: ["kind", "source_id", "source_name"],
   title: "ObjectStorageTriggerConfigRead",
-} as const
-
-export const $ObservationDirection = {
-  type: "string",
-  enum: ["supports_malicious", "supports_benign"],
-  title: "ObservationDirection",
-  description:
-    "Whether an observation raises or lowers the odds of a malicious verdict.",
-} as const
-
-export const $ObservationRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    hypothesis_id: {
-      type: "string",
-      format: "uuid",
-      title: "Hypothesis Id",
-    },
-    tag: {
-      type: "string",
-      title: "Tag",
-    },
-    summary: {
-      type: "string",
-      title: "Summary",
-    },
-    mitre_tactic: {
-      $ref: "#/components/schemas/MitreTactic",
-    },
-    mitre_technique: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Mitre Technique",
-    },
-    direction: {
-      $ref: "#/components/schemas/ObservationDirection",
-    },
-    level: {
-      $ref: "#/components/schemas/EvidenceLevel",
-    },
-    citation: {
-      $ref: "#/components/schemas/Citation",
-    },
-    cited: {
-      type: "boolean",
-      title: "Cited",
-    },
-    counted: {
-      type: "boolean",
-      title: "Counted",
-      default: true,
-    },
-    query_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Query Id",
-    },
-    query_row_index: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Query Row Index",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "hypothesis_id",
-    "tag",
-    "summary",
-    "mitre_tactic",
-    "mitre_technique",
-    "direction",
-    "level",
-    "citation",
-    "cited",
-    "created_at",
-  ],
-  title: "ObservationRead",
 } as const
 
 export const $OrClause_Input = {
@@ -56938,9 +57064,9 @@ export const $TriageEvalRowRead = {
       type: "integer",
       title: "Hypothesis Count",
     },
-    observation_count: {
+    fact_count: {
       type: "integer",
-      title: "Observation Count",
+      title: "Fact Count",
     },
     completed_at: {
       anyOf: [
@@ -56983,7 +57109,7 @@ export const $TriageEvalRowRead = {
     "overridden_at",
     "auto_closed",
     "hypothesis_count",
-    "observation_count",
+    "fact_count",
     "completed_at",
     "time_to_verdict_seconds",
   ],
@@ -57194,6 +57320,18 @@ export const $TriageQueryRead = {
         },
       ],
       title: "Hypothesis Id",
+    },
+    intent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Intent Id",
     },
     title: {
       type: "string",

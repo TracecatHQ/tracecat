@@ -38,7 +38,8 @@ from tracecat.db.models import (
     AgentSession,
     Case,
     CaseEvent,
-    CaseObservation,
+    CaseFact,
+    CaseIntent,
     CaseTriage,
     CaseTriageQuery,
     ChangeSet,
@@ -66,13 +67,14 @@ from tracecat.triage.agent.runner import (
     narrow_actions,
 )
 from tracecat.triage.agent.tools import (
+    ASSESS_FACT_TOOL,
     DUCKDB_ACTION,
     EXECUTE_SQL_TOOL,
     GET_CASE_CONTEXT_TOOL,
     GET_TRIAGE_SCORE_TOOL,
     LIST_HYPOTHESES_TOOL,
     OPEN_HYPOTHESIS_TOOL,
-    RECORD_OBSERVATION_TOOL,
+    RECORD_FACT_TOOL,
     SEARCH_PAST_HYPOTHESES_TOOL,
     SET_HYPOTHESIS_STATUS_TOOL,
     TRIAGE_TOOL_NAMES,
@@ -216,16 +218,39 @@ async def _open_roots(call: Call) -> dict[str, str]:
     return ids
 
 
-def _observation(hypothesis_id: str, ref: str, **overrides: Any) -> dict[str, Any]:
+def _observation(
+    hypothesis_id: str,
+    ref: str,
+    *,
+    level: str = "high",
+    stance: str = "supports",
+    **overrides: Any,
+) -> dict[str, Any]:
+    """Arguments that record a fact and assess it against one hypothesis."""
     return {
-        "hypothesis_id": hypothesis_id,
-        "tag": "evidence",
-        "mitre_tactic": "execution",
-        "direction": "supports_malicious",
-        "level": "high",
+        "statement": "evidence",
         "citation": {"type": "payload_path", "ref": ref},
+        "assessments": [
+            {"hypothesis_id": hypothesis_id, "stance": stance, "level": level}
+        ],
         **overrides,
     }
+
+
+async def _three_slots(call: Call, roots: dict[str, str]) -> list[str]:
+    """Three malicious hypotheses the engine scores independently."""
+    child = await call(
+        OPEN_HYPOTHESIS_TOOL,
+        title="Run key persistence",
+        kind="malicious",
+        parent_id=roots["Malware execution"],
+        mitre_tactic="persistence",
+    )
+    return [
+        roots["Credential theft"],
+        roots["Malware execution"],
+        child["hypothesis_id"],
+    ]
 
 
 # === Citations (pure) ===
@@ -312,22 +337,24 @@ async def test_scripted_run_records_evidence_and_the_engine_sets_the_verdict(
     )
     assert child["depth"] == 1
 
-    first = await call(RECORD_OBSERVATION_TOOL, **_observation(theft, "$.process.name"))
-    assert first["stop"] is False and first["counted"] is True
+    first = await call(RECORD_FACT_TOOL, **_observation(theft, "$.process.name"))
+    assert first["stop"] is False and first["reused"] is False
+    assert first["assessments"][0]["counted"] is True
     queried = await call(
         EXECUTE_SQL_TOOL,
         sql="select 1",
         title="Count logons from the workstation",
         hypothesis_id=child["hypothesis_id"],
+        supports_if="Many logons from one workstation",
+        refutes_if="No logons from the workstation",
     )
     records = queried["records"]
     result_id = records[records.index("qr_") :].split("&quot;")[0]
     second = await call(
-        RECORD_OBSERVATION_TOOL,
+        RECORD_FACT_TOOL,
         **_observation(
             child["hypothesis_id"],
             result_id,
-            mitre_tactic="credential_access",
             level="critical",
             citation={"type": "query_result", "ref": result_id},
         ),
@@ -346,11 +373,23 @@ async def test_scripted_run_records_evidence_and_the_engine_sets_the_verdict(
     assert tested.queries[0].columns == ["host", "logons"]
     assert tested.queries[0].rows == [["ws-01", 40]]
     assert tested.queries[0].cited_row_indexes == [0]
-    assert str(tested.observations[0].query_id) == queried["query_id"]
-    assert tested.observations[0].query_row_index == 0
+    cited = tested.assessments[0].fact
+    assert str(cited.query_id) == queried["query_id"]
+    assert cited.query_row_index == 0
+    # The fact points back at the intent stated before the query ran.
+    assert str(cited.intent_id) == queried["intent_id"]
+    assert [
+        (intent.question, intent.supports_if, intent.status) for intent in read.intents
+    ] == [
+        (
+            "Count logons from the workstation",
+            "Many logons from one workstation",
+            "completed",
+        )
+    ]
     third = await call(
-        RECORD_OBSERVATION_TOOL,
-        **_observation(theft, "payload.events[1].type", mitre_tactic="persistence"),
+        RECORD_FACT_TOOL,
+        **_observation(roots["Malware execution"], "payload.events[1].type"),
     )
     assert third["stop"] is True
     assert third["stop_reason"] == "malicious_threshold"
@@ -384,11 +423,8 @@ async def test_scripted_run_records_evidence_and_the_engine_sets_the_verdict(
     assert case.status is CaseStatus.NEW
     assert case.severity is CaseSeverity.HIGH
     tags = await CasesService(session, svc_role).tags.list_tags_for_case(case.id)
-    assert {tag.name for tag in tags} == {
-        "Execution",
-        "Credential Access",
-        "Persistence",
-    }
+    # Tactics come from the hypotheses the counted facts support.
+    assert {tag.name for tag in tags} == {"Credential Access"}
 
     # Description and verdict changes are logged with the agent as the actor.
     actors = (
@@ -499,11 +535,10 @@ async def test_failed_rerun_keeps_the_last_score(
     call = _caller(claims)
     roots = await _open_roots(call)
     await call(
-        RECORD_OBSERVATION_TOOL,
+        RECORD_FACT_TOOL,
         **_observation(
             roots["Admin maintenance script"],
             "$.user.name",
-            direction="supports_benign",
             level="critical",
         ),
     )
@@ -524,7 +559,7 @@ async def test_failed_rerun_keeps_the_last_score(
     await session.commit()
     ctx_agent_session_id.set(claims.session_id)
     await call(
-        RECORD_OBSERVATION_TOOL,
+        RECORD_FACT_TOOL,
         **_observation(roots["Malware execution"], "$.process.name", level="critical"),
     )
     ctx_agent_session_id.set(None)
@@ -676,7 +711,7 @@ async def test_refining_and_recording_wait_for_breadth_first_roots(
         )
     with pytest.raises(ToolError, match="at least 3"):
         await call(
-            RECORD_OBSERVATION_TOOL,
+            RECORD_FACT_TOOL,
             **_observation(first["hypothesis_id"], "$.process.name"),
         )
 
@@ -684,7 +719,7 @@ async def test_refining_and_recording_wait_for_breadth_first_roots(
     assert "benign" in third["breadth_gap"]
     with pytest.raises(ToolError, match="benign"):
         await call(
-            RECORD_OBSERVATION_TOOL,
+            RECORD_FACT_TOOL,
             **_observation(first["hypothesis_id"], "$.process.name"),
         )
 
@@ -718,19 +753,15 @@ async def test_crossing_the_malicious_threshold_stops_the_run(
 ) -> None:
     case = await _case(session, svc_role, severity=CaseSeverity.LOW)
     call = _caller(await _running_triage(session, svc_role, case))
-    roots = await _open_roots(call)
-    hypothesis = roots["Malware execution"]
+    slots = await _three_slots(call, await _open_roots(call))
 
     recorded: dict[str, Any] = {}
-    for ref, tactic in (
-        ("$.process.name", "execution"),
-        ("$.user.name", "persistence"),
-        ("$.note", "exfiltration"),
+    for ref, hypothesis in zip(
+        ("$.process.name", "$.user.name", "$.note"), slots, strict=True
     ):
         assert recorded.get("stop") is not True
         recorded = await call(
-            RECORD_OBSERVATION_TOOL,
-            **_observation(hypothesis, ref, mitre_tactic=tactic, level="critical"),
+            RECORD_FACT_TOOL, **_observation(hypothesis, ref, level="critical")
         )
 
     assert recorded["stop"] is True
@@ -753,18 +784,11 @@ async def test_get_triage_score_previews_without_saving(
     assert undecided["posterior_bps"] == undecided["prior_bps"]
     assert undecided["confidence_bps"] is None
 
-    roots = await _open_roots(call)
-    for ref, tactic in (
-        ("$.process.name", "execution"),
-        ("$.user.name", "persistence"),
-        ("$.note", "exfiltration"),
+    slots = await _three_slots(call, await _open_roots(call))
+    for ref, hypothesis in zip(
+        ("$.process.name", "$.user.name", "$.note"), slots, strict=True
     ):
-        await call(
-            RECORD_OBSERVATION_TOOL,
-            **_observation(
-                roots["Malware execution"], ref, mitre_tactic=tactic, level="critical"
-            ),
-        )
+        await call(RECORD_FACT_TOOL, **_observation(hypothesis, ref, level="critical"))
     decided = await call(GET_TRIAGE_SCORE_TOOL)
     assert decided["verdict"] == CaseVerdict.TRUE_POSITIVE.value
 
@@ -809,15 +833,142 @@ async def test_decisive_level_needs_a_decisive_card(
     call = _caller(await _running_triage(session, svc_role, case))
     roots = await _open_roots(call)
 
-    with pytest.raises(ToolError, match="decisive"):
+    # The fact is kept; only the decisive assessment is refused.
+    with pytest.raises(ToolError, match="decisive.*fact_id"):
         await call(
-            RECORD_OBSERVATION_TOOL,
+            RECORD_FACT_TOOL,
             **_observation(
                 roots["Malware execution"], "$.process.name", level="decisive"
             ),
         )
     score = await call(GET_TRIAGE_SCORE_TOOL)
-    assert score["counted_observations"] == 0
+    assert score["counted_facts"] == 0
+
+
+# === Facts and assessments ===
+
+
+async def test_one_fact_is_assessed_against_several_hypotheses_and_counts_once(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    call = _caller(await _running_triage(session, svc_role, case))
+    roots = await _open_roots(call)
+    theft, malware = roots["Credential theft"], roots["Malware execution"]
+
+    # A fact can be recorded before any hypothesis is assessed.
+    bare = await call(
+        RECORD_FACT_TOOL,
+        statement="powershell.exe ran",
+        citation={"type": "payload_path", "ref": "$.process.name"},
+    )
+    assert bare["assessments"] == [] and bare["counted_facts"] == 0
+    assert bare["posterior_bps"] == bare["prior_bps"]
+
+    both = await call(
+        RECORD_FACT_TOOL,
+        statement="Reworded",
+        citation={"type": "payload_path", "ref": "payload.process.name"},
+        assessments=[
+            {"hypothesis_id": theft, "stance": "supports", "level": "high"},
+            {"hypothesis_id": malware, "stance": "supports", "level": "critical"},
+        ],
+    )
+    assert both["reused"] is True and both["fact_id"] == bare["fact_id"]
+    # One fact under two hypotheses counts once, at its strongest reading.
+    assert [a["counted"] for a in both["assessments"]] == [False, True]
+    assert both["counted_facts"] == 1
+    critical_only = both["posterior_bps"]
+
+    with pytest.raises(ToolError, match="more than once"):
+        await call(
+            RECORD_FACT_TOOL,
+            **_observation(
+                theft,
+                "$.user.name",
+                assessments=[
+                    {"hypothesis_id": theft, "stance": "supports", "level": "low"},
+                    {"hypothesis_id": theft, "stance": "refutes", "level": "low"},
+                ],
+            ),
+        )
+    with pytest.raises(ToolError, match="level is required"):
+        await call(
+            ASSESS_FACT_TOOL,
+            fact_id=both["fact_id"],
+            hypothesis_id=theft,
+            stance="refutes",
+        )
+    # The same fact also supports the benign explanation: the two cancel.
+    cancelled = await call(
+        ASSESS_FACT_TOOL,
+        fact_id=both["fact_id"],
+        hypothesis_id=roots["Admin maintenance script"],
+        stance="supports",
+        level="critical",
+        reasoning="Admins run PowerShell daily",
+    )
+    assert cancelled["counted"] is False and cancelled["counted_facts"] == 0
+    assert cancelled["posterior_bps"] == cancelled["prior_bps"] < critical_only
+
+    listed = await call(LIST_HYPOTHESES_TOOL)
+    assert listed["hypotheses"].count(both["fact_id"]) == 3
+    stored = await session.scalar(sa.select(sa.func.count()).select_from(CaseFact))
+    assert stored == 1
+
+
+async def test_refuting_hypotheses_never_stops_the_run_as_benign(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role, severity=CaseSeverity.INFORMATIONAL)
+    claims = await _running_triage(session, svc_role, case)
+    call = _caller(claims)
+
+    # The informational prior sits on the benign threshold: not a verdict.
+    start = await call(GET_TRIAGE_SCORE_TOOL)
+    assert start["posterior_bps"] == start["benign_threshold_bps"] == 100
+    assert (start["verdict"], start["stop"]) == (CaseVerdict.UNKNOWN.value, False)
+
+    roots = await _open_roots(call)
+    refuted = await call(
+        RECORD_FACT_TOOL,
+        **_observation(
+            roots["Malware execution"],
+            "$.process.name",
+            stance="refutes",
+            level="critical",
+        ),
+    )
+    assert refuted["assessments"][0]["counted"] is False
+    assert refuted["posterior_bps"] == 100
+    assert (refuted["verdict"], refuted["stop"]) == (CaseVerdict.UNKNOWN.value, False)
+    assert refuted["confidence_bps"] is None
+
+    ctx_agent_session_id.set(None)
+    scored = await TriageRunService(session, svc_role).finish_pass(
+        case.id, claims.session_id, error=None
+    )
+    assert scored is not None
+    assert scored.engine_verdict == CaseVerdict.UNKNOWN.value
+    assert scored.confidence_bps is None
+    await session.refresh(case)
+    assert case.verdict is CaseVerdict.UNKNOWN
+    assert case.status is CaseStatus.NEW
+
+    # Evidence for the benign explanation is what makes the case benign.
+    await session.execute(
+        sa.update(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .values(status=TriageStatus.RUNNING.value)
+    )
+    await session.commit()
+    ctx_agent_session_id.set(claims.session_id)
+    benign = await call(
+        RECORD_FACT_TOOL,
+        **_observation(roots["Admin maintenance script"], "$.user.name", level="low"),
+    )
+    assert (benign["verdict"], benign["stop"]) == (CaseVerdict.BENIGN.value, True)
+    assert benign["stop_reason"] == "benign_threshold"
 
 
 # === Telemetry queries ===
@@ -828,6 +979,36 @@ async def _queries(session: AsyncSession) -> list[CaseTriageQuery]:
         sa.select(CaseTriageQuery).order_by(CaseTriageQuery.surrogate_id)
     )
     return list(result.all())
+
+
+async def _intents(session: AsyncSession) -> list[CaseIntent]:
+    result = await session.scalars(
+        sa.select(CaseIntent)
+        .order_by(CaseIntent.surrogate_id)
+        .execution_options(populate_existing=True)
+    )
+    return list(result.all())
+
+
+async def test_execute_sql_stores_the_intent_before_the_query_runs(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _case(session, svc_role)
+    call = _caller(await _running_triage(session, svc_role, case))
+    seen: list[tuple[str, str]] = []
+
+    async def execute(*_: Any) -> list[dict[str, int]]:
+        seen.extend(
+            (intent.question, intent.status) for intent in await _intents(session)
+        )
+        return [{"n": 1}]
+
+    monkeypatch.setattr(triage_tools, "execute_action", execute)
+
+    await call(EXECUTE_SQL_TOOL, sql="select 1", title="Explore the logons")
+
+    assert seen == [("Explore the logons", "pending")]
+    assert [intent.status for intent in await _intents(session)] == ["completed"]
 
 
 async def test_execute_sql_needs_a_title_and_a_hypothesis_of_this_case(
@@ -854,10 +1035,18 @@ async def test_execute_sql_needs_a_title_and_a_hypothesis_of_this_case(
             sql="select 1",
             title="Check",
             hypothesis_id=str(foreign.id),
+            supports_if="A row",
+            refutes_if="No row",
         )
+    # A query that tests a hypothesis says what would support and refute it.
+    own = (await _open_roots(call))["Credential theft"]
+    with pytest.raises(ToolError, match="supports_if and refutes_if"):
+        await call(EXECUTE_SQL_TOOL, sql="select 1", title="Check", hypothesis_id=own)
 
     execute.assert_not_awaited()
     assert await _queries(session) == []
+    intents = await session.scalar(sa.select(sa.func.count()).select_from(CaseIntent))
+    assert intents == 0
 
 
 async def test_execute_sql_stores_failures_and_unattached_queries(
@@ -881,7 +1070,17 @@ async def test_execute_sql_stores_failures_and_unattached_queries(
     assert (failed.rows, failed.row_count, failed.hypothesis_id) == ([], 0, None)
     assert failed.agent_session_id == claims.session_id
     assert failed.sql == "select * from nope"
-    assert affected == {"query_id": str(staged.id), "rows_affected": 3}
+    assert affected == {
+        "query_id": str(staged.id),
+        "intent_id": str(staged.intent_id),
+        "rows_affected": 3,
+    }
+    # Each call stored its intent before the query ran.
+    assert failed.intent_id is not None and staged.intent_id is not None
+    assert [(i.question, i.status) for i in await _intents(session)] == [
+        ("Find the host", "failed"),
+        ("Stage", "completed"),
+    ]
     # The title and hypothesis are the tool's own; DuckDB gets only its arguments.
     assert execute.await_args is not None
     assert execute.await_args.args[1] == {"sql": "create table t (a int)"}
@@ -921,7 +1120,7 @@ async def test_execute_sql_shows_only_the_rows_it_stored(
 # === Citation and argument validation ===
 
 
-async def test_observation_without_a_resolvable_citation_is_rejected(
+async def test_fact_without_a_resolvable_citation_is_rejected(
     session: AsyncSession, svc_role: Role
 ) -> None:
     case = await _case(session, svc_role)
@@ -957,7 +1156,7 @@ async def test_observation_without_a_resolvable_citation_is_rejected(
             del args["citation"]
         else:
             args["citation"] = citation
-        return await call(RECORD_OBSERVATION_TOOL, **args)
+        return await call(RECORD_FACT_TOOL, **args)
 
     with pytest.raises(ToolError, match="citation"):
         await record(None)
@@ -988,12 +1187,10 @@ async def test_observation_without_a_resolvable_citation_is_rejected(
     with pytest.raises(ToolError, match="citation.type"):
         await record({"type": "past_hypothesis", "ref": "CASE-0001"})
 
-    stored = await session.scalar(
-        sa.select(sa.func.count()).select_from(CaseObservation)
-    )
+    stored = await session.scalar(sa.select(sa.func.count()).select_from(CaseFact))
     assert stored == 0
     linked = await record({"type": "linked_row", "ref": str(own_link.id)})
-    assert linked["counted"] is True
+    assert linked["assessments"][0]["counted"] is True
 
 
 async def test_tool_arguments_are_validated(
@@ -1010,17 +1207,20 @@ async def test_tool_arguments_are_validated(
     )
 
     with pytest.raises(ToolError, match="not on this case"):
-        await call(
-            RECORD_OBSERVATION_TOOL, **_observation(str(foreign.id), "$.user.name")
-        )
+        await call(RECORD_FACT_TOOL, **_observation(str(foreign.id), "$.user.name"))
     with pytest.raises(ToolError, match="not on this case"):
         await call(
             SET_HYPOTHESIS_STATUS_TOOL, hypothesis_id=str(foreign.id), status="refuted"
         )
+    with pytest.raises(ToolError, match="stance"):
+        await call(
+            RECORD_FACT_TOOL, **_observation(hypothesis, "$.user.name", stance="maybe")
+        )
+    # A fact carries no direction or tactic of its own.
     with pytest.raises(ToolError, match="mitre_tactic"):
         await call(
-            RECORD_OBSERVATION_TOOL,
-            **_observation(hypothesis, "$.user.name", mitre_tactic="cyber"),
+            RECORD_FACT_TOOL,
+            **_observation(hypothesis, "$.user.name", mitre_tactic="execution"),
         )
     # An argument the tool does not define cannot smuggle a case or verdict in.
     with pytest.raises(ToolError, match="case_id"):

@@ -11,6 +11,7 @@ import argparse
 import sys
 
 from tracecat.triage.constants import BENIGN_THRESHOLD_BPS
+from tracecat.triage.enums import EvidenceDirection
 
 from .client import (
     ApiSettings,
@@ -37,6 +38,11 @@ def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseRe
         if (case := seeded.get(key)) is None:
             continue
         triage = client.get_triage(case.id)
+        counted = {
+            assessment.counted_direction
+            for hypothesis in (triage.hypotheses if triage else [])
+            for assessment in hypothesis.assessments
+        }
         results[key] = CaseResult(
             key=key,
             case_id=case.id,
@@ -45,6 +51,8 @@ def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseRe
             confidence_bps=triage.confidence_bps if triage else None,
             posterior_bps=triage.posterior_bps if triage else None,
             status=triage.status if triage else None,
+            malicious_evidence=EvidenceDirection.MALICIOUS in counted,
+            benign_evidence=EvidenceDirection.BENIGN in counted,
         )
     return results
 

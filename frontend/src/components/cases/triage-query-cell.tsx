@@ -1,9 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import type { ObservationRead, TriageQueryRead } from "@/client"
+import type { TriageQueryRead } from "@/client"
 import { ObservationItem } from "@/components/cases/triage-observation-item"
 import { TriageStatusIcon } from "@/components/cases/triage-status-icon"
+import type { ObservationRead } from "@/lib/triage"
 import {
   emptyColumnIndexes,
   formatSqlForDisplay,

@@ -2,7 +2,6 @@
 
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
 
-import type { ObservationDirection, ObservationRead } from "@/client"
 import {
   getCategoryTextClass,
   SEVERITIES,
@@ -13,6 +12,8 @@ import {
   EVIDENCE_LEVEL_LABELS,
   MITRE_TACTIC_LABELS,
   OBSERVATION_DIRECTION_LABELS,
+  type ObservationDirection,
+  type ObservationRead,
   uncountedReason,
 } from "@/lib/triage"
 import { cn } from "@/lib/utils"
@@ -21,6 +22,8 @@ import { cn } from "@/lib/utils"
 const DIRECTION_CLASS: Record<ObservationDirection, string> = {
   supports_malicious: getCategoryTextClass(SEVERITIES.high.color),
   supports_benign: getCategoryTextClass(STATUSES.resolved.color),
+  refutes: "text-muted-foreground",
+  neutral: "text-muted-foreground",
 }
 
 /** Props for {@link ObservationItem}. */

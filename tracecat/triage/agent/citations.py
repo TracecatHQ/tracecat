@@ -1,6 +1,6 @@
-"""Citation checks for agent observations.
+"""Citation checks for the facts the agent records.
 
-An observation counts only when its citation resolves: a payload path must
+A fact is recorded only when its citation resolves: a payload path must
 exist in the case payload, and a query-result ID must have been issued to
 this run. Linked-row citations are checked by ``CaseTriageService``.
 """

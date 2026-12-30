@@ -45,6 +45,10 @@ class CaseResult:
     confidence_bps: int | None = None
     posterior_bps: int | None = None
     status: TriageStatus | None = None
+    malicious_evidence: bool = False
+    """Whether a counted fact supports a malicious hypothesis."""
+    benign_evidence: bool = False
+    """Whether a counted fact supports a benign hypothesis."""
 
     @property
     def triaged(self) -> bool:
@@ -79,6 +83,19 @@ class EvalReport:
     precision_bps: int | None
     recall_bps: int | None
     mean_confidence_bps: int | None
+    false_positive_rate_bps: int | None
+    """Cases called malicious over the cases that are not malicious."""
+    always_escalate_accuracy_bps: int | None
+    """Accuracy of calling every case a true positive: the baseline to beat."""
+    benign_cases: int
+    """Scenarios whose expected verdict is benign."""
+    benign_unknown: int
+    """Benign scenarios triage left unknown."""
+    benign_unknown_bps: int | None
+    brier_bps: int | None
+    """Mean squared error of the posterior against the 0/1 answer, times
+    10000, over triaged cases whose answer is malicious or benign. Lower is
+    better; always answering 50% scores 2500."""
 
 
 def ratio_bps(numerator: int, denominator: int) -> int | None:
@@ -87,12 +104,18 @@ def ratio_bps(numerator: int, denominator: int) -> int | None:
     return round(numerator * BPS_SCALE / denominator)
 
 
-def verdict_at(posterior_bps: int, benign_threshold_bps: int) -> CaseVerdict:
+def verdict_at(
+    posterior_bps: int,
+    benign_threshold_bps: int,
+    *,
+    malicious_evidence: bool,
+    benign_evidence: bool,
+) -> CaseVerdict:
     """The engine's ``verdict_for`` with the benign threshold as a parameter."""
     if posterior_bps >= MALICIOUS_THRESHOLD_BPS:
-        return VERDICT_MALICIOUS
+        return VERDICT_MALICIOUS if malicious_evidence else VERDICT_UNDECIDED
     if posterior_bps <= benign_threshold_bps:
-        return VERDICT_BENIGN
+        return VERDICT_BENIGN if benign_evidence else VERDICT_UNDECIDED
     if posterior_bps >= SUSPICIOUS_THRESHOLD_BPS:
         return VERDICT_SUSPICIOUS
     return VERDICT_UNDECIDED
@@ -107,22 +130,44 @@ def _scored_verdict(
         return result.verdict
     if result.posterior_bps is None:
         return None
-    return verdict_at(result.posterior_bps, benign_threshold_bps)
+    return verdict_at(
+        result.posterior_bps,
+        benign_threshold_bps,
+        malicious_evidence=result.malicious_evidence,
+        benign_evidence=result.benign_evidence,
+    )
 
 
 def _scored_confidence(
-    result: CaseResult, benign_threshold_bps: int | None
+    result: CaseResult, verdict: CaseVerdict | None, rederived: bool
 ) -> int | None:
     """Confidence in the scored verdict; none when undecided or not triaged."""
     if not result.triaged:
         return None
-    if benign_threshold_bps is None:
+    if not rederived:
         return result.confidence_bps
-    if result.posterior_bps is None:
+    if result.posterior_bps is None or verdict is None:
         return None
-    return confidence_for(
-        result.posterior_bps, benign_threshold_bps=benign_threshold_bps
-    )
+    return confidence_for(result.posterior_bps, verdict)
+
+
+def brier_bps(truths: list[GroundTruth], results: dict[str, CaseResult]) -> int | None:
+    """Mean squared error of the posteriors against the 0/1 answers, times 10000.
+
+    Covers triaged cases with a posterior whose answer is malicious or benign.
+    """
+    errors: list[float] = []
+    for truth in truths:
+        result = results.get(truth.key)
+        if result is None or not result.triaged or result.posterior_bps is None:
+            continue
+        if truth.expected_verdict not in (VERDICT_MALICIOUS, VERDICT_BENIGN):
+            continue
+        answer = 1.0 if truth.expected_verdict == VERDICT_MALICIOUS else 0.0
+        errors.append((result.posterior_bps / BPS_SCALE - answer) ** 2)
+    if not errors:
+        return None
+    return round(sum(errors) / len(errors) * BPS_SCALE)
 
 
 def evaluate(
@@ -141,6 +186,7 @@ def evaluate(
     """
     rows: list[ScenarioRow] = []
     tp = fp = fn = benign_calls = benign_misses = 0
+    negatives = escalate_correct = benign_cases = benign_unknown = 0
     confidences: list[int] = []
     for truth in truths:
         result = results.get(truth.key) or CaseResult(key=truth.key)
@@ -153,7 +199,14 @@ def evaluate(
         fn += actually_malicious and not predicted_malicious
         benign_calls += verdict == VERDICT_BENIGN
         benign_misses += verdict == VERDICT_BENIGN and actually_malicious
-        confidence = _scored_confidence(result, benign_threshold_bps)
+        negatives += not actually_malicious
+        escalate_correct += VERDICT_MALICIOUS in truth.acceptable_verdicts
+        if truth.expected_verdict == VERDICT_BENIGN:
+            benign_cases += 1
+            benign_unknown += verdict == VERDICT_UNDECIDED
+        confidence = _scored_confidence(
+            result, verdict, rederived=benign_threshold_bps is not None
+        )
         if confidence is not None:
             confidences.append(confidence)
         rows.append(
@@ -180,6 +233,12 @@ def evaluate(
         precision_bps=ratio_bps(tp, tp + fp),
         recall_bps=ratio_bps(tp, tp + fn),
         mean_confidence_bps=ratio_bps(sum(confidences), len(confidences) * BPS_SCALE),
+        false_positive_rate_bps=ratio_bps(fp, negatives),
+        always_escalate_accuracy_bps=ratio_bps(escalate_correct, len(rows)),
+        benign_cases=benign_cases,
+        benign_unknown=benign_unknown,
+        benign_unknown_bps=ratio_bps(benign_unknown, benign_cases),
+        brier_bps=brier_bps(truths, results),
     )
 
 
@@ -244,6 +303,10 @@ def _pct(bps: int | None) -> str:
     return "n/a" if bps is None else f"{bps / 100:.1f}%"
 
 
+def _brier(bps: int | None) -> str:
+    return "n/a" if bps is None else f"{bps / BPS_SCALE:.4f}"
+
+
 def _table(table: list[tuple[str, ...]]) -> list[str]:
     widths = [max(len(line[i]) for line in table) for i in range(len(table[0]))]
     return [
@@ -282,6 +345,8 @@ def format_thresholds(reports: dict[int, EvalReport]) -> str:
             "recall",
             "called benign",
             "of which malicious",
+            "benign left unknown",
+            "false-positive rate",
             "mean confidence",
         )
     ]
@@ -294,6 +359,8 @@ def format_thresholds(reports: dict[int, EvalReport]) -> str:
                 _pct(report.recall_bps),
                 str(report.benign_calls),
                 str(report.benign_misses),
+                _pct(report.benign_unknown_bps),
+                _pct(report.false_positive_rate_bps),
                 _pct(report.mean_confidence_bps),
             )
         )
@@ -311,6 +378,12 @@ def format_report(report: EvalReport) -> str:
         f"malicious class: tp={report.true_positives} fp={report.false_positives} "
         f"fn={report.false_negatives}  called benign: {report.benign_calls} "
         f"(actually malicious: {report.benign_misses})",
+        f"false-positive rate: {_pct(report.false_positive_rate_bps)}  "
+        f"always-escalate baseline accuracy: "
+        f"{_pct(report.always_escalate_accuracy_bps)}  "
+        f"Brier score: {_brier(report.brier_bps)}",
+        f"benign cases left unknown: {report.benign_unknown}/{report.benign_cases} "
+        f"({_pct(report.benign_unknown_bps)})",
         "",
     ]
     table: list[tuple[str, ...]] = [

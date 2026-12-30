@@ -1,4 +1,4 @@
-"""Services for agentic case triage: settings, hypotheses, observations and scoring."""
+"""Services for agentic case triage: settings, hypotheses, facts and scoring."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import hashlib
 import ipaddress
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
@@ -22,8 +23,10 @@ from tracecat.cases.service import CasesService
 from tracecat.db.models import (
     AgentPreset,
     Case,
+    CaseAssessment,
+    CaseFact,
     CaseHypothesis,
-    CaseObservation,
+    CaseIntent,
     CaseTableRow,
     CaseTriage,
     CaseTriageQuery,
@@ -41,12 +44,15 @@ from tracecat.triage.constants import (
     MAX_QUERY_TITLE_CHARS,
 )
 from tracecat.triage.enums import (
+    AssessmentStance,
     CitationType,
+    EvidenceDirection,
     EvidenceLevel,
+    HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
+    IntentStatus,
     MitreTactic,
-    ObservationDirection,
     TriageStatus,
     TriageTrigger,
 )
@@ -54,15 +60,19 @@ from tracecat.triage.hooks import enqueue_triage, get_settings_row
 from tracecat.triage.metrics import analyst_verdicts
 from tracecat.triage.queries import cap_query_result
 from tracecat.triage.schemas import (
+    AssessmentCreate,
+    AssessmentRead,
     AutoCloseRule,
     CaseTriageRead,
     CaseTriageSettingsRead,
     CaseTriageSettingsUpdate,
     Citation,
+    FactCreate,
+    FactRead,
     HypothesisCreate,
     HypothesisRead,
-    ObservationCreate,
-    ObservationRead,
+    IntentCreate,
+    IntentRead,
     PastHypothesisRead,
     TriageQueryRead,
 )
@@ -130,6 +140,18 @@ def citation_key(citation_type: CitationType, ref: str) -> str:
         digest = hashlib.sha256(normalized.encode()).hexdigest()
         key = f"{citation_type.value}:sha256:{digest}"
     return key
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedFact:
+    """A fact as stored, and whether this call created it."""
+
+    fact: FactRead
+    created: bool
+
+
+type Counted = Mapping[uuid.UUID, EvidenceDirection]
+"""Counted assessment IDs and the direction each moved the score."""
 
 
 def _settings_read(row: CaseTriageSettings | None) -> CaseTriageSettingsRead:
@@ -212,7 +234,7 @@ class CaseTriageSettingsService(BaseWorkspaceService):
 
 
 class CaseTriageService(BaseWorkspaceService):
-    """Hypotheses, observations and the Bayesian score of a case."""
+    """Hypotheses, facts, assessments and the Bayesian score of a case."""
 
     service_name = "case_triage"
 
@@ -261,33 +283,100 @@ class CaseTriageService(BaseWorkspaceService):
         )
         return list(result.all())
 
-    async def _observations(
-        self, case_ids: Sequence[uuid.UUID]
-    ) -> list[CaseObservation]:
+    async def _assessments(self, case_ids: Sequence[uuid.UUID]) -> list[CaseAssessment]:
         if not case_ids:
             return []
         result = await self.session.scalars(
-            sa.select(CaseObservation).where(
-                CaseObservation.workspace_id == self.workspace_id,
-                CaseObservation.case_id.in_(case_ids),
+            sa.select(CaseAssessment)
+            .where(
+                CaseAssessment.workspace_id == self.workspace_id,
+                CaseAssessment.case_id.in_(case_ids),
             )
+            .execution_options(populate_existing=True)
         )
         return list(result.all())
 
-    async def _counted_ids(self, case_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
-        """Observations the engine counts, scoring each case on its own."""
-        by_case: dict[uuid.UUID, list[CaseObservation]] = {}
-        for observation in await self._observations(case_ids):
-            by_case.setdefault(observation.case_id, []).append(observation)
-        counted: set[uuid.UUID] = set()
-        for observations in by_case.values():
-            # Which observations count does not depend on the prior.
-            result = engine.score(
-                DEFAULT_SEVERITY_PRIORS_BPS[CaseSeverity.UNKNOWN],
-                _scoring_observations(observations),
+    async def _facts(self, case_id: uuid.UUID) -> list[CaseFact]:
+        result = await self.session.scalars(
+            sa.select(CaseFact)
+            .where(
+                CaseFact.workspace_id == self.workspace_id,
+                CaseFact.case_id == case_id,
             )
-            counted.update(result.counted_ids)
+            .order_by(CaseFact.created_at, CaseFact.surrogate_id)
+            .execution_options(populate_existing=True)
+        )
+        return list(result.all())
+
+    async def _scoring_assessments(
+        self, case_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[engine.ScoringAssessment]]:
+        """The engine's input for each case that has assessments."""
+        assessments = await self._assessments(case_ids)
+        if not assessments:
+            return {}
+        nodes = {
+            hypothesis_id: _HypothesisNode(
+                parent_id=parent_id,
+                kind=HypothesisKind(kind),
+                tactic=MitreTactic(tactic) if tactic else None,
+            )
+            for hypothesis_id, parent_id, kind, tactic in (
+                await self.session.execute(
+                    sa.select(
+                        CaseHypothesis.id,
+                        CaseHypothesis.parent_id,
+                        CaseHypothesis.kind,
+                        CaseHypothesis.mitre_tactic,
+                    ).where(
+                        CaseHypothesis.workspace_id == self.workspace_id,
+                        CaseHypothesis.case_id.in_(case_ids),
+                    )
+                )
+            ).tuples()
+        }
+        by_case: dict[uuid.UUID, list[engine.ScoringAssessment]] = {}
+        for assessment in assessments:
+            node = nodes[assessment.hypothesis_id]
+            by_case.setdefault(assessment.case_id, []).append(
+                engine.ScoringAssessment(
+                    id=assessment.id,
+                    fact_key=assessment.fact.citation_key,
+                    hypothesis_kind=node.kind,
+                    stance=AssessmentStance(assessment.stance),
+                    level=EvidenceLevel(assessment.level),
+                    slot=node.tactic or _root_id(nodes, assessment.hypothesis_id),
+                    cited=assessment.fact.cited,
+                )
+            )
+        return by_case
+
+    async def _counted(self, case_ids: Sequence[uuid.UUID]) -> Counted:
+        """Assessments the engine counts, scoring each case on its own."""
+        counted: dict[uuid.UUID, EvidenceDirection] = {}
+        for assessments in (await self._scoring_assessments(case_ids)).values():
+            # Which assessments count does not depend on the prior.
+            result = engine.score(
+                DEFAULT_SEVERITY_PRIORS_BPS[CaseSeverity.UNKNOWN], assessments
+            )
+            counted.update(result.counted_directions)
         return counted
+
+    async def preview_score(self, case_id: uuid.UUID) -> engine.ScoreResult:
+        """The score the engine would give the case now. Writes nothing.
+
+        Raises:
+            TracecatNotFoundError: The case does not exist.
+        """
+        case = await self._get_case(case_id)
+        settings = await get_settings_row(self.session, self.workspace_id)
+        scoring = await self._scoring_assessments([case.id])
+        return engine.score(
+            engine.resolve_prior_bps(
+                case.severity, settings.severity_priors_bps if settings else None
+            ),
+            scoring.get(case.id, ()),
+        )
 
     # === Hypotheses ===
 
@@ -369,18 +458,18 @@ class CaseTriageService(BaseWorkspaceService):
             await enqueue_triage(self.session, self.role, case.id, enqueue_trigger)
         await self.session.commit()
         await self.session.refresh(hypothesis)
-        return _hypothesis_read(hypothesis, set(), observations=())
+        return _hypothesis_read(hypothesis, {}, assessments=())
 
     @require_scope("case:read")
     async def list_hypotheses(self, case_id: uuid.UUID) -> list[HypothesisRead]:
-        """A case's hypotheses, oldest first, each with its observations.
+        """A case's hypotheses, oldest first, each with its assessed facts.
 
         Raises:
             TracecatNotFoundError: The case does not exist.
         """
         case = await self._get_case(case_id)
         rows = await self._list_hypothesis_rows(case.id)
-        counted = await self._counted_ids([case.id])
+        counted = await self._counted([case.id])
         queries = _queries_by_hypothesis(await self._query_reads(case.id))
         return [
             _hypothesis_read(row, counted, queries=queries.get(row.id, ()))
@@ -400,106 +489,239 @@ class CaseTriageService(BaseWorkspaceService):
         hypothesis.status = status.value
         await self.session.commit()
         await self.session.refresh(hypothesis)
-        observations = [
-            observation
-            for observation in await self._observations([hypothesis.case_id])
-            if observation.hypothesis_id == hypothesis.id
+        assessments = [
+            assessment
+            for assessment in await self._assessments([hypothesis.case_id])
+            if assessment.hypothesis_id == hypothesis.id
         ]
-        counted = await self._counted_ids([hypothesis.case_id])
+        counted = await self._counted([hypothesis.case_id])
         queries = _queries_by_hypothesis(await self._query_reads(hypothesis.case_id))
         return _hypothesis_read(
             hypothesis,
             counted,
-            observations=observations,
+            assessments=assessments,
             queries=queries.get(hypothesis.id, ()),
         )
 
-    # === Observations ===
+    # === Intents ===
 
     @require_scope("case:update")
-    async def add_observation(
+    async def record_intent(
         self,
-        hypothesis_id: uuid.UUID,
-        params: ObservationCreate,
+        case_id: uuid.UUID,
+        params: IntentCreate,
+        *,
+        agent_session_id: uuid.UUID | None = None,
+    ) -> IntentRead:
+        """Store what a check is for, before the check runs.
+
+        Raises:
+            TracecatNotFoundError: The case does not exist.
+            TracecatValidationError: The hypothesis is not on this case.
+        """
+        case = await self._get_case(case_id)
+        await self.check_query_hypothesis(case.id, params.hypothesis_id)
+        intent = CaseIntent(
+            workspace_id=self.workspace_id,
+            case_id=case.id,
+            hypothesis_id=params.hypothesis_id,
+            agent_session_id=agent_session_id,
+            question=params.question.strip()[:MAX_QUERY_TITLE_CHARS],
+            supports_if=params.supports_if,
+            refutes_if=params.refutes_if,
+            status=IntentStatus.PENDING.value,
+        )
+        self.session.add(intent)
+        await self.session.commit()
+        await self.session.refresh(intent)
+        return _intent_read(intent)
+
+    async def _intent_reads(self, case_id: uuid.UUID) -> list[IntentRead]:
+        intents = await self.session.scalars(
+            sa.select(CaseIntent)
+            .where(
+                CaseIntent.workspace_id == self.workspace_id,
+                CaseIntent.case_id == case_id,
+            )
+            .order_by(CaseIntent.created_at, CaseIntent.surrogate_id)
+        )
+        return [_intent_read(intent) for intent in intents.all()]
+
+    # === Facts and assessments ===
+
+    @require_scope("case:update")
+    async def record_fact(
+        self,
+        case_id: uuid.UUID,
+        params: FactCreate,
         *,
         query_id: uuid.UUID | None = None,
         query_row_index: int | None = None,
-    ) -> ObservationRead:
-        """Record one cited piece of evidence for or against a hypothesis.
+    ) -> RecordedFact:
+        """Record one cited record of a case, or return the fact that cites it.
 
-        Does not rescore the case; call ``recompute`` once the observations
-        are in. ``counted`` on the result is therefore not yet known and left
-        at its default.
+        A case has one fact per citation: citing the same record again reuses
+        the stored fact and keeps its statement. A fact alone does not move
+        the score; assess it with ``assess_fact``.
 
         Raises:
-            TracecatNotFoundError: The hypothesis does not exist.
+            TracecatNotFoundError: The case does not exist.
             TracecatValidationError: The cited row is not linked to the case,
-                the cited query row is not a stored row of a query on the
-                case, or the level is decisive and the hypothesis is not linked to
-                an enabled decisive card.
+                or the cited query row is not a stored row of a query on the
+                case.
         """
-        hypothesis = await self._get_hypothesis(hypothesis_id)
-        if params.level is EvidenceLevel.DECISIVE and not (
-            await self._has_decisive_card(hypothesis)
-        ):
-            raise TracecatValidationError(
-                "A decisive observation needs a hypothesis linked to an enabled "
-                "hypothesis card whose level is decisive",
-                detail={"code": "observation_decisive_needs_card"},
-            )
+        case = await self._get_case(case_id)
         ref = params.citation.ref.strip()
         if not ref:
             raise TracecatValidationError("The citation reference is empty")
         if params.citation.type is CitationType.LINKED_ROW:
-            link_id = await self._linked_row_id(hypothesis.case_id, ref)
+            link_id = await self._linked_row_id(case.id, ref)
             if link_id is None:
                 raise TracecatValidationError(
                     "The cited table row is not linked to this case"
                 )
             ref = str(link_id)
+        intent_id: uuid.UUID | None = None
         if query_id is not None:
             if params.citation.type is not CitationType.QUERY_RESULT:
                 raise TracecatValidationError(
                     "Only a query_result citation can point at a stored query"
                 )
-            stored_rows = await self.session.scalar(
-                sa.select(sa.func.jsonb_array_length(CaseTriageQuery.rows)).where(
-                    CaseTriageQuery.id == query_id,
-                    CaseTriageQuery.workspace_id == self.workspace_id,
-                    CaseTriageQuery.case_id == hypothesis.case_id,
+            stored = (
+                (
+                    await self.session.execute(
+                        sa.select(
+                            sa.func.jsonb_array_length(CaseTriageQuery.rows),
+                            CaseTriageQuery.intent_id,
+                        ).where(
+                            CaseTriageQuery.id == query_id,
+                            CaseTriageQuery.workspace_id == self.workspace_id,
+                            CaseTriageQuery.case_id == case.id,
+                        )
+                    )
                 )
+                .tuples()
+                .one_or_none()
             )
-            if stored_rows is None:
+            if stored is None:
                 raise TracecatValidationError(
                     "The cited query was not run on this case"
                 )
+            stored_rows, intent_id = stored
             if query_row_index is None or not 0 <= query_row_index < stored_rows:
                 raise TracecatValidationError(
                     "The cited row is not a stored row of that query"
                 )
         else:
             query_row_index = None
-        observation = CaseObservation(
-            workspace_id=self.workspace_id,
-            case_id=hypothesis.case_id,
-            hypothesis_id=hypothesis.id,
-            tag=params.tag,
-            summary=params.summary,
-            mitre_tactic=params.mitre_tactic.value,
-            mitre_technique=parent_technique(params.mitre_technique),
-            direction=params.direction.value,
-            level=params.level.value,
-            citation_type=params.citation.type.value,
-            citation_ref=ref,
-            citation_key=citation_key(params.citation.type, ref),
-            cited=True,
-            query_id=query_id,
-            query_row_index=query_row_index,
+        key = citation_key(params.citation.type, ref)
+        fact_id = await self.session.scalar(
+            pg_insert(CaseFact)
+            .values(
+                id=uuid.uuid4(),
+                workspace_id=self.workspace_id,
+                case_id=case.id,
+                intent_id=intent_id,
+                statement=params.statement,
+                citation_type=params.citation.type.value,
+                citation_ref=ref,
+                citation_key=key,
+                cited=True,
+                query_id=query_id,
+                query_row_index=query_row_index,
+            )
+            .on_conflict_do_nothing(constraint="uq_case_fact_citation")
+            .returning(CaseFact.id)
         )
-        self.session.add(observation)
+        created = fact_id is not None
+        fact = await self.session.scalar(
+            sa.select(CaseFact)
+            .where(
+                CaseFact.workspace_id == self.workspace_id,
+                CaseFact.case_id == case.id,
+                CaseFact.citation_key == key,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if fact is None:
+            raise TracecatNotFoundError("The fact could not be stored")
+        # The citation was just checked again, so the evidence is there.
+        fact.cited = True
         await self.session.commit()
-        await self.session.refresh(observation)
-        return _observation_read(observation, {observation.id})
+        await self.session.refresh(fact)
+        return RecordedFact(fact=_fact_read(fact, counted=False), created=created)
+
+    @require_scope("case:update")
+    async def assess_fact(
+        self, fact_id: uuid.UUID, params: AssessmentCreate
+    ) -> AssessmentRead:
+        """Say how a fact bears on a hypothesis of the same case.
+
+        A fact has one assessment per hypothesis: assessing it again against
+        the same hypothesis replaces the earlier assessment. Does not rescore
+        the case; ``counted`` on the result is left at its default.
+
+        Raises:
+            TracecatNotFoundError: The fact or the hypothesis does not exist.
+            TracecatValidationError: The fact and the hypothesis are on
+                different cases, or the level is decisive and the hypothesis
+                is not linked to an enabled decisive card.
+        """
+        fact = await self.session.scalar(
+            sa.select(CaseFact).where(
+                CaseFact.id == fact_id, CaseFact.workspace_id == self.workspace_id
+            )
+        )
+        if fact is None:
+            raise TracecatNotFoundError(f"Fact '{fact_id}' not found")
+        hypothesis = await self._get_hypothesis(params.hypothesis_id)
+        if hypothesis.case_id != fact.case_id:
+            raise TracecatValidationError(
+                "The fact and the hypothesis are on different cases",
+                detail={"code": "assessment_hypothesis_not_on_case"},
+            )
+        level = params.level
+        if params.stance is AssessmentStance.NEUTRAL:
+            # A neutral reading has no strength.
+            level = EvidenceLevel.INFORMATIONAL
+        if level is EvidenceLevel.DECISIVE and not (
+            await self._has_decisive_card(hypothesis)
+        ):
+            raise TracecatValidationError(
+                "A decisive assessment needs a hypothesis linked to an enabled "
+                "hypothesis card whose level is decisive",
+                detail={"code": "assessment_decisive_needs_card"},
+            )
+        values = {
+            "stance": params.stance.value,
+            "level": level.value,
+            "reasoning": params.reasoning,
+        }
+        assessment_id = await self.session.scalar(
+            pg_insert(CaseAssessment)
+            .values(
+                id=uuid.uuid4(),
+                workspace_id=self.workspace_id,
+                case_id=fact.case_id,
+                fact_id=fact.id,
+                hypothesis_id=hypothesis.id,
+                **values,
+            )
+            .on_conflict_do_update(
+                constraint="uq_case_assessment_fact_hypothesis",
+                set_={**values, "updated_at": sa.func.now()},
+            )
+            .returning(CaseAssessment.id)
+        )
+        await self.session.commit()
+        assessment = await self.session.scalar(
+            sa.select(CaseAssessment)
+            .where(CaseAssessment.id == assessment_id)
+            .execution_options(populate_existing=True)
+        )
+        if assessment is None:
+            raise TracecatNotFoundError("The assessment could not be stored")
+        return _assessment_read(assessment, {})
 
     # === Queries ===
 
@@ -511,6 +733,7 @@ class CaseTriageService(BaseWorkspaceService):
         title: str,
         sql: str,
         hypothesis_id: uuid.UUID | None = None,
+        intent_id: uuid.UUID | None = None,
         agent_session_id: uuid.UUID | None = None,
         records: Sequence[object] = (),
         error: str | None = None,
@@ -524,19 +747,39 @@ class CaseTriageService(BaseWorkspaceService):
 
         Args:
             hypothesis_id: The hypothesis the query tests, if any.
+            intent_id: The intent stated before the query ran; it is marked
+                completed, or failed when ``error`` is set.
             records: What the query returned; cut to the stored caps.
 
         Raises:
             TracecatNotFoundError: The case does not exist.
-            TracecatValidationError: The hypothesis is not on this case.
+            TracecatValidationError: The hypothesis or the intent is not on
+                this case.
         """
         case = await self._get_case(case_id)
         await self.check_query_hypothesis(case.id, hypothesis_id)
+        if intent_id is not None:
+            intent = await self.session.scalar(
+                sa.select(CaseIntent).where(
+                    CaseIntent.id == intent_id,
+                    CaseIntent.workspace_id == self.workspace_id,
+                    CaseIntent.case_id == case.id,
+                )
+            )
+            if intent is None:
+                raise TracecatValidationError(
+                    "The intent does not belong to this case",
+                    detail={"code": "query_intent_not_on_case"},
+                )
+            intent.status = (
+                IntentStatus.FAILED.value if error else IntentStatus.COMPLETED.value
+            )
         capped = cap_query_result(records)
         query = CaseTriageQuery(
             workspace_id=self.workspace_id,
             case_id=case.id,
             hypothesis_id=hypothesis_id,
+            intent_id=intent_id,
             agent_session_id=agent_session_id,
             title=title.strip()[:MAX_QUERY_TITLE_CHARS],
             sql=sql[:MAX_QUERY_SQL_CHARS],
@@ -591,11 +834,11 @@ class CaseTriageService(BaseWorkspaceService):
             return []
         cited: dict[uuid.UUID, set[int]] = {}
         for query_id, row_index in await self.session.execute(
-            sa.select(CaseObservation.query_id, CaseObservation.query_row_index).where(
-                CaseObservation.workspace_id == self.workspace_id,
-                CaseObservation.case_id == case_id,
-                CaseObservation.query_id.is_not(None),
-                CaseObservation.query_row_index.is_not(None),
+            sa.select(CaseFact.query_id, CaseFact.query_row_index).where(
+                CaseFact.workspace_id == self.workspace_id,
+                CaseFact.case_id == case_id,
+                CaseFact.query_id.is_not(None),
+                CaseFact.query_row_index.is_not(None),
             )
         ):
             cited.setdefault(query_id, set()).add(row_index)
@@ -626,23 +869,18 @@ class CaseTriageService(BaseWorkspaceService):
             )
         )
 
-    async def _mark_unlinked_uncited(
-        self, case_id: uuid.UUID, observations: Sequence[CaseObservation]
-    ) -> None:
-        """Stop counting observations whose cited row is no longer linked."""
-        cited_links: dict[uuid.UUID, list[CaseObservation]] = {}
-        for observation in observations:
-            if (
-                not observation.cited
-                or observation.citation_type != CitationType.LINKED_ROW.value
-            ):
+    async def _mark_unlinked_uncited(self, case_id: uuid.UUID) -> None:
+        """Stop counting facts whose cited row is no longer linked."""
+        cited_links: dict[uuid.UUID, list[CaseFact]] = {}
+        for fact in await self._facts(case_id):
+            if not fact.cited or fact.citation_type != CitationType.LINKED_ROW.value:
                 continue
             try:
-                link_id = uuid.UUID(observation.citation_ref)
+                link_id = uuid.UUID(fact.citation_ref)
             except ValueError:
-                observation.cited = False
+                fact.cited = False
                 continue
-            cited_links.setdefault(link_id, []).append(observation)
+            cited_links.setdefault(link_id, []).append(fact)
         if not cited_links:
             return
         linked = set(
@@ -655,16 +893,17 @@ class CaseTriageService(BaseWorkspaceService):
                 )
             ).all()
         )
-        for link_id, cited in cited_links.items():
+        for link_id, facts in cited_links.items():
             if link_id not in linked:
-                for observation in cited:
-                    observation.cited = False
+                for fact in facts:
+                    fact.cited = False
+        await self.session.flush()
 
     # === Scoring ===
 
     @require_scope("case:read")
     async def get_triage(self, case_id: uuid.UUID) -> CaseTriageRead | None:
-        """A case's triage state with its hypotheses and observations.
+        """A case's triage state with its hypotheses, facts and intents.
 
         Returns:
             None when the case has never been queued for triage.
@@ -680,8 +919,15 @@ class CaseTriageService(BaseWorkspaceService):
 
     async def _triage_read(self, triage: CaseTriage) -> CaseTriageRead:
         rows = await self._list_hypothesis_rows(triage.case_id)
-        counted = await self._counted_ids([triage.case_id])
+        counted = await self._counted([triage.case_id])
         queries = _queries_by_hypothesis(await self._query_reads(triage.case_id))
+        counted_facts = {
+            assessment.fact_id
+            for row in rows
+            for assessment in row.assessments
+            if assessment.id in counted
+        }
+        facts = await self._facts(triage.case_id)
         return CaseTriageRead.model_validate(
             {
                 "case_id": triage.case_id,
@@ -705,6 +951,10 @@ class CaseTriageService(BaseWorkspaceService):
                     for row in rows
                 ],
                 "queries": queries.get(None, ()),
+                "facts": [
+                    _fact_read(fact, counted=fact.id in counted_facts) for fact in facts
+                ],
+                "intents": await self._intent_reads(triage.case_id),
             }
         )
 
@@ -715,7 +965,7 @@ class CaseTriageService(BaseWorkspaceService):
 
     @require_scope("case:update")
     async def recompute(self, case_id: uuid.UUID) -> CaseTriageRead:
-        """Rescore a case from its observations and write the verdict.
+        """Rescore a case from its assessed facts and write the verdict.
 
         The engine result is always stored on ``case_triage``. ``case.verdict``
         is written through ``CasesService`` as the current actor, unless an
@@ -745,13 +995,13 @@ class CaseTriageService(BaseWorkspaceService):
             and await self._analyst_holds_verdict(case.id)
         )
 
-        observations = await self._observations([case.id])
-        await self._mark_unlinked_uncited(case.id, observations)
+        await self._mark_unlinked_uncited(case.id)
+        scoring = await self._scoring_assessments([case.id])
         result = engine.score(
             engine.resolve_prior_bps(
                 case.severity, settings.severity_priors_bps if settings else None
             ),
-            _scoring_observations(observations),
+            scoring.get(case.id, ()),
         )
         triage.prior_bps = result.prior_bps
         triage.posterior_bps = result.posterior_bps
@@ -874,7 +1124,7 @@ class CaseTriageService(BaseWorkspaceService):
             return []
 
         case_ids = list({case.id for _, case in rows})
-        counted = await self._counted_ids(case_ids)
+        counted = await self._counted(case_ids)
         analyst = analyst_verdicts(self.workspace_id, case_ids)
         overridden = set(
             (
@@ -936,42 +1186,66 @@ def _auto_closes(
     return False
 
 
-def _scoring_observations(
-    observations: Iterable[CaseObservation],
-) -> list[engine.ScoringObservation]:
-    return [
-        engine.ScoringObservation(
-            id=observation.id,
-            mitre_tactic=MitreTactic(observation.mitre_tactic),
-            direction=ObservationDirection(observation.direction),
-            level=EvidenceLevel(observation.level),
-            citation_key=observation.citation_key,
-            cited=observation.cited,
-        )
-        for observation in observations
-    ]
+@dataclass(frozen=True, slots=True)
+class _HypothesisNode:
+    parent_id: uuid.UUID | None
+    kind: HypothesisKind
+    tactic: MitreTactic | None
 
 
-def _observation_read(
-    observation: CaseObservation, counted: set[uuid.UUID]
-) -> ObservationRead:
-    return ObservationRead(
-        id=observation.id,
-        hypothesis_id=observation.hypothesis_id,
-        tag=observation.tag,
-        summary=observation.summary,
-        mitre_tactic=MitreTactic(observation.mitre_tactic),
-        mitre_technique=observation.mitre_technique,
-        direction=ObservationDirection(observation.direction),
-        level=EvidenceLevel(observation.level),
-        citation=Citation(
-            type=CitationType(observation.citation_type), ref=observation.citation_ref
-        ),
-        cited=observation.cited,
-        counted=observation.id in counted,
-        query_id=observation.query_id,
-        query_row_index=observation.query_row_index,
-        created_at=observation.created_at,
+def _root_id(
+    nodes: Mapping[uuid.UUID, _HypothesisNode], hypothesis_id: uuid.UUID
+) -> uuid.UUID:
+    """The root of a hypothesis, which a tactic-less hypothesis is scored under."""
+    current = hypothesis_id
+    for _ in range(MAX_HYPOTHESIS_DEPTH):
+        parent_id = nodes[current].parent_id
+        if parent_id is None or parent_id not in nodes:
+            break
+        current = parent_id
+    return current
+
+
+def _intent_read(intent: CaseIntent) -> IntentRead:
+    return IntentRead(
+        id=intent.id,
+        hypothesis_id=intent.hypothesis_id,
+        question=intent.question,
+        supports_if=intent.supports_if,
+        refutes_if=intent.refutes_if,
+        status=IntentStatus(intent.status),
+        created_at=intent.created_at,
+    )
+
+
+def _fact_read(fact: CaseFact, *, counted: bool) -> FactRead:
+    return FactRead(
+        id=fact.id,
+        intent_id=fact.intent_id,
+        statement=fact.statement,
+        citation=Citation(type=CitationType(fact.citation_type), ref=fact.citation_ref),
+        cited=fact.cited,
+        counted=counted,
+        query_id=fact.query_id,
+        query_row_index=fact.query_row_index,
+        created_at=fact.created_at,
+    )
+
+
+def _assessment_read(assessment: CaseAssessment, counted: Counted) -> AssessmentRead:
+    direction = counted.get(assessment.id)
+    return AssessmentRead(
+        id=assessment.id,
+        fact_id=assessment.fact_id,
+        hypothesis_id=assessment.hypothesis_id,
+        stance=AssessmentStance(assessment.stance),
+        level=EvidenceLevel(assessment.level),
+        reasoning=assessment.reasoning,
+        counted=direction is not None,
+        counted_direction=direction,
+        fact=_fact_read(assessment.fact, counted=direction is not None),
+        created_at=assessment.created_at,
+        updated_at=assessment.updated_at,
     )
 
 
@@ -979,6 +1253,7 @@ def _query_read(query: CaseTriageQuery, cited: Iterable[int]) -> TriageQueryRead
     return TriageQueryRead(
         id=query.id,
         hypothesis_id=query.hypothesis_id,
+        intent_id=query.intent_id,
         title=query.title,
         sql=query.sql,
         columns=query.columns,
@@ -1010,13 +1285,13 @@ def _time_to_verdict_seconds(triage: CaseTriage) -> int | None:
 
 def _hypothesis_read(
     hypothesis: CaseHypothesis,
-    counted: set[uuid.UUID],
+    counted: Counted,
     *,
-    observations: Sequence[CaseObservation] | None = None,
+    assessments: Sequence[CaseAssessment] | None = None,
     queries: Sequence[TriageQueryRead] = (),
 ) -> HypothesisRead:
-    if observations is None:
-        observations = hypothesis.observations
+    if assessments is None:
+        assessments = hypothesis.assessments
     return HypothesisRead.model_validate(
         {
             "id": hypothesis.id,
@@ -1035,10 +1310,10 @@ def _hypothesis_read(
             "created_by": hypothesis.created_by,
             "created_at": hypothesis.created_at,
             "updated_at": hypothesis.updated_at,
-            "observations": [
-                _observation_read(observation, counted)
-                for observation in sorted(
-                    observations, key=lambda o: (o.created_at, o.id)
+            "assessments": [
+                _assessment_read(assessment, counted)
+                for assessment in sorted(
+                    assessments, key=lambda a: (a.created_at, a.id)
                 )
             ],
             "queries": queries,

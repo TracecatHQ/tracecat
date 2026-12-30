@@ -259,6 +259,7 @@ async def test_get_case_triage_returns_queries_as_data(
     assert set(stored) == {
         "id",
         "hypothesis_id",
+        "intent_id",
         "title",
         "sql",
         "columns",

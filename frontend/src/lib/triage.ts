@@ -1,14 +1,73 @@
 import type {
+  AssessmentRead,
   CaseSeverity,
+  Citation,
   CitationType,
   EvidenceLevel,
   HypothesisKind,
+  HypothesisRead,
   HypothesisStatus,
   MitreTactic,
-  ObservationDirection,
-  ObservationRead,
   TriageStatus,
 } from "@/client"
+
+/** How an assessed fact bears on the case: its stance and the hypothesis kind. */
+export type ObservationDirection =
+  | "supports_malicious"
+  | "supports_benign"
+  | "refutes"
+  | "neutral"
+
+/**
+ * One fact as assessed against one hypothesis, flattened for display. The
+ * MITRE tactic and technique are the hypothesis's.
+ */
+export interface ObservationRead {
+  /** The assessment's ID. */
+  id: string
+  hypothesis_id: string
+  /** The fact's neutral statement. */
+  summary: string
+  direction: ObservationDirection
+  level: EvidenceLevel
+  mitre_tactic: MitreTactic | null
+  mitre_technique: string | null
+  citation: Citation
+  cited: boolean
+  counted: boolean
+  query_id: string | null
+  query_row_index: number | null
+}
+
+function observationDirection(
+  assessment: AssessmentRead,
+  kind: HypothesisKind
+): ObservationDirection {
+  if (assessment.stance !== "supports") {
+    return assessment.stance
+  }
+  return kind === "benign" ? "supports_benign" : "supports_malicious"
+}
+
+/** The facts assessed against a hypothesis, flattened for display. */
+export function hypothesisObservations(
+  hypothesis: HypothesisRead
+): ObservationRead[] {
+  return (hypothesis.assessments ?? []).map((assessment) => ({
+    id: assessment.id,
+    hypothesis_id: assessment.hypothesis_id,
+    summary: assessment.fact.statement,
+    direction: observationDirection(assessment, hypothesis.kind),
+    level: assessment.level,
+    mitre_tactic: hypothesis.mitre_tactic,
+    mitre_technique: hypothesis.mitre_technique,
+    citation: assessment.fact.citation,
+    cited: assessment.fact.cited,
+    counted: assessment.counted ?? false,
+    query_id: assessment.fact.query_id ?? null,
+    query_row_index: assessment.fact.query_row_index ?? null,
+  }))
+}
 
 /** Basis points in 100%. Triage probabilities are integers from 0 to this. */
 export const BPS_SCALE = 10_000
@@ -89,6 +148,8 @@ export const OBSERVATION_DIRECTION_LABELS: Record<
 > = {
   supports_malicious: "Supports malicious",
   supports_benign: "Supports benign",
+  refutes: "Refutes hypothesis",
+  neutral: "Neutral",
 }
 
 /** Display labels for where an observation's evidence lives. */
@@ -174,6 +235,12 @@ export function uncountedReason(
   }
   if (!observation.cited) {
     return "Not counted: no cited evidence"
+  }
+  if (
+    observation.direction === "refutes" ||
+    observation.direction === "neutral"
+  ) {
+    return "Not counted: only support moves the score"
   }
   const duplicate = siblings.some(
     (other) =>
