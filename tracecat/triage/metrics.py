@@ -35,10 +35,11 @@ from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.constants import (
     BPS_SCALE,
+    TRIAGE_EVAL_ERROR_MAX_CHARS,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
 )
-from tracecat.triage.enums import TriageEvalOutcome
+from tracecat.triage.enums import TriageEvalOutcome, TriageStatus
 from tracecat.triage.schemas import (
     TriageEvalBucket,
     TriageEvalMetricsRead,
@@ -389,9 +390,11 @@ class TriageMetricsService(BaseWorkspaceService):
         end: datetime | None = None,
         filters: TriageEvalFilters | None = None,
     ) -> TriageEvalPage:
-        """A page of scored cases, newest first, each with its engine and final verdict.
+        """A page of triaged cases, newest first, each with its engine and final verdict.
 
-        ``total`` counts every scored case matching the range and the filters.
+        Lists scored cases and cases whose run failed before scoring; the
+        metrics count only the scored ones. ``total`` counts every listed case
+        matching the range and the filters.
 
         Raises:
             PaginationError: The cursor is not valid for this list.
@@ -424,7 +427,10 @@ class TriageMetricsService(BaseWorkspaceService):
             .outerjoin(analyst, analyst.c.case_id == Case.id)
             .where(
                 Case.workspace_id == self.workspace_id,
-                CaseTriage.engine_verdict.is_not(None),
+                sa.or_(
+                    CaseTriage.engine_verdict.is_not(None),
+                    CaseTriage.status == TriageStatus.FAILED.value,
+                ),
                 *_created_between(start, end),
                 *_filter_conditions(filters or TriageEvalFilters(), analyst),
             )
@@ -460,6 +466,8 @@ def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
             "case_summary": case.summary,
             "severity": case.severity,
             "case_status": case.status,
+            "triage_status": triage.status,
+            "triage_error": _eval_error(triage),
             "engine_verdict": triage.engine_verdict,
             "confidence_bps": triage.confidence_bps,
             "final_verdict": case.verdict,
@@ -475,6 +483,14 @@ def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
             ),
         }
     )
+
+
+def _eval_error(triage: CaseTriage) -> str | None:
+    if triage.status != TriageStatus.FAILED.value or not triage.error:
+        return None
+    if len(triage.error) <= TRIAGE_EVAL_ERROR_MAX_CHARS:
+        return triage.error
+    return triage.error[: TRIAGE_EVAL_ERROR_MAX_CHARS - 1] + "\u2026"
 
 
 def _seconds_between(start: datetime | None, end: datetime | None) -> int | None:

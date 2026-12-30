@@ -79,7 +79,6 @@ import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const DEFAULT_LIMIT = 50
-const FAILED_LOOKUP_LIMIT = 200
 
 const COLUMNS = [
   "Case",
@@ -196,18 +195,6 @@ export function EvalsView() {
       limit,
       cursor,
     })
-  // Rows carry no run status, so the failed runs of the range are read
-  // separately to keep their stale verdict out of the table.
-  const { evalsPage: failedPage } = useCaseTriageEvals({
-    workspaceId,
-    range,
-    filters: { ...NO_FILTERS, triageStatus: ["failed"] },
-    limit: FAILED_LOOKUP_LIMIT,
-    cursor: null,
-  })
-  const failedCaseIds = new Set(
-    failedPage?.items.map((item) => item.case_id) ?? []
-  )
   function changeFilters(next: Partial<TriageEvalFilters>) {
     setFilters((current) => ({ ...current, ...next }))
     setCursors([null])
@@ -337,7 +324,6 @@ export function EvalsView() {
                 key={row.case_id}
                 row={row}
                 workspaceId={workspaceId}
-                failed={failedCaseIds.has(row.case_id)}
                 overriddenBy={
                   row.overridden_by
                     ? (memberNames.get(row.overridden_by) ?? null)
@@ -474,13 +460,10 @@ export function EvalsView() {
 function EvalRow({
   row,
   workspaceId,
-  failed,
   overriddenBy,
 }: {
   row: TriageEvalRowRead
   workspaceId: string
-  /** The triage run failed, so it has no verdict, confidence or timing to show. */
-  failed: boolean
   /** Name of the analyst who changed the verdict, when it is known. */
   overriddenBy: string | null
 }) {
@@ -488,6 +471,8 @@ function EvalRow({
     "whitespace-nowrap py-2 text-xs",
     PAGE_TABLE_CELL_GUTTER_CLASS
   )
+  // A failed run has no verdict, confidence or timing to show.
+  const failed = row.triage_status === "failed"
   const severity = SEVERITIES[row.severity]
   const SeverityIcon = severity.icon
   return (
@@ -514,7 +499,12 @@ function EvalRow({
       </TableCell>
       <TableCell className={cellClass}>
         {failed ? (
-          <span className="text-destructive">Triage failed</span>
+          <span
+            className="text-destructive"
+            title={row.triage_error ?? undefined}
+          >
+            Triage failed
+          </span>
         ) : (
           <span className="flex items-center gap-2">
             <VerdictLabel verdict={row.engine_verdict} />

@@ -71,3 +71,6 @@ MAX_QUERY_COLUMNS: Final = 100
 MAX_QUERY_TITLE_CHARS: Final = 200
 MAX_QUERY_SQL_CHARS: Final = 20_000
 MAX_QUERY_ERROR_CHARS: Final = 2_000
+
+TRIAGE_EVAL_ERROR_MAX_CHARS: Final = 300
+"""Longest run error shown on an evals row."""

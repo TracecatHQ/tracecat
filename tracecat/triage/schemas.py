@@ -331,6 +331,9 @@ class TriageEvalRowRead(Schema):
     case_summary: str
     severity: CaseSeverity
     case_status: CaseStatus
+    triage_status: TriageStatus
+    triage_error: str | None
+    """Why the last run failed, shortened; null unless it failed."""
     engine_verdict: CaseVerdict | None
     confidence_bps: Bps | None
     final_verdict: CaseVerdict | None
@@ -345,6 +348,6 @@ class TriageEvalRowRead(Schema):
 
 
 class TriageEvalPage(Page[TriageEvalRowRead]):
-    """A page of scored cases with the number of cases matching the filters."""
+    """A page of scored or failed cases with the number matching the filters."""
 
     total: int = Field(default=0)

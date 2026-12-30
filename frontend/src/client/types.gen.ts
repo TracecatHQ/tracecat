@@ -17983,7 +17983,7 @@ export type TriageEvalOutcome =
   | "not_reviewed"
 
 /**
- * A page of scored cases with the number of cases matching the filters.
+ * A page of scored or failed cases with the number matching the filters.
  */
 export type TriageEvalPage = {
   items: Array<TriageEvalRowRead>
@@ -18004,6 +18004,8 @@ export type TriageEvalRowRead = {
   case_summary: string
   severity: CaseSeverity
   case_status: CaseStatus
+  triage_status: TriageStatus
+  triage_error: string | null
   engine_verdict: CaseVerdict | null
   confidence_bps: Bps | null
   final_verdict: CaseVerdict | null

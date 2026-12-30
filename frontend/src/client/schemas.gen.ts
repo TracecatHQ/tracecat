@@ -56834,7 +56834,7 @@ export const $TriageEvalPage = {
   required: ["items"],
   title: "TriageEvalPage",
   description:
-    "A page of scored cases with the number of cases matching the filters.",
+    "A page of scored or failed cases with the number matching the filters.",
 } as const
 
 export const $TriageEvalRowRead = {
@@ -56857,6 +56857,20 @@ export const $TriageEvalRowRead = {
     },
     case_status: {
       $ref: "#/components/schemas/CaseStatus",
+    },
+    triage_status: {
+      $ref: "#/components/schemas/TriageStatus",
+    },
+    triage_error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Triage Error",
     },
     engine_verdict: {
       anyOf: [
@@ -56959,6 +56973,8 @@ export const $TriageEvalRowRead = {
     "case_summary",
     "severity",
     "case_status",
+    "triage_status",
+    "triage_error",
     "engine_verdict",
     "confidence_bps",
     "final_verdict",

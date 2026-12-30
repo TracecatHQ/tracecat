@@ -80,7 +80,7 @@ from tracecat.triage.agent.tools import (
     UPDATE_CASE_TOOL,
     _ExecuteSqlParams,
 )
-from tracecat.triage.constants import MAX_QUERY_ROWS
+from tracecat.triage.constants import MAX_QUERY_ROWS, TRIAGE_EVAL_ERROR_MAX_CHARS
 from tracecat.triage.enums import (
     HypothesisKind,
     HypothesisSource,
@@ -461,8 +461,34 @@ async def test_failed_run_that_never_scored_reports_no_verdict(
     rows = await metrics.list_eval_rows(
         PageParams(limit=10), filters=TriageEvalFilters(status=(TriageStatus.FAILED,))
     )
-    assert rows.items == []
-    assert rows.total == 0
+    # The table still lists the failed run, with its status and no score.
+    assert rows.total == 1
+    (row,) = rows.items
+    assert row.case_id == case.id
+    assert row.triage_status is TriageStatus.FAILED
+    assert row.triage_error == "model provider rejected the API key"
+    assert row.engine_verdict is None
+    assert row.confidence_bps is None
+    assert row.time_to_verdict_seconds is None
+    unfiltered = await metrics.list_eval_rows(PageParams(limit=10))
+    assert [item.case_id for item in unfiltered.items] == [case.id]
+    completed = await metrics.list_eval_rows(
+        PageParams(limit=10),
+        filters=TriageEvalFilters(status=(TriageStatus.COMPLETED,)),
+    )
+    assert completed.items == [] and completed.total == 0
+
+    long_error = "x" * (TRIAGE_EVAL_ERROR_MAX_CHARS + 50)
+    await session.execute(
+        sa.update(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .values(error=long_error)
+    )
+    await session.commit()
+    (row,) = (await metrics.list_eval_rows(PageParams(limit=10))).items
+    assert row.triage_error is not None
+    assert len(row.triage_error) == TRIAGE_EVAL_ERROR_MAX_CHARS
+    assert row.triage_error.endswith("\u2026")
 
 
 async def test_failed_rerun_keeps_the_last_score(

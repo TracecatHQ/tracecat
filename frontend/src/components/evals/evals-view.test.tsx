@@ -99,6 +99,8 @@ const ROW = {
   case_summary: "Suspicious sign-in",
   severity: "high",
   case_status: "closed",
+  triage_status: "completed",
+  triage_error: null,
   engine_verdict: "false_positive",
   confidence_bps: 9480,
   final_verdict: "true_positive",
@@ -131,23 +133,16 @@ beforeEach(() => {
     auto_closed: 6,
     verdict_upheld: 5,
   })
-  mockEvalRows([ROW], [])
+  mockEvalRows([ROW])
 })
 
-/** The list of the table, and the separate lookup of failed runs. */
-function mockEvalRows(rows: unknown[], failed: unknown[]) {
-  mockEvals.mockImplementation(
-    ({ filters }) =>
-      ({
-        evalsPage: {
-          items: filters.triageStatus.includes("failed") ? failed : rows,
-          next_cursor: null,
-        },
-        evalsIsLoading: false,
-        evalsIsFetching: false,
-        evalsError: null,
-      }) as unknown as ReturnType<typeof useCaseTriageEvals>
-  )
+function mockEvalRows(rows: unknown[]) {
+  mockEvals.mockReturnValue({
+    evalsPage: { items: rows, next_cursor: null },
+    evalsIsLoading: false,
+    evalsIsFetching: false,
+    evalsError: null,
+  } as unknown as ReturnType<typeof useCaseTriageEvals>)
 }
 
 describe("EvalsView", () => {
@@ -262,10 +257,21 @@ describe("EvalsView", () => {
   })
 
   it("shows a failed run without its verdict, confidence or timing", () => {
-    mockEvalRows([ROW], [ROW])
+    mockEvalRows([
+      {
+        ...ROW,
+        triage_status: "failed",
+        triage_error: "model provider rejected the API key",
+      },
+    ])
     render(<EvalsView />)
     const table = within(screen.getByRole("table"))
-    expect(table.getByText("Triage failed")).toBeInTheDocument()
+    expect(table.getByText("Triage failed")).toHaveAttribute(
+      "title",
+      "model provider rejected the API key"
+    )
+    // The status comes from the row: the table makes one request.
+    expect(mockEvals).toHaveBeenCalledTimes(1)
     expect(table.queryByText("94.8%")).not.toBeInTheDocument()
     expect(table.queryByText("1m 42s")).not.toBeInTheDocument()
   })
