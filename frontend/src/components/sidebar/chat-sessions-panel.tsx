@@ -373,11 +373,18 @@ export function ChatSessionsPanel({
           <SidebarMenu>
             {sessions.map((session) => (
               <RowMenuTarget key={session.id}>
-                <SidebarMenuItem className="flex items-center">
+                <SidebarMenuItem>
                   <SidebarMenuButton
                     asChild
                     isActive={session.id === activeChatId}
-                    className="min-w-0 flex-1 text-xs"
+                    className={cn(
+                      "text-xs",
+                      // The menu button sits inside the row: highlight the row
+                      // with it, and make room for it while it shows.
+                      "group-hover/menu-item:bg-sidebar-accent group-hover/menu-item:pr-8 group-hover/menu-item:text-sidebar-accent-foreground",
+                      "group-has-[button:focus-visible]/menu-item:bg-sidebar-accent group-has-[button:focus-visible]/menu-item:pr-8",
+                      "group-has-[button[data-state=open]]/menu-item:bg-sidebar-accent group-has-[button[data-state=open]]/menu-item:pr-8"
+                    )}
                   >
                     <Link href={`${chatPath}/${session.id}`}>
                       <span
@@ -404,7 +411,7 @@ export function ChatSessionsPanel({
                     </Link>
                   </SidebarMenuButton>
                   <RowMenu>
-                    <RowMenuButton className="shrink-0 opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+                    <RowMenuButton className="absolute right-0.5 top-0 opacity-0 hover:bg-transparent group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
                     <RowMenuContent>
                       <RowMenuItem asChild>
                         <Link href={`${chatPath}/${session.id}`}>
