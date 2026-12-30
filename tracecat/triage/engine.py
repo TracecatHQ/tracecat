@@ -45,9 +45,10 @@ class ScoringObservation:
 class ScoreResult:
     prior_bps: int
     posterior_bps: int
-    confidence_bps: int
-    """Probability the verdict is right: the posterior for malicious-leaning
-    verdicts, its complement for benign-leaning ones."""
+    confidence_bps: int | None
+    """Probability the verdict is right: the posterior for a malicious verdict,
+    its complement for a benign one. None while the engine is undecided
+    (unknown or suspicious); ``posterior_bps`` is the chance of malicious."""
     verdict: CaseVerdict
     counted_ids: frozenset[uuid.UUID]
     """Observations that moved the score."""
@@ -92,10 +93,15 @@ def verdict_for(posterior_bps: int) -> CaseVerdict:
     return VERDICT_UNDECIDED
 
 
-def confidence_for(posterior_bps: int) -> int:
-    if posterior_bps >= SUSPICIOUS_THRESHOLD_BPS:
+def confidence_for(
+    posterior_bps: int, *, benign_threshold_bps: int = BENIGN_THRESHOLD_BPS
+) -> int | None:
+    """Probability of the verdict this posterior gives, or None if undecided."""
+    if posterior_bps >= MALICIOUS_THRESHOLD_BPS:
         return posterior_bps
-    return BPS_SCALE - posterior_bps
+    if posterior_bps <= benign_threshold_bps:
+        return BPS_SCALE - posterior_bps
+    return None
 
 
 def _strength(obs: ScoringObservation) -> float:

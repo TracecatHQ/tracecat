@@ -49,11 +49,11 @@ def test_validate_mitre() -> None:
 
 def test_list_mitre_catalog_filters() -> None:
     full = list_mitre_catalog()
-    assert len(full.tactics) == 14
+    assert len(full.tactics) == len(MitreTactic) == 15
     assert [t.id for t in full.techniques] == sorted(t.id for t in full.techniques)
 
     impact = list_mitre_catalog(tactic=MitreTactic.IMPACT)
-    assert len(impact.tactics) == 14
+    assert len(impact.tactics) == 15
     assert impact.techniques
     assert all(MitreTactic.IMPACT in t.tactics for t in impact.techniques)
 

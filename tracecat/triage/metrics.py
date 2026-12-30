@@ -237,7 +237,7 @@ def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
         _count(CaseTriage.auto_closed.is_(True)).label("auto_closed"),
         _count(decided).label("agent_verdict"),
         _count(sa.and_(decided, overridden)).label("agent_verdict_overridden"),
-        sa.func.avg(CaseTriage.confidence_bps).label("mean_confidence"),
+        sa.func.avg(CaseTriage.confidence_bps).filter(decided).label("mean_confidence"),
         sa.func.percentile_cont(0.5)
         .within_group(_time_to_verdict_seconds())
         .label("median_time_to_verdict"),

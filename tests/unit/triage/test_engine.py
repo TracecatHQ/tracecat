@@ -33,7 +33,7 @@ def test_no_observations_returns_prior() -> None:
     result = score(1_000, [])
     assert result.posterior_bps == 1_000
     assert result.verdict is CaseVerdict.UNKNOWN
-    assert result.confidence_bps == 9_000
+    assert result.confidence_bps is None
     assert result.counted_ids == frozenset()
 
 
@@ -91,7 +91,8 @@ def test_opposing_observations_in_one_tactic_cancel() -> None:
 def test_one_decisive_observation(prior_bps: int, posterior_bps: int) -> None:
     result = score(prior_bps, [obs(level=EvidenceLevel.DECISIVE)])
     assert result.posterior_bps == posterior_bps
-    assert result.confidence_bps == posterior_bps
+    decided = result.verdict is CaseVerdict.TRUE_POSITIVE
+    assert result.confidence_bps == (posterior_bps if decided else None)
 
 
 def test_decisive_benign_observation_uses_the_reciprocal() -> None:
@@ -152,14 +153,17 @@ def test_result_is_order_independent() -> None:
     ("bps", "verdict", "confidence"),
     [
         (9_000, CaseVerdict.TRUE_POSITIVE, 9_000),
-        (8_999, CaseVerdict.SUSPICIOUS, 8_999),
-        (5_000, CaseVerdict.SUSPICIOUS, 5_000),
-        (4_999, CaseVerdict.UNKNOWN, 5_001),
-        (101, CaseVerdict.UNKNOWN, 9_899),
+        (9_999, CaseVerdict.TRUE_POSITIVE, 9_999),
+        # Undecided verdicts have no confidence.
+        (8_999, CaseVerdict.SUSPICIOUS, None),
+        (5_000, CaseVerdict.SUSPICIOUS, None),
+        (4_999, CaseVerdict.UNKNOWN, None),
+        (101, CaseVerdict.UNKNOWN, None),
         (100, CaseVerdict.BENIGN, 9_900),
+        (1, CaseVerdict.BENIGN, 9_999),
     ],
 )
-def test_verdict_bands(bps: int, verdict: CaseVerdict, confidence: int) -> None:
+def test_verdict_bands(bps: int, verdict: CaseVerdict, confidence: int | None) -> None:
     assert engine.verdict_for(bps) is verdict
     assert engine.confidence_for(bps) == confidence
 
