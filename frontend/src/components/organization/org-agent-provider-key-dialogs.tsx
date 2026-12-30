@@ -132,6 +132,7 @@ export function ProviderKeyDialog({
     } else {
       // Blank values keep the stored ones, so an all-blank form with nothing removed only renames.
       const keepsValues =
+        !repairing &&
         authMethod === providerKey.auth_method &&
         Object.values(credentials).every((value) => !value) &&
         providerKey.credential_keys.every((key) => key in credentials)

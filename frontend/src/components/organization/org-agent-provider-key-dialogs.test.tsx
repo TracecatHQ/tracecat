@@ -115,6 +115,27 @@ describe("ProviderKeyDialog", () => {
     })
   })
 
+  it("never treats an all-blank repair as a rename", async () => {
+    mockSubmitted = {
+      ...SUBMITTED,
+      credentials: { MISTRAL_API_KEY: "", MISTRAL_API_BASE: "" },
+    }
+    renderDialog(true)
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+
+    await waitFor(() =>
+      expect(mockUpdateKey).toHaveBeenCalledWith({
+        keyId: "key-1",
+        requestBody: {
+          name: "SOC key",
+          auth_method: "api_key",
+          credentials: {},
+        },
+      })
+    )
+  })
+
   it("edits with blank values so the stored ones are kept", async () => {
     renderDialog(false)
     fireEvent.click(screen.getByRole("button", { name: "Submit" }))
