@@ -407,7 +407,9 @@ class CaseExporter(BaseWorkspaceService):
     ) -> None:
         """Copy attachment bytes once per content hash, verifying each copy."""
         file_ids = [row["file_id"] for row in attachments]
-        files = await self.session.scalars(select(File).where(File.id.in_(file_ids)))
+        files = await self.session.scalars(
+            select(File).where(File.id.in_(file_ids), File.deleted_at.is_(None))
+        )
         keys = {file.id: attachment_storage_key(file) for file in files.all()}
         for row in attachments:
             sha256 = row["sha256"]
