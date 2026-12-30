@@ -6,6 +6,7 @@ import asyncio
 import logging
 import sys
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import mcp.types as mt
@@ -20,17 +21,31 @@ from fastmcp.server.middleware.rate_limiting import (
     RateLimitingMiddleware,
 )
 from fastmcp.tools import ToolResult
+from fastmcp.tools.base import Tool
 
+from tracecat import config
 from tracecat.contexts import ctx_request_audit
+from tracecat.db.engine import get_async_session_auth_context_manager
 from tracecat.logger import logger
 from tracecat.mcp.access.service import record_mcp_client_connection
-from tracecat.mcp.auth import get_email_claim, get_token_identity
+from tracecat.mcp.auth import (
+    get_email_claim,
+    get_token_identity,
+    list_organization_ids_for_request,
+)
 from tracecat.mcp.config import (
     TRACECAT_MCP__MAX_INPUT_SIZE_BYTES,
     TRACECAT_MCP__TOOL_TIMEOUT_SECONDS,
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_CLIENT_ID_PREFIX
 from tracecat.middleware.request import build_request_audit_context
+from tracecat.tiers.access import (
+    get_default_enabled_entitlements,
+    get_org_enabled_entitlements,
+)
+from tracecat.tiers.enums import Entitlement
+
+MCP_TOOL_ENTITLEMENT_META_KEY = "entitlement"
 
 
 class MCPErrorHandlingMiddleware(ErrorHandlingMiddleware):
@@ -149,13 +164,13 @@ class MCPInputSizeLimitMiddleware(Middleware):
 
 
 class MCPRequestAuditMiddleware(Middleware):
-    """Attribute audit events from tool calls with the client's IP and user agent."""
+    """Attribute MCP requests with the client's IP and user agent."""
 
-    async def on_call_tool(
+    async def _run_with_audit_context[TParams, TResult](
         self,
-        context: MiddlewareContext[mt.CallToolRequestParams],
-        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
-    ) -> ToolResult:
+        context: MiddlewareContext[TParams],
+        call_next: CallNext[TParams, TResult],
+    ) -> TResult:
         try:
             audit_context = build_request_audit_context(get_http_request())
         except Exception:
@@ -166,6 +181,20 @@ class MCPRequestAuditMiddleware(Middleware):
             return await call_next(context)
         finally:
             ctx_request_audit.reset(token)
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        return await self._run_with_audit_context(context, call_next)
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        return await self._run_with_audit_context(context, call_next)
 
 
 class MCPTimeoutMiddleware(Middleware):
@@ -302,3 +331,117 @@ class MCPRateLimitingMiddleware(RateLimitingMiddleware):
             )
             raise RateLimitError(f"Rate limit exceeded for client: {client_id}")
         return await call_next(context)
+
+
+def _extract_tool_entitlement(tool: Tool) -> tuple[bool, Entitlement | None]:
+    """Return ``(declared, entitlement)`` from ``tool.meta``.
+
+    Tools without ``MCP_TOOL_ENTITLEMENT_META_KEY`` return ``(False, None)``
+    and pass through untouched. Any declared value (including ``None``) that is
+    not a valid ``Entitlement`` returns ``(True, None)`` so the middleware
+    fails closed and hides the tool.
+    """
+    meta = tool.meta
+    if not meta or MCP_TOOL_ENTITLEMENT_META_KEY not in meta:
+        return False, None
+    raw = meta[MCP_TOOL_ENTITLEMENT_META_KEY]
+    if isinstance(raw, Entitlement):
+        return True, raw
+    if isinstance(raw, str):
+        try:
+            return True, Entitlement(raw)
+        except ValueError:
+            pass
+    logger.warning(
+        "Hiding MCP tool with unrecognized entitlement metadata",
+        tool=tool.name,
+        entitlement_type=type(raw).__name__,
+    )
+    return True, None
+
+
+async def _resolve_caller_entitlements(required: set[str]) -> frozenset[str]:
+    """Resolve the union of enabled entitlements across the caller's organizations.
+
+    Performs at most one entitlement lookup per unique accessible organization
+    and fails closed (returns an empty set) on missing caller context or any
+    lookup failure.
+    """
+    if not config.TRACECAT__EE_MULTI_TENANT:
+        try:
+            identity = get_token_identity()
+        except Exception as exc:
+            logger.warning(
+                "Hiding entitlement-gated MCP tools: caller identity lookup failed",
+                error_type=type(exc).__name__,
+            )
+            return frozenset()
+        if identity.user_id is None:
+            return frozenset()
+        return get_default_enabled_entitlements()
+
+    try:
+        org_ids = await list_organization_ids_for_request()
+    except Exception as exc:
+        logger.warning(
+            "Hiding entitlement-gated MCP tools: caller organization lookup failed",
+            error_type=type(exc).__name__,
+        )
+        return frozenset()
+
+    unique_org_ids = list(dict.fromkeys(org_ids))
+    if not unique_org_ids:
+        return frozenset()
+
+    enabled: set[str] = set()
+    try:
+        async with get_async_session_auth_context_manager() as auth_session:
+            for org_id in unique_org_ids:
+                org_entitlements = await get_org_enabled_entitlements(
+                    auth_session, org_id
+                )
+                enabled.update(org_entitlements)
+                if required.issubset(enabled):
+                    break
+    except Exception as exc:
+        logger.warning(
+            "Hiding entitlement-gated MCP tools: entitlement lookup failed",
+            error_type=type(exc).__name__,
+        )
+        return frozenset()
+
+    return frozenset(enabled)
+
+
+class MCPEntitlementListMiddleware(Middleware):
+    """Hide tools carrying entitlement metadata when no accessible org has it.
+
+    Only tools that declare ``meta[MCP_TOOL_ENTITLEMENT_META_KEY]`` are
+    filtered; undeclared tools remain unchanged in count and order. Direct
+    ``tools/call`` enforcement is unchanged.
+    """
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        tools = await call_next(context)
+        declared = [(tool, *_extract_tool_entitlement(tool)) for tool in tools]
+        if not any(has_decl for _, has_decl, _ in declared):
+            return tools
+
+        required = {
+            entitlement.value
+            for _, has_decl, entitlement in declared
+            if has_decl and entitlement is not None
+        }
+        caller_entitlements = (
+            await _resolve_caller_entitlements(required) if required else frozenset()
+        )
+        return [
+            tool
+            for tool, has_decl, entitlement in declared
+            if not has_decl
+            or (entitlement is not None and entitlement.value in caller_entitlements)
+        ]
