@@ -9,4 +9,4 @@ log_source: windows / application
 false_positives:
 - Some software piracy tools (key generators, cracks) are classified as hack tools
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/builtin/application/Other/win_av_relevant_match.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/application/Other/win_av_relevant_match.yml

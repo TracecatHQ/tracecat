@@ -8,4 +8,4 @@ log_source: okta / okta
 false_positives:
 - If a MFA reset or deactivated was performed by a system administrator.
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/identity/okta/okta_mfa_reset_or_deactivated.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/identity/okta/okta_mfa_reset_or_deactivated.yml

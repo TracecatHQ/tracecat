@@ -8,4 +8,4 @@ log_source: windows / wmi_event
 false_positives:
 - Exclude legitimate (vetted) use of WMI event subscription in your network
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/wmi_event/sysmon_wmi_event_subscription.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/wmi_event/sysmon_wmi_event_subscription.yml

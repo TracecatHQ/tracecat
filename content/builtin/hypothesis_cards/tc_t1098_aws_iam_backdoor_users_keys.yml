@@ -12,4 +12,4 @@ false_positives:
   user naming)
 - AWS API keys legitimate exchange workflows
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/cloud/aws/cloudtrail/aws_iam_backdoor_users_keys.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/cloud/aws/cloudtrail/aws_iam_backdoor_users_keys.yml

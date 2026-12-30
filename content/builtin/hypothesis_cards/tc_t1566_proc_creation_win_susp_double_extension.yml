@@ -9,4 +9,4 @@ mitre_technique: T1566
 log_source: windows / process_creation
 false_positives: []
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_susp_double_extension.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_susp_double_extension.yml

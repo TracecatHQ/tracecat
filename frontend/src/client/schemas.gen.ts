@@ -35759,7 +35759,8 @@ export const $MitreTactic = {
     "execution",
     "persistence",
     "privilege_escalation",
-    "defense_evasion",
+    "stealth",
+    "defense_impairment",
     "credential_access",
     "discovery",
     "lateral_movement",
@@ -35769,7 +35770,7 @@ export const $MitreTactic = {
     "impact",
   ],
   title: "MitreTactic",
-  description: "The 14 MITRE ATT&CK Enterprise tactics, by Sigma tag name.",
+  description: "The 15 MITRE ATT&CK Enterprise tactics, by Sigma tag name.",
 } as const
 
 export const $MitreTacticRead = {

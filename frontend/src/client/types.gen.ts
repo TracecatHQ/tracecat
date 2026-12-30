@@ -11317,7 +11317,7 @@ export type MitreCatalogRead = {
 }
 
 /**
- * The 14 MITRE ATT&CK Enterprise tactics, by Sigma tag name.
+ * The 15 MITRE ATT&CK Enterprise tactics, by Sigma tag name.
  */
 export type MitreTactic =
   | "reconnaissance"
@@ -11326,7 +11326,8 @@ export type MitreTactic =
   | "execution"
   | "persistence"
   | "privilege_escalation"
-  | "defense_evasion"
+  | "stealth"
+  | "defense_impairment"
   | "credential_access"
   | "discovery"
   | "lateral_movement"

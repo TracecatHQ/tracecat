@@ -9,4 +9,4 @@ log_source: azure / riskdetection
 false_positives:
 - A legitimate forwarding rule.
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/cloud/azure/identity_protection/azure_identity_protection_inbox_forwarding_rule.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/cloud/azure/identity_protection/azure_identity_protection_inbox_forwarding_rule.yml

@@ -7,4 +7,4 @@ mitre_technique: T1048
 log_source: dns
 false_positives: []
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/network/dns/net_dns_susp_b64_queries.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/network/dns/net_dns_susp_b64_queries.yml

@@ -1,5 +1,5 @@
 slug: tc_t1486_av_ransomware
-title: Antivirus Ransomware Detection
+title: Antivirus - Ransomware Signature
 description: Detects a highly relevant Antivirus alert that reports ransomware. This event
   must not be ignored just because the AV has blocked the malware but investigate, how it
   came there in the first place.
@@ -9,4 +9,4 @@ mitre_technique: T1486
 log_source: antivirus
 false_positives: []
 level: critical
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/category/antivirus/av_ransomware.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/category/antivirus/av_ransomware.yml

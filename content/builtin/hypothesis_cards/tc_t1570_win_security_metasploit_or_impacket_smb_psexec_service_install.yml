@@ -10,4 +10,4 @@ false_positives:
 - Possible, different agents with a 8 character binary and a 4, 8 or 16 character service
   name
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/builtin/security/win_security_metasploit_or_impacket_smb_psexec_service_install.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/security/win_security_metasploit_or_impacket_smb_psexec_service_install.yml

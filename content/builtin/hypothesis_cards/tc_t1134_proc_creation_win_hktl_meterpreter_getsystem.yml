@@ -10,4 +10,4 @@ false_positives:
 - Commandlines containing components like cmd accidentally
 - Jobs and services started with cmd
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_hktl_meterpreter_getsystem.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_hktl_meterpreter_getsystem.yml

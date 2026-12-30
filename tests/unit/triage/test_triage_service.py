@@ -586,7 +586,7 @@ async def test_same_citation_and_same_tactic_count_once(
     )
     other_tactic = await triage.add_observation(
         hypothesis.id,
-        _observation("$.registry", tactic=MitreTactic.DEFENSE_EVASION),
+        _observation("$.registry", tactic=MitreTactic.STEALTH),
     )
 
     read = await triage.recompute(case.id)

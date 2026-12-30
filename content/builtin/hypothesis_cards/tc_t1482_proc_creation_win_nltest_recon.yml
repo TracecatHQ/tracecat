@@ -8,4 +8,4 @@ log_source: windows / process_creation
 false_positives:
 - Legitimate administration use but user and host must be investigated
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_nltest_recon.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_nltest_recon.yml

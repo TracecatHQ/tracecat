@@ -81,7 +81,7 @@ class HypothesisCardSource(StrEnum):
 
 
 class MitreTactic(StrEnum):
-    """The 14 MITRE ATT&CK Enterprise tactics, by Sigma tag name."""
+    """The 15 MITRE ATT&CK Enterprise tactics, by Sigma tag name."""
 
     RECONNAISSANCE = "reconnaissance"
     RESOURCE_DEVELOPMENT = "resource_development"
@@ -89,7 +89,8 @@ class MitreTactic(StrEnum):
     EXECUTION = "execution"
     PERSISTENCE = "persistence"
     PRIVILEGE_ESCALATION = "privilege_escalation"
-    DEFENSE_EVASION = "defense_evasion"
+    STEALTH = "stealth"
+    DEFENSE_IMPAIRMENT = "defense_impairment"
     CREDENTIAL_ACCESS = "credential_access"
     DISCOVERY = "discovery"
     LATERAL_MOVEMENT = "lateral_movement"

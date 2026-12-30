@@ -11,4 +11,4 @@ false_positives:
 - Legitimate administrator sets up autorun keys for legitimate reasons.
 - Discord
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_reg_add_run_key.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_reg_add_run_key.yml

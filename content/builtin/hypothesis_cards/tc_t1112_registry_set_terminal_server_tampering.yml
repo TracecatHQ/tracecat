@@ -13,11 +13,11 @@ description: 'Detects tampering of RDP Terminal Service/Server sensitive setting
   DLL to be loaded by the Terminal Services service. - SecurityLayer: Specifies the security
   layer used for RDP connections.'
 kind: malicious
-mitre_tactic: defense_evasion
+mitre_tactic: defense_impairment
 mitre_technique: T1112
 log_source: windows / registry_set
 false_positives:
 - Some of the keys mentioned here could be modified by an administrator while setting group
   policy (it should be investigated either way)
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/registry/registry_set/registry_set_terminal_server_tampering.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/registry/registry_set/registry_set_terminal_server_tampering.yml

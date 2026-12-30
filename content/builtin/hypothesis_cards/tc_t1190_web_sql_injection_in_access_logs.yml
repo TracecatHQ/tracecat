@@ -12,4 +12,4 @@ false_positives:
   a lot of FPs due to this think of adding more filters such as "User Agent" strings and more
   response codes
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/web/webserver_generic/web_sql_injection_in_access_logs.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/webserver_generic/web_sql_injection_in_access_logs.yml

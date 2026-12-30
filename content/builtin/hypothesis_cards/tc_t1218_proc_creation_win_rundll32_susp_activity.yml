@@ -3,10 +3,10 @@ title: Potentially Suspicious Rundll32 Activity
 description: Detects suspicious execution of rundll32, with specific calls to some DLLs with
   known LOLBIN functionalities
 kind: malicious
-mitre_tactic: defense_evasion
+mitre_tactic: stealth
 mitre_technique: T1218
 log_source: windows / process_creation
 false_positives:
 - False positives depend on scripts and administrative tools used in the monitored environment
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_rundll32_susp_activity.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_rundll32_susp_activity.yml

@@ -9,4 +9,4 @@ false_positives:
 - There are many legitimate reasons to stop a service. This rule isn't looking for any suspicious
   behaviour in particular. Filter legitimate activity accordingly
 level: low
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_net_stop_service.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_net_stop_service.yml

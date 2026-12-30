@@ -12,4 +12,4 @@ log_source: windows / security
 false_positives:
 - Legacy applications.
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/builtin/security/win_security_kerberoasting_activity.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/security/win_security_kerberoasting_activity.yml

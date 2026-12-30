@@ -8,4 +8,4 @@ log_source: proxy
 false_positives:
 - Expected if you legitimately use the Advanced IP or Port Scanner utilities in your environement.
 level: medium
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/web/proxy_generic/proxy_pua_advanced_ip_scanner_update_check.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/proxy_generic/proxy_pua_advanced_ip_scanner_update_check.yml

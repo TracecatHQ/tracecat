@@ -10,4 +10,4 @@ false_positives:
   reason
 - LANDesk LDClient Ivanti-PSModule (PS EncodedCommand)
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_susp_shadow_copies_deletion.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_susp_shadow_copies_deletion.yml

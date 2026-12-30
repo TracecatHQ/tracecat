@@ -1924,8 +1924,8 @@ hypothesis_cards:
 - slug: tc_t1134_proc_creation_win_hktl_meterpreter_getsystem
 - slug: tc_t1055_create_remote_thread_win_susp_uncommon_source_image
 - slug: tc_t1068_driver_load_win_vuln_drivers
-- slug: tc_t1562_win_defender_real_time_protection_disabled
-- slug: tc_t1070_proc_creation_win_susp_eventlog_clear
+- slug: tc_t1685_win_defender_real_time_protection_disabled
+- slug: tc_t1070_file_delete_win_delete_prefetch
 - slug: tc_t1218_proc_creation_win_rundll32_susp_activity
 - slug: tc_t1027_proc_creation_win_certutil_encode
 - slug: tc_t1036_proc_creation_win_susp_execution_path

@@ -5,9 +5,9 @@ runtime and never fetches ATT&CK, so air-gapped deployments work unchanged.
 Only parent techniques are kept: sub-techniques, revoked and deprecated
 techniques are dropped.
 
-The release is pinned because triage uses the 14 tactics Sigma rules are
-tagged with (``MitreTactic``). ATT&CK 19 split Defense Evasion into two
-tactics, so moving the pin past 18 also means changing that enum.
+The release is pinned because triage uses the 15 tactics Sigma rules are
+tagged with (``MitreTactic``). The script fails if the pinned release and the
+enum disagree, so a release that changes the tactics means changing the enum.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import httpx
 
 from tracecat.triage.enums import MitreTactic
 
-ATTACK_VERSION = "18.1"
+ATTACK_VERSION = "20.2"
 ATTACK_STIX_URL = (
     "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/"
     f"enterprise-attack/enterprise-attack-{ATTACK_VERSION}.json"

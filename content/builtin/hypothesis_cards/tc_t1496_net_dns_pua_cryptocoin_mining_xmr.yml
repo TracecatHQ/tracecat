@@ -8,4 +8,4 @@ log_source: dns
 false_positives:
 - Legitimate crypto coin mining
 level: high
-reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/network/dns/net_dns_pua_cryptocoin_mining_xmr.yml
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/network/dns/net_dns_pua_cryptocoin_mining_xmr.yml
