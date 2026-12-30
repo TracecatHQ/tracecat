@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import cast, exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -245,7 +246,7 @@ class CaseAttachmentService(BaseWorkspaceService):
 
         # Compute content hash for deduplication and integrity
         sha256 = self._compute_sha256(params.content)
-        # Taken before the case lock, in the same order as deletes.
+        # Before the case lock: a delete holding this waits on the case row.
         await pg_advisory_xact_lock_shared(self.session, blob_lock_key(sha256))
 
         # Serialize concurrent uploads for the same case: the limit checks below
@@ -351,9 +352,14 @@ class CaseAttachmentService(BaseWorkspaceService):
                 file.deleted_at = None
                 restored = True
             # Store the bytes again if the object is missing
-            if not await blob.file_exists(
-                self._storage_key_for(sha256), self.attachments_bucket
-            ):
+            try:
+                stored = await blob.file_exists(
+                    self._storage_key_for(sha256), self.attachments_bucket
+                )
+            except (BotoCoreError, ClientError):
+                # Writing the same bytes to the same key again is safe.
+                stored = False
+            if not stored:
                 await self._upload_to_attachments_bucket(
                     content=params.content,
                     sha256=sha256,
@@ -575,7 +581,10 @@ class CaseAttachmentService(BaseWorkspaceService):
         await self.session.commit()
 
     async def _may_delete_blob(self, file: File) -> bool:
-        """True if nothing else uses the object and no write of it is in flight."""
+        """True if nothing else uses the object and no write of it is in flight.
+
+        Takes the delete locks, held until the transaction ends.
+        """
         sha256 = file.sha256
         for key in (blob_lock_key(sha256), blob_import_lock_key(sha256)):
             if not await try_pg_advisory_xact_lock(self.session, key):

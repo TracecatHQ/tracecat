@@ -68,6 +68,7 @@ from tracecat.db.models import (
     Base,
     Case,
     CaseAgentSessionInteraction,
+    CaseAttachment,
     CaseComment,
     CaseCommentMention,
     CaseDropdownDefinition,
@@ -79,6 +80,7 @@ from tracecat.db.models import (
     CaseTask,
     CaseVersion,
     ChangeSet,
+    File,
     ManagedResource,
     OrganizationMembership,
     User,
@@ -1023,3 +1025,42 @@ async def test_bundle_cannot_set_the_columns_of_a_field_row(
     [case] = await _cases(session, target_role)
     fields = CaseFieldsService(session, target_role)
     assert (await fields.batch_get_all_fields([case.id]))[case.id]["asset"] == "host-1"
+
+
+async def test_attachment_row_without_a_hash_is_reported_as_missing(
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    source_case: Case,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    file = File(
+        workspace_id=svc_role.workspace_id,
+        sha256="a" * 64,
+        name="notes.txt",
+        content_type="text/plain",
+        size=5,
+    )
+    session.add(file)
+    await session.flush()
+    session.add(CaseAttachment(case_id=source_case.id, file_id=file.id))
+    await session.flush()
+    bundle = await _export(session, svc_role, tmp_path)
+    work = tmp_path / "import"
+    work.mkdir()
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as reader:
+        read = reader.read
+
+        def hostile(table: str, *, batch_size: int = 500) -> Iterator[list[Row]]:
+            for batch in read(table, batch_size=batch_size):
+                if table == t.CASE_ATTACHMENTS.name:
+                    for row in batch:
+                        row["sha256"] = ""
+                yield batch
+
+        monkeypatch.setattr(reader, "read", hostile)
+        report = await _import(session, target_role, reader, uuid.uuid4())
+
+    codes = [issue.code for issue in report.issues]
+    assert "attachment_bytes_missing" in codes

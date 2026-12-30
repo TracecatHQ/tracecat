@@ -7,6 +7,7 @@ from io import BytesIO
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from botocore.exceptions import ClientError
 from dotenv import dotenv_values
 from sqlalchemy import delete, text
 from sqlalchemy.exc import DBAPIError
@@ -19,7 +20,11 @@ from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases.attachments.schemas import CaseAttachmentCreate
-from tracecat.cases.attachments.service import CaseAttachmentService, blob_lock_key
+from tracecat.cases.attachments.service import (
+    CaseAttachmentService,
+    blob_import_lock_key,
+    blob_lock_key,
+)
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate
 from tracecat.cases.service import CaseEventsService, CasesService
@@ -29,6 +34,7 @@ from tracecat.db.models import Case, CaseAttachment, CaseEvent, File, Workspace
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.db.tenant_rls import enable_workspace_table_rls
 from tracecat.exceptions import TracecatAuthorizationError, TracecatException
+from tracecat.storage import blob
 from tracecat.storage.blob import ensure_bucket_exists, file_exists
 from tracecat.storage.exceptions import (
     FileExtensionError,
@@ -668,7 +674,11 @@ async def test_delete_keeps_object_another_workspace_uses(
 
 
 @pytest.mark.anyio
-async def test_delete_keeps_object_while_same_bytes_upload_in_flight(
+@pytest.mark.parametrize(
+    "lock_key", [blob_lock_key, blob_import_lock_key], ids=["upload", "import"]
+)
+async def test_delete_keeps_object_while_same_bytes_write_in_flight(
+    lock_key,
     configure_minio_for_attachments,
     test_case: tuple,
     attachments_service: CaseAttachmentService,
@@ -678,12 +688,12 @@ async def test_delete_keeps_object_while_same_bytes_upload_in_flight(
     case, _ = test_case
     created = await attachments_service.create_attachment(case, attachment_params)
 
-    # Another transaction holds the lock an upload of the same bytes takes.
+    # Another transaction holds the lock a write of the same bytes takes.
     engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
     try:
         async with AsyncSession(engine) as upload_session:
             await pg_advisory_xact_lock_shared(
-                upload_session, blob_lock_key(created.file.sha256)
+                upload_session, lock_key(created.file.sha256)
             )
             await attachments_service.delete_attachment(case, created.id)
             await upload_session.rollback()
@@ -711,3 +721,27 @@ async def test_upload_restores_missing_object_of_existing_file(
     assert again.id == created.id
     content, _, _ = await attachments_service.download_attachment(case, again.id)
     assert content == attachment_params.content
+
+
+@pytest.mark.anyio
+async def test_upload_stores_bytes_when_existence_check_fails(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+    minio_client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+    minio_client.remove_object(minio_bucket, created.storage_path)
+
+    async def fail(*_args, **_kwargs) -> bool:
+        raise ClientError({"Error": {"Code": "403"}}, "HeadObject")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(blob, "file_exists", fail)
+        await attachments_service.create_attachment(case, attachment_params)
+
+    assert await file_exists(created.storage_path, minio_bucket)
