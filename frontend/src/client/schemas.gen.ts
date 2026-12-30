@@ -17708,12 +17708,32 @@ export const $CaseTriageRead = {
       ],
       title: "Completed At",
     },
+    time_to_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Time To Verdict Seconds",
+      description:
+        "Seconds from the start of the first run to the first score.",
+    },
     hypotheses: {
       items: {
         $ref: "#/components/schemas/HypothesisRead",
       },
       type: "array",
       title: "Hypotheses",
+    },
+    queries: {
+      items: {
+        $ref: "#/components/schemas/TriageQueryRead",
+      },
+      type: "array",
+      title: "Queries",
     },
   },
   type: "object",
@@ -30985,6 +31005,13 @@ export const $HypothesisRead = {
       type: "array",
       title: "Observations",
     },
+    queries: {
+      items: {
+        $ref: "#/components/schemas/TriageQueryRead",
+      },
+      type: "array",
+      title: "Queries",
+    },
   },
   type: "object",
   required: [
@@ -37002,6 +37029,29 @@ export const $ObservationRead = {
       type: "boolean",
       title: "Counted",
       default: true,
+    },
+    query_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Query Id",
+    },
+    query_row_index: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Query Row Index",
     },
     created_at: {
       type: "string",
@@ -57093,6 +57143,104 @@ export const $TriageFunnelRead = {
   description: `Cases created in one time range at each triage stage.
 
 Every stage is a subset of the one before it.`,
+} as const
+
+export const $TriageQueryRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    hypothesis_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Hypothesis Id",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    sql: {
+      type: "string",
+      title: "Sql",
+    },
+    columns: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Columns",
+    },
+    rows: {
+      items: {
+        items: {},
+        type: "array",
+      },
+      type: "array",
+      title: "Rows",
+    },
+    row_count: {
+      type: "integer",
+      title: "Row Count",
+    },
+    truncated: {
+      type: "boolean",
+      title: "Truncated",
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    duration_ms: {
+      type: "integer",
+      title: "Duration Ms",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    cited_row_indexes: {
+      items: {
+        type: "integer",
+      },
+      type: "array",
+      title: "Cited Row Indexes",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "hypothesis_id",
+    "title",
+    "sql",
+    "columns",
+    "rows",
+    "row_count",
+    "truncated",
+    "error",
+    "duration_ms",
+    "created_at",
+  ],
+  title: "TriageQueryRead",
+  description: `One telemetry query the agent ran, with its capped result.
+
+\`\`rows\`\` is untrusted telemetry: render it as data only.`,
 } as const
 
 export const $TriageStatus = {

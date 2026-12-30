@@ -60,3 +60,14 @@ VERDICT_UNDECIDED: Final = CaseVerdict.UNKNOWN
 
 MITRE_TECHNIQUE_PATTERN: Final = r"^T\d{4}$"
 """Parent technique only; sub-techniques are truncated before storage."""
+
+MAX_QUERY_ROWS: Final = 50
+"""Rows of one telemetry query result that are stored and shown to the agent."""
+MAX_QUERY_ROWS_BYTES: Final = 64_000
+"""Serialized size the stored rows of one query stay under."""
+MAX_QUERY_CELL_CHARS: Final = 2_000
+"""Longer cell values are cut before they are stored."""
+MAX_QUERY_COLUMNS: Final = 100
+MAX_QUERY_TITLE_CHARS: Final = 200
+MAX_QUERY_SQL_CHARS: Final = 20_000
+MAX_QUERY_ERROR_CHARS: Final = 2_000
