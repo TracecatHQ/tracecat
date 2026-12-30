@@ -284,7 +284,7 @@ Caddy is the single entry point for all external traffic. It forwards requests b
 | `/s3/*` | `minio:9000` | Presigned object downloads (`GET`) and uploads (`PUT`) |
 | `/*` | `ui:3000` | Frontend (default) |
 
-Caddy forwards a `/s3/*` request only when it carries a SigV4 query signature (`X-Amz-Algorithm=AWS4-HMAC-SHA256` and `X-Amz-Signature`), uses `GET` or `PUT`, and names a bucket and an object key outside the registry bucket (`TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY`). Every other `/s3/*` request returns `404`. To manage MinIO, connect to `minio:9000` from inside the `core` network.
+Caddy forwards only presigned object requests outside the registry bucket. Every other `/s3/*` request returns `404`. To manage MinIO, connect to `minio:9000` from inside the `core` network.
 
 ### Docker networks
 

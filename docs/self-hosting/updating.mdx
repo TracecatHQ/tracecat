@@ -34,7 +34,7 @@ Updates and data migrations can be tricky business. We'd love to help on [Discor
 
     The script keeps only keys that exist in the new template.
     If you set `TRACECAT__IMAGE_TAG` in `.env`, add it back after the migration.
-    If `MINIO_ROOT_PASSWORD` is empty or still `password`, the script generates a new one and keeps any other value.
+    The script keeps your `MINIO_ROOT_PASSWORD` and generates one only when it is empty.
   </Step>
   <Step title="Update Docker Compose Configuration">
     <Warning>
@@ -82,9 +82,9 @@ Updates and data migrations can be tricky business. We'd love to help on [Discor
   </Step>
 </Steps>
 
-## Replace the MinIO password
+## Change the MinIO password
 
-Docker Compose installs created with an older `.env.example` use `MINIO_ROOT_PASSWORD=password`. `env-migration.sh` replaces it during an update. To replace it without updating, change only that value. Your stored files stay readable because MinIO reads the root password from the environment at startup.
+Docker Compose installs created before `env.sh` generated this value use `MINIO_ROOT_PASSWORD=password`. They keep working, and updating never changes the password. Replacing it with a generated value is recommended and optional. Stored files stay readable because MinIO reads the root password from the environment at startup.
 
 <Warning>
   Do not rerun `env.sh` to get a new password. It rewrites the whole `.env`, including `TRACECAT__DB_ENCRYPTION_KEY`, and a new key makes your stored secrets unreadable.

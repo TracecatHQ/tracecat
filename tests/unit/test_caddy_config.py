@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -108,18 +111,13 @@ def test_storage_route_forwards_only_presigned_object_requests() -> None:
     assert "respond 404" in route.split("handle @storage_presigned {")[1]
 
 
-def test_compose_caddy_knows_the_registry_bucket_name() -> None:
-    entry = (
-        "- TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY="
+@pytest.mark.parametrize(
+    "compose_file",
+    ["docker-compose.yml", "docker-compose.dev.yml", "docker-compose.local.yml"],
+)
+def test_compose_caddy_knows_the_registry_bucket_name(compose_file: str) -> None:
+    compose = yaml.safe_load((REPO_ROOT / compose_file).read_text())
+    assert (
+        "TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY="
         "${TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY:-tracecat-registry}"
-    )
-    for name in (
-        "docker-compose.yml",
-        "docker-compose.dev.yml",
-        "docker-compose.local.yml",
-    ):
-        compose = (REPO_ROOT / name).read_text()
-        caddy = compose.split("\n  caddy:\n", maxsplit=1)[1].split("\n\n", maxsplit=1)[
-            0
-        ]
-        assert entry in caddy, name
+    ) in compose["services"]["caddy"]["environment"]
