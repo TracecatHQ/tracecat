@@ -1029,7 +1029,9 @@ async def test_bundle_cannot_set_the_columns_of_a_field_row(
     assert (await fields.batch_get_all_fields([case.id]))[case.id]["asset"] == "host-1"
 
 
+@pytest.mark.parametrize("sha256", ["", None], ids=["empty", "null"])
 async def test_attachment_row_without_a_hash_is_reported_as_missing(
+    sha256: str | None,
     session: AsyncSession,
     svc_role: Role,
     target_role: Role,
@@ -1058,7 +1060,7 @@ async def test_attachment_row_without_a_hash_is_reported_as_missing(
             for batch in read(table, batch_size=batch_size):
                 if table == t.CASE_ATTACHMENTS.name:
                     for row in batch:
-                        row["sha256"] = ""
+                        row["sha256"] = sha256
                 yield batch
 
         monkeypatch.setattr(reader, "read", hostile)

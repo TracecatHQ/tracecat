@@ -993,8 +993,8 @@ class CaseImporter(BaseWorkspaceService):
 
     async def _store_attachment(self, row: Row, directory: Path) -> bool:
         """Make sure the bytes of an attachment are in this instance's storage."""
-        sha256: str = row["sha256"]
-        if _SHA256_NAME.fullmatch(sha256) is None:
+        sha256 = row["sha256"]
+        if not isinstance(sha256, str) or _SHA256_NAME.fullmatch(sha256) is None:
             return False
         bucket = config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS
         # Imported files are stored at the hash path; the row is not created yet.
