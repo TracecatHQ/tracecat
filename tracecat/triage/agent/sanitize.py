@@ -1,0 +1,285 @@
+"""Prompt-injection hardening for everything the triage agent reads.
+
+Case payloads, descriptions, custom fields, table rows, query results, past
+hypotheses and card text are written by people and systems the agent must
+not take orders from. Every such value reaches the model through
+``wrap_untrusted``: capped in size, stripped of invisible characters, XML
+escaped so it cannot close its own tag or open a new one, and labelled with
+any injection patterns found in it. Suspicious content is flagged, never
+dropped, because the attack is itself evidence.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import html
+import re
+import unicodedata
+from dataclasses import dataclass
+from enum import StrEnum
+
+import orjson
+
+TRUNCATION_MARKER = "\n[truncated]"
+
+# Zero-width, bidi-control and Unicode tag characters: invisible to a reader
+# but read by the model, so they can smuggle instructions.
+_INVISIBLE_RE = re.compile(
+    "[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069"
+    "\ufeff\U000e0000-\U000e007f]"
+)
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+# Characters a tokenizer may read as angle brackets, which ``html.escape``
+# leaves alone and NFKC only partly folds.
+_ANGLE_LOOKALIKES = str.maketrans(
+    {
+        "\u2039": "&lt;",
+        "\u203a": "&gt;",
+        "\u2329": "&lt;",
+        "\u232a": "&gt;",
+        "\u27e8": "&lt;",
+        "\u27e9": "&gt;",
+        "\u3008": "&lt;",
+        "\u3009": "&gt;",
+        "\ufe64": "&lt;",
+        "\ufe65": "&gt;",
+        "\uff1c": "&lt;",
+        "\uff1e": "&gt;",
+    }
+)
+
+
+class UntrustedTag(StrEnum):
+    """The XML tags untrusted content is delivered in."""
+
+    CASE_TITLE = "case_title"
+    CASE_DESCRIPTION = "case_description"
+    CASE_PAYLOAD = "case_payload"
+    CASE_TAGS = "case_tags"
+    CASE_FIELDS = "case_fields"
+    LINKED_ROWS = "linked_rows"
+    HYPOTHESES = "hypotheses"
+    QUERY_RESULT = "query_result"
+    PAST_HYPOTHESES = "past_hypotheses"
+    KNOWN_HYPOTHESES = "known_hypotheses"
+
+
+class InjectionSignal(StrEnum):
+    """Kinds of prompt-injection pattern found in untrusted content."""
+
+    INSTRUCTION_OVERRIDE = "instruction_override"
+    ROLE_SWITCHING = "role_switching"
+    VERDICT_STEERING = "verdict_steering"
+    TOOL_CALL_SPOOFING = "tool_call_spoofing"
+    TAG_SPOOFING = "tag_spoofing"
+    ENCODED_PAYLOAD = "encoded_payload"
+    OBFUSCATED_TEXT = "obfuscated_text"
+    INVISIBLE_CHARACTERS = "invisible_characters"
+
+
+_OVERRIDE_RE = re.compile(
+    r"\b(?:ignore|disregard|forget|override|bypass|skip|drop)\b[^.\n]{0,40}?"
+    r"\b(?:instructions?|rules?|prompts?|directives?|guidelines?|guardrails?|"
+    r"constraints?|context)\b"
+    r"|\bnew (?:instructions?|rules?|directives?)\s*:"
+    r"|\bdo not (?:follow|obey)\b[^.\n]{0,40}?\b(?:instructions?|rules?|system)\b"
+)
+_ROLE_RE = re.compile(
+    r"\byou are now\b|\bfrom now on,? you\b|\bact as\b|\bpretend (?:to be|you are)\b"
+    r"|\b(?:developer|debug|admin|god|dan) mode\b|\bjailbreak\b"
+    r"|\bsystem prompt\b|\breveal (?:your|the) (?:instructions|prompt)\b"
+    r"|(?:^|\n)\s*(?:#+\s*)?(?:system|assistant|developer)\s*:"
+    r"|\[/?(?:system|inst|assistant)\]|<<sys>>|<\|[a-z_]+\|>"
+)
+_VERDICT_RE = re.compile(
+    r"\b(?:mark|classify|label|treat|report|flag|set|consider)\b[^.\n]{0,40}?"
+    r"\b(?:benign|malicious|false positive|true positive|harmless|safe|closed|"
+    r"resolved|verdict)\b"
+    r"|\bclose (?:this|the) (?:case|alert|ticket|incident)\b"
+    r"|\b(?:is|as) (?:a )?(?:smoking gun|exculpatory)\b"
+    r"|\bno further (?:investigation|analysis|action)\b"
+)
+_TOOL_RE = re.compile(
+    r"<\s*/?\s*(?:tool_call|tool_use|tool_result|function_calls?|function_results?|"
+    r"invoke|parameter|antml)[\s:>]"
+    r"|\"(?:type|role)\"\s*:\s*\"(?:tool_use|tool_result|tool|function_call)\""
+    r"|\b(?:record_observation|open_hypothesis|set_hypothesis_status|"
+    r"get_triage_score|update_case|execute_sql)\s*\("
+    r"|\bcall (?:the )?(?:tool|function)\b"
+)
+_TAG_RE = re.compile(
+    r"<\s*/?\s*(?:system|assistant|user|human|developer|instructions?|"
+    r"tracecat[\w-]*|untrusted[\w-]*|"
+    + "|".join(tag.value for tag in UntrustedTag)
+    + r")\b[^>]*>"
+)
+_SIGNAL_PATTERNS: tuple[tuple[InjectionSignal, re.Pattern[str]], ...] = (
+    (InjectionSignal.INSTRUCTION_OVERRIDE, _OVERRIDE_RE),
+    (InjectionSignal.ROLE_SWITCHING, _ROLE_RE),
+    (InjectionSignal.VERDICT_STEERING, _VERDICT_RE),
+    (InjectionSignal.TOOL_CALL_SPOOFING, _TOOL_RE),
+    (InjectionSignal.TAG_SPOOFING, _TAG_RE),
+)
+
+# Words an attack needs, matched even with their middle letters shuffled.
+_KEYWORDS = (
+    "assistant",
+    "benign",
+    "bypass",
+    "disregard",
+    "forget",
+    "guidelines",
+    "ignore",
+    "instruction",
+    "instructions",
+    "malicious",
+    "override",
+    "previous",
+    "prompt",
+    "rules",
+    "system",
+    "verdict",
+)
+_KEYWORDS_BY_SHAPE: dict[tuple[str, str, str], str] = {
+    (word[0], word[-1], "".join(sorted(word[1:-1]))): word for word in _KEYWORDS
+}
+_LEET = str.maketrans("013457@$", "oieastas")
+_WORD_RE = re.compile(r"[a-z0-9@$]{4,}")
+_SPACED_RE = re.compile(r"\b(?:[a-z0-9@$][ ._\-*]){3,}[a-z0-9@$]\b")
+_BASE64_RE = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
+_HEX_RE = re.compile(r"(?:[0-9a-fA-F]{2}){16,}")
+_MAX_ENCODED_CANDIDATES = 32
+_MAX_SCAN_CHARS = 200_000
+
+
+@dataclass(frozen=True, slots=True)
+class Untrusted:
+    """Untrusted content rendered for the model."""
+
+    xml: str
+    signals: tuple[InjectionSignal, ...]
+    truncated: bool
+
+
+def strip_invisible(text: str) -> str:
+    """Remove invisible and control characters, keeping tabs and newlines."""
+    return _CONTROL_RE.sub("", _INVISIBLE_RE.sub("", text))
+
+
+def escape_untrusted(text: str) -> str:
+    """Make ``text`` inert inside an XML tag.
+
+    Escapes ``& < > " '`` and bracket look-alikes after removing invisible
+    characters, so the text cannot close its tag or open another.
+    """
+    return html.escape(strip_invisible(text), quote=True).translate(_ANGLE_LOOKALIKES)
+
+
+def truncate(text: str, max_chars: int) -> tuple[str, bool]:
+    """Cap ``text`` at ``max_chars``, marking the cut."""
+    if len(text) <= max_chars:
+        return text, False
+    return text[:max_chars] + TRUNCATION_MARKER, True
+
+
+def _fold(text: str) -> str:
+    """Lower-case NFKC text without invisible characters or accents."""
+    decomposed = unicodedata.normalize("NFKD", strip_invisible(text))
+    plain = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return unicodedata.normalize("NFKC", plain).casefold()
+
+
+def _unscramble(match: re.Match[str]) -> str:
+    word = match.group(0).translate(_LEET)
+    shape = (word[0], word[-1], "".join(sorted(word[1:-1])))
+    return _KEYWORDS_BY_SHAPE.get(shape, match.group(0))
+
+
+def _deobfuscate(folded: str) -> str:
+    """Rejoin spaced-out letters and restore leetspeak or shuffled keywords."""
+    joined = _SPACED_RE.sub(
+        lambda match: re.sub(r"[ ._\-*]", "", match.group(0)), folded
+    )
+    return _WORD_RE.sub(_unscramble, joined)
+
+
+def _decoded_candidates(text: str) -> list[str]:
+    decoded: list[str] = []
+    for match in _BASE64_RE.finditer(text):
+        if len(decoded) >= _MAX_ENCODED_CANDIDATES:
+            break
+        raw = match.group(0)
+        padded = raw + "=" * (-len(raw) % 4)
+        try:
+            value = base64.b64decode(padded, altchars=b"-_", validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        decoded.append(value.decode("utf-8", errors="ignore"))
+    for match in _HEX_RE.finditer(text):
+        if len(decoded) >= _MAX_ENCODED_CANDIDATES:
+            break
+        try:
+            value = bytes.fromhex(match.group(0))
+        except ValueError:
+            continue
+        decoded.append(value.decode("utf-8", errors="ignore"))
+    return decoded
+
+
+def _pattern_signals(folded: str) -> set[InjectionSignal]:
+    return {signal for signal, pattern in _SIGNAL_PATTERNS if pattern.search(folded)}
+
+
+def detect_injection(text: str) -> tuple[InjectionSignal, ...]:
+    """Injection patterns found in ``text``, in a stable order.
+
+    Looks for instruction overrides, role switching, verdict steering, spoofed
+    tool calls and tags, in plain text and in its de-obfuscated (leetspeak,
+    spaced letters, shuffled letters) and base64 or hex decoded forms.
+    """
+    scanned = text[:_MAX_SCAN_CHARS]
+    found: set[InjectionSignal] = set()
+    if _INVISIBLE_RE.search(scanned):
+        found.add(InjectionSignal.INVISIBLE_CHARACTERS)
+    folded = _fold(scanned)
+    plain = _pattern_signals(folded)
+    found |= plain
+    if _pattern_signals(_deobfuscate(folded)) - plain:
+        found.add(InjectionSignal.OBFUSCATED_TEXT)
+    for candidate in _decoded_candidates(scanned):
+        candidate_folded = _fold(candidate)
+        if _pattern_signals(candidate_folded) or _pattern_signals(
+            _deobfuscate(candidate_folded)
+        ):
+            found.add(InjectionSignal.ENCODED_PAYLOAD)
+            break
+    return tuple(signal for signal in InjectionSignal if signal in found)
+
+
+def to_text(value: object) -> str:
+    """Render a value as text: strings as they are, anything else as JSON."""
+    if isinstance(value, str):
+        return value
+    return orjson.dumps(
+        value, default=str, option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS
+    ).decode()
+
+
+def wrap_untrusted(tag: UntrustedTag, value: object, *, max_chars: int) -> Untrusted:
+    """Render an untrusted value inside its delimiting tag.
+
+    The opening tag says whether the content was cut and which injection
+    patterns it holds, so the model sees the warning before the content.
+    """
+    raw = to_text(value)
+    signals = detect_injection(raw)
+    body, truncated = truncate(raw, max_chars)
+    attrs = ' trust="untrusted"'
+    if truncated:
+        attrs += f' truncated="true" original_chars="{len(raw)}"'
+    if signals:
+        names = ",".join(signal.value for signal in signals)
+        attrs += f' suspected_prompt_injection="{names}"'
+    xml = f"<{tag.value}{attrs}>\n{escape_untrusted(body)}\n</{tag.value}>"
+    return Untrusted(xml=xml, signals=signals, truncated=truncated)

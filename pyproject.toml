@@ -92,6 +92,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.entry-points."tracecat.agent_internal_tools"]
+case_triage = "tracecat.triage.agent.tools:build_plugin"
+
 [project.urls]
 Homepage = "https://tracecat.com"
 Documentation = "https://docs.tracecat.com/"
