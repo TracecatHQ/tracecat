@@ -241,6 +241,40 @@ class TestEnsureCanGrantScopes:
                 frozenset({"org:rbac:update"}), ["workspace_sync:sync"]
             )
 
+    def test_org_member_invite_covers_workspace_member_invite(self):
+        # Presets dropped workspace:member:invite; existing grants keep it.
+        for scopes in (ORG_OWNER_SCOPES, ORG_ADMIN_SCOPES):
+            ensure_can_grant_scopes(scopes, ["workspace:member:invite"])
+        with pytest.raises(
+            TracecatAuthorizationError,
+            match="Cannot grant scopes not held by the caller: workspace:member:invite",
+        ):
+            ensure_can_grant_scopes(ADMIN_SCOPES, ["workspace:member:invite"])
+
+    def test_org_member_invite_covers_no_other_scope(self):
+        with pytest.raises(
+            TracecatAuthorizationError,
+            match=(
+                "Cannot grant scopes not held by the caller: "
+                "workspace:member:read, workspace:member:remove"
+            ),
+        ):
+            ensure_can_grant_scopes(
+                frozenset({"org:member:invite"}),
+                [
+                    "workspace:member:invite",
+                    "workspace:member:read",
+                    "workspace:member:remove",
+                ],
+            )
+        with pytest.raises(
+            TracecatAuthorizationError,
+            match="Cannot grant scopes not held by the caller: org:member:invite",
+        ):
+            ensure_can_grant_scopes(
+                frozenset({"workspace:member:invite"}), ["org:member:invite"]
+            )
+
 
 class TestSystemRoleScopes:
     """Tests for system role scope definitions."""

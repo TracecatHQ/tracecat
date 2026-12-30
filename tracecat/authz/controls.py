@@ -152,10 +152,13 @@ def can_grant_scope(caller_scopes: frozenset[str], scope_name: str) -> bool:
 
     A deprecated Git sync scope counts as held when the caller holds both scopes
     that replaced it, so admins can assign migrated roles without handing out
-    access they lack.
+    access they lack. ``workspace:member:invite`` counts as held with
+    ``org:member:invite``, which every check of it also accepts.
     """
     if has_scope(caller_scopes, scope_name):
         return True
+    if scope_name == "workspace:member:invite":
+        return has_scope(caller_scopes, "org:member:invite")
     return scope_name in DEPRECATED_SYNC_SCOPES and all(
         has_scope(caller_scopes, replacement) for replacement in SYNC_REPLACEMENT_SCOPES
     )

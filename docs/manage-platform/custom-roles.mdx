@@ -32,7 +32,7 @@ Creating a role requires `org:rbac:create`.
     | Organization | None, Read, Admin, Custom |
     | Actions | None, All namespaces, one namespace, Custom |
 
-    You can grant only scopes you hold yourself. Tracecat refuses the rest with `Cannot grant scopes not held by the caller`.
+    You can grant only scopes you hold yourself, and `org:member:invite` counts as holding `workspace:member:invite`. Tracecat refuses the rest with `Cannot grant scopes not held by the caller`.
   </Step>
   <Step title="Create the role">
     Click `Create role`. The role appears in the list with its scope count and description. Expand a row to see its scopes.
