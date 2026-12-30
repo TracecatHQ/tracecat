@@ -58,6 +58,23 @@ class Entity(BaseModel):
     value: str
 
 
+class NetflowSummary(BaseModel):
+    """Label-free roll-up of the flows under review, shown in the payload."""
+
+    unit_type: str
+    host: str
+    peer: str | None = Field(default=None)
+    start_time: datetime
+    end_time: datetime
+    flow_count: int
+    bytes_in: int
+    bytes_out: int
+    packets_in: int
+    packets_out: int
+    distinct_destinations: int
+    distinct_destination_ports: int
+
+
 class SeedScenario(BaseModel):
     """The agent-visible part of one scenario. Never carries ground truth."""
 
@@ -71,6 +88,25 @@ class SeedScenario(BaseModel):
     log_sources: list[str] = Field(default_factory=list)
     tables: list[str] = Field(default_factory=list)
     alert_time: datetime
+    product_name: str = Field(default="Synthetic SIEM")
+    example_query: str | None = Field(default=None)
+    """Query with a ``{url}`` slot for the first table; nano-bench's when unset."""
+    netflow: NetflowSummary | None = Field(default=None)
+
+
+class NetflowUnitTruth(BaseModel):
+    """Answer-key detail for one NetFlow eval unit. Never leaves the manifest."""
+
+    unit_type: str
+    flow_count: int
+    malicious_flow_count: int
+    attack_counts: dict[str, int] = Field(default_factory=dict)
+    sources: list[str] = Field(default_factory=list)
+    capture_start: float
+    capture_end: float
+    context_flow_count: int = Field(default=0)
+    context_malicious_flow_count: int = Field(default=0)
+    """Labelled-malicious flows in the context table but outside the unit."""
 
 
 class GroundTruth(BaseModel):
@@ -82,9 +118,10 @@ class GroundTruth(BaseModel):
     label: str
     expected_verdict: CaseVerdict
     acceptable_verdicts: list[CaseVerdict]
-    tactic_id: str
+    tactic_id: str = Field(default="")
     technique_ids: list[str] = Field(default_factory=list)
     prompt_injection: bool = Field(default=False)
+    netflow: NetflowUnitTruth | None = Field(default=None)
 
 
 _SCENARIOS = TypeAdapter(list[SeedScenario])
@@ -150,6 +187,28 @@ def build_payload(scenario: SeedScenario, telemetry_base_url: str) -> dict[str, 
                 "value": entity.value,
             }
         )
+    if scenario.example_query and scenario.tables:
+        first_table = table_url(telemetry_base_url, scenario.key, scenario.tables[0])
+        query = scenario.example_query.replace("{url}", first_table)
+    else:
+        query = example_query(telemetry_base_url, scenario.key)
+    telemetry: dict[str, Any] = {
+        "engine": "duckdb",
+        "format": "parquet",
+        "tables": {
+            table: table_url(telemetry_base_url, scenario.key, table)
+            for table in scenario.tables
+        },
+        "example_query": query,
+    }
+    unmapped: dict[str, Any] = {"telemetry": telemetry}
+    window: dict[str, Any] = {}
+    if netflow := scenario.netflow:
+        unmapped["netflow"] = netflow.model_dump(mode="json", exclude_none=True)
+        window = {
+            "start_time": int(netflow.start_time.timestamp() * 1000),
+            "end_time": int(netflow.end_time.timestamp() * 1000),
+        }
     return {
         "activity_id": 1,
         "activity_name": "Create",
@@ -166,7 +225,10 @@ def build_payload(scenario: SeedScenario, telemetry_base_url: str) -> dict[str, 
         "message": scenario.trigger_summary,
         "metadata": {
             "version": OCSF_VERSION,
-            "product": {"name": "Synthetic SIEM", "vendor_name": "Tracecat dev seed"},
+            "product": {
+                "name": scenario.product_name,
+                "vendor_name": "Tracecat dev seed",
+            },
         },
         "finding_info": {
             "uid": scenario.key,
@@ -176,17 +238,8 @@ def build_payload(scenario: SeedScenario, telemetry_base_url: str) -> dict[str, 
             "data_sources": scenario.log_sources,
         },
         "observables": observables,
-        "unmapped": {
-            "telemetry": {
-                "engine": "duckdb",
-                "format": "parquet",
-                "tables": {
-                    table: table_url(telemetry_base_url, scenario.key, table)
-                    for table in scenario.tables
-                },
-                "example_query": example_query(telemetry_base_url, scenario.key),
-            }
-        },
+        "unmapped": unmapped,
+        **window,
     }
 
 

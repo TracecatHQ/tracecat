@@ -1,7 +1,15 @@
 # Triage seed (dev only)
 
-Seed cases and an eval set for agentic case triage, ported from
-[nano-bench](https://github.com/nano-rs/nano-bench) (Apache-2.0, see `NOTICE`).
+Seed cases and eval sets for agentic case triage. Two datasets, picked with
+`--dataset`:
+
+- `nano-bench` (default): 36 synthetic scenarios ported from
+  [nano-bench](https://github.com/nano-rs/nano-bench) (Apache-2.0, see
+  `NOTICE`), checked in under `data/`.
+- `socbench`: NetFlow eval units from
+  [SOCBench](https://github.com/DeepTempo/socbench), downloaded at seed time.
+  See [SOCBench dataset](#socbench-dataset).
+
 Nothing here is imported by product code. Both commands refuse to run when
 `TRACECAT__APP_ENV=production`.
 
@@ -20,10 +28,12 @@ Nothing here is imported by product code. Both commands refuse to run when
 just cluster up -d --with agents
 set -a; source .env; set +a
 uv run python -m scripts.triage_seed --workspace <workspace-id> [--limit N]
+uv run python -m scripts.triage_seed --workspace <workspace-id> --dataset socbench [--limit N] [--seed S]
 ```
 
 1. Uploads the Parquet files to the dev MinIO bucket `tracecat-triage-seed`
-   under `nano-bench/` and makes that prefix anonymously readable.
+   under `nano-bench/` or `socbench/` and makes that prefix anonymously
+   readable.
 2. Creates one case per scenario through `POST /cases`, so the normal
    case-created trigger starts triage. Title and payload only; no verdict.
 
@@ -39,6 +49,11 @@ in a case payload (`finding_info.uid`) is skipped.
 | `TRACECAT__SEED_S3_UPLOAD_ENDPOINT` | `http://localhost:9000` (MinIO from the host) |
 | `TRACECAT__SEED_S3_READ_ENDPOINT` | `http://minio:9000` (MinIO from the executor) |
 | `TRACECAT__SEED_S3_BUCKET` | `tracecat-triage-seed` |
+| `--dataset` | `nano-bench` |
+| `--limit` | nano-bench: all 36, in file order. socbench: 40, sampled |
+| `--seed` | `0`; socbench sampling seed |
+| `--socbench-path` / `TRACECAT__SEED_SOCBENCH_PATH` | unset; a local `benchmark-v0.parquet` instead of the download |
+| `TRACECAT__SEED_CACHE_DIR` | `~/.cache/tracecat-triage-seed`; the download and the built socbench seed |
 
 ## Telemetry for the triage agent
 
@@ -73,17 +88,112 @@ LIMIT 50
 
 Cite events by their `id` column.
 
+## SOCBench dataset
+
+`data/benchmark-v0.parquet` (757,641 NetFlow rows, 12 MB) is not committed. The
+seed downloads it from socbench commit
+`0718042a5ae1d653bbf749c0532e05ad67431e2c` and refuses a file whose SHA-256 is
+not `6ce1b3f0d8aacdd08b083eeddd618db13554bad50c5d30cea356a4ac6dc33b0f`. For an
+air-gapped machine, copy that file over and pass `--socbench-path`; the same
+checksum applies.
+
+The SOCBench repository is Apache-2.0 (see `NOTICE`). Its rows come from
+third-party network captures (source names such as `malware_1_1` and
+`normal-xdsl-linux`). The terms of those underlying captures were not
+verified. Check them before using this data for anything beyond local
+development, and do not redistribute the derived files.
+
+### Eval units
+
+One case per eval unit. The boundaries mirror
+`socbench.index.assign_eval_units` at that commit, with its defaults:
+
+- `host_egress`: a source IP that reaches 10 distinct destination IPs in any
+  5-minute bucket (`floor(ts_start / 300)`) is an egress host. Every
+  (source IP, bucket) of such a host is one unit, including its quiet buckets.
+- `pair_timeline`: every other source IP gets one unit per
+  (source IP, destination IP) pair, over the whole capture.
+- A unit with more than 1,000 flows is split into consecutive chunks of 1,000,
+  ordered by `ts_start`.
+
+Labels never decide a boundary. This yields 17,371 units from the corpus
+(15,942 `pair_timeline`, 1,429 `host_egress`): 16,023 benign, 910 port scan,
+286 C&C, 150 `Attack` and 2 DDoS.
+
+Differences from upstream:
+
+- Ground truth is `malicious` when any flow in the unit has `Label=1`, otherwise
+  `benign`. Upstream also has a `mixed` label below 80% malicious flows; here
+  the fraction is only recorded in the manifest.
+- The attack type is the `Attack` value with the most malicious flows in the
+  unit. `DDoS` and `ddos` are merged.
+- Unit IDs and the flow tie-break order are our own, so IDs do not match
+  upstream's.
+- Sampling is balanced over `benign` and the four attack types, not over
+  upstream's unit type by label strata. Strata take turns, so a short stratum
+  (`DDoS` has 2 units) hands its share to the others. Inside a stratum, unit
+  types and source captures take turns. A smaller `--limit` is a prefix of a
+  larger one for the same `--seed`.
+
+### What the agent sees
+
+- Title: `Network flow review: <src> to <dst>` or
+  `Network egress review: <src> to <N> destinations`.
+- Payload: host, peer, time window, flow, byte and packet counts and distinct
+  destination counts in `payload.unmapped.netflow`; table URLs and an example
+  query in `payload.unmapped.telemetry`.
+
+| Table | Content |
+| --- | --- |
+| `flows` | Exactly the unit's flows |
+| `context` | Other flows to or from the unit's source IP inside the unit's time window, thinned evenly to 2,000 rows |
+
+Columns: `flow_id`, `timestamp`, `ts_start`, `src_ip`, `dst_ip`, `protocol`,
+`src_port`, `dst_port`, `bytes_in`, `bytes_out`, `pkts_in`, `pkts_out`,
+`tcp_flags`, `flow_duration_ms`, `sampling_rate`.
+
+`Label`, `Attack` and `source` are not in the payload or the Parquet: the
+export selects an allow-list of columns. Timestamps are shifted so every unit
+starts at 2027-01-04T00:00:00Z, and `flow_id` restarts at 1 per unit, because
+capture dates and row positions identify the capture.
+
+The answer key is `ground_truth.json` in the cache directory
+(`<cache>/socbench/<commit>/v1-seed<S>-n<N>/`), next to the built Parquet. It
+records the label, attack type, per-attack flow counts, source captures, real
+capture times and how many context flows are labelled malicious.
+
+### Leakage that remains
+
+- IP addresses are unchanged. Nearly every source address appears in a single
+  capture (164 of 15,857 appear in more than one), and the captures are
+  public, so an agent that recognises an address can infer the label.
+- Unit size correlates with the label: 15,221 of the 16,023 benign units are a
+  single flow, while scan units usually hold hundreds.
+- A unit can be `benign` while its `context` table holds flows labelled
+  malicious, because the label covers only the unit's own flows. The manifest's
+  `context_malicious_flow_count` marks these cases.
+
 ## Evaluate
 
 After triage has finished:
 
 ```bash
 uv run python -m scripts.triage_seed.evaluate --workspace <workspace-id> [--limit N]
+uv run python -m scripts.triage_seed.evaluate --workspace <workspace-id> --dataset socbench \
+    [--limit N] [--seed S] [--benign-threshold-bps 100 500]
 ```
 
-It reads `case.verdict` from the case list and `confidence_bps` from
-`GET /cases/{id}/triage`, then prints accuracy, precision, recall and a
-per-scenario table.
+Pass the same `--dataset`, `--limit` and `--seed` as the seed. It reads
+`case.verdict` from the case list and `posterior_bps` and `confidence_bps`
+from `GET /cases/{id}/triage`, then prints:
+
+1. Accuracy, precision, recall and a per-scenario table, from the stored
+   verdicts.
+2. A calibration table: triaged cases grouped by posterior, with the fraction
+   that is actually malicious next to the mean posterior of the bucket.
+3. One line per `--benign-threshold-bps` value (default `100 500`), with
+   verdicts re-derived from the stored posteriors. This compares benign
+   thresholds without re-running triage; it does not change the posteriors.
 
 - Ground truth `true_positive` expects `true_positive`; `benign` expects
   `benign`; anything else (`inconclusive`) is correct for `suspicious` or

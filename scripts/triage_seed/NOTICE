@@ -6,3 +6,9 @@ licensed under the Apache License, Version 2.0
 Changes: scenarios were reduced to the case_shadow handoff, re-keyed with
 opaque identifiers, and their telemetry exported to Parquet. Ground truth was
 split into a separate file and mapped to Tracecat case verdicts.
+
+The socbench dataset is not distributed here. At seed time it is downloaded
+from SOCBench (https://github.com/DeepTempo/socbench), Copyright DeepTempo,
+licensed under the Apache License, Version 2.0. The eval-unit definitions in
+socbench.py follow src/socbench/index.py of that repository. The license of
+the third-party network captures the dataset was built from was not verified.
