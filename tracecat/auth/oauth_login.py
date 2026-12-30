@@ -141,7 +141,7 @@ def get_oauth_login_router(
             )
         if identity.email_verified is None:
             logger.info(
-                "OAuth provider did not report email_verified",
+                "OAuth provider sent no usable email_verified claim",
                 oauth_name=oauth_client.name,
             )
         # An unverified email must not claim an existing account or superadmin.

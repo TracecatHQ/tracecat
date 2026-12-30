@@ -360,7 +360,7 @@ def test_verified_or_missing_claim_links_by_email_even_for_superadmin(
     assert call.kwargs == {"associate_by_email": True, "is_verified_by_default": True}
 
 
-def test_absent_email_claim_is_logged(login: LoginContext) -> None:
+def test_absent_email_verified_claim_is_logged(login: LoginContext) -> None:
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
 
     assert response.status_code == 204
