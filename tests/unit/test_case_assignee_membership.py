@@ -1,13 +1,21 @@
-"""Case and task assignees must be members of the case's workspace."""
+"""Case and task assignees must be active workspace members or org owners/admins."""
 
 import uuid
+from typing import Literal
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.shared import add_workspace_member
 from tracecat.auth.types import Role
+from tracecat.authz.membership import ensure_member
+from tracecat.authz.seeding import seed_system_roles_for_org, seed_system_scopes
+from tracecat.authz.service import (
+    is_assignable_to_workspace,
+    workspace_membership_exists,
+)
 from tracecat.cases import internal_router
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import (
@@ -18,21 +26,160 @@ from tracecat.cases.schemas import (
 )
 from tracecat.cases.service import CasesService, CaseTasksService
 from tracecat.contexts import ctx_role
-from tracecat.db.models import Case, User, Workspace
+from tracecat.db.models import (
+    Case,
+    ExternalGroup,
+    ExternalGroupMapping,
+    ExternalGroupMember,
+    ExternalUser,
+    Group,
+    GroupMember,
+    GroupRoleAssignment,
+    Organization,
+    RoleScope,
+    Scope,
+    User,
+    UserRoleAssignment,
+    Workspace,
+)
+from tracecat.db.models import Role as DBRole
 from tracecat.exceptions import TracecatValidationError
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
 
-async def _user(session: AsyncSession) -> User:
+async def _user(
+    session: AsyncSession,
+    *,
+    is_active: bool = True,
+    email: str | None = None,
+    first_name: str | None = None,
+    last_name: str | None = None,
+) -> User:
     user = User(
-        email=f"assignee-{uuid.uuid4().hex[:8]}@example.com",
+        email=email or f"assignee-{uuid.uuid4().hex[:8]}@example.com",
         hashed_password="synthetic-unused-password-hash",
-        is_active=True,
+        is_active=is_active,
+        first_name=first_name,
+        last_name=last_name,
     )
     session.add(user)
     await session.flush()
     return user
+
+
+async def _preset_role_id(
+    session: AsyncSession, organization_id: uuid.UUID, slug: str
+) -> uuid.UUID:
+    role_id = await session.scalar(
+        select(DBRole.id).where(
+            DBRole.organization_id == organization_id, DBRole.slug == slug
+        )
+    )
+    assert role_id is not None
+    return role_id
+
+
+async def _grant_org_role(
+    session: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role_id: uuid.UUID,
+    via: Literal["direct", "group", "idp_group"] = "direct",
+) -> None:
+    await ensure_member(session, organization_id, user_id)
+    if via == "direct":
+        session.add(
+            UserRoleAssignment(
+                organization_id=organization_id,
+                user_id=user_id,
+                workspace_id=None,
+                role_id=role_id,
+            )
+        )
+        await session.flush()
+        return
+
+    group = Group(
+        name=f"org-role-group-{uuid.uuid4().hex[:8]}",
+        organization_id=organization_id,
+    )
+    session.add(group)
+    await session.flush()
+    session.add(
+        GroupRoleAssignment(
+            organization_id=organization_id,
+            group_id=group.id,
+            workspace_id=None,
+            role_id=role_id,
+        )
+    )
+    if via == "group":
+        session.add(
+            GroupMember(
+                group_id=group.id,
+                user_id=user_id,
+                organization_id=organization_id,
+            )
+        )
+    else:
+        ext_user = ExternalUser(
+            organization_id=organization_id,
+            user_id=user_id,
+            external_id=f"ext-user-{uuid.uuid4().hex[:8]}",
+            active=True,
+        )
+        ext_group = ExternalGroup(
+            organization_id=organization_id,
+            external_id=f"ext-group-{uuid.uuid4().hex[:8]}",
+            display_name=f"IdP Group {uuid.uuid4().hex[:8]}",
+        )
+        session.add_all([ext_user, ext_group])
+        await session.flush()
+        session.add_all(
+            [
+                ExternalGroupMember(
+                    organization_id=organization_id,
+                    external_group_id=ext_group.id,
+                    external_user_id=ext_user.id,
+                ),
+                ExternalGroupMapping(
+                    organization_id=organization_id,
+                    external_group_id=ext_group.id,
+                    group_id=group.id,
+                ),
+            ]
+        )
+    await session.flush()
+
+
+async def _custom_org_role(
+    session: AsyncSession, organization_id: uuid.UUID, scope_name: str
+) -> DBRole:
+    scope_id = await session.scalar(
+        select(Scope.id).where(
+            Scope.organization_id.is_(None), Scope.name == scope_name
+        )
+    )
+    assert scope_id is not None
+    role = DBRole(
+        name=f"Custom {scope_name} {uuid.uuid4().hex[:6]}",
+        slug=None,
+        organization_id=organization_id,
+    )
+    session.add(role)
+    await session.flush()
+    session.add(RoleScope(role_id=role.id, scope_id=scope_id))
+    await session.flush()
+    return role
+
+
+@pytest.fixture(autouse=True)
+async def _seed_rbac(session: AsyncSession, svc_workspace: Workspace) -> None:
+    await seed_system_scopes(session)
+    await seed_system_roles_for_org(session, svc_workspace.organization_id)
+    await session.commit()
 
 
 @pytest.fixture
@@ -153,5 +300,247 @@ async def test_assign_by_email_treats_non_member_as_unknown(
                 assignee_id=outsider.id,
             )
         assert exc_info.value.status_code == 400
+    finally:
+        ctx_role.reset(token)
+
+
+@pytest.mark.parametrize("role_slug", ["organization-owner", "organization-admin"])
+@pytest.mark.parametrize("via", ["direct", "group", "idp_group"])
+async def test_org_admin_or_owner_without_workspace_role_can_be_assigned(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    cases: CasesService,
+    tasks: CaseTasksService,
+    case: Case,
+    role_slug: str,
+    via: Literal["direct", "group", "idp_group"],
+) -> None:
+    admin = await _user(session)
+    role_id = await _preset_role_id(session, svc_workspace.organization_id, role_slug)
+    await _grant_org_role(
+        session,
+        organization_id=svc_workspace.organization_id,
+        user_id=admin.id,
+        role_id=role_id,
+        via=via,
+    )
+    await session.commit()
+
+    # Org admin/owner is assignable without being treated as a workspace member.
+    assert not await workspace_membership_exists(
+        session, user_id=admin.id, workspace_id=svc_workspace.id
+    )
+    assert await is_assignable_to_workspace(
+        session, user_id=admin.id, workspace_id=svc_workspace.id
+    )
+
+    created = await cases.create_case(_case_params(admin.id))
+    assert created.assignee_id == admin.id
+
+    updated = await cases.update_case(case, CaseUpdate(assignee_id=admin.id))
+    assert updated.assignee_id == admin.id
+
+    second_case = await cases.create_case(_case_params())
+    batch = await cases.batch_update_cases(
+        [second_case.id], CaseUpdate(assignee_id=admin.id)
+    )
+    assert batch.succeeded == 1
+    assert batch.failed == 0
+
+    task = await tasks.create_task(
+        case.id, CaseTaskCreate(title="Task", assignee_id=admin.id)
+    )
+    assert task.assignee_id == admin.id
+    task = await tasks.update_task(task.id, CaseTaskUpdate(assignee_id=None))
+    task = await tasks.update_task(task.id, CaseTaskUpdate(assignee_id=admin.id))
+    assert task.assignee_id == admin.id
+
+    token = ctx_role.set(svc_role)
+    try:
+        assigned = await internal_router.assign_user_by_email_to_case(
+            role=svc_role,
+            session=session,
+            case_id=second_case.id,
+            params=internal_router.AssignUserByEmailRequest(assignee_email=admin.email),
+        )
+        assert assigned.assignee_id == admin.id
+    finally:
+        ctx_role.reset(token)
+
+
+async def test_org_member_without_workspace_role_is_refused(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    cases: CasesService,
+    tasks: CaseTasksService,
+    case: Case,
+) -> None:
+    org_member = await _user(session)
+    await ensure_member(session, svc_workspace.organization_id, org_member.id)
+    await session.commit()
+
+    assert not await is_assignable_to_workspace(
+        session, user_id=org_member.id, workspace_id=svc_workspace.id
+    )
+    await _assert_refused_everywhere(session, svc_role, cases, tasks, case, org_member)
+
+
+async def test_custom_org_wide_roles_follow_org_admin_scope(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    cases: CasesService,
+    tasks: CaseTasksService,
+    case: Case,
+) -> None:
+    inviter_role = await _custom_org_role(
+        session, svc_workspace.organization_id, "org:member:invite"
+    )
+    billing_role = await _custom_org_role(
+        session, svc_workspace.organization_id, "org:billing:read"
+    )
+    inviter = await _user(session)
+    billing = await _user(session)
+    await _grant_org_role(
+        session,
+        organization_id=svc_workspace.organization_id,
+        user_id=inviter.id,
+        role_id=inviter_role.id,
+    )
+    await _grant_org_role(
+        session,
+        organization_id=svc_workspace.organization_id,
+        user_id=billing.id,
+        role_id=billing_role.id,
+    )
+    await session.commit()
+
+    assert await is_assignable_to_workspace(
+        session, user_id=inviter.id, workspace_id=svc_workspace.id
+    )
+    assert not await is_assignable_to_workspace(
+        session, user_id=billing.id, workspace_id=svc_workspace.id
+    )
+    await _assert_refused_everywhere(session, svc_role, cases, tasks, case, billing)
+
+
+@pytest.mark.parametrize("via", ["direct", "group"])
+async def test_admin_of_another_organization_is_refused(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    cases: CasesService,
+    tasks: CaseTasksService,
+    case: Case,
+    via: Literal["direct", "group"],
+) -> None:
+    other_org = Organization(
+        name="Other Organization",
+        slug=f"other-org-{uuid.uuid4().hex[:8]}",
+        is_active=True,
+    )
+    session.add(other_org)
+    await session.flush()
+    await seed_system_roles_for_org(session, other_org.id)
+
+    other_admin = await _user(session)
+    other_owner_role_id = await _preset_role_id(
+        session, other_org.id, "organization-owner"
+    )
+    await _grant_org_role(
+        session,
+        organization_id=other_org.id,
+        user_id=other_admin.id,
+        role_id=other_owner_role_id,
+        via=via,
+    )
+    await session.commit()
+
+    assert not await is_assignable_to_workspace(
+        session, user_id=other_admin.id, workspace_id=svc_workspace.id
+    )
+    await _assert_refused_everywhere(session, svc_role, cases, tasks, case, other_admin)
+
+
+@pytest.mark.parametrize("grant", ["workspace_member", "org_admin"])
+async def test_inactive_user_is_refused(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    cases: CasesService,
+    tasks: CaseTasksService,
+    case: Case,
+    grant: Literal["workspace_member", "org_admin"],
+) -> None:
+    inactive_user = await _user(session, is_active=False)
+    if grant == "workspace_member":
+        await add_workspace_member(
+            session,
+            organization_id=svc_workspace.organization_id,
+            workspace_id=svc_workspace.id,
+            user_id=inactive_user.id,
+        )
+    else:
+        admin_role_id = await _preset_role_id(
+            session, svc_workspace.organization_id, "organization-admin"
+        )
+        await _grant_org_role(
+            session,
+            organization_id=svc_workspace.organization_id,
+            user_id=inactive_user.id,
+            role_id=admin_role_id,
+        )
+    await session.commit()
+
+    assert not await is_assignable_to_workspace(
+        session, user_id=inactive_user.id, workspace_id=svc_workspace.id
+    )
+    await _assert_refused_everywhere(
+        session, svc_role, cases, tasks, case, inactive_user
+    )
+
+
+async def _assert_refused_everywhere(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    tasks: CaseTasksService,
+    case: Case,
+    candidate: User,
+) -> None:
+    case_id = case.id
+    candidate_id = candidate.id
+    candidate_email = candidate.email
+    task_id = (await tasks.create_task(case_id, CaseTaskCreate(title="Task"))).id
+    with pytest.raises(TracecatValidationError, match="Assignee not found"):
+        await cases.update_case(case, CaseUpdate(assignee_id=candidate_id))
+    with pytest.raises(TracecatValidationError, match="Assignee not found"):
+        await cases.create_case(_case_params(candidate_id))
+    batch = await cases.batch_update_cases(
+        [case_id], CaseUpdate(assignee_id=candidate_id)
+    )
+    assert batch.succeeded == 0
+    assert batch.failed == 1
+    with pytest.raises(TracecatValidationError, match="Assignee not found"):
+        await tasks.create_task(
+            case_id, CaseTaskCreate(title="Other", assignee_id=candidate_id)
+        )
+    with pytest.raises(TracecatValidationError, match="Assignee not found"):
+        await tasks.update_task(task_id, CaseTaskUpdate(assignee_id=candidate_id))
+
+    token = ctx_role.set(svc_role)
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await internal_router.assign_user_by_email_to_case(
+                role=svc_role,
+                session=session,
+                case_id=case_id,
+                params=internal_router.AssignUserByEmailRequest(
+                    assignee_email=candidate_email
+                ),
+            )
+        assert exc_info.value.status_code == 404
     finally:
         ctx_role.reset(token)
