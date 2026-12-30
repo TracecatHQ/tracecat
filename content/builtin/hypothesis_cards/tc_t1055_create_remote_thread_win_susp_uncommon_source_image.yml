@@ -1,0 +1,12 @@
+slug: tc_t1055_create_remote_thread_win_susp_uncommon_source_image
+title: Remote Thread Creation By Uncommon Source Image
+description: Detects uncommon processes creating remote threads.
+kind: malicious
+mitre_tactic: privilege_escalation
+mitre_technique: T1055
+log_source: windows / create_remote_thread
+false_positives:
+- This rule is best put in testing first in order to create a baseline that reflects the data
+  in your environment.
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/create_remote_thread/create_remote_thread_win_susp_uncommon_source_image.yml

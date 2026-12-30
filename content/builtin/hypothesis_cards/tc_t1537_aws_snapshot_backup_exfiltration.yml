@@ -1,0 +1,12 @@
+slug: tc_t1537_aws_snapshot_backup_exfiltration
+title: AWS Snapshot Backup Exfiltration
+description: Detects the modification of an EC2 snapshot's permissions to enable access from
+  another account
+kind: malicious
+mitre_tactic: exfiltration
+mitre_technique: T1537
+log_source: aws / cloudtrail
+false_positives:
+- Valid change to a snapshot's permissions
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/cloud/aws/cloudtrail/aws_snapshot_backup_exfiltration.yml

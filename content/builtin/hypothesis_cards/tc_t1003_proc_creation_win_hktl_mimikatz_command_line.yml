@@ -1,0 +1,10 @@
+slug: tc_t1003_proc_creation_win_hktl_mimikatz_command_line
+title: HackTool - Mimikatz Execution
+description: Detection well-known mimikatz command line arguments
+kind: malicious
+mitre_tactic: credential_access
+mitre_technique: T1003
+log_source: windows / process_creation
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_hktl_mimikatz_command_line.yml

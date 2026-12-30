@@ -34,7 +34,11 @@ from tracecat.agent.skill.service import SkillService
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.content_pack import manifest as pack_manifest_module
 from tracecat.content_pack import service as pack_service_module
-from tracecat.content_pack.manifest import load_manifest, read_skill_markdown
+from tracecat.content_pack.manifest import (
+    load_hypothesis_card_spec,
+    load_manifest,
+    read_skill_markdown,
+)
 from tracecat.content_pack.service import ContentPackDisabledError, ContentPackService
 from tracecat.content_pack.types import (
     CONTENT_PACK_SOURCE_ID_PREFIX,
@@ -44,6 +48,7 @@ from tracecat.content_pack.types import (
 from tracecat.db.models import (
     AgentPreset,
     AgentPresetSkill,
+    HypothesisCard,
     ManagedResource,
     Organization,
     PlatformSetting,
@@ -71,6 +76,9 @@ from tracecat.managed_resources.source_setting import (
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableUpdate
 from tracecat.tables.service import TablesService
+from tracecat.triage.cards.service import HypothesisCardService
+from tracecat.triage.enums import EvidenceLevel, HypothesisCardSource
+from tracecat.triage.schemas import HypothesisCardUpdate
 from tracecat.workflow.management import management as workflow_management_module
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
@@ -1254,3 +1262,130 @@ async def test_managed_table_rls_bypass_savepoint_reverts_guc_on_python_error(
     )
     assert (after or "off") == (before or "off")
     assert after != "on"
+
+
+async def _cards(session: AsyncSession, ws: Workspace) -> dict[str, HypothesisCard]:
+    rows = await session.scalars(
+        select(HypothesisCard)
+        .where(HypothesisCard.workspace_id == ws.id)
+        .execution_options(populate_existing=True)
+    )
+    return {card.slug: card for card in rows.all()}
+
+
+async def test_hypothesis_cards_install_upgrade_and_retire(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = await _new_workspace(session, svc_organization, name="hypothesis-cards-ws")
+    svc = ContentPackService(session, role=_oss_role(ws))
+    await svc.install()
+
+    cards = await _cards(session, ws)
+    assert set(cards) == {
+        "tc_t1059_encoded_powershell",
+        "tc_benign_scheduled_admin_maintenance",
+    }
+    powershell = cards["tc_t1059_encoded_powershell"]
+    assert powershell.source == HypothesisCardSource.BUILTIN.value
+    assert powershell.kind == "malicious"
+    assert powershell.mitre_tactic == "execution"
+    assert powershell.mitre_technique == "T1059"
+    assert powershell.level == "high"
+    assert powershell.false_positives == ["Administrative scripts"]
+    assert powershell.enabled is True
+    benign = cards["tc_benign_scheduled_admin_maintenance"]
+    assert benign.kind == "benign"
+    assert benign.mitre_technique is None
+    status = await svc.get_status()
+    assert status.install.installed is True
+    assert status.install.hypothesis_card_ids == {
+        slug: card.id for slug, card in cards.items()
+    }
+
+    # Re-applying the same version writes nothing, and the user's choice stays.
+    cards_service = HypothesisCardService(session, role=_oss_role(ws))
+    await cards_service.update_card(powershell.id, HypothesisCardUpdate(enabled=False))
+    assert await svc.auto_apply() is False
+    await svc.install()
+    cards = await _cards(session, ws)
+    assert len(cards) == 2
+    assert cards["tc_t1059_encoded_powershell"].id == powershell.id
+    assert cards["tc_t1059_encoded_powershell"].enabled is False
+
+    # An upgrade rewrites the content, keeps `enabled`, and releases a dropped card.
+    base_manifest = load_manifest()
+    v2_manifest = base_manifest.model_copy(
+        update={
+            "version": "0.2.0",
+            "hypothesis_cards": [
+                card
+                for card in base_manifest.hypothesis_cards
+                if card.slug == "tc_t1059_encoded_powershell"
+            ],
+        }
+    )
+    v2_spec = load_hypothesis_card_spec(v2_manifest.hypothesis_cards[0]).model_copy(
+        update={
+            "title": "Encoded PowerShell command line v2",
+            "level": EvidenceLevel.CRITICAL,
+        }
+    )
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _self: v2_manifest)
+    )
+    monkeypatch.setattr(
+        pack_service_module, "load_hypothesis_card_spec", lambda _card: v2_spec
+    )
+    assert await svc.auto_apply() is True
+    assert await svc.auto_apply() is False
+
+    cards = await _cards(session, ws)
+    upgraded = cards["tc_t1059_encoded_powershell"]
+    assert upgraded.id == powershell.id
+    assert upgraded.title == "Encoded PowerShell command line v2"
+    assert upgraded.level == "critical"
+    assert upgraded.enabled is False
+    assert upgraded.source == HypothesisCardSource.BUILTIN.value
+    retired = cards["tc_benign_scheduled_admin_maintenance"]
+    assert retired.id == benign.id
+    assert retired.source == HypothesisCardSource.CUSTOM.value
+    await cards_service.delete_card(retired.id)
+
+
+async def test_hypothesis_card_slug_collision_blocks_install(
+    session: AsyncSession, svc_organization: Organization
+) -> None:
+    ws = await _new_workspace(session, svc_organization, name="card-collision-ws")
+    session.add(
+        HypothesisCard(
+            workspace_id=ws.id,
+            slug="tc_t1059_encoded_powershell",
+            title="Mine",
+            kind="malicious",
+            level="medium",
+            source=HypothesisCardSource.CUSTOM.value,
+        )
+    )
+    await session.commit()
+    svc = ContentPackService(session, role=_oss_role(ws))
+
+    with pytest.raises(TracecatConflictError, match="tc_t1059_encoded_powershell"):
+        await svc.install()
+    cards = await _cards(session, ws)
+    assert [card.title for card in cards.values()] == ["Mine"]
+
+
+async def test_hypothesis_cards_not_applied_when_gate_is_off(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = await _new_workspace(session, svc_organization, name="card-gate-ws")
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    svc = ContentPackService(session, role=_oss_role(ws))
+
+    with pytest.raises(ContentPackDisabledError):
+        await svc.install()
+    assert await _cards(session, ws) == {}

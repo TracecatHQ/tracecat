@@ -30422,6 +30422,330 @@ export const $HealthResponse = {
   title: "HealthResponse",
 } as const
 
+export const $HypothesisCardCreate = {
+  properties: {
+    slug: {
+      type: "string",
+      maxLength: 128,
+      minLength: 1,
+      pattern: "^[a-z0-9][a-z0-9_-]*$",
+      title: "Slug",
+    },
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    description: {
+      type: "string",
+      maxLength: 5000,
+      title: "Description",
+      default: "",
+    },
+    kind: {
+      $ref: "#/components/schemas/HypothesisKind",
+      default: "malicious",
+    },
+    mitre_tactic: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MitreTactic",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    mitre_technique: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MitreTechnique",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    log_source: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Log Source",
+    },
+    false_positives: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "False Positives",
+    },
+    level: {
+      $ref: "#/components/schemas/EvidenceLevel",
+      default: "medium",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+      default: true,
+    },
+    reference: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reference",
+    },
+  },
+  type: "object",
+  required: ["slug", "title"],
+  title: "HypothesisCardCreate",
+} as const
+
+export const $HypothesisCardRead = {
+  properties: {
+    slug: {
+      type: "string",
+      maxLength: 128,
+      minLength: 1,
+      pattern: "^[a-z0-9][a-z0-9_-]*$",
+      title: "Slug",
+    },
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    description: {
+      type: "string",
+      maxLength: 5000,
+      title: "Description",
+      default: "",
+    },
+    kind: {
+      $ref: "#/components/schemas/HypothesisKind",
+      default: "malicious",
+    },
+    mitre_tactic: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MitreTactic",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    mitre_technique: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MitreTechnique",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    log_source: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Log Source",
+    },
+    false_positives: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "False Positives",
+    },
+    level: {
+      $ref: "#/components/schemas/EvidenceLevel",
+      default: "medium",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+      default: true,
+    },
+    reference: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reference",
+    },
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    source: {
+      $ref: "#/components/schemas/HypothesisCardSource",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["slug", "title", "id", "source", "created_at", "updated_at"],
+  title: "HypothesisCardRead",
+} as const
+
+export const $HypothesisCardSource = {
+  type: "string",
+  enum: ["builtin", "custom"],
+  title: "HypothesisCardSource",
+} as const
+
+export const $HypothesisCardUpdate = {
+  properties: {
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 5000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    kind: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/HypothesisKind",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    mitre_tactic: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MitreTactic",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    mitre_technique: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MitreTechnique",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    log_source: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Log Source",
+    },
+    false_positives: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "False Positives",
+    },
+    level: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/EvidenceLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    enabled: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Enabled",
+    },
+    reference: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reference",
+    },
+  },
+  type: "object",
+  title: "HypothesisCardUpdate",
+} as const
+
 export const $HypothesisCreate = {
   properties: {
     title: {
@@ -30857,6 +31181,14 @@ export const $InstallStatusRead = {
       },
       type: "object",
       title: "Response Action Ids",
+    },
+    hypothesis_card_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Hypothesis Card Ids",
     },
     table_ids: {
       additionalProperties: {
@@ -35390,6 +35722,34 @@ export const $MfaStatusRead = {
   title: "MfaStatusRead",
 } as const
 
+export const $MitreCatalogRead = {
+  properties: {
+    version: {
+      type: "string",
+      title: "Version",
+    },
+    tactics: {
+      items: {
+        $ref: "#/components/schemas/MitreTacticRead",
+      },
+      type: "array",
+      title: "Tactics",
+    },
+    techniques: {
+      items: {
+        $ref: "#/components/schemas/MitreTechniqueRead",
+      },
+      type: "array",
+      title: "Techniques",
+    },
+  },
+  type: "object",
+  required: ["version", "tactics", "techniques"],
+  title: "MitreCatalogRead",
+  description:
+    "The bundled MITRE ATT&CK Enterprise tactics and parent techniques.",
+} as const
+
 export const $MitreTactic = {
   type: "string",
   enum: [
@@ -35412,9 +35772,51 @@ export const $MitreTactic = {
   description: "The 14 MITRE ATT&CK Enterprise tactics, by Sigma tag name.",
 } as const
 
+export const $MitreTacticRead = {
+  properties: {
+    key: {
+      $ref: "#/components/schemas/MitreTactic",
+    },
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+  },
+  type: "object",
+  required: ["key", "id", "name"],
+  title: "MitreTacticRead",
+} as const
+
 export const $MitreTechnique = {
   type: "string",
   pattern: "^T\\d{4}$",
+} as const
+
+export const $MitreTechniqueRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    tactics: {
+      items: {
+        $ref: "#/components/schemas/MitreTactic",
+      },
+      type: "array",
+      title: "Tactics",
+    },
+  },
+  type: "object",
+  required: ["id", "name", "tactics"],
+  title: "MitreTechniqueRead",
 } as const
 
 export const $ModelConfig = {
@@ -38381,6 +38783,45 @@ export const $Page_GitTagInfo_ = {
   type: "object",
   required: ["items"],
   title: "Page[GitTagInfo]",
+} as const
+
+export const $Page_HypothesisCardRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/HypothesisCardRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[HypothesisCardRead]",
 } as const
 
 export const $Page_ManagedReferenceMatchItem_ = {

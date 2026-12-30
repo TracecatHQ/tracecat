@@ -1,0 +1,10 @@
+slug: tc_t1090_proc_creation_win_browsers_tor_execution
+title: Tor Client/Browser Execution
+description: Detects the use of Tor or Tor-Browser to connect to onion routing networks
+kind: malicious
+mitre_tactic: command_and_control
+mitre_technique: T1090
+log_source: windows / process_creation
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_browsers_tor_execution.yml

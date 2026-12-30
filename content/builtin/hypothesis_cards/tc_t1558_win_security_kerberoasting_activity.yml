@@ -1,0 +1,15 @@
+slug: tc_t1558_win_security_kerberoasting_activity
+title: Kerberoasting Activity - Initial Query
+description: This rule will collect the data needed to start looking into possible kerberoasting
+  activity. Further analysis or computation within the query is needed focusing on requests
+  from one specific host/IP towards multiple service names within a time period of 5 seconds.
+  You can then set a threshold for the number of requests and time between the requests to
+  turn this into an alert.
+kind: malicious
+mitre_tactic: credential_access
+mitre_technique: T1558
+log_source: windows / security
+false_positives:
+- Legacy applications.
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/builtin/security/win_security_kerberoasting_activity.yml

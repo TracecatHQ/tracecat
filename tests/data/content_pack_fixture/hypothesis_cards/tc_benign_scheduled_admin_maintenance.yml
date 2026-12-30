@@ -1,0 +1,5 @@
+slug: tc_benign_scheduled_admin_maintenance
+title: Scheduled administrative maintenance
+description: Planned maintenance by system administrators in a change window.
+kind: benign
+level: medium

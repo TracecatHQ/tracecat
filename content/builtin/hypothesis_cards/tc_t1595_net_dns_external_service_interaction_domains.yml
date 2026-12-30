@@ -1,0 +1,12 @@
+slug: tc_t1595_net_dns_external_service_interaction_domains
+title: DNS Query to External Service Interaction Domains
+description: Detects suspicious DNS queries to external service interaction domains often
+  used for out-of-band interactions after successful RCE
+kind: malicious
+mitre_tactic: reconnaissance
+mitre_technique: T1595
+log_source: dns
+false_positives:
+- Legitimate security scanning.
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/network/dns/net_dns_external_service_interaction_domains.yml
