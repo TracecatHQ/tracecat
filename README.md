@@ -4,7 +4,9 @@
     <source media="(prefers-color-scheme: light)" srcset="img/banner-light.svg">
     <img src="img/banner-light.svg" alt="The AI-native security automation platform." width="85%">
   </picture>
-  <h1 align="center">The agentic security automation platform.</h1>
+  <p align="center">
+    The agentic security automation platform.
+  </p>
 
   <br>
 </div>
@@ -29,7 +31,7 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="img/readme/agents.gif" alt="Building an agent preset in Tracecat: adding VirusTotal tools with an approval gate, reviewing subagents, attaching a skill, and publishing a new version" width="100%"/>
+      <img src="img/readme/agents.gif" alt="Building a SOC Tier-1 Analyst agent preset in Tracecat: reviewing prompts, tools, subagents, skills, and model configuration" width="100%"/>
       <p align="center"><b>Agents and skills</b> — build custom agents with prompts, tools, MCP, subagents, and skills</p>
     </td>
     <td width="50%" valign="top">
@@ -49,11 +51,11 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="img/readme/mcp.gif" alt="A Claude Code session that calls Tracecat MCP tools to list and summarize the open critical cases" width="100%"/>
-      <p align="center"><b>Tracecat MCP</b> — turn prompts into automations from Claude Code, Codex, Copilot, and more</p>
+      <img src="img/readme/mcp.gif" alt="Claude Code, OpenAI Codex, and OpenCode calling Tracecat MCP tools in quick succession to update an agent, build a workflow, and triage a case" width="100%"/>
+      <p align="center"><b>Tracecat MCP</b> — turn prompts into automations from Claude Code, Codex, OpenCode, and more</p>
     </td>
     <td width="50%" valign="top">
-      <img src="img/readme/integrations.gif" alt="Tracecat credentials, OAuth integrations, and the hosted MCP server catalog" width="100%"/>
+      <img src="img/readme/integrations.gif" alt="Tracecat integration catalog, searching connectors, and filtering to hosted MCP servers" width="100%"/>
       <p align="center"><b>Integrations</b> — 190+ pre-built connectors (CrowdStrike, Microsoft Sentinel, Splunk, Okta, VirusTotal, Jira, Slack, AWS, and more) and 50+ hosted MCP servers for security tools</p>
     </td>
   </tr>
