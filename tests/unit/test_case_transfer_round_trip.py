@@ -63,6 +63,7 @@ from tracecat.cases.service import (
 )
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.db.models import (
+    AgentPreset,
     AgentSession,
     AgentSessionHistory,
     Base,
@@ -77,6 +78,7 @@ from tracecat.db.models import (
     CaseEventChange,
     CaseTag,
     CaseTask,
+    CaseTriage,
     CaseVersion,
     ChangeSet,
     ManagedResource,
@@ -86,6 +88,10 @@ from tracecat.db.models import (
 )
 from tracecat.storage import blob
 from tracecat.tables.enums import SqlType
+from tracecat.triage import dispatch as triage_dispatch
+from tracecat.triage.enums import TriageTrigger
+from tracecat.triage.schemas import CaseTriageSettingsUpdate
+from tracecat.triage.service import CaseTriageSettingsService
 from tracecat.workspace_sync.enums import SyncResourceType
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
@@ -298,6 +304,59 @@ async def test_import_keeps_timestamps_and_everything_the_case_owns(
         )
     ).all()
     assert tags == ["phishing"]
+
+
+async def test_import_never_queues_triage(
+    session: AsyncSession,
+    target_role: Role,
+    source_case: Case,
+    reader: BundleReader,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Imported cases are an archive: no triage row and no triage run."""
+    assert target_role.workspace_id is not None
+    dispatched: list[uuid.UUID] = []
+
+    async def record(role: Role, case_id: uuid.UUID, trigger: TriageTrigger) -> None:
+        dispatched.append(case_id)
+
+    monkeypatch.setattr(triage_dispatch, "dispatch_triage", record)
+    preset = AgentPreset(
+        workspace_id=target_role.workspace_id,
+        name="Triage",
+        slug="triage",
+        model_name="m",
+        model_provider="p",
+    )
+    session.add(preset)
+    await session.commit()
+    await CaseTriageSettingsService(session=session, role=target_role).update_settings(
+        CaseTriageSettingsUpdate(agent_preset_id=preset.id)
+    )
+
+    report = await _import(session, target_role, reader, uuid.uuid4())
+    await session.commit()
+
+    assert report.cases_imported == 1
+    assert len(await _cases(session, target_role)) == 1
+    triage_rows = await session.scalars(
+        select(CaseTriage).where(CaseTriage.workspace_id == target_role.workspace_id)
+    )
+    assert triage_rows.all() == []
+    assert dispatched == []
+
+    # The same workspace does triage a case created the normal way.
+    created = await CasesService(session, target_role).create_case(
+        CaseCreate(
+            summary="Live alert",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.MEDIUM,
+            payload={"alert": 1},
+        )
+    )
+    assert dispatched == [created.id]
 
 
 async def test_dry_run_reports_without_writing(
