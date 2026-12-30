@@ -564,7 +564,7 @@ function EvalRow({
               />
             ) : null}
             <span className="flex min-w-0 flex-col">
-              <span className="truncate font-medium text-primary">
+              <span className="truncate font-medium">
                 {overriddenBy ? overriddenBy.name : "Yes"}
               </span>
               {row.overridden_at ? (
