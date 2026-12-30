@@ -512,9 +512,7 @@ class BaseServiceAccountService:
             service_account.disabled_at = datetime.now(UTC)
             await self.session.commit()
         elif not disabled and service_account.disabled_at is not None:
-            await _ensure_role_can_assign_scopes(
-                self.role, list(service_account.scopes)
-            )
+            await _ensure_role_can_assign_scopes(self.role, service_account.scopes)
             service_account.disabled_at = None
             await self.session.commit()
 
@@ -565,7 +563,7 @@ class BaseServiceAccountService:
                 "Disabled service accounts cannot generate new API keys"
             )
         # A key carries every scope of its account.
-        await _ensure_role_can_assign_scopes(self.role, list(service_account.scopes))
+        await _ensure_role_can_assign_scopes(self.role, service_account.scopes)
         if active_key := get_active_service_account_key(service_account):
             active_key.revoked_at = datetime.now(UTC)
             active_key.revoked_by = self.role.user_id

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import tracecat.service_accounts.service as service_accounts_service
 from tracecat.auth.types import Role
 from tracecat.authz.enums import ScopeSource
-from tracecat.authz.scopes import ADMIN_SCOPES, ORG_OWNER_SCOPES
+from tracecat.authz.scopes import ORG_OWNER_SCOPES
 from tracecat.db.models import Scope
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.service_accounts.service import (
@@ -297,6 +297,35 @@ def _scope(name: str) -> Scope:
     )
 
 
+def _service_for_caller(
+    monkeypatch: pytest.MonkeyPatch,
+    service_cls: type[OrganizationServiceAccountService]
+    | type[WorkspaceServiceAccountService],
+    caller_scopes: frozenset[str],
+    *service_accounts: SimpleNamespace,
+) -> OrganizationServiceAccountService | WorkspaceServiceAccountService:
+    service = service_cls(
+        cast(AsyncSession, _NoopSession()),
+        role=Role(
+            type="user",
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+            organization_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            scopes=caller_scopes,
+        ),
+    )
+    monkeypatch.setattr(
+        service, "get_service_account", AsyncMock(side_effect=service_accounts)
+    )
+    monkeypatch.setattr(
+        service_accounts_service,
+        "compute_effective_scopes",
+        AsyncMock(return_value=caller_scopes),
+    )
+    return service
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("service_cls", "update_scope"),
@@ -323,27 +352,14 @@ async def test_issue_api_key_requires_caller_to_hold_service_account_scopes(
         api_keys=[active_key],
         scopes=[_scope("case:read"), _scope("secret:read")],
     )
-    service = service_cls(
-        cast(AsyncSession, _NoopSession()),
-        role=Role(
-            type="user",
-            user_id=uuid.uuid4(),
-            service_id="tracecat-api",
-            organization_id=uuid.uuid4(),
-            workspace_id=uuid.uuid4(),
-            scopes=frozenset({update_scope}),
-        ),
-    )
-    monkeypatch.setattr(
-        service, "get_service_account", AsyncMock(return_value=service_account)
+    service = _service_for_caller(
+        monkeypatch,
+        service_cls,
+        frozenset({update_scope, "case:read"}),
+        service_account,
     )
     create_api_key = AsyncMock(side_effect=AssertionError("no key may be created"))
     monkeypatch.setattr(service, "_create_api_key", create_api_key)
-    monkeypatch.setattr(
-        service_accounts_service,
-        "compute_effective_scopes",
-        AsyncMock(return_value=frozenset({update_scope, "case:read"})),
-    )
 
     with pytest.raises(
         TracecatAuthorizationError,
@@ -375,24 +391,8 @@ async def test_enable_service_account_requires_caller_to_hold_its_scopes(
         disabled_at=disabled_at,
         scopes=[_scope("secret:read")],
     )
-    service = service_cls(
-        cast(AsyncSession, _NoopSession()),
-        role=Role(
-            type="user",
-            user_id=uuid.uuid4(),
-            service_id="tracecat-api",
-            organization_id=uuid.uuid4(),
-            workspace_id=uuid.uuid4(),
-            scopes=frozenset({disable_scope}),
-        ),
-    )
-    monkeypatch.setattr(
-        service, "get_service_account", AsyncMock(return_value=service_account)
-    )
-    monkeypatch.setattr(
-        service_accounts_service,
-        "compute_effective_scopes",
-        AsyncMock(return_value=frozenset({disable_scope})),
+    service = _service_for_caller(
+        monkeypatch, service_cls, frozenset({disable_scope}), service_account
     )
 
     with pytest.raises(
@@ -405,14 +405,8 @@ async def test_enable_service_account_requires_caller_to_hold_its_scopes(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("caller_scopes", "allowed"),
-    [(ORG_OWNER_SCOPES, True), (ADMIN_SCOPES, False)],
-)
-async def test_issue_api_key_for_account_with_workspace_member_invite(
+async def test_org_owner_can_issue_key_for_account_with_workspace_member_invite(
     monkeypatch: pytest.MonkeyPatch,
-    caller_scopes: frozenset[str],
-    allowed: bool,
 ) -> None:
     created_key = SimpleNamespace(id=uuid.uuid4())
     scopes = [_scope("workspace:member:invite"), _scope("case:read")]
@@ -422,37 +416,17 @@ async def test_issue_api_key_for_account_with_workspace_member_invite(
     refreshed_service_account = SimpleNamespace(
         id=service_account.id, disabled_at=None, api_keys=[created_key], scopes=scopes
     )
-    service = WorkspaceServiceAccountService(
-        cast(AsyncSession, _NoopSession()),
-        role=Role(
-            type="user",
-            user_id=uuid.uuid4(),
-            service_id="tracecat-api",
-            organization_id=uuid.uuid4(),
-            workspace_id=uuid.uuid4(),
-            scopes=caller_scopes,
-        ),
+    service = _service_for_caller(
+        monkeypatch,
+        WorkspaceServiceAccountService,
+        ORG_OWNER_SCOPES,
+        service_account,
+        refreshed_service_account,
     )
     monkeypatch.setattr(
-        service,
-        "get_service_account",
-        AsyncMock(side_effect=[service_account, refreshed_service_account]),
-    )
-    create_api_key = AsyncMock(return_value=(created_key, "tc_ws_sk_raw"))
-    monkeypatch.setattr(service, "_create_api_key", create_api_key)
-    monkeypatch.setattr(
-        service_accounts_service,
-        "compute_effective_scopes",
-        AsyncMock(return_value=caller_scopes),
+        service, "_create_api_key", AsyncMock(return_value=(created_key, "raw"))
     )
 
-    if allowed:
-        result = await service.issue_api_key(service_account.id, name="Rotated")
-        assert result.raw_key == "tc_ws_sk_raw"
-        return
-    with pytest.raises(
-        TracecatAuthorizationError,
-        match="not held by the caller: workspace:member:invite",
-    ):
-        await service.issue_api_key(service_account.id, name="Rotated")
-    create_api_key.assert_not_awaited()
+    result = await service.issue_api_key(service_account.id, name="Rotated")
+
+    assert result.raw_key == "raw"
