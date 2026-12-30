@@ -471,6 +471,17 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
+  // Stacked details push a tab far down the page. The hypotheses view reads
+  // against the triage result, so there only the one-line Triage summary stays
+  // above the tab and the remaining details follow it.
+  const leadWithTriage = showInlineDetails && activePanel === "hypotheses"
+  const triageGroup = (
+    <CaseTriageSidebarGroup
+      caseId={caseId}
+      workspaceId={workspaceId}
+      compact={showInlineDetails}
+    />
+  )
   const caseDetailsContent = (
     <>
       <SidebarGroup className="mb-4 pb-0">
@@ -506,7 +517,7 @@ export function CasePanelView({
           className="mb-4"
         />
       )}
-      <CaseTriageSidebarGroup caseId={caseId} workspaceId={workspaceId} />
+      {!leadWithTriage && triageGroup}
       <SidebarGroup>
         <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
           Properties
@@ -817,7 +828,7 @@ export function CasePanelView({
                   own Properties (`0`) tab instead. */}
                 {showInlineDetails && !isSessionsPanel && (
                   <div className="mb-4 border-b pt-12 pb-2 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
-                    {caseDetailsContent}
+                    {leadWithTriage ? triageGroup : caseDetailsContent}
                   </div>
                 )}
 
@@ -856,6 +867,11 @@ export function CasePanelView({
                             embedded ? undefined : setDescriptionEditor
                           }
                         />
+                        {leadWithTriage && (
+                          <div className="mt-12 border-t pt-8 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
+                            {caseDetailsContent}
+                          </div>
+                        )}
                         {showInlineComments && (
                           <section
                             aria-label="Comments"

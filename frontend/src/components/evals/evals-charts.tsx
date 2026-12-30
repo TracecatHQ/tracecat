@@ -546,13 +546,27 @@ export function EvalFunnel({ funnel }: { funnel: TriageFunnelRead }) {
         </div>
       ) : (
         <div className="relative mt-2">
+          <svg
+            aria-hidden
+            viewBox={`0 0 ${BAND_WIDTH} ${BAND_HEIGHT}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-x-0 top-[46px] h-[92px] w-full"
+          >
+            <path
+              d={funnelBandPath(stages.map((stage) => stage.count))}
+              fill="hsl(var(--primary) / 0.3)"
+              stroke="hsl(var(--primary))"
+              strokeWidth={1.25}
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
           <ol className="relative grid h-[168px] grid-cols-5">
             {stages.map((stage, index) => {
               const before = stages[index - 1]
               return (
                 <li
                   key={stage.stage}
-                  className="flex min-w-0 flex-col justify-between border-l pl-3 pr-2 first:border-l-0 first:pl-0"
+                  className="flex min-w-0 flex-col justify-between border-l border-foreground/25 pl-3 pr-2 first:border-l-0 first:pl-0"
                 >
                   <span className="flex flex-col">
                     <span className="text-lg font-medium leading-tight tabular-nums">
@@ -569,20 +583,6 @@ export function EvalFunnel({ funnel }: { funnel: TriageFunnelRead }) {
               )
             })}
           </ol>
-          <svg
-            aria-hidden
-            viewBox={`0 0 ${BAND_WIDTH} ${BAND_HEIGHT}`}
-            preserveAspectRatio="none"
-            className="pointer-events-none absolute inset-x-0 top-[46px] h-[92px] w-full"
-          >
-            <path
-              d={funnelBandPath(stages.map((stage) => stage.count))}
-              fill="hsl(var(--primary) / 0.3)"
-              stroke="hsl(var(--primary))"
-              strokeWidth={1.25}
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
         </div>
       )}
     </section>

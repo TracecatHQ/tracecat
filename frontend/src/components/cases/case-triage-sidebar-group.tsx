@@ -39,9 +39,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export function CaseTriageSidebarGroup({
   caseId,
   workspaceId,
+  compact = false,
 }: {
   caseId: string
   workspaceId: string
+  /** One wrapping line instead of a row per value, for when the rail is stacked above the tabs. */
+  compact?: boolean
 }) {
   const { caseTriage } = useCaseTriage({ workspaceId, caseId })
   if (!caseTriage) {
@@ -53,6 +56,70 @@ export function CaseTriageSidebarGroup({
     : null
   const VerdictIcon = verdict?.icon ?? CircleDashedIcon
   const seconds = caseTriage.time_to_verdict_seconds
+  const statusLabel =
+    active && caseTriage.run_count > 0
+      ? "Triage is re-running"
+      : TRIAGE_STATUS_LABELS[caseTriage.status]
+  if (compact) {
+    return (
+      <SidebarGroup aria-label="Triage">
+        <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
+          Triage
+        </SidebarGroupLabel>
+        <SidebarGroupContent className="px-2">
+          <div className="flex min-h-7 flex-wrap items-center gap-x-4 gap-y-1 text-sm tabular-nums">
+            <span className="flex items-center gap-1.5" role="status">
+              {active ? (
+                <Spinner className="size-3.5" role="presentation" aria-hidden />
+              ) : null}
+              {statusLabel}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <VerdictIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              {verdict?.label ?? "No verdict"}
+              {caseTriage.confidence_bps !== null ? (
+                <span className="text-muted-foreground">
+                  {formatBps(caseTriage.confidence_bps)} confidence
+                </span>
+              ) : null}
+            </span>
+            {caseTriage.prior_bps !== null ||
+            caseTriage.posterior_bps !== null ? (
+              <span
+                className="flex items-center gap-1.5"
+                title="Chance it is malicious"
+              >
+                <span aria-label="Prior" className="text-muted-foreground">
+                  {formatBps(caseTriage.prior_bps)}
+                </span>
+                <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span aria-label="Posterior">
+                  {formatBps(caseTriage.posterior_bps)}
+                </span>
+              </span>
+            ) : null}
+            <span className="text-muted-foreground">
+              {caseTriage.run_count}{" "}
+              {caseTriage.run_count === 1 ? "run" : "runs"}
+            </span>
+            {seconds !== null && seconds !== undefined ? (
+              <span className="text-muted-foreground">
+                {formatDuration(seconds)} to verdict
+              </span>
+            ) : null}
+            {caseTriage.auto_closed ? (
+              <span className="text-muted-foreground">Auto-closed</span>
+            ) : null}
+          </div>
+          {caseTriage.status === "failed" && caseTriage.error ? (
+            <p role="alert" className="py-1 text-xs text-destructive">
+              {caseTriage.error}
+            </p>
+          ) : null}
+        </SidebarGroupContent>
+      </SidebarGroup>
+    )
+  }
   return (
     <SidebarGroup aria-label="Triage">
       <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
@@ -65,9 +132,7 @@ export function CaseTriageSidebarGroup({
               {active ? (
                 <Spinner className="size-3.5" role="presentation" aria-hidden />
               ) : null}
-              {active && caseTriage.run_count > 0
-                ? "Triage is re-running"
-                : TRIAGE_STATUS_LABELS[caseTriage.status]}
+              {statusLabel}
             </span>
           </Row>
           <Row label="Agent verdict">

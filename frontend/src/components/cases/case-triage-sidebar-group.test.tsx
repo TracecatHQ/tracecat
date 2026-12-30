@@ -23,13 +23,19 @@ const TRIAGE = {
   hypotheses: [],
 }
 
-function renderGroup(caseTriage: unknown) {
+function renderGroup(caseTriage: unknown, compact = false) {
   mockTriage.mockReturnValue({
     caseTriage,
     caseTriageIsLoading: false,
     caseTriageError: null,
   } as ReturnType<typeof useCaseTriage>)
-  return render(<CaseTriageSidebarGroup caseId="case-1" workspaceId="ws-1" />)
+  return render(
+    <CaseTriageSidebarGroup
+      caseId="case-1"
+      workspaceId="ws-1"
+      compact={compact}
+    />
+  )
 }
 
 describe("CaseTriageSidebarGroup", () => {
@@ -57,6 +63,16 @@ describe("CaseTriageSidebarGroup", () => {
   it("shows the error of a failed run", () => {
     renderGroup({ ...TRIAGE, status: "failed", error: "Agent preset is gone" })
     expect(screen.getByRole("alert")).toHaveTextContent("Agent preset is gone")
+  })
+
+  it("puts the same values on one line when compact", () => {
+    renderGroup(TRIAGE, true)
+    expect(screen.getByRole("status")).toHaveTextContent("Completed")
+    expect(screen.getByText("94.8% confidence")).toBeInTheDocument()
+    expect(screen.getByLabelText("Prior")).toHaveTextContent("10%")
+    expect(screen.getByText("2 runs")).toBeInTheDocument()
+    expect(screen.getByText("1m 42s to verdict")).toBeInTheDocument()
+    expect(screen.queryByText("Runs")).not.toBeInTheDocument()
   })
 
   it("renders nothing for a case that was never queued", () => {
