@@ -500,11 +500,6 @@ function HypothesisCardRow({
       <TableRow className={cn(!card.enabled && "text-muted-foreground")}>
         <TableCell className={cn(cellClass, "max-w-[360px]")}>
           <div className="truncate font-medium">{card.title}</div>
-          {card.description ? (
-            <div className="truncate text-muted-foreground">
-              {card.description}
-            </div>
-          ) : null}
         </TableCell>
         <TableCell className={cellClass}>
           {HYPOTHESIS_KIND_LABELS[card.kind ?? "malicious"]}

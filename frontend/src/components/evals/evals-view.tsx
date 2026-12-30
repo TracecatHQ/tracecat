@@ -2,18 +2,19 @@
 
 import { GaugeIcon } from "lucide-react"
 import Link from "next/link"
-import { type ReactNode, useState } from "react"
-import type {
-  CaseVerdict,
-  TriageEvalMetricsRead,
-  TriageEvalRowRead,
-} from "@/client"
+import { type ReactNode, useMemo, useState } from "react"
+import type { CaseVerdict, TriageEvalRowRead } from "@/client"
 import { SEVERITIES, VERDICTS } from "@/components/cases/case-categories"
 import {
   ListCount,
   ListLimitSelect,
   ListPagination,
 } from "@/components/dashboard/list-controls"
+import {
+  EvalFunnel,
+  EvalWidgets,
+  evalRange,
+} from "@/components/evals/evals-charts"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
@@ -22,6 +23,13 @@ import {
   PageToolbar,
   TablePage,
 } from "@/components/page-toolbar"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -33,9 +41,10 @@ import {
 import {
   useCaseTriageEvalMetrics,
   useCaseTriageEvals,
+  useCaseTriageFunnel,
 } from "@/hooks/use-case-triage"
 import { useWorkspaceMembers } from "@/hooks/use-workspace"
-import { EMPTY_VALUE, formatBps } from "@/lib/triage"
+import { EMPTY_VALUE, formatBps, formatDuration } from "@/lib/triage"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -46,6 +55,7 @@ const COLUMNS = [
   "Severity",
   "Agent verdict",
   "Confidence",
+  "Time to verdict",
   "Final verdict",
   "Overridden",
   "Auto-closed",
@@ -54,26 +64,8 @@ const COLUMNS = [
   "Completed",
 ] as const
 
-function metricCards(metrics: TriageEvalMetricsRead | undefined) {
-  return [
-    {
-      label: "Triaged",
-      value: metrics ? metrics.triaged.toLocaleString() : EMPTY_VALUE,
-    },
-    { label: "Accuracy", value: formatBps(metrics?.accuracy_bps) },
-    { label: "Precision", value: formatBps(metrics?.precision_bps) },
-    { label: "Recall", value: formatBps(metrics?.recall_bps) },
-    { label: "Override rate", value: formatBps(metrics?.override_rate_bps) },
-    {
-      label: "Auto-close rate",
-      value: formatBps(metrics?.auto_close_rate_bps),
-    },
-    {
-      label: "Mean confidence",
-      value: formatBps(metrics?.mean_confidence_bps),
-    },
-  ]
-}
+const RANGE_DAYS = [7, 30, 90] as const
+const DEFAULT_RANGE_DAYS = 30
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) {
@@ -115,9 +107,15 @@ export function EvalsView() {
   const [limit, setLimit] = useState(DEFAULT_LIMIT)
   const [cursors, setCursors] = useState<Array<string | null>>([null])
   const cursor = cursors[cursors.length - 1] ?? null
-  const { metrics, metricsError } = useCaseTriageEvalMetrics({ workspaceId })
+  const [days, setDays] = useState<number>(DEFAULT_RANGE_DAYS)
+  const range = useMemo(() => evalRange(days), [days])
+  const { metrics, metricsError } = useCaseTriageEvalMetrics({
+    workspaceId,
+    range,
+  })
+  const { funnel, funnelError } = useCaseTriageFunnel({ workspaceId, range })
   const { evalsPage, evalsIsLoading, evalsIsFetching, evalsError } =
-    useCaseTriageEvals({ workspaceId, limit, cursor })
+    useCaseTriageEvals({ workspaceId, range, limit, cursor })
   const { members } = useWorkspaceMembers(workspaceId)
   const memberNames = new Map(
     (members ?? []).map((member) => [
@@ -140,12 +138,12 @@ export function EvalsView() {
       <ListEmptyState
         icon={GaugeIcon}
         title="No triaged cases yet"
-        description="Cases appear here once the triage agent gives them a verdict."
+        description="Cases created in this range appear here once the triage agent scores them."
       />
     )
   } else {
     content = (
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="border-t">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -181,26 +179,10 @@ export function EvalsView() {
     )
   }
 
+  const chartsError = metricsError ?? funnelError
+
   return (
     <TablePage>
-      <section
-        aria-label="Eval metrics"
-        className="mx-4 mt-3 grid shrink-0 grid-cols-2 gap-y-3 rounded-lg border py-3 sm:grid-cols-4 xl:grid-cols-7"
-      >
-        {metricCards(metrics).map((card) => (
-          <div key={card.label} className="flex flex-col gap-0.5 px-4">
-            <span className="text-xs text-muted-foreground">{card.label}</span>
-            <span className="text-xl font-medium tabular-nums">
-              {card.value}
-            </span>
-          </div>
-        ))}
-      </section>
-      {metricsError ? (
-        <p role="alert" className="mx-4 mt-2 text-xs text-destructive">
-          Could not load eval metrics: {metricsError.message}
-        </p>
-      ) : null}
       <PageToolbar
         actions={
           <>
@@ -232,9 +214,41 @@ export function EvalsView() {
           </>
         }
       >
-        <span className="text-xs font-medium">Triaged cases</span>
+        <Select
+          value={`${days}`}
+          onValueChange={(next) => {
+            setDays(Number(next))
+            setCursors([null])
+          }}
+        >
+          <SelectTrigger
+            aria-label="Date range"
+            className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium"
+          >
+            <span className="text-muted-foreground">Created in the</span>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="start">
+            {RANGE_DAYS.map((option) => (
+              <SelectItem key={option} value={`${option}`}>
+                last {option} days
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </PageToolbar>
-      <div className="flex min-h-0 flex-1 flex-col">{content}</div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+        {metrics ? (
+          <EvalWidgets metrics={metrics} range={range} days={days} />
+        ) : null}
+        {funnel ? <EvalFunnel funnel={funnel} /> : null}
+        {chartsError ? (
+          <p role="alert" className="mx-4 mt-2 text-xs text-destructive">
+            Could not load eval metrics: {chartsError.message}
+          </p>
+        ) : null}
+        <div className="mt-3 flex min-h-[240px] flex-1 flex-col">{content}</div>
+      </div>
     </TablePage>
   )
 }
@@ -282,6 +296,13 @@ function EvalRow({
       </TableCell>
       <TableCell className={cn(cellClass, "tabular-nums")}>
         {formatBps(row.confidence_bps)}
+      </TableCell>
+      <TableCell className={cn(cellClass, "tabular-nums")}>
+        {row.time_to_verdict_seconds === null ? (
+          <span className="text-muted-foreground">{EMPTY_VALUE}</span>
+        ) : (
+          formatDuration(row.time_to_verdict_seconds)
+        )}
       </TableCell>
       <TableCell className={cellClass}>
         <VerdictLabel verdict={row.final_verdict} />

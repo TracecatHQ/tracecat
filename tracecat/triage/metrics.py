@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import aliased
@@ -33,19 +34,20 @@ from tracecat.pagination import Page, PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.constants import (
     BPS_SCALE,
+    VERDICT_BENIGN,
     VERDICT_MALICIOUS,
-    VERDICT_SUSPICIOUS,
-    VERDICT_UNDECIDED,
 )
 from tracecat.triage.schemas import (
+    TriageEvalBucket,
     TriageEvalMetricsRead,
     TriageEvalRowRead,
+    TriageEvalTotals,
     TriageFunnelRead,
 )
 
 _VERDICT_FIELD_KEY = "verdict"
 _DONE_STATUSES = (CaseStatus.CLOSED, CaseStatus.RESOLVED)
-_NEEDS_REVIEW_VERDICTS = (VERDICT_UNDECIDED.value, VERDICT_SUSPICIOUS.value)
+_DECIDED_VERDICTS = (VERDICT_BENIGN.value, VERDICT_MALICIOUS.value)
 
 
 def analyst_verdicts(
@@ -128,6 +130,82 @@ def _created_between(
     return conditions
 
 
+def _time_to_verdict_seconds() -> sa.ColumnElement[float | None]:
+    """Seconds from the start of the first agent run to the first score.
+
+    Null when either time is missing or the score came before the run.
+    """
+    seconds = sa.func.extract(
+        "epoch", CaseTriage.first_scored_at - CaseTriage.first_started_at
+    )
+    return sa.case((seconds >= 0, seconds), else_=None)
+
+
+def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
+    """The aggregates behind ``TriageEvalTotals``, over scored cases."""
+    overridden = analyst.c.case_id.is_not(None)
+    reviewed = sa.or_(
+        overridden,
+        sa.and_(Case.status.in_(_DONE_STATUSES), CaseTriage.auto_closed.is_(False)),
+    )
+    decided = CaseTriage.engine_verdict.in_(_DECIDED_VERDICTS)
+    engine_positive = CaseTriage.engine_verdict == VERDICT_MALICIOUS.value
+    final_positive = Case.verdict == VERDICT_MALICIOUS
+    return [
+        sa.func.count().label("triaged"),
+        _count(reviewed).label("reviewed"),
+        _count(overridden).label("overridden"),
+        _count(
+            sa.and_(
+                reviewed,
+                Case.verdict.is_not(None),
+                _final_verdict() == CaseTriage.engine_verdict,
+            )
+        ).label("correct"),
+        _count(sa.and_(reviewed, engine_positive)).label("engine_positive"),
+        _count(sa.and_(reviewed, final_positive)).label("final_positive"),
+        _count(sa.and_(reviewed, engine_positive, final_positive)).label(
+            "true_positive"
+        ),
+        _count(CaseTriage.auto_closed.is_(True)).label("auto_closed"),
+        _count(decided).label("agent_verdict"),
+        _count(sa.and_(decided, overridden)).label("agent_verdict_overridden"),
+        sa.func.avg(CaseTriage.confidence_bps).label("mean_confidence"),
+        sa.func.percentile_cont(0.5)
+        .within_group(_time_to_verdict_seconds())
+        .label("median_time_to_verdict"),
+    ]
+
+
+def _eval_totals(row: sa.Row[Any]) -> TriageEvalTotals:
+    return TriageEvalTotals(
+        triaged=row.triaged,
+        reviewed=row.reviewed,
+        overridden=row.overridden,
+        agent_verdict=row.agent_verdict,
+        agent_verdict_upheld=row.agent_verdict - row.agent_verdict_overridden,
+        agent_verdict_overridden=row.agent_verdict_overridden,
+        no_agent_verdict=row.triaged - row.agent_verdict,
+        accuracy_bps=ratio_bps(row.correct, row.reviewed),
+        precision_bps=ratio_bps(row.true_positive, row.engine_positive),
+        recall_bps=ratio_bps(row.true_positive, row.final_positive),
+        override_rate_bps=ratio_bps(row.overridden, row.triaged),
+        auto_close_rate_bps=ratio_bps(row.auto_closed, row.triaged),
+        mean_confidence_bps=(
+            None if row.mean_confidence is None else round(row.mean_confidence)
+        ),
+        agent_verdict_rate_bps=ratio_bps(row.agent_verdict, row.triaged),
+        agent_verdict_override_rate_bps=ratio_bps(
+            row.agent_verdict_overridden, row.agent_verdict
+        ),
+        median_time_to_verdict_seconds=(
+            None
+            if row.median_time_to_verdict is None
+            else round(row.median_time_to_verdict)
+        ),
+    )
+
+
 class TriageMetricsService(BaseWorkspaceService):
     """Reads the triage funnel and the agent-versus-analyst evaluation."""
 
@@ -139,38 +217,26 @@ class TriageMetricsService(BaseWorkspaceService):
     ) -> TriageFunnelRead:
         """Count the cases created in ``[start, end)`` at each funnel stage.
 
+        Every stage is a subset of the one before it.
+
         - ``cases``: every case created in the range, triaged or not.
-        - ``verdict_by_agent``: the engine decided (any verdict but unknown),
-          no analyst has overridden it, and it is still the case's verdict.
-        - ``auto_closed``: an auto-close rule closed the case.
-        - ``needs_review``: the engine left it unknown or suspicious, no
-          analyst has overridden it, and the case is still open.
-        - ``overridden``: an analyst changed the verdict after the engine
-          first scored the case, and that is still the latest change.
+        - ``triaged``: the engine has scored the case.
+        - ``verdict_by_agent``: the engine decided benign or true positive.
+        - ``auto_closed``: an auto-close rule then closed the case.
+        - ``verdict_upheld``: no analyst has changed that verdict since.
         """
         analyst = analyst_verdicts(self.workspace_id)
-        scored = CaseTriage.engine_verdict.is_not(None)
-        overridden = sa.and_(scored, analyst.c.case_id.is_not(None))
+        triaged = CaseTriage.engine_verdict.is_not(None)
+        decided = sa.and_(triaged, CaseTriage.engine_verdict.in_(_DECIDED_VERDICTS))
+        auto_closed = sa.and_(decided, CaseTriage.auto_closed.is_(True))
+        upheld = sa.and_(auto_closed, analyst.c.case_id.is_(None))
         statement = (
             sa.select(
                 sa.func.count().label("cases"),
-                _count(
-                    sa.and_(
-                        scored,
-                        CaseTriage.engine_verdict != VERDICT_UNDECIDED.value,
-                        sa.not_(overridden),
-                        _final_verdict() == CaseTriage.engine_verdict,
-                    )
-                ).label("verdict_by_agent"),
-                _count(CaseTriage.auto_closed.is_(True)).label("auto_closed"),
-                _count(
-                    sa.and_(
-                        CaseTriage.engine_verdict.in_(_NEEDS_REVIEW_VERDICTS),
-                        sa.not_(overridden),
-                        Case.status.not_in(_DONE_STATUSES),
-                    )
-                ).label("needs_review"),
-                _count(overridden).label("overridden"),
+                _count(triaged).label("triaged"),
+                _count(decided).label("verdict_by_agent"),
+                _count(auto_closed).label("auto_closed"),
+                _count(upheld).label("verdict_upheld"),
             )
             .select_from(Case)
             .outerjoin(CaseTriage, CaseTriage.case_id == Case.id)
@@ -183,10 +249,29 @@ class TriageMetricsService(BaseWorkspaceService):
         row = (await self.session.execute(statement)).one()
         return TriageFunnelRead(
             cases=row.cases,
+            triaged=row.triaged,
             verdict_by_agent=row.verdict_by_agent,
             auto_closed=row.auto_closed,
-            needs_review=row.needs_review,
-            overridden=row.overridden,
+            verdict_upheld=row.verdict_upheld,
+        )
+
+    def _eval_statement(
+        self,
+        *columns: sa.ColumnElement[Any],
+        start: datetime | None,
+        end: datetime | None,
+    ) -> sa.Select[Any]:
+        analyst = analyst_verdicts(self.workspace_id)
+        return (
+            sa.select(*columns, *_eval_columns(analyst))
+            .select_from(Case)
+            .join(CaseTriage, CaseTriage.case_id == Case.id)
+            .outerjoin(analyst, analyst.c.case_id == Case.id)
+            .where(
+                Case.workspace_id == self.workspace_id,
+                CaseTriage.engine_verdict.is_not(None),
+                *_created_between(start, end),
+            )
         )
 
     @require_scope("case:read")
@@ -198,59 +283,34 @@ class TriageMetricsService(BaseWorkspaceService):
         A case is reviewed once an analyst overrode the engine verdict, or
         closed or resolved the case without changing it. Cases the engine
         closed itself are not reviewed until someone overrides them.
+
+        Returns the totals of the cases created in ``[start, end)``, the
+        totals of the range of equal length before it, and the totals of
+        each UTC day in the range that has a scored case.
         """
-        analyst = analyst_verdicts(self.workspace_id)
-        overridden = analyst.c.case_id.is_not(None)
-        reviewed = sa.or_(
-            overridden,
-            sa.and_(Case.status.in_(_DONE_STATUSES), CaseTriage.auto_closed.is_(False)),
+        current = (
+            await self.session.execute(self._eval_statement(start=start, end=end))
+        ).one()
+        previous: TriageEvalTotals | None = None
+        if start is not None:
+            length = (end or datetime.now(UTC)) - start
+            previous_row = (
+                await self.session.execute(
+                    self._eval_statement(start=start - length, end=start)
+                )
+            ).one()
+            previous = _eval_totals(previous_row)
+        day = sa.cast(sa.func.timezone("UTC", Case.created_at), sa.Date).label("day")
+        buckets = await self.session.execute(
+            self._eval_statement(day, start=start, end=end).group_by(day).order_by(day)
         )
-        final = _final_verdict()
-        malicious = VERDICT_MALICIOUS.value
-        engine_positive = CaseTriage.engine_verdict == malicious
-        final_positive = Case.verdict == VERDICT_MALICIOUS
-        statement = (
-            sa.select(
-                sa.func.count().label("triaged"),
-                _count(reviewed).label("reviewed"),
-                _count(overridden).label("overridden"),
-                _count(
-                    sa.and_(
-                        reviewed,
-                        Case.verdict.is_not(None),
-                        final == CaseTriage.engine_verdict,
-                    )
-                ).label("correct"),
-                _count(sa.and_(reviewed, engine_positive)).label("engine_positive"),
-                _count(sa.and_(reviewed, final_positive)).label("final_positive"),
-                _count(sa.and_(reviewed, engine_positive, final_positive)).label(
-                    "true_positive"
-                ),
-                _count(CaseTriage.auto_closed.is_(True)).label("auto_closed"),
-                sa.func.avg(CaseTriage.confidence_bps).label("mean_confidence"),
-            )
-            .select_from(Case)
-            .join(CaseTriage, CaseTriage.case_id == Case.id)
-            .outerjoin(analyst, analyst.c.case_id == Case.id)
-            .where(
-                Case.workspace_id == self.workspace_id,
-                CaseTriage.engine_verdict.is_not(None),
-                *_created_between(start, end),
-            )
-        )
-        row = (await self.session.execute(statement)).one()
         return TriageEvalMetricsRead(
-            triaged=row.triaged,
-            reviewed=row.reviewed,
-            overridden=row.overridden,
-            accuracy_bps=ratio_bps(row.correct, row.reviewed),
-            precision_bps=ratio_bps(row.true_positive, row.engine_positive),
-            recall_bps=ratio_bps(row.true_positive, row.final_positive),
-            override_rate_bps=ratio_bps(row.overridden, row.triaged),
-            auto_close_rate_bps=ratio_bps(row.auto_closed, row.triaged),
-            mean_confidence_bps=(
-                None if row.mean_confidence is None else round(row.mean_confidence)
-            ),
+            **_eval_totals(current).model_dump(),
+            previous=previous,
+            series=[
+                TriageEvalBucket(day=row.day, **_eval_totals(row).model_dump())
+                for row in buckets
+            ],
         )
 
     @require_scope("case:read")
@@ -328,5 +388,14 @@ def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
             "hypothesis_count": hypothesis_count,
             "observation_count": observation_count,
             "completed_at": triage.completed_at,
+            "time_to_verdict_seconds": _seconds_between(
+                triage.first_started_at, triage.first_scored_at
+            ),
         }
     )
+
+
+def _seconds_between(start: datetime | None, end: datetime | None) -> int | None:
+    if start is None or end is None or end < start:
+        return None
+    return round((end - start).total_seconds())

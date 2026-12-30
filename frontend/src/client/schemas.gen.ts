@@ -56456,7 +56456,7 @@ export const $TransferStatus = {
   ],
 } as const
 
-export const $TriageEvalMetricsRead = {
+export const $TriageEvalBucket = {
   properties: {
     triaged: {
       type: "integer",
@@ -56469,6 +56469,22 @@ export const $TriageEvalMetricsRead = {
     overridden: {
       type: "integer",
       title: "Overridden",
+    },
+    agent_verdict: {
+      type: "integer",
+      title: "Agent Verdict",
+    },
+    agent_verdict_upheld: {
+      type: "integer",
+      title: "Agent Verdict Upheld",
+    },
+    agent_verdict_overridden: {
+      type: "integer",
+      title: "Agent Verdict Overridden",
+    },
+    no_agent_verdict: {
+      type: "integer",
+      title: "No Agent Verdict",
     },
     accuracy_bps: {
       anyOf: [
@@ -56530,25 +56546,230 @@ export const $TriageEvalMetricsRead = {
         },
       ],
     },
+    agent_verdict_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    agent_verdict_override_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    median_time_to_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Verdict Seconds",
+    },
+    day: {
+      type: "string",
+      format: "date",
+      title: "Day",
+    },
   },
   type: "object",
   required: [
     "triaged",
     "reviewed",
     "overridden",
+    "agent_verdict",
+    "agent_verdict_upheld",
+    "agent_verdict_overridden",
+    "no_agent_verdict",
     "accuracy_bps",
     "precision_bps",
     "recall_bps",
     "override_rate_bps",
     "auto_close_rate_bps",
     "mean_confidence_bps",
+    "agent_verdict_rate_bps",
+    "agent_verdict_override_rate_bps",
+    "median_time_to_verdict_seconds",
+    "day",
+  ],
+  title: "TriageEvalBucket",
+  description: "The totals of the cases created on one UTC day.",
+} as const
+
+export const $TriageEvalMetricsRead = {
+  properties: {
+    triaged: {
+      type: "integer",
+      title: "Triaged",
+    },
+    reviewed: {
+      type: "integer",
+      title: "Reviewed",
+    },
+    overridden: {
+      type: "integer",
+      title: "Overridden",
+    },
+    agent_verdict: {
+      type: "integer",
+      title: "Agent Verdict",
+    },
+    agent_verdict_upheld: {
+      type: "integer",
+      title: "Agent Verdict Upheld",
+    },
+    agent_verdict_overridden: {
+      type: "integer",
+      title: "Agent Verdict Overridden",
+    },
+    no_agent_verdict: {
+      type: "integer",
+      title: "No Agent Verdict",
+    },
+    accuracy_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    precision_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    recall_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    override_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    auto_close_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    mean_confidence_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    agent_verdict_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    agent_verdict_override_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    median_time_to_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Verdict Seconds",
+    },
+    previous: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriageEvalTotals",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    series: {
+      items: {
+        $ref: "#/components/schemas/TriageEvalBucket",
+      },
+      type: "array",
+      title: "Series",
+    },
+  },
+  type: "object",
+  required: [
+    "triaged",
+    "reviewed",
+    "overridden",
+    "agent_verdict",
+    "agent_verdict_upheld",
+    "agent_verdict_overridden",
+    "no_agent_verdict",
+    "accuracy_bps",
+    "precision_bps",
+    "recall_bps",
+    "override_rate_bps",
+    "auto_close_rate_bps",
+    "mean_confidence_bps",
+    "agent_verdict_rate_bps",
+    "agent_verdict_override_rate_bps",
+    "median_time_to_verdict_seconds",
+    "previous",
+    "series",
   ],
   title: "TriageEvalMetricsRead",
-  description: `Agent verdict against the analyst's final verdict.
-
-Ratios are basis points and null when their denominator is zero. An
-engine verdict nobody overrode counts as analyst-confirmed only once the
-case is closed.`,
+  description:
+    "Totals for the requested range, the range before it, and each day.",
 } as const
 
 export const $TriageEvalRowRead = {
@@ -56654,6 +56875,17 @@ export const $TriageEvalRowRead = {
       ],
       title: "Completed At",
     },
+    time_to_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Time To Verdict Seconds",
+    },
   },
   type: "object",
   required: [
@@ -56672,8 +56904,158 @@ export const $TriageEvalRowRead = {
     "hypothesis_count",
     "observation_count",
     "completed_at",
+    "time_to_verdict_seconds",
   ],
   title: "TriageEvalRowRead",
+} as const
+
+export const $TriageEvalTotals = {
+  properties: {
+    triaged: {
+      type: "integer",
+      title: "Triaged",
+    },
+    reviewed: {
+      type: "integer",
+      title: "Reviewed",
+    },
+    overridden: {
+      type: "integer",
+      title: "Overridden",
+    },
+    agent_verdict: {
+      type: "integer",
+      title: "Agent Verdict",
+    },
+    agent_verdict_upheld: {
+      type: "integer",
+      title: "Agent Verdict Upheld",
+    },
+    agent_verdict_overridden: {
+      type: "integer",
+      title: "Agent Verdict Overridden",
+    },
+    no_agent_verdict: {
+      type: "integer",
+      title: "No Agent Verdict",
+    },
+    accuracy_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    precision_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    recall_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    override_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    auto_close_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    mean_confidence_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    agent_verdict_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    agent_verdict_override_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    median_time_to_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Verdict Seconds",
+    },
+  },
+  type: "object",
+  required: [
+    "triaged",
+    "reviewed",
+    "overridden",
+    "agent_verdict",
+    "agent_verdict_upheld",
+    "agent_verdict_overridden",
+    "no_agent_verdict",
+    "accuracy_bps",
+    "precision_bps",
+    "recall_bps",
+    "override_rate_bps",
+    "auto_close_rate_bps",
+    "mean_confidence_bps",
+    "agent_verdict_rate_bps",
+    "agent_verdict_override_rate_bps",
+    "median_time_to_verdict_seconds",
+  ],
+  title: "TriageEvalTotals",
+  description: `Agent verdict against the analyst's final verdict over one period.
+
+Ratios are basis points and null when their denominator is zero. An
+engine verdict nobody overrode counts as analyst-confirmed only once the
+case is closed.`,
 } as const
 
 export const $TriageFunnelRead = {
@@ -56681,6 +57063,10 @@ export const $TriageFunnelRead = {
     cases: {
       type: "integer",
       title: "Cases",
+    },
+    triaged: {
+      type: "integer",
+      title: "Triaged",
     },
     verdict_by_agent: {
       type: "integer",
@@ -56690,26 +57076,23 @@ export const $TriageFunnelRead = {
       type: "integer",
       title: "Auto Closed",
     },
-    needs_review: {
+    verdict_upheld: {
       type: "integer",
-      title: "Needs Review",
-    },
-    overridden: {
-      type: "integer",
-      title: "Overridden",
+      title: "Verdict Upheld",
     },
   },
   type: "object",
   required: [
     "cases",
+    "triaged",
     "verdict_by_agent",
     "auto_closed",
-    "needs_review",
-    "overridden",
+    "verdict_upheld",
   ],
   title: "TriageFunnelRead",
-  description:
-    "Counts for the triage funnel on the cases page, over one time range.",
+  description: `Cases created in one time range at each triage stage.
+
+Every stage is a subset of the one before it.`,
 } as const
 
 export const $TriageStatus = {

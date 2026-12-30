@@ -228,3 +228,28 @@ export function orderHypothesisTree<
   visit(null)
   return ordered
 }
+
+/**
+ * Formats a duration in seconds with its two largest units, e.g. "1m 42s".
+ * Returns "-" when there is no duration.
+ */
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
+    return EMPTY_VALUE
+  }
+  const total = Math.max(0, Math.round(seconds))
+  const days = Math.floor(total / 86_400)
+  const hours = Math.floor((total % 86_400) / 3_600)
+  const minutes = Math.floor((total % 3_600) / 60)
+  const rest = total % 60
+  if (days > 0) {
+    return `${days}d ${hours}h`
+  }
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${rest}s`
+  }
+  return `${rest}s`
+}

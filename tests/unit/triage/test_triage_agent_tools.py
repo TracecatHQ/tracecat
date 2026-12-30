@@ -4,6 +4,7 @@ import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -31,6 +32,7 @@ from tracecat.cases.service import CasesService
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.contexts import ctx_agent_session_id, ctx_role
 from tracecat.db.models import (
+    AgentPreset,
     AgentSession,
     Case,
     CaseEvent,
@@ -42,6 +44,7 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableRowInsert
 from tracecat.tables.service import TablesService
+from tracecat.triage.agent import runner
 from tracecat.triage.agent import tools as triage_tools
 from tracecat.triage.agent.citations import (
     PayloadPathError,
@@ -418,6 +421,80 @@ async def test_triage_queued_again_during_a_pass_stays_pending(
     assert triage is not None
     assert triage.status == TriageStatus.PENDING.value
     assert triage.completed_at is None
+
+
+async def test_first_started_at_is_set_by_the_first_pass_only(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert svc_role.workspace_id is not None
+    case = await _case(session, svc_role)
+    session.add(
+        CaseTriage(
+            workspace_id=svc_role.workspace_id,
+            case_id=case.id,
+            status=TriageStatus.PENDING.value,
+            trigger=TriageTrigger.CASE_CREATED.value,
+        )
+    )
+    session_ids = [uuid.uuid4(), uuid.uuid4()]
+    for session_id in session_ids:
+        session.add(
+            AgentSession(
+                id=session_id,
+                title="Case triage",
+                workspace_id=svc_role.workspace_id,
+                entity_type="case",
+                entity_id=case.id,
+            )
+        )
+    preset = AgentPreset(
+        workspace_id=svc_role.workspace_id,
+        name="Triage",
+        slug=f"triage-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    session.add(preset)
+    await session.commit()
+    settings = SimpleNamespace(agent_preset_id=preset.id)
+    version = SimpleNamespace(id=uuid.uuid4())
+    monkeypatch.setattr(runner, "get_settings_row", AsyncMock(return_value=settings))
+    monkeypatch.setattr(
+        runner.AgentPresetService,
+        "resolve_agent_preset_version",
+        AsyncMock(return_value=version),
+    )
+    monkeypatch.setattr(runner.AgentSessionService, "create_session", AsyncMock())
+    monkeypatch.setattr(
+        runner.CaseAgentSessionInteractionService, "record", AsyncMock()
+    )
+    monkeypatch.setattr(runner, "load_case_context", AsyncMock())
+    monkeypatch.setattr(runner, "build_triage_prompt", lambda *_: "prompt")
+    service = TriageRunService(session, svc_role)
+
+    async def run_times() -> tuple[Any, Any]:
+        row = await session.execute(
+            sa.select(CaseTriage.first_started_at, CaseTriage.started_at).where(
+                CaseTriage.case_id == case.id
+            )
+        )
+        return row.tuples().one()
+
+    assert await service.start_pass(case.id, session_ids[0]) is not None
+    first_started_at, started_at = await run_times()
+    assert first_started_at is not None
+    assert first_started_at == started_at
+
+    await session.execute(
+        sa.update(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .values(status=TriageStatus.PENDING.value)
+    )
+    await session.commit()
+    assert await service.start_pass(case.id, session_ids[1]) is not None
+    again, restarted_at = await run_times()
+    assert again == first_started_at
+    assert restarted_at > first_started_at
 
 
 # === Traversal ===

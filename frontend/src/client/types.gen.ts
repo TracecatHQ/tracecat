@@ -17931,22 +17931,50 @@ export type TransferStatus =
   | "expired"
 
 /**
- * Agent verdict against the analyst's final verdict.
- *
- * Ratios are basis points and null when their denominator is zero. An
- * engine verdict nobody overrode counts as analyst-confirmed only once the
- * case is closed.
+ * The totals of the cases created on one UTC day.
  */
-export type TriageEvalMetricsRead = {
+export type TriageEvalBucket = {
   triaged: number
   reviewed: number
   overridden: number
+  agent_verdict: number
+  agent_verdict_upheld: number
+  agent_verdict_overridden: number
+  no_agent_verdict: number
   accuracy_bps: Bps | null
   precision_bps: Bps | null
   recall_bps: Bps | null
   override_rate_bps: Bps | null
   auto_close_rate_bps: Bps | null
   mean_confidence_bps: Bps | null
+  agent_verdict_rate_bps: Bps | null
+  agent_verdict_override_rate_bps: Bps | null
+  median_time_to_verdict_seconds: number | null
+  day: string
+}
+
+/**
+ * Totals for the requested range, the range before it, and each day.
+ */
+export type TriageEvalMetricsRead = {
+  triaged: number
+  reviewed: number
+  overridden: number
+  agent_verdict: number
+  agent_verdict_upheld: number
+  agent_verdict_overridden: number
+  no_agent_verdict: number
+  accuracy_bps: Bps | null
+  precision_bps: Bps | null
+  recall_bps: Bps | null
+  override_rate_bps: Bps | null
+  auto_close_rate_bps: Bps | null
+  mean_confidence_bps: Bps | null
+  agent_verdict_rate_bps: Bps | null
+  agent_verdict_override_rate_bps: Bps | null
+  median_time_to_verdict_seconds: number | null
+  previous: TriageEvalTotals | null
+  series: Array<TriageEvalBucket>
 }
 
 export type TriageEvalRowRead = {
@@ -17965,17 +17993,46 @@ export type TriageEvalRowRead = {
   hypothesis_count: number
   observation_count: number
   completed_at: string | null
+  time_to_verdict_seconds: number | null
 }
 
 /**
- * Counts for the triage funnel on the cases page, over one time range.
+ * Agent verdict against the analyst's final verdict over one period.
+ *
+ * Ratios are basis points and null when their denominator is zero. An
+ * engine verdict nobody overrode counts as analyst-confirmed only once the
+ * case is closed.
+ */
+export type TriageEvalTotals = {
+  triaged: number
+  reviewed: number
+  overridden: number
+  agent_verdict: number
+  agent_verdict_upheld: number
+  agent_verdict_overridden: number
+  no_agent_verdict: number
+  accuracy_bps: Bps | null
+  precision_bps: Bps | null
+  recall_bps: Bps | null
+  override_rate_bps: Bps | null
+  auto_close_rate_bps: Bps | null
+  mean_confidence_bps: Bps | null
+  agent_verdict_rate_bps: Bps | null
+  agent_verdict_override_rate_bps: Bps | null
+  median_time_to_verdict_seconds: number | null
+}
+
+/**
+ * Cases created in one time range at each triage stage.
+ *
+ * Every stage is a subset of the one before it.
  */
 export type TriageFunnelRead = {
   cases: number
+  triaged: number
   verdict_by_agent: number
   auto_closed: number
-  needs_review: number
-  overridden: number
+  verdict_upheld: number
 }
 
 /**

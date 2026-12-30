@@ -7,7 +7,7 @@ routes and the frontend. Probabilities are integer basis points (0-10000).
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import Field, StringConstraints
@@ -227,20 +227,25 @@ class MitreCatalogRead(Schema):
 
 
 class TriageFunnelRead(Schema):
-    """Counts for the triage funnel on the cases page, over one time range."""
+    """Cases created in one time range at each triage stage.
+
+    Every stage is a subset of the one before it.
+    """
 
     cases: int
+    """Every case created in the range."""
+    triaged: int
+    """Cases the engine has scored."""
     verdict_by_agent: int
-    """Cases the engine decided (not unknown) whose verdict still stands."""
+    """Triaged cases the engine decided: benign or true positive."""
     auto_closed: int
-    needs_review: int
-    """Triaged cases the engine left undecided or suspicious, still open."""
-    overridden: int
-    """Cases where an analyst changed the engine's verdict."""
+    """Decided cases an auto-close rule closed."""
+    verdict_upheld: int
+    """Auto-closed cases whose verdict no analyst has overridden."""
 
 
-class TriageEvalMetricsRead(Schema):
-    """Agent verdict against the analyst's final verdict.
+class TriageEvalTotals(Schema):
+    """Agent verdict against the analyst's final verdict over one period.
 
     Ratios are basis points and null when their denominator is zero. An
     engine verdict nobody overrode counts as analyst-confirmed only once the
@@ -250,12 +255,39 @@ class TriageEvalMetricsRead(Schema):
     triaged: int
     reviewed: int
     overridden: int
+    agent_verdict: int
+    """Triaged cases the engine decided: benign or true positive."""
+    agent_verdict_upheld: int
+    agent_verdict_overridden: int
+    no_agent_verdict: int
+    """Triaged cases the engine left unknown or suspicious."""
     accuracy_bps: Bps | None
     precision_bps: Bps | None
     recall_bps: Bps | None
     override_rate_bps: Bps | None
     auto_close_rate_bps: Bps | None
     mean_confidence_bps: Bps | None
+    agent_verdict_rate_bps: Bps | None
+    """``agent_verdict`` over ``triaged``."""
+    agent_verdict_override_rate_bps: Bps | None
+    """``agent_verdict_overridden`` over ``agent_verdict``."""
+    median_time_to_verdict_seconds: int | None
+    """Median seconds from the start of the first agent run to the first score."""
+
+
+class TriageEvalBucket(TriageEvalTotals):
+    """The totals of the cases created on one UTC day."""
+
+    day: date
+
+
+class TriageEvalMetricsRead(TriageEvalTotals):
+    """Totals for the requested range, the range before it, and each day."""
+
+    previous: TriageEvalTotals | None
+    """The range of equal length that ends where this one starts; null without a start."""
+    series: list[TriageEvalBucket]
+    """One bucket per UTC day with a triaged case, oldest first."""
 
 
 class TriageEvalRowRead(Schema):
@@ -274,3 +306,4 @@ class TriageEvalRowRead(Schema):
     hypothesis_count: int
     observation_count: int
     completed_at: datetime | None
+    time_to_verdict_seconds: int | None

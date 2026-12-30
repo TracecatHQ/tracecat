@@ -169,6 +169,8 @@ class TriageRunService(BaseWorkspaceService):
             triage.agent_session_id = session_id
             triage.run_count += 1
             triage.started_at = datetime.now(UTC)
+            if triage.first_started_at is None:
+                triage.first_started_at = triage.started_at
             triage.completed_at = None
             triage.error = None
             # Hold the flush until create_session adds the row that

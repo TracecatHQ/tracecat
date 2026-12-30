@@ -238,7 +238,7 @@ async def test_funnel_and_eval_routes(
     with patch.object(triage_router, "TriageMetricsService") as service_cls:
         service = AsyncMock()
         service.get_funnel.return_value = TriageFunnelRead(
-            cases=4, verdict_by_agent=2, auto_closed=1, needs_review=1, overridden=1
+            cases=4, triaged=3, verdict_by_agent=2, auto_closed=1, verdict_upheld=1
         )
         service.get_eval_metrics.return_value = TriageEvalMetricsRead(
             triaged=0,
@@ -250,6 +250,15 @@ async def test_funnel_and_eval_routes(
             override_rate_bps=None,
             auto_close_rate_bps=None,
             mean_confidence_bps=None,
+            agent_verdict=0,
+            agent_verdict_upheld=0,
+            agent_verdict_overridden=0,
+            no_agent_verdict=0,
+            agent_verdict_rate_bps=None,
+            agent_verdict_override_rate_bps=None,
+            median_time_to_verdict_seconds=None,
+            previous=None,
+            series=[],
         )
         service.list_eval_rows.return_value = Page(items=[], next_cursor=None)
         service_cls.return_value = service
@@ -273,13 +282,14 @@ async def test_funnel_and_eval_routes(
         )
 
     assert funnel.status_code == status.HTTP_200_OK
-    assert funnel.json()["needs_review"] == 1
+    assert funnel.json()["verdict_upheld"] == 1
     assert service.get_funnel.await_args.kwargs == {
         "start": datetime(2025, 1, 1, tzinfo=UTC),
         "end": datetime(2025, 2, 1, tzinfo=UTC),
     }
     assert metrics.status_code == status.HTTP_200_OK
     assert metrics.json()["precision_bps"] is None
+    assert metrics.json()["series"] == []
     assert rows.status_code == status.HTTP_200_OK
     assert rows.json()["items"] == []
     assert service.list_eval_rows.await_args.args[0].limit == 5

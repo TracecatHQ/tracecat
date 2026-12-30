@@ -25,7 +25,7 @@ const BUILTIN = {
   id: "card-1",
   slug: "encoded-command",
   title: "Encoded command line",
-  description: "",
+  description: "A shell ran a base64 payload.",
   kind: "malicious",
   mitre_tactic: "execution",
   mitre_technique: "T1059",
@@ -84,6 +84,14 @@ describe("HypothesisCardsView", () => {
     expect(cells.getByText("T1059")).toBeInTheDocument()
     expect(cells.getByText("High")).toBeInTheDocument()
     expect(cells.getByText("Built-in")).toBeInTheDocument()
+  })
+
+  it("shows only the title in the title cell", () => {
+    render(<HypothesisCardsView />)
+    expect(screen.getByText("Encoded command line")).toBeInTheDocument()
+    expect(
+      screen.queryByText("A shell ran a base64 payload.")
+    ).not.toBeInTheDocument()
   })
 
   it("toggles a built-in card and only lets its menu mark it decisive", async () => {

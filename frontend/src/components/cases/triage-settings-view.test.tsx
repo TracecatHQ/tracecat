@@ -59,6 +59,15 @@ describe("TriageSettingsView", () => {
     expect(updateTriageSettings).toHaveBeenCalledWith({ require_payload: true })
   })
 
+  it("lists auto-close rules above the priors", () => {
+    render(<TriageSettingsView />)
+    const rules = screen.getByText("Auto-close rules")
+    const priors = screen.getByText("Prior by severity")
+    expect(
+      rules.compareDocumentPosition(priors) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
   it("stores a prior typed as a percent in basis points", async () => {
     setSettings()
     render(<TriageSettingsView />)

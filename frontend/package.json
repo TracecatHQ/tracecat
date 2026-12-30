@@ -125,6 +125,7 @@
     "react-resizable-panels": "1.0.10",
     "react-syntax-highlighter": "15.6.6",
     "react18-json-view": "0.2.9-canary.11",
+    "recharts": "2.15.4",
     "rehype-katex": "7.0.1",
     "rehype-sanitize": "6.0.0",
     "sharp": "0.35.5",

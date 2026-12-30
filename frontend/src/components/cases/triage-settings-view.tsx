@@ -246,54 +246,6 @@ export function TriageSettingsView() {
       </SettingsSection>
 
       <SettingsSection
-        title="Prior by severity"
-        description="How likely a case is to be malicious before any evidence, by severity."
-        action={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isUpdating || priorsMatchDefaults(priors)}
-            onClick={() =>
-              saveQuietly({ severity_priors_bps: DEFAULT_SEVERITY_PRIORS_BPS })
-            }
-          >
-            <RotateCcwIcon className="mr-1.5 size-3.5" />
-            Reset to defaults
-          </Button>
-        }
-      >
-        <SettingsCard>
-          {TRIAGE_SEVERITY_ORDER.map((severity) => {
-            const config = SEVERITIES[severity]
-            const Icon = config.icon
-            return (
-              <SettingsRow
-                key={severity}
-                label={
-                  <span className="flex items-center gap-2">
-                    <Icon className="size-3.5 text-muted-foreground" />
-                    {config.label}
-                  </span>
-                }
-              >
-                <PercentInput
-                  label={`${config.label} prior`}
-                  bps={
-                    priors[severity] ?? DEFAULT_SEVERITY_PRIORS_BPS[severity]
-                  }
-                  onSave={(bps) =>
-                    save({
-                      severity_priors_bps: { ...priors, [severity]: bps },
-                    })
-                  }
-                />
-              </SettingsRow>
-            )
-          })}
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
         title="Auto-close rules"
         description="Close a case without an analyst when the agent's verdict matches a rule and its confidence is at least the minimum."
         action={
@@ -383,6 +335,54 @@ export function TriageSettingsView() {
               </div>
             ))
           )}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Prior by severity"
+        description="How likely a case is to be malicious before any evidence, by severity."
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isUpdating || priorsMatchDefaults(priors)}
+            onClick={() =>
+              saveQuietly({ severity_priors_bps: DEFAULT_SEVERITY_PRIORS_BPS })
+            }
+          >
+            <RotateCcwIcon className="mr-1.5 size-3.5" />
+            Reset to defaults
+          </Button>
+        }
+      >
+        <SettingsCard>
+          {TRIAGE_SEVERITY_ORDER.map((severity) => {
+            const config = SEVERITIES[severity]
+            const Icon = config.icon
+            return (
+              <SettingsRow
+                key={severity}
+                label={
+                  <span className="flex items-center gap-2">
+                    <Icon className="size-3.5 text-muted-foreground" />
+                    {config.label}
+                  </span>
+                }
+              >
+                <PercentInput
+                  label={`${config.label} prior`}
+                  bps={
+                    priors[severity] ?? DEFAULT_SEVERITY_PRIORS_BPS[severity]
+                  }
+                  onSave={(bps) =>
+                    save({
+                      severity_priors_bps: { ...priors, [severity]: bps },
+                    })
+                  }
+                />
+              </SettingsRow>
+            )
+          })}
         </SettingsCard>
       </SettingsSection>
     </SettingsPage>

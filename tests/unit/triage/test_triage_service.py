@@ -950,11 +950,11 @@ async def test_funnel_and_eval_metrics(
     funnel = await metrics.get_funnel()
     assert funnel.model_dump() == {
         "cases": 6,
+        "triaged": 5,
         # The undecided case has an engine verdict of unknown, so it is not counted.
-        "verdict_by_agent": 2,
+        "verdict_by_agent": 4,
         "auto_closed": 1,
-        "needs_review": 1,
-        "overridden": 2,
+        "verdict_upheld": 1,
     }
 
     evals = await metrics.get_eval_metrics()
@@ -967,6 +967,15 @@ async def test_funnel_and_eval_metrics(
     assert evals.override_rate_bps == 4000
     assert evals.auto_close_rate_bps == 2000
     assert evals.mean_confidence_bps is not None
+    assert evals.agent_verdict == 4
+    assert evals.agent_verdict_upheld == 2
+    assert evals.agent_verdict_overridden == 2
+    assert evals.no_agent_verdict == 1
+    assert evals.agent_verdict_rate_bps == 8000
+    assert evals.agent_verdict_override_rate_bps == 5000
+    assert evals.median_time_to_verdict_seconds is None
+    assert evals.previous is None
+    assert [bucket.triaged for bucket in evals.series] == [5]
 
     page = await metrics.list_eval_rows(PageParams(limit=2))
     assert [row.case_id for row in page.items] == [auto_closed.id, undecided.id]
@@ -1003,6 +1012,58 @@ async def test_funnel_and_eval_metrics(
     assert observations == 8
 
 
+async def test_eval_series_previous_period_and_time_to_verdict(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    today = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+    # (days ago, seconds from the first run's start to the first score)
+    plan = [(0, 60), (0, 180), (2, 30), (2, None), (9, 600)]
+    for days_ago, seconds in plan:
+        case = await _scored(cases, triage, malicious=True, close=True)
+        created_at = today - timedelta(days=days_ago)
+        await session.execute(
+            sa.update(Case).where(Case.id == case.id).values(created_at=created_at)
+        )
+        scored_at = sa.select(CaseTriage.first_scored_at).where(
+            CaseTriage.case_id == case.id
+        )
+        await session.execute(
+            sa.update(CaseTriage)
+            .where(CaseTriage.case_id == case.id)
+            .values(
+                first_started_at=None
+                if seconds is None
+                else scored_at.scalar_subquery() - timedelta(seconds=seconds)
+            )
+        )
+    await session.commit()
+
+    end = today + timedelta(days=1)
+    evals = await metrics.get_eval_metrics(start=end - timedelta(days=7), end=end)
+
+    assert evals.triaged == 4
+    assert evals.accuracy_bps == 10000
+    # Median of 30, 60 and 180; the case without a first run is left out.
+    assert evals.median_time_to_verdict_seconds == 60
+    assert [(b.day, b.triaged) for b in evals.series] == [
+        ((today - timedelta(days=2)).date(), 2),
+        (today.date(), 2),
+    ]
+    assert [b.median_time_to_verdict_seconds for b in evals.series] == [30, 120]
+    assert evals.previous is not None
+    assert evals.previous.triaged == 1
+    assert evals.previous.median_time_to_verdict_seconds == 600
+
+    rows = await metrics.list_eval_rows(PageParams(limit=10))
+    seconds_by_row = [row.time_to_verdict_seconds for row in rows.items]
+    assert seconds_by_row.count(None) == 1
+    assert sorted(s for s in seconds_by_row if s is not None) == [30, 60, 180, 600]
+
+
 async def test_verdict_set_before_triage_is_not_an_override(
     session: AsyncSession,
     svc_role: Role,
@@ -1019,7 +1080,7 @@ async def test_verdict_set_before_triage_is_not_an_override(
     await triage.recompute(case.id)
     assert len(await _verdict_events(session, case.id)) == 1
     metrics = TriageMetricsService(session=session, role=svc_role)
-    assert (await metrics.get_funnel()).overridden == 0
+    assert (await metrics.get_eval_metrics()).overridden == 0
 
     await _prove_malicious(triage, hypothesis.id)
     await triage.recompute(case.id)
@@ -1073,7 +1134,7 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
     # After the triage row exists, before the engine has scored anything.
     await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.UNKNOWN))
     metrics = TriageMetricsService(session=session, role=svc_role)
-    assert (await metrics.get_funnel()).overridden == 0
+    assert (await metrics.get_eval_metrics()).overridden == 0
 
     hypothesis = await triage.create_hypothesis(
         case.id, _hypothesis("Beacon to 10.9.9.9"), source=HypothesisSource.AGENT
@@ -1082,7 +1143,7 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
     await triage.recompute(case.id)
     assert len(await _verdict_events(session, case.id)) == 1
 
-    assert (await metrics.get_funnel()).overridden == 0
+    assert (await metrics.get_eval_metrics()).overridden == 0
     evals = await metrics.get_eval_metrics()
     assert evals.overridden == 0
     page = await metrics.list_eval_rows(PageParams(limit=10))
@@ -1097,7 +1158,6 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
     assert case.verdict == CaseVerdict.TRUE_POSITIVE
 
     await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.FALSE_POSITIVE))
-    assert (await metrics.get_funnel()).overridden == 1
     assert (await metrics.get_eval_metrics()).overridden == 1
 
 
