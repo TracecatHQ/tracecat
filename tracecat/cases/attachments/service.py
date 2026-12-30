@@ -576,46 +576,38 @@ class CaseAttachmentService(BaseWorkspaceService):
     async def _delete_unused_object(self, file: File) -> None:
         """Delete a soft-deleted file's object unless something uses it again."""
         storage_key = attachment_storage_key(file)
-        try:
-            if await self._lock_blob_for_delete(file) and await self._object_is_unused(
-                file
-            ):
+        if await self._lock_object_if_unused(file):
+            try:
                 await blob.delete_file(key=storage_key, bucket=self.attachments_bucket)
-            # Ends the transaction, releasing the delete locks.
-            await self.session.commit()
-        except Exception as e:
-            await self.session.rollback()
-            # Log but don't fail - the file is already marked as deleted
-            logger.error(
-                "Failed to delete file from blob storage",
-                file_id=file.id,
-                storage_key=storage_key,
-                error=str(e),
-            )
+            except Exception as e:
+                # Log but don't fail - the file is already marked as deleted
+                logger.error(
+                    "Failed to delete file from blob storage",
+                    file_id=file.id,
+                    storage_key=storage_key,
+                    error=str(e),
+                )
+        # Ends the transaction, releasing the delete locks.
+        await self.session.commit()
 
-    async def _object_is_unused(self, file: File) -> bool:
-        """Whether the file is still deleted and nothing else uses its object."""
+    async def _lock_object_if_unused(self, file: File) -> bool:
+        """Lock the file's object for delete, until commit, if nothing uses it."""
+        # Waits for uploads of the same bytes, which restore the file if they commit.
+        await pg_advisory_xact_lock(self.session, blob_lock_key(file.sha256))
         deleted_at = await self.session.scalar(
             select(File.deleted_at).where(File.id == file.id)
         )
         if deleted_at is None:
             return False
         # An object under the workspace's own path belongs to this file alone.
-        return (
-            file.uses_workspace_path
-            or not await self._blob_used_by_other_workspaces(file)
-        )
-
-    async def _lock_blob_for_delete(self, file: File) -> bool:
-        """Take the delete locks until commit; False if a write holds one."""
-        keys = [blob_lock_key(file.sha256)]
+        if file.uses_workspace_path:
+            return True
         # Imports only write hash-path objects.
-        if not file.uses_workspace_path:
-            keys.append(blob_import_lock_key(file.sha256))
-        for key in keys:
-            if not await try_pg_advisory_xact_lock(self.session, key):
-                return False
-        return True
+        if not await try_pg_advisory_xact_lock(
+            self.session, blob_import_lock_key(file.sha256)
+        ):
+            return False
+        return not await self._blob_used_by_other_workspaces(file)
 
     async def _blob_used_by_other_workspaces(self, file: File) -> bool:
         """Whether another live file, in any workspace, shares this hash-path object."""

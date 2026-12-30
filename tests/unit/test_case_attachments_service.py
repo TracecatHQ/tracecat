@@ -1011,3 +1011,24 @@ async def test_delete_locks_the_case_before_removing_its_link(
         if sql.startswith("DELETE FROM case_attachment")
     )
     assert case_lock < link_delete
+
+
+@pytest.mark.anyio
+async def test_delete_succeeds_when_removing_the_stored_file_fails(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+
+    async def fail(**_: object) -> None:
+        raise ClientError({"Error": {"Code": "500"}}, "DeleteObject")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(blob, "delete_file", fail)
+        await attachments_service.delete_attachment(case, created.id)
+
+    assert await attachments_service.list_attachments(case) == []
