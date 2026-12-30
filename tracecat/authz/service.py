@@ -57,6 +57,7 @@ from tracecat.exceptions import (
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.service import BaseService
 from tracecat.workspaces.schemas import (
+    WorkspaceAssignee,
     WorkspaceMember,
     WorkspaceMembershipCreate,
 )
@@ -560,6 +561,43 @@ class MembershipService(BaseService):
                 mfa_enabled=user.id in enrolled_user_ids if can_view_mfa else None,
             )
             for user, role_name, via_group in rows
+        ]
+
+    async def list_workspace_assignees(
+        self, workspace_id: WorkspaceID
+    ) -> list[WorkspaceAssignee]:
+        """List active users assignable to cases or tasks in a workspace.
+
+        Includes workspace members and organization owners/admins of the
+        workspace's organization (direct or via group). Inactive users are
+        excluded.
+        """
+        users = User.__table__.c
+        assignable = _assignable_user_ids_query(workspace_id).subquery(
+            "assignable_user_ids"
+        )
+        statement = (
+            select(
+                users.id,
+                users.first_name,
+                users.last_name,
+                users.email,
+            )
+            .where(
+                users.is_active.is_(True),
+                users.id.in_(select(assignable.c.user_id)),
+            )
+            .order_by(func.lower(users.email), users.id)
+        )
+        rows = (await self.session.execute(statement)).tuples().all()
+        return [
+            WorkspaceAssignee(
+                user_id=user_id,
+                first_name=first_name,
+                last_name=last_name,
+                email=email,
+            )
+            for user_id, first_name, last_name, email in rows
         ]
 
     async def get_membership(

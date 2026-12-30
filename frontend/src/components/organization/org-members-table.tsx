@@ -997,7 +997,9 @@ export function ManageUserRolesDialog({
         ),
         queryClient.invalidateQueries({
           queryKey: ["workspace"],
-          predicate: (query) => query.queryKey[2] === "members",
+          predicate: (query) =>
+            query.queryKey[2] === "members" ||
+            query.queryKey[2] === "assignees",
         }),
       ])
       onOpenChange(false)

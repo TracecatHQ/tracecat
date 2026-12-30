@@ -14,7 +14,7 @@ import { DeleteCaseTaskDialog } from "@/components/cases/delete-case-task-dialog
 import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useAllResponseActions } from "@/hooks/use-response-actions"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceAssignees } from "@/hooks/use-workspace"
 import { useCaseTasks } from "@/lib/hooks"
 import { cn, INSET_SURFACE } from "@/lib/utils"
 
@@ -64,7 +64,7 @@ export function CaseTasksPanel({
     workspaceId,
   })
   const { responseActions } = useAllResponseActions(workspaceId)
-  const { members } = useWorkspaceMembers(workspaceId)
+  const { assignees } = useWorkspaceAssignees(workspaceId)
   // The one card allowed in edit mode: a task id, the new-task slot, or none.
   const [activeEditor, setActiveEditor] = useState<string | null>(null)
   // Two-state dialog pattern: `taskPendingDelete` is retained after `open`
@@ -182,7 +182,7 @@ export function CaseTasksPanel({
             editing={activeEditor === task.id}
             responseAction={resolveResponseAction(task)}
             responseActions={responseActions}
-            members={members ?? []}
+            members={assignees ?? []}
             caseData={caseData}
             caseId={caseId}
             workspaceId={workspaceId}
@@ -197,7 +197,7 @@ export function CaseTasksPanel({
             caseId={caseId}
             workspaceId={workspaceId}
             responseActions={responseActions}
-            members={members ?? []}
+            members={assignees ?? []}
             onClose={() => closeEditor(NEW_TASK_EDITOR)}
           />
         ) : (

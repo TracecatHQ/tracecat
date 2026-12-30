@@ -38,7 +38,7 @@ import type {
   CaseTagRead,
   CaseUpdate,
   CaseVerdict,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import {
   casesAddTag,
@@ -169,7 +169,7 @@ interface CaseItemProps {
   /** Adds an "Open in side panel" context menu item when set. */
   onOpenInSidePanel?: (caseData: CaseReadMinimal) => void
   tags?: CaseTagRead[]
-  members?: WorkspaceMember[]
+  members?: WorkspaceAssignee[]
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldMetadataById?: ReadonlyMap<
     string,

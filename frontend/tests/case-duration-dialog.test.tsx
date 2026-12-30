@@ -24,6 +24,7 @@ jest.mock("@/lib/hooks", () => ({
 }))
 
 jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceAssignees: () => ({ assignees: [] }),
   useWorkspaceMembers: () => ({ members: [] }),
 }))
 

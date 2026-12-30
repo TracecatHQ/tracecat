@@ -17,7 +17,7 @@ import type {
   CasesSearchCasesData,
   CaseTagRead,
   CaseUpdate,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { CaseItem } from "@/components/cases/case-item"
 import { useCaseSelection } from "@/components/cases/case-selection-context"
@@ -75,7 +75,7 @@ interface CasesLayoutProps {
   appliedSearchQuery: string
   effectiveHierarchy: NonNullable<CasesSearchCasesData["hierarchy"]>
   isSearchPending: boolean
-  members?: WorkspaceMember[]
+  members?: WorkspaceAssignee[]
   tags?: CaseTagRead[]
   onSearchModeChange?: (mode: "full_text" | "literal") => void
   onSearchChange: (query: string) => void

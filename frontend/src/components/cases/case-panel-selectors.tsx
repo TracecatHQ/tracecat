@@ -14,7 +14,7 @@ import type {
   CaseSeverity,
   CaseStatus,
   CaseVerdict,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import {
   getCategoryTextClass,
@@ -332,7 +332,7 @@ export const UNASSIGNED = "__UNASSIGNED__" as const
  * the order a user reads as alphabetical. Copies before sorting so the caller's
  * array is left untouched.
  */
-function sortMembersByEmail(members: WorkspaceMember[]): WorkspaceMember[] {
+function sortMembersByEmail(members: WorkspaceAssignee[]): WorkspaceAssignee[] {
   return [...members].sort((a, b) => a.email.localeCompare(b.email))
 }
 
@@ -342,7 +342,7 @@ function sortMembersByEmail(members: WorkspaceMember[]): WorkspaceMember[] {
  * Rows only show the email, but people search by first name, so the name parts
  * ride along in the row's `value`.
  */
-function memberSearchValue(member: WorkspaceMember): string {
+function memberSearchValue(member: WorkspaceAssignee): string {
   return [member.email, member.first_name, member.last_name]
     .filter(Boolean)
     .join(" ")
@@ -350,7 +350,7 @@ function memberSearchValue(member: WorkspaceMember): string {
 
 interface AssigneeSelectProps {
   assignee?: AssigneeInfo | null
-  workspaceMembers: WorkspaceMember[]
+  workspaceMembers: WorkspaceAssignee[]
   onValueChange: (assignee?: AssigneeInfo | null) => void
   showLabel?: boolean
   triggerClassName?: string
@@ -386,7 +386,7 @@ export function AssigneeSelect({
     onValueChange(null)
   }
 
-  function handleAssign(member: WorkspaceMember) {
+  function handleAssign(member: WorkspaceAssignee) {
     setOpen(false)
     onValueChange({
       id: member.user_id,

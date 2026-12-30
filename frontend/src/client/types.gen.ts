@@ -20501,6 +20501,13 @@ export type WorkspaceAgentModelRead = {
   readonly match_state: CatalogMatchState
 }
 
+export type WorkspaceAssignee = {
+  user_id: string
+  first_name: string | null
+  last_name: string | null
+  email: string
+}
+
 export type WorkspaceCreate = {
   name: string
   settings?: WorkspaceSettingsUpdate | null
@@ -27510,6 +27517,12 @@ export type WorkspacesListWorkspaceMembersData = {
 }
 
 export type WorkspacesListWorkspaceMembersResponse = Array<WorkspaceMember>
+
+export type WorkspacesListWorkspaceAssigneesData = {
+  workspaceId: string
+}
+
+export type WorkspacesListWorkspaceAssigneesResponse = Array<WorkspaceAssignee>
 
 export type WorkspacesListWorkspaceMembershipsData = {
   workspaceId: string
@@ -39574,6 +39587,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: Array<WorkspaceMember>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/assignees": {
+    get: {
+      req: WorkspacesListWorkspaceAssigneesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<WorkspaceAssignee>
         /**
          * Validation Error
          */

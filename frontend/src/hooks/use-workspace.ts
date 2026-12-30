@@ -3,6 +3,7 @@ import {
   type ApiError,
   type InvitationCreate,
   invitationsCreateInvitation,
+  type WorkspaceAssignee,
   type WorkspaceMember,
   type WorkspaceRead,
   type WorkspacesCreateWorkspaceMembershipData,
@@ -10,6 +11,7 @@ import {
   workspacesCreateWorkspaceMembership,
   workspacesDeleteWorkspaceMembership,
   workspacesGetWorkspace,
+  workspacesListWorkspaceAssignees,
   workspacesListWorkspaceMembers,
 } from "@/client"
 import { retryHandler } from "@/lib/errors"
@@ -48,6 +50,9 @@ export function useWorkspaceMutations() {
       qc.invalidateQueries({ queryKey: ["workspace", workspaceId] }),
       qc.invalidateQueries({
         queryKey: ["workspace", workspaceId, "members"],
+      }),
+      qc.invalidateQueries({
+        queryKey: ["workspace", workspaceId, "assignees"],
       }),
     ])
   }
@@ -116,4 +121,28 @@ export function useWorkspaceMembers(
   })
 
   return { members, membersLoading, membersError }
+}
+
+/**
+ * List active users assignable to cases and tasks in a workspace, including
+ * organization owners and admins without a direct workspace role.
+ */
+export function useWorkspaceAssignees(
+  workspaceId: string,
+  options: { enabled?: boolean } = {}
+) {
+  const enabled = options.enabled ?? true
+  const {
+    data: assignees,
+    isLoading: assigneesLoading,
+    error: assigneesError,
+  } = useQuery<WorkspaceAssignee[], ApiError>({
+    queryKey: ["workspace", workspaceId, "assignees"],
+    queryFn: () => workspacesListWorkspaceAssignees({ workspaceId }),
+    enabled: enabled && !!workspaceId,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  })
+
+  return { assignees, assigneesLoading, assigneesError }
 }

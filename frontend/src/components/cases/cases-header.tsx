@@ -28,7 +28,7 @@ import type {
   CaseStatus,
   CasesSearchCasesData,
   CaseTagRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 
 import {
@@ -270,7 +270,7 @@ interface CasesHeaderProps {
   onCreatedTimeOfDayChange?: (value: CaseTimeOfDayFilter | null) => void
   includeSubCases?: boolean
   onIncludeSubCasesChange?: (value: boolean) => void
-  members?: WorkspaceMember[]
+  members?: WorkspaceAssignee[]
   tags?: CaseTagRead[]
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldDefinitions?: CaseFieldReadMinimal[]

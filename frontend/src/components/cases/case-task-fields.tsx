@@ -5,7 +5,7 @@ import type {
   CasePriority,
   CaseTaskStatus,
   UserRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { PRIORITIES } from "@/components/cases/case-categories"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
@@ -155,8 +155,8 @@ export const PRIORITY_MENU_ITEMS: CaseTaskFieldMenuItem[] = Object.values(
  * therefore the order a user reads as alphabetical.
  */
 export function sortMembersByEmail(
-  members: readonly WorkspaceMember[]
-): WorkspaceMember[] {
+  members: readonly WorkspaceAssignee[]
+): WorkspaceAssignee[] {
   return [...members].sort((a, b) => a.email.localeCompare(b.email))
 }
 
@@ -165,7 +165,7 @@ export function sortMembersByEmail(
  * member, email-sorted. Shared by the row's avatar trigger and the composer.
  */
 export function buildAssigneeItems(
-  members: readonly WorkspaceMember[]
+  members: readonly WorkspaceAssignee[]
 ): CaseTaskFieldPickerItem[] {
   return [
     {

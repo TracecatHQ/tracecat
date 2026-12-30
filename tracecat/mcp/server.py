@@ -2506,7 +2506,7 @@ Expression rules that fail validation when broken:
 - Write: `create_case` and `update_case` set status, priority, severity,
   verdict, assignee, tags, dropdowns, and custom `fields` (names from
   `list_case_fields`). `update_cases` applies one change to many cases;
-  `assignee_id` is a `user_id` from `list_workspace_members`. `update_case`
+  `assignee_id` is a `user_id` from `list_workspace_assignees`. `update_case`
   `tags` replaces every tag; use `add_case_tag` / `remove_case_tag` for one.
 - Comments, tasks, attachments, linked table rows, sub-cases, and events have
   their own tools.
@@ -10802,6 +10802,13 @@ async def aggregate_cases(
         raise _case_tool_error(e, "aggregate cases") from e
 
 
+class MCPWorkspaceAssignee(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    first_name: str | None = Field(default=None)
+    last_name: str | None = Field(default=None)
+
+
 class MCPWorkspaceMember(BaseModel):
     user_id: uuid.UUID
     email: str
@@ -10828,9 +10835,10 @@ async def list_workspace_members(
 ) -> list[MCPWorkspaceMember]:
     """List the people in a workspace with their role, all in one response.
 
-    Use a member's `user_id` as `assignee_id` on cases and tasks, to mention
-    them in a case comment, or to filter cases and runs by person. Requires
-    `workspace:member:read`.
+    Use a member's `user_id` to mention them in a case comment, or to filter
+    cases and runs by person. For case and task `assignee_id` (which also
+    includes org owners and admins without a workspace role), use
+    `list_workspace_assignees`. Requires `workspace:member:read`.
     """
 
     try:
@@ -10858,6 +10866,46 @@ async def list_workspace_members(
         ]
     except Exception as e:
         raise _case_tool_error(e, "list workspace members") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def list_workspace_assignees(
+    workspace_id: uuid.UUID,
+    search: Annotated[
+        str | None,
+        Field(description="Case-insensitive substring of the name or email."),
+    ] = None,
+) -> list[MCPWorkspaceAssignee]:
+    """List active users assignable to cases and tasks in a workspace.
+
+    Includes workspace members plus organization owners and admins of the
+    workspace's organization (even without a direct workspace role). Use a
+    returned `user_id` as `assignee_id` on cases and tasks or when filtering
+    cases by assignee. Requires `workspace:member:read`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:member:read")
+        async with get_async_session_context_manager() as session:
+            assignees = await MembershipService(
+                session, role=role
+            ).list_workspace_assignees(workspace_id)
+        needle = search.strip().lower() if search else ""
+        return [
+            MCPWorkspaceAssignee(
+                user_id=assignee.user_id,
+                email=assignee.email,
+                first_name=assignee.first_name,
+                last_name=assignee.last_name,
+            )
+            for assignee in assignees
+            if not needle
+            or needle
+            in f"{assignee.first_name or ''} {assignee.last_name or ''} {assignee.email}".lower()
+        ]
+    except Exception as e:
+        raise _case_tool_error(e, "list workspace assignees") from e
 
 
 # ---------------------------------------------------------------------------

@@ -27,6 +27,7 @@ from tracecat.identifiers import UserID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.settings.service import workspace_allows_error_details
 from tracecat.workspaces.schemas import (
+    WorkspaceAssignee,
     WorkspaceCreate,
     WorkspaceMember,
     WorkspaceMembershipCreate,
@@ -286,6 +287,19 @@ async def list_workspace_members(
     service = MembershipService(session, role=role)
     memberships = await service.list_workspace_members(workspace_id)
     return memberships
+
+
+@router.get("/{workspace_id}/assignees")
+@require_scope("workspace:member:read")
+async def list_workspace_assignees(
+    *,
+    role: WorkspaceUserInPath,
+    workspace_id: WorkspaceID,
+    session: AsyncDBSession,
+) -> list[WorkspaceAssignee]:
+    """List active users who may be assigned to cases or tasks in a workspace."""
+    service = MembershipService(session, role=role)
+    return await service.list_workspace_assignees(workspace_id)
 
 
 @router.get("/{workspace_id}/memberships")

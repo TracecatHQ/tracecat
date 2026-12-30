@@ -36,6 +36,7 @@ jest.mock("@/hooks/use-entitlements", () => ({
 let workspaceSettings: { case_comment_tabs?: string[] | null } = {}
 
 jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceAssignees: () => ({ assignees: [] }),
   useWorkspaceMembers: () => ({ members: [] }),
   useWorkspaceDetails: () => ({ workspace: { settings: workspaceSettings } }),
 }))

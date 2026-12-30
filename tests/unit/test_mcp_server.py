@@ -20785,6 +20785,7 @@ _EXPANSION_TOOL_ANNOTATIONS = {
     "update_cases": "_IDEMPOTENT",
     "aggregate_cases": "_READ_ONLY",
     "list_workspace_members": "_READ_ONLY",
+    "list_workspace_assignees": "_READ_ONLY",
     "aggregate_table_rows": "_READ_ONLY",
     "search_workflow_executions": "_READ_ONLY",
     "list_workflow_versions": "_READ_ONLY",
@@ -21044,6 +21045,67 @@ async def test_list_workspace_members_filters_and_requires_scope(
     _scoped_workspace(monkeypatch)
     with pytest.raises(ToolError, match="workspace:member:read"):
         await _tool(mcp_server.list_workspace_members)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+async def test_list_workspace_assignees_filters_and_requires_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.workspaces.schemas import WorkspaceAssignee
+
+    workspace_id = _scoped_workspace(monkeypatch, "workspace:member:read")
+    assignees = [
+        WorkspaceAssignee(
+            user_id=uuid.uuid4(),
+            first_name="Ada",
+            last_name="Admin",
+            email="ada@example.com",
+        ),
+        WorkspaceAssignee(
+            user_id=uuid.uuid4(),
+            first_name=None,
+            last_name=None,
+            email="bob@example.com",
+        ),
+    ]
+    calls: list[uuid.UUID] = []
+
+    class _Membership:
+        def __init__(self, session, role=None):
+            pass
+
+        async def list_workspace_assignees(self, requested_id):
+            calls.append(requested_id)
+            return assignees
+
+    monkeypatch.setattr(mcp_server, "MembershipService", _Membership)
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(SimpleNamespace()),
+    )
+
+    everyone = await _tool(mcp_server.list_workspace_assignees)(
+        workspace_id=workspace_id
+    )
+    assert [a.email for a in everyone] == ["ada@example.com", "bob@example.com"]
+    assert set(everyone[0].model_dump()) == {
+        "user_id",
+        "email",
+        "first_name",
+        "last_name",
+    }
+    matched = await _tool(mcp_server.list_workspace_assignees)(
+        workspace_id=workspace_id, search="  ada ad "
+    )
+    assert [a.user_id for a in matched] == [assignees[0].user_id]
+    assert calls == [workspace_id, workspace_id]
+
+    calls.clear()
+    _scoped_workspace(monkeypatch)
+    with pytest.raises(ToolError, match="workspace:member:read"):
+        await _tool(mcp_server.list_workspace_assignees)(workspace_id=workspace_id)
+    assert calls == []
 
 
 @pytest.mark.anyio

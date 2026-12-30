@@ -17,7 +17,7 @@ import type {
   CaseFieldReadMinimal,
   CaseReadMinimal,
   CaseTagRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { CaseItem } from "@/components/cases/case-item"
 import type { CaseSortField, CaseSortValue } from "@/components/cases/case-sort"
@@ -69,7 +69,7 @@ interface CasesTableProps {
   onDeleteRequest?: (caseData: CaseReadMinimal) => void
   onOpenInSidePanel?: (caseData: CaseReadMinimal) => void
   tags?: CaseTagRead[]
-  members?: WorkspaceMember[]
+  members?: WorkspaceAssignee[]
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldMetadataById?: ReadonlyMap<
     string,

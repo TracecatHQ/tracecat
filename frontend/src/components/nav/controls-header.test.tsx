@@ -70,6 +70,7 @@ jest.mock("@/hooks/use-workspace", () => ({
       },
     },
   }),
+  useWorkspaceAssignees: () => ({ assignees: [], assigneesLoading: false }),
   useWorkspaceMembers: () => ({ members: [] }),
 }))
 jest.mock("@/hooks/use-case-views", () => ({

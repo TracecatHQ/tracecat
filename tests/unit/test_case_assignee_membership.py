@@ -13,6 +13,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org, seed_system_scopes
 from tracecat.authz.service import (
+    MembershipService,
     is_assignable_to_workspace,
     workspace_membership_exists,
 )
@@ -43,7 +44,8 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.db.models import Role as DBRole
-from tracecat.exceptions import TracecatValidationError
+from tracecat.exceptions import TracecatAuthorizationError, TracecatValidationError
+from tracecat.workspaces import router as workspaces_router
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -500,6 +502,114 @@ async def test_inactive_user_is_refused(
     await _assert_refused_everywhere(
         session, svc_role, cases, tasks, case, inactive_user
     )
+
+
+async def test_list_workspace_assignees_and_members_separation(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+) -> None:
+    org_id = svc_workspace.organization_id
+    ws_member = await _user(
+        session, email="charlie@example.com", first_name="Charlie", last_name="Member"
+    )
+    await add_workspace_member(
+        session,
+        organization_id=org_id,
+        workspace_id=svc_workspace.id,
+        user_id=ws_member.id,
+    )
+
+    direct_owner = await _user(
+        session, email="alice@example.com", first_name="Alice", last_name="Owner"
+    )
+    await _grant_org_role(
+        session,
+        organization_id=org_id,
+        user_id=direct_owner.id,
+        role_id=await _preset_role_id(session, org_id, "organization-owner"),
+        via="direct",
+    )
+
+    group_admin = await _user(
+        session, email="bob@example.com", first_name="Bob", last_name="Admin"
+    )
+    await _grant_org_role(
+        session,
+        organization_id=org_id,
+        user_id=group_admin.id,
+        role_id=await _preset_role_id(session, org_id, "organization-admin"),
+        via="group",
+    )
+
+    idp_admin = await _user(
+        session, email="dora@example.com", first_name="Dora", last_name="IdP"
+    )
+    await _grant_org_role(
+        session,
+        organization_id=org_id,
+        user_id=idp_admin.id,
+        role_id=await _preset_role_id(session, org_id, "organization-admin"),
+        via="idp_group",
+    )
+
+    plain_org_member = await _user(session, email="plain@example.com")
+    await ensure_member(session, org_id, plain_org_member.id)
+
+    inactive_admin = await _user(session, email="inactive@example.com", is_active=False)
+    await _grant_org_role(
+        session,
+        organization_id=org_id,
+        user_id=inactive_admin.id,
+        role_id=await _preset_role_id(session, org_id, "organization-admin"),
+    )
+
+    other_org = Organization(
+        name="Other Org", slug=f"other-org-{uuid.uuid4().hex[:8]}", is_active=True
+    )
+    session.add(other_org)
+    await session.flush()
+    await seed_system_roles_for_org(session, other_org.id)
+    other_org_admin = await _user(session, email="other-admin@example.com")
+    await _grant_org_role(
+        session,
+        organization_id=other_org.id,
+        user_id=other_org_admin.id,
+        role_id=await _preset_role_id(session, other_org.id, "organization-admin"),
+    )
+    await session.commit()
+
+    reader_role = svc_role.model_copy(
+        update={"scopes": frozenset({"workspace:member:read"})}
+    )
+    assignees = await workspaces_router.list_workspace_assignees(
+        role=reader_role, workspace_id=svc_workspace.id, session=session
+    )
+    assert [a.user_id for a in assignees] == [
+        direct_owner.id,
+        group_admin.id,
+        ws_member.id,
+        idp_admin.id,
+    ]
+    assert set(assignees[0].model_dump()) == {
+        "user_id",
+        "first_name",
+        "last_name",
+        "email",
+    }
+
+    # Workspace members list (used by workspace settings) still excludes org
+    # owners and admins who lack a workspace role.
+    members = await MembershipService(session, role=reader_role).list_workspace_members(
+        svc_workspace.id
+    )
+    assert [m.user_id for m in members] == [ws_member.id]
+
+    no_scope_role = svc_role.model_copy(update={"scopes": frozenset()})
+    with pytest.raises(TracecatAuthorizationError):
+        await workspaces_router.list_workspace_assignees(
+            role=no_scope_role, workspace_id=svc_workspace.id, session=session
+        )
 
 
 async def _assert_refused_everywhere(

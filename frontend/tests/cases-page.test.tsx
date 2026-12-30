@@ -53,6 +53,9 @@ jest.mock("next/navigation", () => ({
 }))
 
 jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceAssignees: () => ({
+    assignees: [],
+  }),
   useWorkspaceMembers: () => ({
     members: [],
   }),

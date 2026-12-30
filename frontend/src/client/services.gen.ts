@@ -1541,6 +1541,8 @@ import type {
   WorkspacesGetWorkspaceMembershipData,
   WorkspacesGetWorkspaceMembershipResponse,
   WorkspacesGetWorkspaceResponse,
+  WorkspacesListWorkspaceAssigneesData,
+  WorkspacesListWorkspaceAssigneesResponse,
   WorkspacesListWorkspaceMembersData,
   WorkspacesListWorkspaceMembershipsData,
   WorkspacesListWorkspaceMembershipsResponse,
@@ -22557,6 +22559,29 @@ export const workspacesListWorkspaceMembers = (
   return __request(OpenAPI, {
     method: "GET",
     url: "/workspaces/{workspace_id}/members",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Assignees
+ * List active users who may be assigned to cases or tasks in a workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns WorkspaceAssignee Successful Response
+ * @throws ApiError
+ */
+export const workspacesListWorkspaceAssignees = (
+  data: WorkspacesListWorkspaceAssigneesData
+): CancelablePromise<WorkspacesListWorkspaceAssigneesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/assignees",
     path: {
       workspace_id: data.workspaceId,
     },

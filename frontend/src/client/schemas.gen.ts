@@ -64705,6 +64705,46 @@ export const $WorkspaceAgentModelRead = {
     "Catalog entry a workspace can use, with its provider's runtime URL.",
 } as const
 
+export const $WorkspaceAssignee = {
+  properties: {
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    first_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "First Name",
+    },
+    last_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Name",
+    },
+    email: {
+      type: "string",
+      format: "email",
+      title: "Email",
+    },
+  },
+  type: "object",
+  required: ["user_id", "first_name", "last_name", "email"],
+  title: "WorkspaceAssignee",
+} as const
+
 export const $WorkspaceCreate = {
   properties: {
     name: {

@@ -8,7 +8,7 @@ import type {
   CaseFieldReadMinimal,
   CaseListLayout,
   CaseTagRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import {
@@ -35,7 +35,10 @@ import {
 } from "@/hooks/use-case-view-state"
 import { useCases } from "@/hooks/use-cases"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
+import {
+  useWorkspaceAssignees,
+  useWorkspaceDetails,
+} from "@/hooks/use-workspace"
 import {
   durationColumnId,
   parseDurationColumnId,
@@ -57,7 +60,7 @@ export default function CasesPage() {
   } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
 
-  const { members } = useWorkspaceMembers(workspaceId)
+  const { assignees } = useWorkspaceAssignees(workspaceId)
   const { caseTags } = useCaseTagCatalog(workspaceId)
   const { dropdownDefinitions, dropdownDefinitionsIsFetching } =
     useCaseDropdownDefinitions(workspaceId, caseAddonsEnabled)
@@ -183,7 +186,7 @@ export default function CasesPage() {
       viewsEnabled={viewsEnabled}
       activeView={effectiveActiveView}
       caseAddonsEnabled={caseAddonsEnabled}
-      members={members}
+      members={assignees}
       caseTags={caseTags}
       dropdownDefinitions={dropdownDefinitions}
       caseFields={caseFields}
@@ -203,7 +206,7 @@ interface CasesPageBodyProps {
   viewsEnabled: boolean
   activeView: ActiveCaseView
   caseAddonsEnabled: boolean
-  members: WorkspaceMember[] | undefined
+  members: WorkspaceAssignee[] | undefined
   caseTags: CaseTagRead[] | undefined
   dropdownDefinitions: CaseDropdownDefinitionRead[] | undefined
   caseFields: CaseFieldReadMinimal[] | undefined
