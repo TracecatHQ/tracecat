@@ -117,6 +117,21 @@ test("hides the section when any installation scope is missing", () => {
   })
 })
 
+test("hides the section when agent read scope is missing", () => {
+  mockUseScopeCheck.mockImplementation(
+    (scope: string) => scope !== "agent:read"
+  )
+
+  render(<WorkspaceContentPackSettings workspaceId="workspace-test" />)
+
+  expect(
+    screen.queryByRole("heading", { name: "Built-in content" })
+  ).not.toBeInTheDocument()
+  expect(mockUseContentPack).toHaveBeenCalledWith("workspace-test", {
+    enabled: false,
+  })
+})
+
 test("shows the API error in a toast when installation fails", async () => {
   mockInstallContentPack.mockRejectedValueOnce(new Error("Name collision"))
 

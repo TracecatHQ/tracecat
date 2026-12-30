@@ -41,6 +41,7 @@ export function WorkspaceContentPackSettings({
 }: {
   workspaceId: string
 }) {
+  const canReadAgents = useScopeCheck("agent:read")
   const canCreateAgents = useScopeCheck("agent:create")
   const canUpdateAgents = useScopeCheck("agent:update")
   const canCreateTables = useScopeCheck("table:create")
@@ -50,6 +51,7 @@ export function WorkspaceContentPackSettings({
   const canCreateSchedules = useScopeCheck("schedule:create")
   const canUpdateSchedules = useScopeCheck("schedule:update")
   const canInstall =
+    canReadAgents === true &&
     canCreateAgents === true &&
     canUpdateAgents === true &&
     canCreateTables === true &&
