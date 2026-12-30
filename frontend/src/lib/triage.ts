@@ -1,9 +1,9 @@
 import type {
-  AssessmentRead,
   CaseSeverity,
   Citation,
   CitationType,
   EvidenceLevel,
+  EvidenceRead,
   HypothesisKind,
   HypothesisRead,
   HypothesisStatus,
@@ -11,7 +11,7 @@ import type {
   TriageStatus,
 } from "@/client"
 
-/** How an assessed fact bears on the case: its stance and the hypothesis kind. */
+/** How an weighed fact bears on the case: its stance and the hypothesis kind. */
 export type ObservationDirection =
   | "supports_malicious"
   | "supports_benign"
@@ -19,11 +19,11 @@ export type ObservationDirection =
   | "neutral"
 
 /**
- * One fact as assessed against one hypothesis, flattened for display. The
+ * One fact as weighed against one hypothesis, flattened for display. The
  * MITRE tactic and technique are the hypothesis's.
  */
 export interface ObservationRead {
-  /** The assessment's ID. */
+  /** The evidence row's ID. */
   id: string
   hypothesis_id: string
   /** The fact's neutral statement. */
@@ -40,32 +40,32 @@ export interface ObservationRead {
 }
 
 function observationDirection(
-  assessment: AssessmentRead,
+  row: EvidenceRead,
   kind: HypothesisKind
 ): ObservationDirection {
-  if (assessment.stance !== "supports") {
-    return assessment.stance
+  if (row.stance !== "supports") {
+    return row.stance
   }
   return kind === "benign" ? "supports_benign" : "supports_malicious"
 }
 
-/** The facts assessed against a hypothesis, flattened for display. */
+/** The facts weighed against a hypothesis, flattened for display. */
 export function hypothesisObservations(
   hypothesis: HypothesisRead
 ): ObservationRead[] {
-  return (hypothesis.assessments ?? []).map((assessment) => ({
-    id: assessment.id,
-    hypothesis_id: assessment.hypothesis_id,
-    summary: assessment.fact.statement,
-    direction: observationDirection(assessment, hypothesis.kind),
-    level: assessment.level,
+  return (hypothesis.evidence ?? []).map((row) => ({
+    id: row.id,
+    hypothesis_id: row.hypothesis_id,
+    summary: row.fact.statement,
+    direction: observationDirection(row, hypothesis.kind),
+    level: row.level,
     mitre_tactic: hypothesis.mitre_tactic,
     mitre_technique: hypothesis.mitre_technique,
-    citation: assessment.fact.citation,
-    cited: assessment.fact.cited,
-    counted: assessment.counted ?? false,
-    query_id: assessment.fact.query_id ?? null,
-    query_row_index: assessment.fact.query_row_index ?? null,
+    citation: row.fact.citation,
+    cited: row.fact.cited,
+    counted: row.counted ?? false,
+    query_id: row.fact.query_id ?? null,
+    query_row_index: row.fact.query_row_index ?? null,
   }))
 }
 

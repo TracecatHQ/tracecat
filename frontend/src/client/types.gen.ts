@@ -2308,28 +2308,6 @@ export type ArtifactScope = {
 }
 
 /**
- * How one fact bears on one hypothesis.
- */
-export type AssessmentRead = {
-  id: string
-  fact_id: string
-  hypothesis_id: string
-  stance: AssessmentStance
-  level: EvidenceLevel
-  reasoning: string
-  counted?: boolean
-  counted_direction?: EvidenceDirection | null
-  fact: FactRead
-  created_at: string
-  updated_at: string
-}
-
-/**
- * How a fact bears on one hypothesis.
- */
-export type AssessmentStance = "supports" | "refutes" | "neutral"
-
-/**
  * Event for when a case assignee is changed.
  */
 export type AssigneeChangedEventRead = {
@@ -5196,6 +5174,7 @@ export type CaseTriageRead = {
   queries?: Array<TriageQueryRead>
   facts?: Array<FactRead>
   intents?: Array<IntentRead>
+  untested_malicious?: Array<UntestedHypothesisRead>
 }
 
 export type CaseTriageSettingsRead = {
@@ -6613,6 +6592,11 @@ export type ConversationResetMessage = {
   uuid: string
   session_id: string
 }
+
+/**
+ * Why a malicious hypothesis still blocks a benign verdict.
+ */
+export type CoverageGap = "open" | "not_checked"
 
 /**
  * Event for when a case is created.
@@ -8484,7 +8468,7 @@ export type EvidenceDirection = "malicious" | "benign"
  * other are not valid evidence levels.
  *
  * ``DECISIVE`` is not a Sigma level or a severity. Only a person can give it
- * to a hypothesis card, and an assessment can only be decisive when its
+ * to a hypothesis card, and evidence can only be decisive when its
  * hypothesis is linked to an enabled decisive card.
  */
 export type EvidenceLevel =
@@ -8494,6 +8478,28 @@ export type EvidenceLevel =
   | "high"
   | "critical"
   | "decisive"
+
+/**
+ * How one fact bears on one hypothesis.
+ */
+export type EvidenceRead = {
+  id: string
+  fact_id: string
+  hypothesis_id: string
+  stance: EvidenceStance
+  level: EvidenceLevel
+  reasoning: string
+  counted?: boolean
+  counted_direction?: EvidenceDirection | null
+  fact: FactRead
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * How a fact bears on one hypothesis.
+ */
+export type EvidenceStance = "supports" | "refutes" | "neutral"
 
 /**
  * Workflow execution context with typed fields.
@@ -9899,7 +9905,7 @@ export type HypothesisRead = {
   created_by: string | null
   created_at: string
   updated_at: string
-  assessments?: Array<AssessmentRead>
+  evidence?: Array<EvidenceRead>
   queries?: Array<TriageQueryRead>
 }
 
@@ -10153,6 +10159,11 @@ export type IntegrationUpdate = {
   scopes?: Array<string> | null
 }
 
+/**
+ * What a completed check returned.
+ */
+export type IntentOutcome = "found" | "not_found"
+
 export type IntentRead = {
   id: string
   hypothesis_id: string | null
@@ -10160,6 +10171,8 @@ export type IntentRead = {
   supports_if: string
   refutes_if: string
   status: IntentStatus
+  row_count?: number | null
+  outcome?: IntentOutcome | null
   created_at: string
 }
 
@@ -18654,6 +18667,15 @@ export type UnreadableTemporalPayload = {
   error_type: string
   encoding: string
   payload_size_bytes: number
+}
+
+/**
+ * A malicious hypothesis that still blocks a benign verdict.
+ */
+export type UntestedHypothesisRead = {
+  hypothesis_id: string
+  title: string
+  reason: CoverageGap
 }
 
 /**

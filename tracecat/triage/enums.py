@@ -41,7 +41,7 @@ class HypothesisSource(StrEnum):
     ANALYST = "analyst"
 
 
-class AssessmentStance(StrEnum):
+class EvidenceStance(StrEnum):
     """How a fact bears on one hypothesis."""
 
     SUPPORTS = "supports"
@@ -68,6 +68,25 @@ class IntentStatus(StrEnum):
     """Its query failed."""
 
 
+class IntentOutcome(StrEnum):
+    """What a completed check returned."""
+
+    FOUND = "found"
+    """Its query returned at least one record."""
+    NOT_FOUND = "not_found"
+    """Its query returned no records. This is not a fact: it cannot be cited
+    and never moves the case score."""
+
+
+class CoverageGap(StrEnum):
+    """Why a malicious hypothesis still blocks a benign verdict."""
+
+    OPEN = "open"
+    """Its status is still open."""
+    NOT_CHECKED = "not_checked"
+    """It has no completed check and no evidence."""
+
+
 class CitationType(StrEnum):
     """Where the record behind a fact lives."""
 
@@ -87,7 +106,7 @@ class EvidenceLevel(StrEnum):
     other are not valid evidence levels.
 
     ``DECISIVE`` is not a Sigma level or a severity. Only a person can give it
-    to a hypothesis card, and an assessment can only be decisive when its
+    to a hypothesis card, and evidence can only be decisive when its
     hypothesis is linked to an enabled decisive card.
     """
 

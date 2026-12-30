@@ -1,6 +1,6 @@
 """Scoring constants for agentic case triage.
 
-Everything the Bayesian engine needs to turn stored facts and assessments
+Everything the Bayesian engine needs to turn stored facts and evidence
 into a verdict lives here, so the model can be replaced and every score
 recomputed from the raw records.
 
@@ -74,9 +74,9 @@ MAX_QUERY_ERROR_CHARS: Final = 2_000
 MAX_INTENT_EXPECTATION_CHARS: Final = 1_000
 """Longest ``supports_if`` or ``refutes_if`` of an intent."""
 MAX_FACT_STATEMENT_CHARS: Final = 500
-MAX_ASSESSMENT_REASONING_CHARS: Final = 2_000
-MAX_FACT_ASSESSMENTS: Final = 10
-"""Most hypotheses one tool call can assess a fact against."""
+MAX_EVIDENCE_REASONING_CHARS: Final = 2_000
+MAX_FACT_EVIDENCE: Final = 10
+"""Most hypotheses one tool call can weigh a fact against."""
 
 TRIAGE_EVAL_ERROR_MAX_CHARS: Final = 300
 """Longest run error shown on an evals row."""

@@ -8171,85 +8171,6 @@ export const $ArtifactScope = {
   description: "Attribution scope for artifact data parts.",
 } as const
 
-export const $AssessmentRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    fact_id: {
-      type: "string",
-      format: "uuid",
-      title: "Fact Id",
-    },
-    hypothesis_id: {
-      type: "string",
-      format: "uuid",
-      title: "Hypothesis Id",
-    },
-    stance: {
-      $ref: "#/components/schemas/AssessmentStance",
-    },
-    level: {
-      $ref: "#/components/schemas/EvidenceLevel",
-    },
-    reasoning: {
-      type: "string",
-      title: "Reasoning",
-    },
-    counted: {
-      type: "boolean",
-      title: "Counted",
-      default: false,
-    },
-    counted_direction: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/EvidenceDirection",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    fact: {
-      $ref: "#/components/schemas/FactRead",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-    updated_at: {
-      type: "string",
-      format: "date-time",
-      title: "Updated At",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "fact_id",
-    "hypothesis_id",
-    "stance",
-    "level",
-    "reasoning",
-    "fact",
-    "created_at",
-    "updated_at",
-  ],
-  title: "AssessmentRead",
-  description: "How one fact bears on one hypothesis.",
-} as const
-
-export const $AssessmentStance = {
-  type: "string",
-  enum: ["supports", "refutes", "neutral"],
-  title: "AssessmentStance",
-  description: "How a fact bears on one hypothesis.",
-} as const
-
 export const $AssigneeChangedEventRead = {
   properties: {
     wf_exec_id: {
@@ -17828,6 +17749,13 @@ export const $CaseTriageRead = {
       type: "array",
       title: "Intents",
     },
+    untested_malicious: {
+      items: {
+        $ref: "#/components/schemas/UntestedHypothesisRead",
+      },
+      type: "array",
+      title: "Untested Malicious",
+    },
   },
   type: "object",
   required: [
@@ -21915,6 +21843,13 @@ export const $ConversationResetMessage = {
   type: "object",
   required: ["new_conversation_id", "uuid", "session_id"],
   title: "ConversationResetMessage",
+} as const
+
+export const $CoverageGap = {
+  type: "string",
+  enum: ["open", "not_checked"],
+  title: "CoverageGap",
+  description: "Why a malicious hypothesis still blocks a benign verdict.",
 } as const
 
 export const $CreatedEventRead = {
@@ -26766,8 +26701,87 @@ OCSF severity values \`\`CaseSeverity\`\` already uses. Unknown, fatal and
 other are not valid evidence levels.
 
 \`\`DECISIVE\`\` is not a Sigma level or a severity. Only a person can give it
-to a hypothesis card, and an assessment can only be decisive when its
+to a hypothesis card, and evidence can only be decisive when its
 hypothesis is linked to an enabled decisive card.`,
+} as const
+
+export const $EvidenceRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    fact_id: {
+      type: "string",
+      format: "uuid",
+      title: "Fact Id",
+    },
+    hypothesis_id: {
+      type: "string",
+      format: "uuid",
+      title: "Hypothesis Id",
+    },
+    stance: {
+      $ref: "#/components/schemas/EvidenceStance",
+    },
+    level: {
+      $ref: "#/components/schemas/EvidenceLevel",
+    },
+    reasoning: {
+      type: "string",
+      title: "Reasoning",
+    },
+    counted: {
+      type: "boolean",
+      title: "Counted",
+      default: false,
+    },
+    counted_direction: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/EvidenceDirection",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    fact: {
+      $ref: "#/components/schemas/FactRead",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "fact_id",
+    "hypothesis_id",
+    "stance",
+    "level",
+    "reasoning",
+    "fact",
+    "created_at",
+    "updated_at",
+  ],
+  title: "EvidenceRead",
+  description: "How one fact bears on one hypothesis.",
+} as const
+
+export const $EvidenceStance = {
+  type: "string",
+  enum: ["supports", "refutes", "neutral"],
+  title: "EvidenceStance",
+  description: "How a fact bears on one hypothesis.",
 } as const
 
 export const $ExecutionContext = {
@@ -31170,12 +31184,12 @@ export const $HypothesisRead = {
       format: "date-time",
       title: "Updated At",
     },
-    assessments: {
+    evidence: {
       items: {
-        $ref: "#/components/schemas/AssessmentRead",
+        $ref: "#/components/schemas/EvidenceRead",
       },
       type: "array",
-      title: "Assessments",
+      title: "Evidence",
     },
     queries: {
       items: {
@@ -31866,6 +31880,13 @@ export const $IntegrationUpdate = {
   description: "Request model for updating an integration.",
 } as const
 
+export const $IntentOutcome = {
+  type: "string",
+  enum: ["found", "not_found"],
+  title: "IntentOutcome",
+  description: "What a completed check returned.",
+} as const
+
 export const $IntentRead = {
   properties: {
     id: {
@@ -31899,6 +31920,27 @@ export const $IntentRead = {
     },
     status: {
       $ref: "#/components/schemas/IntentStatus",
+    },
+    row_count: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Row Count",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/IntentOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     created_at: {
       type: "string",
@@ -59034,6 +59076,27 @@ export const $UnreadableTemporalPayload = {
   title: "UnreadableTemporalPayload",
   description:
     "Structured placeholder for Temporal payloads that cannot be decoded.",
+} as const
+
+export const $UntestedHypothesisRead = {
+  properties: {
+    hypothesis_id: {
+      type: "string",
+      format: "uuid",
+      title: "Hypothesis Id",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    reason: {
+      $ref: "#/components/schemas/CoverageGap",
+    },
+  },
+  type: "object",
+  required: ["hypothesis_id", "title", "reason"],
+  title: "UntestedHypothesisRead",
+  description: "A malicious hypothesis that still blocks a benign verdict.",
 } as const
 
 export const $UpdatedEventRead = {

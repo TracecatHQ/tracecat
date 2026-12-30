@@ -25,7 +25,7 @@ _TABLES = (
     "case_intent",
     "case_triage_query",
     "case_fact",
-    "case_assessment",
+    "case_evidence",
 )
 
 # revision identifiers, used by Alembic.
@@ -364,6 +364,7 @@ def upgrade() -> None:
         sa.Column("supports_if", sa.Text(), nullable=False),
         sa.Column("refutes_if", sa.Text(), nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("row_count", sa.Integer(), nullable=True),
         sa.Column("workspace_id", sa.UUID(), nullable=False),
         sa.Column("surrogate_id", sa.Integer(), nullable=False),
         sa.Column(
@@ -560,7 +561,7 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_case_fact_id"), "case_fact", ["id"], unique=True)
     op.create_table(
-        "case_assessment",
+        "case_evidence",
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("case_id", sa.UUID(), nullable=False),
         sa.Column("fact_id", sa.UUID(), nullable=False),
@@ -585,47 +586,45 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["case_id"],
             ["case.id"],
-            name=op.f("fk_case_assessment_case_id_case"),
+            name=op.f("fk_case_evidence_case_id_case"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["fact_id"],
             ["case_fact.id"],
-            name=op.f("fk_case_assessment_fact_id_case_fact"),
+            name=op.f("fk_case_evidence_fact_id_case_fact"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["hypothesis_id"],
             ["case_hypothesis.id"],
-            name=op.f("fk_case_assessment_hypothesis_id_case_hypothesis"),
+            name=op.f("fk_case_evidence_hypothesis_id_case_hypothesis"),
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["workspace_id"],
             ["workspace.id"],
-            name=op.f("fk_case_assessment_workspace_id_workspace"),
+            name=op.f("fk_case_evidence_workspace_id_workspace"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_assessment")),
+        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_evidence")),
         sa.UniqueConstraint(
-            "fact_id", "hypothesis_id", name="uq_case_assessment_fact_hypothesis"
+            "fact_id", "hypothesis_id", name="uq_case_evidence_fact_hypothesis"
         ),
     )
     op.create_index(
-        "ix_case_assessment_case",
-        "case_assessment",
+        "ix_case_evidence_case",
+        "case_evidence",
         ["workspace_id", "case_id"],
         unique=False,
     )
     op.create_index(
-        "ix_case_assessment_hypothesis",
-        "case_assessment",
+        "ix_case_evidence_hypothesis",
+        "case_evidence",
         ["hypothesis_id"],
         unique=False,
     )
-    op.create_index(
-        op.f("ix_case_assessment_id"), "case_assessment", ["id"], unique=True
-    )
+    op.create_index(op.f("ix_case_evidence_id"), "case_evidence", ["id"], unique=True)
     for table in _TABLES:
         op.execute(enable_workspace_table_rls(table))
 

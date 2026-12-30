@@ -4723,8 +4723,8 @@ class CaseHypothesis(WorkspaceModel):
         ),
     )
 
-    assessments: Mapped[list[CaseAssessment]] = relationship(
-        "CaseAssessment",
+    evidence: Mapped[list[CaseEvidence]] = relationship(
+        "CaseEvidence",
         back_populates="hypothesis",
         cascade="all, delete-orphan",
         lazy="selectin",
@@ -4763,13 +4763,16 @@ class CaseIntent(WorkspaceModel):
     refutes_if: Mapped[str] = mapped_column(Text, nullable=False, default="")
     """The result that would refute the hypothesis."""
     status: Mapped[str] = mapped_column(String(32), nullable=False)
+    row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """How many records the check's query returned; null until it completes.
+    Zero means not found in this query, which is not a fact and is not citable."""
 
 
 class CaseFact(WorkspaceModel):
     """One cited record of a case, stated neutrally. One row per citation.
 
     A fact says what the record shows, not what it means: direction, strength
-    and MITRE tactic belong to its assessments and their hypotheses.
+    and MITRE tactic belong to its evidence and their hypotheses.
     """
 
     __tablename__ = "case_fact"
@@ -4806,20 +4809,20 @@ class CaseFact(WorkspaceModel):
     """Index of the cited row in that query's stored ``rows``."""
 
 
-class CaseAssessment(WorkspaceModel):
+class CaseEvidence(WorkspaceModel):
     """How one fact bears on one hypothesis.
 
-    Facts and their assessments are the only input to the Bayesian engine.
+    Evidence rows are the only input to the Bayesian engine.
     The MITRE tactic and technique come from the hypothesis.
     """
 
-    __tablename__ = "case_assessment"
+    __tablename__ = "case_evidence"
     __table_args__ = (
         UniqueConstraint(
-            "fact_id", "hypothesis_id", name="uq_case_assessment_fact_hypothesis"
+            "fact_id", "hypothesis_id", name="uq_case_evidence_fact_hypothesis"
         ),
-        Index("ix_case_assessment_case", "workspace_id", "case_id"),
-        Index("ix_case_assessment_hypothesis", "hypothesis_id"),
+        Index("ix_case_evidence_case", "workspace_id", "case_id"),
+        Index("ix_case_evidence_hypothesis", "hypothesis_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4841,7 +4844,7 @@ class CaseAssessment(WorkspaceModel):
 
     fact: Mapped[CaseFact] = relationship("CaseFact", lazy="joined", innerjoin=True)
     hypothesis: Mapped[CaseHypothesis] = relationship(
-        "CaseHypothesis", back_populates="assessments"
+        "CaseHypothesis", back_populates="evidence"
     )
 
 

@@ -52,6 +52,7 @@ from tracecat.tables.service import TablesService
 from tracecat.triage import dispatch
 from tracecat.triage.cards.service import HypothesisCardService
 from tracecat.triage.constants import (
+    BENIGN_THRESHOLD_BPS,
     DEFAULT_SEVERITY_PRIORS_BPS,
     ENGINE_VERSION,
     MAX_QUERY_CELL_CHARS,
@@ -59,12 +60,15 @@ from tracecat.triage.constants import (
     MAX_QUERY_ROWS_BYTES,
 )
 from tracecat.triage.enums import (
-    AssessmentStance,
     CitationType,
+    CoverageGap,
     EvidenceLevel,
+    EvidenceStance,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
+    IntentOutcome,
+    IntentStatus,
     MitreTactic,
     TriageEvalOutcome,
     TriageStatus,
@@ -74,16 +78,19 @@ from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.metrics import TriageMetricsService, ratio_bps
 from tracecat.triage.queries import cap_query_result
 from tracecat.triage.schemas import (
-    AssessmentCreate,
-    AssessmentRead,
     AutoCloseRule,
+    CaseTriageRead,
     CaseTriageSettingsUpdate,
     Citation,
+    EvidenceCreate,
+    EvidenceRead,
     FactCreate,
     HypothesisCardCreate,
     HypothesisCardUpdate,
     HypothesisCreate,
+    HypothesisRead,
     IntentCreate,
+    IntentRead,
 )
 from tracecat.triage.service import (
     CaseTriageService,
@@ -185,7 +192,7 @@ class _Observation:
     direction: HypothesisKind | None = None
     level: EvidenceLevel = EvidenceLevel.HIGH
     citation_type: CitationType = CitationType.PAYLOAD_PATH
-    stance: AssessmentStance = AssessmentStance.SUPPORTS
+    stance: EvidenceStance = EvidenceStance.SUPPORTS
 
 
 _observation = _Observation
@@ -198,11 +205,11 @@ async def _observe(
     *,
     query_id: uuid.UUID | None = None,
     query_row_index: int | None = None,
-) -> AssessmentRead:
-    """Record the fact and assess it.
+) -> EvidenceRead:
+    """Record the fact and weigh it.
 
-    Without a tactic or direction the fact is assessed against
-    ``hypothesis_id``. With one, it is assessed against a root hypothesis of
+    Without a tactic or direction the fact is weighed against
+    ``hypothesis_id``. With one, it is weighed against a root hypothesis of
     that kind and tactic on the same case, opened on first use, since the
     engine reads direction and tactic from the hypothesis.
     """
@@ -236,12 +243,35 @@ async def _observe(
         query_id=query_id,
         query_row_index=query_row_index,
     )
-    return await triage.assess_fact(
+    return await triage.weigh_fact(
         recorded.fact.id,
-        AssessmentCreate(
+        EvidenceCreate(
             hypothesis_id=target_id, stance=observation.stance, level=observation.level
         ),
     )
+
+
+async def _rule_out(triage: CaseTriageService, hypothesis_id: uuid.UUID) -> None:
+    """Test a hypothesis with a query that finds nothing, then refute it."""
+    hypothesis = await triage._get_hypothesis(hypothesis_id)
+    intent = await triage.record_intent(
+        hypothesis.case_id,
+        IntentCreate(
+            question="Look for it",
+            hypothesis_id=hypothesis_id,
+            supports_if="A row",
+            refutes_if="No row",
+        ),
+    )
+    await triage.record_query(
+        hypothesis.case_id,
+        title="Look for it",
+        sql="select 1 where false",
+        hypothesis_id=hypothesis_id,
+        intent_id=intent.id,
+        records=[],
+    )
+    await triage.update_hypothesis_status(hypothesis_id, HypothesisStatus.REFUTED)
 
 
 async def _prove_malicious(triage: CaseTriageService, hypothesis_id: uuid.UUID) -> None:
@@ -673,9 +703,9 @@ async def test_same_citation_and_same_tactic_count_once(
     read = await triage.recompute(case.id)
 
     counted = {
-        assessment.id: assessment.counted
+        evidence_row.id: evidence_row.counted
         for hypothesis in read.hypotheses
-        for assessment in hypothesis.assessments
+        for evidence_row in hypothesis.evidence
     }
     # The duplicate citation is the same fact, read under a second hypothesis.
     assert duplicate.fact_id == strong.fact_id
@@ -738,7 +768,7 @@ async def test_unlinked_row_stops_counting(
     await session.commit()
     read = await triage.recompute(case.id)
 
-    stored = read.hypotheses[0].assessments[0]
+    stored = read.hypotheses[0].evidence[0]
     assert stored.fact.cited is False
     assert stored.counted is False
     assert [fact.cited for fact in read.facts] == [False]
@@ -779,6 +809,7 @@ async def test_auto_close_when_a_rule_matches(
             level=EvidenceLevel.CRITICAL,
         ),
     )
+    await _rule_out(triage, hypothesis.id)
 
     # Confidence is below the rule's minimum, so the case stays open.
     read = await triage.recompute(malicious.id)
@@ -1042,6 +1073,7 @@ async def _scored(
                 level=EvidenceLevel.CRITICAL,
             ),
         )
+        await _rule_out(triage, hypothesis.id)
     await triage.recompute(case.id)
     await cases.session.refresh(case)
     if final is not None:
@@ -1391,7 +1423,7 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
 # === Decisive evidence ===
 
 
-async def test_decisive_assessment_needs_an_enabled_decisive_card(
+async def test_decisive_evidence_needs_an_enabled_decisive_card(
     session: AsyncSession,
     svc_role: Role,
     cases: CasesService,
@@ -1540,7 +1572,7 @@ async def test_queries_are_read_under_their_hypothesis_without_n_plus_one(
     assert (queries[1].error, queries[1].rows) == ("Binder Error", [])
     assert by_title["Malware"].queries == []
     # Row 2 was cited twice and is one fact.
-    cited = [assessment.fact for assessment in by_title["Malware"].assessments]
+    cited = [evidence_row.fact for evidence_row in by_title["Malware"].evidence]
     assert {fact.query_id for fact in cited} == {older.id}
     assert sorted(fact.query_row_index or 0 for fact in cited) == [0, 2]
     assert {fact.id for fact in read.facts} == {fact.id for fact in cited}
@@ -1595,18 +1627,18 @@ async def test_query_and_cited_row_must_be_on_the_case(
 
     recorded = await triage.record_fact(case.id, path)
     with pytest.raises(TracecatValidationError, match="different cases"):
-        await triage.assess_fact(
+        await triage.weigh_fact(
             recorded.fact.id,
-            AssessmentCreate(
+            EvidenceCreate(
                 hypothesis_id=foreign.id,
-                stance=AssessmentStance.SUPPORTS,
+                stance=EvidenceStance.SUPPORTS,
                 level=EvidenceLevel.HIGH,
             ),
         )
-    assert hypothesis.assessments == []
+    assert hypothesis.evidence == []
 
 
-# === Facts, assessments and intents ===
+# === Facts, evidence and intents ===
 
 
 def _fact(ref: str, statement: str = "A field") -> FactCreate:
@@ -1615,7 +1647,7 @@ def _fact(ref: str, statement: str = "A field") -> FactCreate:
     )
 
 
-async def test_one_fact_per_citation_and_one_assessment_per_hypothesis(
+async def test_one_fact_per_citation_and_one_evidence_row_per_hypothesis(
     session: AsyncSession, cases: CasesService, triage: CaseTriageService
 ) -> None:
     case = await _case(cases)
@@ -1638,20 +1670,20 @@ async def test_one_fact_per_citation_and_one_assessment_per_hypothesis(
     assert again.fact.statement == "The command line"
 
     for hypothesis, level in ((theft, EvidenceLevel.HIGH), (impact, EvidenceLevel.LOW)):
-        await triage.assess_fact(
+        await triage.weigh_fact(
             first.fact.id,
-            AssessmentCreate(
+            EvidenceCreate(
                 hypothesis_id=hypothesis.id,
-                stance=AssessmentStance.SUPPORTS,
+                stance=EvidenceStance.SUPPORTS,
                 level=level,
             ),
         )
-    # Assessing the same pair again replaces the assessment.
-    revised = await triage.assess_fact(
+    # Weighing the same pair again replaces the earlier evidence.
+    revised = await triage.weigh_fact(
         first.fact.id,
-        AssessmentCreate(
+        EvidenceCreate(
             hypothesis_id=impact.id,
-            stance=AssessmentStance.NEUTRAL,
+            stance=EvidenceStance.NEUTRAL,
             level=EvidenceLevel.CRITICAL,
             reasoning="Unrelated to encryption",
         ),
@@ -1663,8 +1695,8 @@ async def test_one_fact_per_citation_and_one_assessment_per_hypothesis(
     assert [fact.id for fact in read.facts] == [first.fact.id]
     assert read.facts[0].counted is True
     by_title = {hypothesis.title: hypothesis for hypothesis in read.hypotheses}
-    [supported] = by_title["Credential theft"].assessments
-    [neutral] = by_title["Ransomware"].assessments
+    [supported] = by_title["Credential theft"].evidence
+    [neutral] = by_title["Ransomware"].evidence
     assert (supported.counted, supported.counted_direction) == (True, "malicious")
     assert (neutral.id, neutral.counted) == (revised.id, False)
     assert neutral.reasoning == "Unrelated to encryption"
@@ -1693,7 +1725,7 @@ async def test_refutation_does_not_move_the_score_or_decide_the_case(
         triage,
         hypothesis.id,
         _observation(
-            "$.a", stance=AssessmentStance.REFUTES, level=EvidenceLevel.CRITICAL
+            "$.a", stance=EvidenceStance.REFUTES, level=EvidenceLevel.CRITICAL
         ),
     )
 
@@ -1705,7 +1737,7 @@ async def test_refutation_does_not_move_the_score_or_decide_the_case(
     assert read.engine_verdict == CaseVerdict.UNKNOWN
     assert read.confidence_bps is None
     assert read.auto_closed is False
-    assert read.hypotheses[0].assessments[0].counted is False
+    assert read.hypotheses[0].evidence[0].counted is False
     await session.refresh(case)
     assert case.verdict == CaseVerdict.UNKNOWN
     assert case.status == CaseStatus.NEW
@@ -1824,3 +1856,211 @@ async def test_deleting_a_hypothesis_keeps_its_queries_at_the_triage_level(
 
     assert read is not None and read.hypotheses == []
     assert [stored.id for stored in read.queries] == [query.id]
+
+
+async def _benign_case(
+    cases: CasesService, triage: CaseTriageService, *, analyst: bool = False
+) -> tuple[Case, HypothesisRead]:
+    """A case in the benign band on counted benign evidence, with one open
+    malicious hypothesis."""
+    case = await _case(cases)
+    malicious = await triage.create_hypothesis(
+        case.id,
+        _hypothesis(),
+        source=HypothesisSource.ANALYST if analyst else HypothesisSource.AGENT,
+    )
+    await _observe(
+        triage,
+        malicious.id,
+        _observation(
+            "$.a", direction=HypothesisKind.BENIGN, level=EvidenceLevel.CRITICAL
+        ),
+    )
+    return case, malicious
+
+
+async def _check(
+    triage: CaseTriageService,
+    hypothesis: HypothesisRead,
+    *,
+    records: list[object] | None = None,
+    error: str | None = None,
+) -> IntentRead:
+    intent = await triage.record_intent(
+        hypothesis.case_id,
+        IntentCreate(
+            question="Look for it",
+            hypothesis_id=hypothesis.id,
+            supports_if="A row",
+            refutes_if="No row",
+        ),
+    )
+    await triage.record_query(
+        hypothesis.case_id,
+        title="Look for it",
+        sql="select 1",
+        hypothesis_id=hypothesis.id,
+        intent_id=intent.id,
+        records=records if records is not None else [],
+        error=error,
+    )
+    return intent
+
+
+def _gaps(read: CaseTriageRead) -> list[tuple[uuid.UUID, CoverageGap]]:
+    return [(item.hypothesis_id, item.reason) for item in read.untested_malicious]
+
+
+@pytest.mark.parametrize("analyst", [False, True])
+async def test_benign_needs_every_malicious_hypothesis_tested(
+    session: AsyncSession,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+    analyst: bool,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9000)
+            ]
+        )
+    )
+    case, malicious = await _benign_case(cases, triage, analyst=analyst)
+
+    # Open: the posterior is in the benign band, the verdict is not benign.
+    read = await triage.recompute(case.id)
+    assert read.posterior_bps is not None
+    assert read.posterior_bps <= BENIGN_THRESHOLD_BPS
+    assert read.engine_verdict == CaseVerdict.UNKNOWN
+    assert read.confidence_bps is None
+    assert read.auto_closed is False
+    assert _gaps(read) == [(malicious.id, CoverageGap.OPEN)]
+    posterior = read.posterior_bps
+
+    # A status alone is not a check.
+    await triage.update_hypothesis_status(malicious.id, HypothesisStatus.REFUTED)
+    read = await triage.recompute(case.id)
+    assert read.engine_verdict == CaseVerdict.UNKNOWN
+    assert _gaps(read) == [(malicious.id, CoverageGap.NOT_CHECKED)]
+
+    # Neither is a query that failed, nor one that tested no hypothesis.
+    await _check(triage, malicious, error="Bad SQL")
+    exploratory = await triage.record_intent(case.id, IntentCreate(question="Explore"))
+    await triage.record_query(
+        case.id, title="Explore", sql="select 1", intent_id=exploratory.id
+    )
+    read = await triage.recompute(case.id)
+    assert read.engine_verdict == CaseVerdict.UNKNOWN
+    assert _gaps(read) == [(malicious.id, CoverageGap.NOT_CHECKED)]
+
+    # A completed query that found nothing is a check; the score is unmoved.
+    await _check(triage, malicious)
+    assert (await triage.preview_score(case.id)).verdict is CaseVerdict.BENIGN
+    read = await triage.recompute(case.id)
+    assert read.posterior_bps == posterior
+    assert read.engine_verdict == CaseVerdict.BENIGN
+    assert read.confidence_bps == 10_000 - posterior
+    assert read.untested_malicious == []
+    assert read.auto_closed is True
+    await session.refresh(case)
+    assert case.verdict == CaseVerdict.BENIGN
+
+
+@pytest.mark.parametrize(
+    "status", [HypothesisStatus.REFUTED, HypothesisStatus.INCONCLUSIVE]
+)
+async def test_child_hypotheses_are_covered_on_their_own(
+    cases: CasesService, triage: CaseTriageService, status: HypothesisStatus
+) -> None:
+    case, parent = await _benign_case(cases, triage)
+    await _rule_out(triage, parent.id)
+    child = await triage.create_hypothesis(
+        case.id,
+        _hypothesis("Token replay", parent_id=parent.id),
+        source=HypothesisSource.AGENT,
+    )
+
+    # A tested, refuted parent does not cover its open child.
+    read = await triage.recompute(case.id)
+    assert read.engine_verdict == CaseVerdict.UNKNOWN
+    assert _gaps(read) == [(child.id, CoverageGap.OPEN)]
+
+    # A refuted or inconclusive child still needs a check of its own.
+    await triage.update_hypothesis_status(child.id, status)
+    read = await triage.recompute(case.id)
+    assert _gaps(read) == [(child.id, CoverageGap.NOT_CHECKED)]
+
+    # Evidence weighed against it is a check too.
+    await _observe(triage, child.id, _observation("$.b", stance=EvidenceStance.REFUTES))
+    read = await triage.recompute(case.id)
+    assert read.engine_verdict == CaseVerdict.BENIGN
+    assert read.untested_malicious == []
+
+
+async def test_untested_hypotheses_do_not_hold_back_a_true_positive(
+    cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    proven = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    untouched = await triage.create_hypothesis(
+        case.id, _hypothesis("Insider"), source=HypothesisSource.ANALYST
+    )
+    await _prove_malicious(triage, proven.id)
+
+    read = await triage.recompute(case.id)
+
+    assert read.engine_verdict == CaseVerdict.TRUE_POSITIVE
+    assert read.confidence_bps == read.posterior_bps
+    assert untouched.id in {item.hypothesis_id for item in read.untested_malicious}
+
+
+async def test_empty_result_is_an_outcome_on_the_intent_not_a_fact(
+    session: AsyncSession, cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    await _queued(session, case)
+    benign = await triage.create_hypothesis(
+        case.id,
+        _hypothesis("Scheduled job", kind=HypothesisKind.BENIGN),
+        source=HypothesisSource.AGENT,
+    )
+    before = await triage.preview_score(case.id)
+
+    pending = await triage.record_intent(case.id, IntentCreate(question="Pending"))
+    empty = await _check(triage, benign)
+    found = await _check(triage, benign, records=[{"n": 1}, {"n": 2}])
+    failed = await _check(triage, benign, error="Bad SQL")
+    read = await triage.get_triage(case.id)
+
+    assert read is not None
+    assert {i.id: (i.status, i.row_count, i.outcome) for i in read.intents} == {
+        pending.id: (IntentStatus.PENDING, None, None),
+        empty.id: (IntentStatus.COMPLETED, 0, IntentOutcome.NOT_FOUND),
+        found.id: (IntentStatus.COMPLETED, 2, IntentOutcome.FOUND),
+        failed.id: (IntentStatus.FAILED, None, None),
+    }
+    # No fact comes from the empty result and the score has not moved.
+    assert read.facts == []
+    assert await triage.preview_score(case.id) == before
+
+    # It has no record, so it cannot be cited in support of the benign hypothesis.
+    empty_query = next(
+        query
+        for hypothesis in read.hypotheses
+        for query in hypothesis.queries
+        if query.intent_id == empty.id
+    )
+    with pytest.raises(TracecatValidationError):
+        await triage.record_fact(
+            case.id,
+            FactCreate(
+                statement="Nothing found",
+                citation=Citation(type=CitationType.QUERY_RESULT, ref="qr_empty"),
+            ),
+            query_id=empty_query.id,
+            query_row_index=0,
+        )
+    assert (await triage.preview_score(case.id)).verdict is CaseVerdict.UNKNOWN

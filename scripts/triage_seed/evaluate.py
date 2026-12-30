@@ -39,9 +39,9 @@ def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseRe
             continue
         triage = client.get_triage(case.id)
         counted = {
-            assessment.counted_direction
+            evidence_row.counted_direction
             for hypothesis in (triage.hypotheses if triage else [])
-            for assessment in hypothesis.assessments
+            for evidence_row in hypothesis.evidence
         }
         results[key] = CaseResult(
             key=key,
@@ -53,6 +53,7 @@ def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseRe
             status=triage.status if triage else None,
             malicious_evidence=EvidenceDirection.MALICIOUS in counted,
             benign_evidence=EvidenceDirection.BENIGN in counted,
+            benign_covered=not (triage and triage.untested_malicious),
         )
     return results
 

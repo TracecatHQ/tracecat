@@ -202,9 +202,9 @@ from `GET /cases/{id}/triage`, then prints:
 3. One line per `--benign-threshold-bps` value (default `100 500`), with
    verdicts re-derived from the stored posteriors. This compares benign
    thresholds without re-running triage; it does not change the posteriors.
-   A re-derived verdict still needs counted evidence on its side, read from
-   the counted assessments: a case with no counted benign fact stays
-   `unknown` at every benign threshold.
+   A re-derived verdict still needs counted evidence on its side: a case
+   with no counted benign fact stays `unknown` at every benign threshold, and
+   so does a case with an untested malicious hypothesis.
 
 - Ground truth `true_positive` expects `true_positive`; `benign` expects
   `benign`; anything else (`inconclusive`) is correct for `suspicious` or

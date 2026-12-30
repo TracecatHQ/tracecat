@@ -49,6 +49,8 @@ class CaseResult:
     """Whether a counted fact supports a malicious hypothesis."""
     benign_evidence: bool = False
     """Whether a counted fact supports a benign hypothesis."""
+    benign_covered: bool = True
+    """Whether every malicious hypothesis on the case was tested."""
 
     @property
     def triaged(self) -> bool:
@@ -110,12 +112,15 @@ def verdict_at(
     *,
     malicious_evidence: bool,
     benign_evidence: bool,
+    benign_covered: bool = True,
 ) -> CaseVerdict:
     """The engine's ``verdict_for`` with the benign threshold as a parameter."""
     if posterior_bps >= MALICIOUS_THRESHOLD_BPS:
         return VERDICT_MALICIOUS if malicious_evidence else VERDICT_UNDECIDED
     if posterior_bps <= benign_threshold_bps:
-        return VERDICT_BENIGN if benign_evidence else VERDICT_UNDECIDED
+        if benign_evidence and benign_covered:
+            return VERDICT_BENIGN
+        return VERDICT_UNDECIDED
     if posterior_bps >= SUSPICIOUS_THRESHOLD_BPS:
         return VERDICT_SUSPICIOUS
     return VERDICT_UNDECIDED
@@ -135,6 +140,7 @@ def _scored_verdict(
         benign_threshold_bps,
         malicious_evidence=result.malicious_evidence,
         benign_evidence=result.benign_evidence,
+        benign_covered=result.benign_covered,
     )
 
 

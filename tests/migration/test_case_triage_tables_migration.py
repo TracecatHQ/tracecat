@@ -28,7 +28,7 @@ TRIAGE_TABLES = frozenset(
         "case_intent",
         "case_triage_query",
         "case_fact",
-        "case_assessment",
+        "case_evidence",
     }
 )
 
@@ -131,7 +131,7 @@ def _seed_case(engine: Engine) -> dict[str, uuid.UUID]:
             ids,
         )
         conn.execute(text(_INSERT_FACT), {**ids, "id": ids["fact"]})
-        conn.execute(text(_INSERT_ASSESSMENT), {**ids, "id": uuid.uuid4()})
+        conn.execute(text(_INSERT_EVIDENCE), {**ids, "id": uuid.uuid4()})
     return ids
 
 
@@ -140,8 +140,8 @@ _INSERT_FACT = (
     "citation_ref, citation_key) VALUES (:id, :workspace, :case, 'A field', "
     "'payload_path', '$.a', 'payload_path:$.a')"
 )
-_INSERT_ASSESSMENT = (
-    "INSERT INTO case_assessment (id, workspace_id, case_id, fact_id, "
+_INSERT_EVIDENCE = (
+    "INSERT INTO case_evidence (id, workspace_id, case_id, fact_id, "
     "hypothesis_id, stance, level, reasoning) VALUES (:id, :workspace, :case, "
     ":fact, :hypothesis, 'supports', 'high', '')"
 )
@@ -169,15 +169,15 @@ def test_upgrade_matches_the_models_and_downgrade_removes_the_tables(
         assert unprotected == []
 
         ids = _seed_case(engine)
-        # One fact per citation, and one assessment per fact and hypothesis.
-        for statement in (_INSERT_FACT, _INSERT_ASSESSMENT):
+        # One fact per citation, and one evidence row per fact and hypothesis.
+        for statement in (_INSERT_FACT, _INSERT_EVIDENCE):
             with pytest.raises(Exception, match="uq_case_"), engine.begin() as conn:
                 conn.execute(text(statement), {**ids, "id": uuid.uuid4()})
-        # Assessments go with their fact.
+        # Evidence go with their fact.
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM case_fact WHERE id = :fact"), ids)
             remaining = conn.execute(
-                text("SELECT count(*) FROM case_assessment")
+                text("SELECT count(*) FROM case_evidence")
             ).scalar_one()
         assert remaining == 0
 

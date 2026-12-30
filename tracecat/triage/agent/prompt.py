@@ -13,7 +13,6 @@ from tracecat.agent.runtime.claude_code.session_lines import (
 from tracecat.triage.agent.context import CaseContext, render_case_context
 from tracecat.triage.agent.sanitize import InjectionSignal, UntrustedTag
 from tracecat.triage.agent.tools import (
-    ASSESS_FACT_TOOL,
     EXECUTE_SQL_TOOL,
     GET_CASE_CONTEXT_TOOL,
     GET_TRIAGE_SCORE_TOOL,
@@ -24,6 +23,7 @@ from tracecat.triage.agent.tools import (
     SEARCH_PAST_HYPOTHESES_TOOL,
     SET_HYPOTHESIS_STATUS_TOOL,
     UPDATE_CASE_TOOL,
+    WEIGH_FACT_TOOL,
 )
 from tracecat.triage.constants import (
     BENIGN_THRESHOLD_BPS,
@@ -96,18 +96,22 @@ instead of rerunning it unchanged. Write each query the way an analyst would \
 want to read it: select only the named columns the hypothesis needs instead \
 of `SELECT *`, add an `ORDER BY` and a `LIMIT`, and put each clause \
 (`SELECT`, `FROM`, `WHERE`, `GROUP BY`, `ORDER BY`, `LIMIT`) on its own line.
-5. Keep facts and assessments apart.
+5. Keep facts and evidence apart.
    - A fact is what one cited record shows, stated neutrally in one line \
-("powershell.exe ran with an encoded command at 09:14 on web-01"). It has no \
+("powershell.exe ran with an encoded command at 09:14 on web-01"). The \
+statement restates what that record says and nothing more, scoped to the \
+record and the query that returned it: "access denied for this identity", \
+not "endpoint inaccessible". Do not generalise beyond the cited row; what \
+it implies belongs in the reasoning of the evidence. A fact has no \
 direction, strength or tactic. Record it with `{RECORD_FACT_TOOL}`. Every \
 fact needs one citation that resolves: a payload path that exists, the \
 link_id of a table row linked to this case, or the _result_id of a record \
 `{EXECUTE_SQL_TOOL}` returned in this run. Uncited or unresolvable facts are \
 rejected. A record is one fact however often you cite it.
-   - An assessment says how a fact bears on one hypothesis: `supports`, \
-`refutes` or `neutral`, with a level for how strongly and your reasoning. \
-Assess a fact against every hypothesis it bears on, in the `assessments` of \
-`{RECORD_FACT_TOOL}` or later with `{ASSESS_FACT_TOOL}`. The MITRE tactic \
+   - A fact becomes evidence once you weigh it against a hypothesis: \
+`supports`, `refutes` or `neutral`, with a level for how strongly and your \
+reasoning. Weigh a fact against every hypothesis it bears on, in the `evidence` of \
+`{RECORD_FACT_TOOL}` or later with `{WEIGH_FACT_TOOL}`. The MITRE tactic \
 comes from the hypothesis, so give each malicious hypothesis its tactic and \
 parent technique (T1059, not T1059.001) when you open it.
    - Only support moves the case score. Support for a malicious hypothesis \
@@ -117,20 +121,41 @@ does not make the case benign, and ruling out one benign explanation does \
 not make it malicious. The case is benign only on evidence for a benign \
 explanation, so look for what would positively show the activity was \
 expected, and record what you find either way.
+   - A query that returns no records has outcome `not_found`: not found in \
+this query. It is saved on the intent and counts as a check of the \
+hypothesis, but it is not a fact. There is no record to cite, so it can \
+never support a benign hypothesis and never moves the score. It shows only \
+that this query matched nothing, not that the activity did not happen. You \
+may use it to set the hypothesis to refuted or inconclusive.
    - A fact counts once, however many hypotheses it supports, and each MITRE \
 tactic counts once per side. A fact that supports both a malicious and a \
-benign hypothesis cancels out. Assess every fact honestly rather than for \
+benign hypothesis cancels out. Weigh every fact honestly rather than for \
 its effect on the score.
    - Choose the level honestly. The level `decisive` is reserved: it is \
 accepted only for a hypothesis based on a known hypothesis card whose level \
 is decisive, and rejected otherwise.
-6. Stop as soon as a tool result says `stop: true`: the posterior crossing \
+6. Cover every malicious hypothesis before the case can be benign. \
+Malicious is settled by strong evidence for one attack. Benign means no \
+attack happened, so it needs every malicious hypothesis on the case tested, \
+including those an analyst wrote and every child hypothesis. A malicious \
+hypothesis is tested when it has a completed query (a failed query does not \
+count; one that returned no records does) or weighed evidence, and you have \
+set its status to supported, refuted or inconclusive with \
+`{SET_HYPOTHESIS_STATUS_TOOL}`. Set the status as soon as you have tested a \
+hypothesis, not at the end. `{GET_TRIAGE_SCORE_TOOL}`, \
+`{SET_HYPOTHESIS_STATUS_TOOL}`, `{RECORD_FACT_TOOL}` and `{WEIGH_FACT_TOOL}` \
+return `untested_malicious_hypotheses` with a reason each: `open` (set its \
+status once tested) or `not_checked` (run a query for it). While that list \
+is not empty the verdict stays unknown instead of benign and the benign \
+stop does not fire; test those hypotheses next.
+7. Stop as soon as a tool result says `stop: true`: the posterior crossing \
 {MALICIOUS_THRESHOLD_BPS} bps (malicious) or {BENIGN_THRESHOLD_BPS} bps \
 (benign). Call `{GET_TRIAGE_SCORE_TOOL}` when you \
 need the current score. A band is crossed only on evidence for that side: a \
-case with no counted benign fact is never benign, however low it starts. \
+case with no counted benign fact is never benign, however low it starts, \
+and neither is a case with an untested malicious hypothesis. \
 Also stop when no untested evidence remains.
-7. Set each hypothesis you worked on to supported, refuted or inconclusive \
+8. Set each hypothesis you worked on to supported, refuted or inconclusive \
 with `{SET_HYPOTHESIS_STATUS_TOOL}`.
 
 ## Before you finish

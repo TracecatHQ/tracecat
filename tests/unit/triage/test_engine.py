@@ -10,33 +10,33 @@ from tracecat.triage.constants import (
     DEFAULT_SEVERITY_PRIORS_BPS,
     LEVEL_LIKELIHOOD_RATIOS,
 )
-from tracecat.triage.engine import ScoringAssessment, TacticSlot, score
+from tracecat.triage.engine import ScoringEvidence, TacticSlot, score
 from tracecat.triage.enums import (
-    AssessmentStance,
     EvidenceDirection,
     EvidenceLevel,
+    EvidenceStance,
     HypothesisKind,
     MitreTactic,
 )
 
 MAL = HypothesisKind.MALICIOUS
 BEN = HypothesisKind.BENIGN
-SUPPORTS = AssessmentStance.SUPPORTS
-REFUTES = AssessmentStance.REFUTES
-NEUTRAL = AssessmentStance.NEUTRAL
+SUPPORTS = EvidenceStance.SUPPORTS
+REFUTES = EvidenceStance.REFUTES
+NEUTRAL = EvidenceStance.NEUTRAL
 BENIGN_ROOT = uuid.UUID(int=1)
 """Slot of a benign root hypothesis, which has no MITRE tactic."""
 
 
-def assess(
+def weigh(
     slot: TacticSlot = MitreTactic.EXECUTION,
     kind: HypothesisKind = MAL,
     level: EvidenceLevel = EvidenceLevel.HIGH,
     fact: str | None = None,
-    stance: AssessmentStance = SUPPORTS,
+    stance: EvidenceStance = SUPPORTS,
     cited: bool = True,
-) -> ScoringAssessment:
-    return ScoringAssessment(
+) -> ScoringEvidence:
+    return ScoringEvidence(
         id=uuid.uuid4(),
         fact_key=fact or uuid.uuid4().hex,
         hypothesis_kind=kind,
@@ -51,8 +51,8 @@ def benign(
     level: EvidenceLevel = EvidenceLevel.HIGH,
     fact: str | None = None,
     slot: TacticSlot = BENIGN_ROOT,
-) -> ScoringAssessment:
-    return assess(slot, BEN, level, fact)
+) -> ScoringEvidence:
+    return weigh(slot, BEN, level, fact)
 
 
 def odds_ratio(prior_bps: int, posterior_bps: int) -> float:
@@ -62,7 +62,7 @@ def odds_ratio(prior_bps: int, posterior_bps: int) -> float:
     return odds(posterior_bps) / odds(prior_bps)
 
 
-def test_no_assessments_returns_prior() -> None:
+def test_no_evidence_returns_prior() -> None:
     result = score(1_000, [])
     assert result.posterior_bps == 1_000
     assert result.verdict is CaseVerdict.UNKNOWN
@@ -72,7 +72,7 @@ def test_no_assessments_returns_prior() -> None:
 
 def test_support_for_a_malicious_hypothesis_raises_by_bayes_rule() -> None:
     # prior odds 1/9, LR 6 -> odds 6/9 -> p = 0.4
-    result = score(1_000, [assess(level=EvidenceLevel.HIGH)])
+    result = score(1_000, [weigh(level=EvidenceLevel.HIGH)])
     assert result.posterior_bps == 4_000
     assert set(result.counted_directions.values()) == {EvidenceDirection.MALICIOUS}
 
@@ -86,11 +86,11 @@ def test_support_for_a_benign_hypothesis_lowers_by_the_reciprocal() -> None:
 
 @pytest.mark.parametrize("kind", [MAL, BEN])
 @pytest.mark.parametrize("stance", [REFUTES, NEUTRAL])
-def test_refuting_and_neutral_assessments_do_not_move_the_score(
-    kind: HypothesisKind, stance: AssessmentStance
+def test_refuting_and_neutral_evidence_does_not_move_the_score(
+    kind: HypothesisKind, stance: EvidenceStance
 ) -> None:
     result = score(
-        1_000, [assess(kind=kind, stance=stance, level=EvidenceLevel.DECISIVE)]
+        1_000, [weigh(kind=kind, stance=stance, level=EvidenceLevel.DECISIVE)]
     )
     assert result.posterior_bps == 1_000
     assert result.counted_ids == frozenset()
@@ -98,8 +98,8 @@ def test_refuting_and_neutral_assessments_do_not_move_the_score(
 
 
 def test_refuting_a_malicious_hypothesis_leaves_other_evidence_alone() -> None:
-    support = assess(MitreTactic.EXECUTION)
-    refutation = assess(
+    support = weigh(MitreTactic.EXECUTION)
+    refutation = weigh(
         MitreTactic.PERSISTENCE, stance=REFUTES, level=EvidenceLevel.CRITICAL
     )
     result = score(1_000, [support, refutation])
@@ -108,16 +108,16 @@ def test_refuting_a_malicious_hypothesis_leaves_other_evidence_alone() -> None:
 
 
 def test_same_tactic_counts_only_strongest_fact() -> None:
-    weak = assess(level=EvidenceLevel.LOW)
-    strong = assess(level=EvidenceLevel.CRITICAL)
+    weak = weigh(level=EvidenceLevel.LOW)
+    strong = weigh(level=EvidenceLevel.CRITICAL)
     result = score(1_000, [weak, strong])
     assert result.counted_ids == {strong.id}
     assert result.posterior_bps == score(1_000, [strong]).posterior_bps
 
 
 def test_different_tactics_accumulate() -> None:
-    a = assess(MitreTactic.EXECUTION)
-    b = assess(MitreTactic.PERSISTENCE)
+    a = weigh(MitreTactic.EXECUTION)
+    b = weigh(MitreTactic.PERSISTENCE)
     result = score(1_000, [a, b])
     assert result.counted_ids == {a.id, b.id}
     # odds (1/9) * 36 = 4 -> p = 0.8
@@ -127,9 +127,9 @@ def test_different_tactics_accumulate() -> None:
 
 def test_one_fact_under_several_hypotheses_counts_once() -> None:
     readings = [
-        assess(MitreTactic.EXECUTION, fact="row:1"),
-        assess(MitreTactic.PERSISTENCE, fact="row:1"),
-        assess(MitreTactic.IMPACT, fact="row:1"),
+        weigh(MitreTactic.EXECUTION, fact="row:1"),
+        weigh(MitreTactic.PERSISTENCE, fact="row:1"),
+        weigh(MitreTactic.IMPACT, fact="row:1"),
     ]
     result = score(1_000, readings)
     assert len(result.counted_ids) == 1
@@ -146,24 +146,24 @@ def test_tactic_less_hypotheses_share_the_slot_of_their_root() -> None:
 
 
 def test_uncited_fact_is_ignored() -> None:
-    result = score(1_000, [assess(cited=False, level=EvidenceLevel.DECISIVE)])
+    result = score(1_000, [weigh(cited=False, level=EvidenceLevel.DECISIVE)])
     assert result.posterior_bps == 1_000
     assert result.counted_ids == frozenset()
 
 
 def test_fact_supporting_both_sides_equally_cancels() -> None:
-    result = score(1_000, [assess(fact="row:1"), benign(fact="row:1")])
+    result = score(1_000, [weigh(fact="row:1"), benign(fact="row:1")])
     assert result.posterior_bps == 1_000
     assert result.counted_ids == frozenset()
 
 
 def test_fact_supporting_both_sides_nets_its_strongest_support() -> None:
-    malicious = assess(level=EvidenceLevel.CRITICAL, fact="row:1")
+    malicious = weigh(level=EvidenceLevel.CRITICAL, fact="row:1")
     result = score(
         1_000,
         [
             malicious,
-            assess(MitreTactic.IMPACT, level=EvidenceLevel.LOW, fact="row:1"),
+            weigh(MitreTactic.IMPACT, level=EvidenceLevel.LOW, fact="row:1"),
             benign(EvidenceLevel.HIGH, fact="row:1"),
             benign(EvidenceLevel.LOW, fact="row:1", slot=uuid.uuid4()),
         ],
@@ -174,14 +174,14 @@ def test_fact_supporting_both_sides_nets_its_strongest_support() -> None:
 
 
 def test_opposing_facts_cancel() -> None:
-    assert score(1_000, [assess(), benign()]).posterior_bps == 1_000
+    assert score(1_000, [weigh(), benign()]).posterior_bps == 1_000
 
 
 def test_one_assignment_beats_the_greedy_pick() -> None:
     """A greedy pass gives A the impact slot and loses B entirely."""
-    a_impact = assess(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="A")
-    a_discovery = assess(MitreTactic.DISCOVERY, level=EvidenceLevel.HIGH, fact="A")
-    b_impact = assess(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="B")
+    a_impact = weigh(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="A")
+    a_discovery = weigh(MitreTactic.DISCOVERY, level=EvidenceLevel.HIGH, fact="A")
+    b_impact = weigh(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="B")
     result = score(500, [a_impact, a_discovery, b_impact])
     assert result.counted_ids == {a_discovery.id, b_impact.id}
     assert odds_ratio(500, result.posterior_bps) == pytest.approx(72.0, rel=1e-2)
@@ -190,27 +190,27 @@ def test_one_assignment_beats_the_greedy_pick() -> None:
 def test_second_reading_of_a_fact_does_not_lower_the_posterior() -> None:
     """Regression: 432x fell to 72x once A was also read as critical/impact."""
     three = [
-        assess(MitreTactic.DISCOVERY, level=EvidenceLevel.HIGH, fact="A"),
-        assess(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="B"),
-        assess(MitreTactic.EXECUTION, level=EvidenceLevel.HIGH, fact="C"),
+        weigh(MitreTactic.DISCOVERY, level=EvidenceLevel.HIGH, fact="A"),
+        weigh(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="B"),
+        weigh(MitreTactic.EXECUTION, level=EvidenceLevel.HIGH, fact="C"),
     ]
     before = score(500, three)
     assert before.posterior_bps == 9_579
     assert odds_ratio(500, before.posterior_bps) == pytest.approx(432.0, rel=1e-2)
 
-    reread = assess(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="A")
+    reread = weigh(MitreTactic.IMPACT, level=EvidenceLevel.CRITICAL, fact="A")
     after = score(500, [*three, reread])
     assert after.posterior_bps == 9_579
     assert after.verdict is before.verdict is CaseVerdict.TRUE_POSITIVE
 
 
-def _random_case(rng: random.Random) -> list[ScoringAssessment]:
+def _random_case(rng: random.Random) -> list[ScoringEvidence]:
     slots: list[TacticSlot] = [
         *list(MitreTactic)[:4],
         *(uuid.UUID(int=n) for n in (1, 2)),
     ]
     return [
-        assess(
+        weigh(
             rng.choice(slots),
             rng.choice([MAL, BEN]),
             rng.choice(list(EvidenceLevel)),
@@ -222,9 +222,9 @@ def _random_case(rng: random.Random) -> list[ScoringAssessment]:
     ]
 
 
-def _raw_log_odds(prior_bps: int, assessments: list[ScoringAssessment]) -> float:
+def _raw_log_odds(prior_bps: int, evidence: list[ScoringEvidence]) -> float:
     """The unclamped log odds, so monotonicity is checked before rounding."""
-    edges = engine._edges(assessments)
+    edges = engine._edges(evidence)
     raised = sum(e.weight for e in engine._assign(edges[EvidenceDirection.MALICIOUS]))
     lowered = sum(e.weight for e in engine._assign(edges[EvidenceDirection.BENIGN]))
     return engine.bps_to_log_odds(prior_bps) + raised - lowered
@@ -239,7 +239,7 @@ def test_adding_support_is_monotone(seed: int) -> None:
         prior_bps = rng.choice(list(DEFAULT_SEVERITY_PRIORS_BPS.values()))
         before = score(prior_bps, case)
         for kind, sign in ((MAL, 1), (BEN, -1)):
-            added = assess(
+            added = weigh(
                 rng.choice(
                     [MitreTactic.EXECUTION, MitreTactic.IMPACT, uuid.UUID(int=1)]
                 ),
@@ -292,7 +292,7 @@ def test_result_does_not_depend_on_order_or_ids() -> None:
             rng.shuffle(items)
             assert score(1_000, items) == expected
         renamed = [
-            ScoringAssessment(
+            ScoringEvidence(
                 id=uuid.uuid4(),
                 fact_key=item.fact_key,
                 hypothesis_kind=item.hypothesis_kind,
@@ -315,7 +315,7 @@ def test_result_does_not_depend_on_order_or_ids() -> None:
     [(1_000, 9_174), (500, 8_403)],
 )
 def test_one_decisive_fact(prior_bps: int, posterior_bps: int) -> None:
-    result = score(prior_bps, [assess(level=EvidenceLevel.DECISIVE)])
+    result = score(prior_bps, [weigh(level=EvidenceLevel.DECISIVE)])
     assert result.posterior_bps == posterior_bps
     decided = result.verdict is CaseVerdict.TRUE_POSITIVE
     assert result.confidence_bps == (posterior_bps if decided else None)
@@ -330,7 +330,7 @@ def test_decisive_benign_fact_uses_the_reciprocal() -> None:
 
 
 def test_contrary_evidence_still_moves_a_decisive_fact() -> None:
-    decisive = assess(level=EvidenceLevel.DECISIVE)
+    decisive = weigh(level=EvidenceLevel.DECISIVE)
     alibi = benign(EvidenceLevel.CRITICAL)
     result = score(1_000, [decisive, alibi])
     assert result.counted_ids == {decisive.id, alibi.id}
@@ -340,7 +340,7 @@ def test_contrary_evidence_still_moves_a_decisive_fact() -> None:
 
 
 def test_posterior_is_clamped() -> None:
-    many = [assess(t, level=EvidenceLevel.CRITICAL) for t in MitreTactic]
+    many = [weigh(t, level=EvidenceLevel.CRITICAL) for t in MitreTactic]
     assert score(9_999, many).posterior_bps == 9_999
     against = [benign(EvidenceLevel.CRITICAL, slot=uuid.uuid4()) for _ in range(15)]
     assert score(1, against).posterior_bps == 1
@@ -358,7 +358,7 @@ def test_zero_evidence_informational_case_stays_unknown() -> None:
 
 
 def test_refutation_alone_does_not_make_an_informational_case_benign() -> None:
-    refuted = assess(stance=REFUTES, level=EvidenceLevel.CRITICAL)
+    refuted = weigh(stance=REFUTES, level=EvidenceLevel.CRITICAL)
     result = score(100, [refuted])
     assert result.verdict is CaseVerdict.UNKNOWN
     assert result.confidence_bps is None
@@ -370,7 +370,7 @@ def test_benign_needs_a_counted_benign_fact() -> None:
     assert result.verdict is CaseVerdict.BENIGN
     assert result.confidence_bps == 10_000 - result.posterior_bps
     # Cancelled out by the same fact supporting a malicious hypothesis.
-    cancelled = score(100, [weakest, assess(fact=weakest.fact_key)])
+    cancelled = score(100, [weakest, weigh(fact=weakest.fact_key)])
     assert cancelled.verdict is CaseVerdict.UNKNOWN
 
 
@@ -378,7 +378,7 @@ def test_true_positive_needs_a_counted_malicious_fact() -> None:
     # A prior override inside the malicious band is not evidence.
     assert score(9_500, []).verdict is CaseVerdict.UNKNOWN
     assert score(9_950, [benign(EvidenceLevel.LOW)]).verdict is CaseVerdict.UNKNOWN
-    decided = score(9_500, [assess(level=EvidenceLevel.LOW)])
+    decided = score(9_500, [weigh(level=EvidenceLevel.LOW)])
     assert decided.verdict is CaseVerdict.TRUE_POSITIVE
     assert decided.confidence_bps == decided.posterior_bps
 
@@ -401,6 +401,41 @@ def test_verdict_bands(bps: int, verdict: CaseVerdict, confidence: int | None) -
     decided = engine.verdict_for(bps, malicious_evidence=True, benign_evidence=True)
     assert decided is verdict
     assert engine.confidence_for(bps, decided) == confidence
+
+
+def test_benign_verdict_needs_coverage() -> None:
+    evidence = [benign(EvidenceLevel.CRITICAL)]
+    covered = score(500, evidence)
+    blocked = score(500, evidence, benign_covered=False)
+
+    assert covered.verdict is CaseVerdict.BENIGN
+    assert covered.confidence_bps == 10_000 - covered.posterior_bps
+    # Coverage gates the verdict only: the posterior and what counts are the same.
+    assert blocked.verdict is CaseVerdict.UNKNOWN
+    assert blocked.confidence_bps is None
+    assert blocked.posterior_bps == covered.posterior_bps
+    assert blocked.counted_directions == covered.counted_directions
+
+
+@pytest.mark.parametrize("bps", [9_000, 8_999, 5_000, 4_999])
+def test_coverage_does_not_change_other_verdicts(bps: int) -> None:
+    flags = {"malicious_evidence": True, "benign_evidence": True}
+    assert engine.verdict_for(bps, benign_covered=False, **flags) is engine.verdict_for(
+        bps, **flags
+    )
+
+
+def test_true_positive_does_not_need_coverage() -> None:
+    evidence = [
+        weigh(tactic, level=EvidenceLevel.CRITICAL)
+        for tactic in (
+            MitreTactic.EXECUTION,
+            MitreTactic.PERSISTENCE,
+            MitreTactic.EXFILTRATION,
+        )
+    ]
+    assert score(500, evidence, benign_covered=False) == score(500, evidence)
+    assert score(500, evidence).verdict is CaseVerdict.TRUE_POSITIVE
 
 
 def test_frozen_constants() -> None:

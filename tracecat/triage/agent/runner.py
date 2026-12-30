@@ -277,7 +277,7 @@ class TriageRunService(BaseWorkspaceService):
             hypothesis.mitre_tactic
             for hypothesis in scored.hypotheses
             if hypothesis.mitre_tactic is not None
-            and any(assessment.counted for assessment in hypothesis.assessments)
+            and any(evidence_row.counted for evidence_row in hypothesis.evidence)
         }
         if not tactics:
             return

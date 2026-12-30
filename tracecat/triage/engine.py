@@ -1,9 +1,9 @@
 """Deterministic Bayesian scoring for case triage.
 
-Pure functions, no I/O. The agent records facts and assesses them against
-hypotheses; this module alone turns those assessments into a posterior, a
+Pure functions, no I/O. The agent records facts and weighs them against
+hypotheses; this module alone turns those evidence into a posterior, a
 verdict and a confidence. Replacing the model means replacing this file and
-recomputing from the stored facts and assessments.
+recomputing from the stored facts and evidence.
 """
 
 from __future__ import annotations
@@ -30,27 +30,27 @@ from tracecat.triage.constants import (
     VERDICT_UNDECIDED,
 )
 from tracecat.triage.enums import (
-    AssessmentStance,
     EvidenceDirection,
     EvidenceLevel,
+    EvidenceStance,
     HypothesisKind,
     MitreTactic,
 )
 
 type TacticSlot = MitreTactic | uuid.UUID
-"""What correlated evidence shares: the MITRE tactic of the assessed hypothesis,
+"""What correlated evidence shares: the MITRE tactic of the weighed hypothesis,
 or the ID of its root hypothesis when the hypothesis has no tactic."""
 
 
 @dataclass(frozen=True, slots=True)
-class ScoringAssessment:
+class ScoringEvidence:
     """One reading of a fact against a hypothesis, as the engine sees it."""
 
     id: uuid.UUID
     fact_key: str
     """Identifies the fact within the case: its citation key."""
     hypothesis_kind: HypothesisKind
-    stance: AssessmentStance
+    stance: EvidenceStance
     level: EvidenceLevel
     slot: TacticSlot
     cited: bool = True
@@ -67,9 +67,9 @@ class ScoreResult:
     (unknown or suspicious); ``posterior_bps`` is the chance of malicious."""
     verdict: CaseVerdict
     counted_ids: frozenset[uuid.UUID]
-    """Assessments that moved the score: at most one per fact."""
+    """Evidence that moved the score: at most one per fact."""
     counted_directions: Mapping[uuid.UUID, EvidenceDirection]
-    """Which way each counted assessment moved the score."""
+    """Which way each counted evidence row moved the score."""
     engine_version: str = field(default=ENGINE_VERSION)
 
     @property
@@ -110,18 +110,29 @@ def resolve_prior_bps(
 
 
 def verdict_for(
-    posterior_bps: int, *, malicious_evidence: bool, benign_evidence: bool
+    posterior_bps: int,
+    *,
+    malicious_evidence: bool,
+    benign_evidence: bool,
+    benign_covered: bool = True,
 ) -> CaseVerdict:
     """The verdict a posterior gives, given which evidence was counted.
 
     A decided verdict needs counted evidence on its own side: a posterior that
     sits inside a band on the prior alone, or because of evidence for the
     other side only, stays undecided.
+
+    Benign also needs coverage. Malicious says one attack happened, so strong
+    evidence for one is enough. Benign says none did, so every malicious
+    hypothesis on the case must have been tested first; ``benign_covered`` is
+    False while one has not.
     """
     if posterior_bps >= MALICIOUS_THRESHOLD_BPS:
         return VERDICT_MALICIOUS if malicious_evidence else VERDICT_UNDECIDED
     if posterior_bps <= BENIGN_THRESHOLD_BPS:
-        return VERDICT_BENIGN if benign_evidence else VERDICT_UNDECIDED
+        if benign_evidence and benign_covered:
+            return VERDICT_BENIGN
+        return VERDICT_UNDECIDED
     if posterior_bps >= SUSPICIOUS_THRESHOLD_BPS:
         return VERDICT_SUSPICIOUS
     return VERDICT_UNDECIDED
@@ -157,7 +168,7 @@ class _Edge:
     fact_key: str
     slot: TacticSlot
     weight: float
-    assessment_id: uuid.UUID
+    evidence_id: uuid.UUID
 
 
 def _slot_order(slot: TacticSlot) -> str:
@@ -165,33 +176,33 @@ def _slot_order(slot: TacticSlot) -> str:
 
 
 def _edges(
-    assessments: Iterable[ScoringAssessment],
+    evidence: Iterable[ScoringEvidence],
 ) -> dict[EvidenceDirection, list[_Edge]]:
     """Per direction, the slots each fact could fill and what it would add.
 
-    Only supporting assessments of cited facts move the case score. A fact
+    Only supporting evidence of cited facts move the case score. A fact
     that supports hypotheses on both sides is netted first: it keeps the
     direction of its strongest support, and every weight on that side is
     reduced by its strongest support on the other side.
     """
-    # fact -> direction -> slot -> strongest supporting assessment
+    # fact -> direction -> slot -> strongest supporting evidence row
     best: dict[
         str, dict[EvidenceDirection, dict[TacticSlot, tuple[float, uuid.UUID]]]
     ] = {}
-    for assessment in assessments:
-        if not assessment.cited or assessment.stance is not AssessmentStance.SUPPORTS:
+    for evidence_row in evidence:
+        if not evidence_row.cited or evidence_row.stance is not EvidenceStance.SUPPORTS:
             continue
-        direction = _DIRECTION_OF_KIND[assessment.hypothesis_kind]
-        slots = best.setdefault(assessment.fact_key, {}).setdefault(direction, {})
-        candidate = (_log_lr(assessment.level), assessment.id)
-        current = slots.get(assessment.slot)
+        direction = _DIRECTION_OF_KIND[evidence_row.hypothesis_kind]
+        slots = best.setdefault(evidence_row.fact_key, {}).setdefault(direction, {})
+        candidate = (_log_lr(evidence_row.level), evidence_row.id)
+        current = slots.get(evidence_row.slot)
         # Equal strength keeps the lower ID, so the pick is order independent.
         if (
             current is None
             or candidate[0] > current[0]
             or (candidate[0] == current[0] and str(candidate[1]) < str(current[1]))
         ):
-            slots[assessment.slot] = candidate
+            slots[evidence_row.slot] = candidate
 
     edges: dict[EvidenceDirection, list[_Edge]] = {
         EvidenceDirection.MALICIOUS: [],
@@ -204,9 +215,9 @@ def _edges(
         }
         for direction, slots in by_direction.items():
             opposing = strongest.get(_OPPOSITE[direction], 0.0)
-            for slot, (weight, assessment_id) in slots.items():
+            for slot, (weight, evidence_id) in slots.items():
                 if (net := weight - opposing) > 0:
-                    edges[direction].append(_Edge(fact_key, slot, net, assessment_id))
+                    edges[direction].append(_Edge(fact_key, slot, net, evidence_id))
     return edges
 
 
@@ -301,27 +312,34 @@ def _assign(edges: Sequence[_Edge]) -> list[_Edge]:
     ]
 
 
-def score(prior_bps: int, assessments: Iterable[ScoringAssessment]) -> ScoreResult:
-    """Combine a prior with assessed facts into a posterior and verdict.
+def score(
+    prior_bps: int,
+    evidence: Iterable[ScoringEvidence],
+    *,
+    benign_covered: bool = True,
+) -> ScoreResult:
+    """Combine a prior with weighed facts into a posterior and verdict.
 
     1. Facts whose citation is gone are ignored.
     2. Only support moves the case score: support for a malicious hypothesis
        raises it and support for a benign hypothesis lowers it, by the log
-       likelihood ratio of the level. Refuting and neutral assessments inform
+       likelihood ratio of the level. Refuting and neutral evidence informs
        the hypothesis only.
     3. A fact that supports both sides nets its strongest support on each.
     4. Evidence is correlated within a fact and within a tactic slot, so each
        fact counts once and each slot counts once per direction. Facts are
        assigned to slots by one maximum-weight assignment per direction.
     5. A benign or malicious verdict needs counted evidence on that side.
+    6. A benign verdict also needs ``benign_covered``: every malicious
+       hypothesis on the case tested. It does not change the posterior.
 
     The posterior is the prior odds times the likelihood ratios of the counted
-    assessments, clamped to ``[MIN_BPS, MAX_BPS]``. It does not depend on
+    evidence, clamped to ``[MIN_BPS, MAX_BPS]``. It does not depend on
     input order or on IDs, never falls when malicious support is added and
     never rises when benign support is added.
     """
     prior_bps = clamp_bps(prior_bps)
-    edges = _edges(assessments)
+    edges = _edges(evidence)
     counted = {
         direction: _assign(direction_edges)
         for direction, direction_edges in edges.items()
@@ -333,7 +351,7 @@ def score(prior_bps: int, assessments: Iterable[ScoringAssessment]) -> ScoreResu
     posterior_bps = log_odds_to_bps(bps_to_log_odds(prior_bps) + raised - lowered)
 
     counted_directions = {
-        edge.assessment_id: direction
+        edge.evidence_id: direction
         for direction, direction_edges in counted.items()
         for edge in direction_edges
     }
@@ -341,6 +359,7 @@ def score(prior_bps: int, assessments: Iterable[ScoringAssessment]) -> ScoreResu
         posterior_bps,
         malicious_evidence=bool(counted[EvidenceDirection.MALICIOUS]),
         benign_evidence=bool(counted[EvidenceDirection.BENIGN]),
+        benign_covered=benign_covered,
     )
     return ScoreResult(
         prior_bps=prior_bps,

@@ -16,21 +16,23 @@ from tracecat.cases.enums import CaseSeverity, CaseStatus, CaseVerdict
 from tracecat.core.schemas import Schema
 from tracecat.pagination import Page
 from tracecat.triage.constants import (
-    MAX_ASSESSMENT_REASONING_CHARS,
+    MAX_EVIDENCE_REASONING_CHARS,
     MAX_FACT_STATEMENT_CHARS,
     MAX_INTENT_EXPECTATION_CHARS,
     MAX_QUERY_TITLE_CHARS,
     MITRE_TECHNIQUE_PATTERN,
 )
 from tracecat.triage.enums import (
-    AssessmentStance,
     CitationType,
+    CoverageGap,
     EvidenceDirection,
     EvidenceLevel,
+    EvidenceStance,
     HypothesisCardSource,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
+    IntentOutcome,
     IntentStatus,
     MitreTactic,
     TriageStatus,
@@ -68,7 +70,7 @@ class CaseTriageSettingsUpdate(Schema):
     auto_close_rules: list[AutoCloseRule] | None = Field(default=None)
 
 
-# === Intents, facts, assessments and hypotheses ===
+# === Intents, facts, evidence and hypotheses ===
 
 
 class Citation(Schema):
@@ -95,7 +97,21 @@ class IntentRead(Schema):
     refutes_if: str
     """The result that would refute the hypothesis, stated before the check ran."""
     status: IntentStatus
+    row_count: int | None = Field(default=None)
+    """How many records the check's query returned; null until it completes."""
+    outcome: IntentOutcome | None = Field(default=None)
+    """``not_found`` when the completed query returned no records. That shows
+    the hypothesis was checked, but it is not a fact: it cannot be cited and
+    never moves the case score."""
     created_at: datetime
+
+
+class UntestedHypothesisRead(Schema):
+    """A malicious hypothesis that still blocks a benign verdict."""
+
+    hypothesis_id: uuid.UUID
+    title: str
+    reason: CoverageGap
 
 
 class FactCreate(Schema):
@@ -104,12 +120,12 @@ class FactCreate(Schema):
     citation: Citation
 
 
-class AssessmentCreate(Schema):
+class EvidenceCreate(Schema):
     hypothesis_id: uuid.UUID
-    stance: AssessmentStance
+    stance: EvidenceStance
     level: EvidenceLevel = Field(default=EvidenceLevel.INFORMATIONAL)
     """How strongly the fact bears on the hypothesis; unused for a neutral stance."""
-    reasoning: str = Field(default="", max_length=MAX_ASSESSMENT_REASONING_CHARS)
+    reasoning: str = Field(default="", max_length=MAX_EVIDENCE_REASONING_CHARS)
 
 
 class FactRead(Schema):
@@ -123,7 +139,7 @@ class FactRead(Schema):
     cited: bool
     """False once the cited evidence is gone; such a fact is not scored."""
     counted: bool = Field(default=False)
-    """Whether one of the fact's assessments moved the case score."""
+    """Whether one of the fact's evidence moved the case score."""
     query_id: uuid.UUID | None = Field(default=None)
     """The stored query a ``query_result`` citation points into."""
     query_row_index: int | None = Field(default=None)
@@ -131,21 +147,21 @@ class FactRead(Schema):
     created_at: datetime
 
 
-class AssessmentRead(Schema):
+class EvidenceRead(Schema):
     """How one fact bears on one hypothesis."""
 
     id: uuid.UUID
     fact_id: uuid.UUID
     hypothesis_id: uuid.UUID
-    stance: AssessmentStance
+    stance: EvidenceStance
     level: EvidenceLevel
     reasoning: str
     counted: bool = Field(default=False)
-    """Whether this assessment is the one through which its fact moved the case
-    score. A fact counts once, so its other assessments are not counted; refuting
-    and neutral assessments never are."""
+    """Whether this is the evidence row through which its fact moved the case
+    score. A fact counts once, so its other evidence rows are not counted;
+    refuting and neutral evidence never is."""
     counted_direction: EvidenceDirection | None = Field(default=None)
-    """Which way a counted assessment moved the score."""
+    """Which way a counted evidence row moved the score."""
     fact: FactRead
     created_at: datetime
     updated_at: datetime
@@ -205,8 +221,8 @@ class HypothesisRead(Schema):
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
-    assessments: list[AssessmentRead] = Field(default_factory=list)
-    """Facts assessed against this hypothesis, oldest first."""
+    evidence: list[EvidenceRead] = Field(default_factory=list)
+    """Facts weighed against this hypothesis, oldest first."""
     queries: list[TriageQueryRead] = Field(default_factory=list)
     """Queries the agent ran to test this hypothesis, oldest first."""
 
@@ -235,9 +251,12 @@ class CaseTriageRead(Schema):
     queries: list[TriageQueryRead] = Field(default_factory=list)
     """Queries the agent ran that are not attached to a hypothesis, oldest first."""
     facts: list[FactRead] = Field(default_factory=list)
-    """Every fact recorded on the case, oldest first, assessed or not."""
+    """Every fact recorded on the case, oldest first, weighed or not."""
     intents: list[IntentRead] = Field(default_factory=list)
     """Every check the agent stated before running it, oldest first."""
+    untested_malicious: list[UntestedHypothesisRead] = Field(default_factory=list)
+    """Malicious hypotheses not yet tested. While there is one the verdict is
+    never benign."""
 
 
 class PastHypothesisRead(Schema):

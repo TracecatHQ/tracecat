@@ -67,7 +67,6 @@ from tracecat.triage.agent.runner import (
     narrow_actions,
 )
 from tracecat.triage.agent.tools import (
-    ASSESS_FACT_TOOL,
     DUCKDB_ACTION,
     EXECUTE_SQL_TOOL,
     GET_CASE_CONTEXT_TOOL,
@@ -80,6 +79,7 @@ from tracecat.triage.agent.tools import (
     TRIAGE_TOOL_NAMES,
     TRIAGE_TOOLS,
     UPDATE_CASE_TOOL,
+    WEIGH_FACT_TOOL,
     _ExecuteSqlParams,
 )
 from tracecat.triage.constants import MAX_QUERY_ROWS, TRIAGE_EVAL_ERROR_MAX_CHARS
@@ -218,6 +218,27 @@ async def _open_roots(call: Call) -> dict[str, str]:
     return ids
 
 
+async def _rule_out(
+    call: Call, monkeypatch: pytest.MonkeyPatch, *hypothesis_ids: str
+) -> dict[str, Any]:
+    """Test each hypothesis with a query that finds nothing, then refute it."""
+    monkeypatch.setattr(triage_tools, "execute_action", AsyncMock(return_value=[]))
+    result: dict[str, Any] = {}
+    for hypothesis_id in hypothesis_ids:
+        await call(
+            EXECUTE_SQL_TOOL,
+            sql="select 1 where false",
+            title="Look for it",
+            hypothesis_id=hypothesis_id,
+            supports_if="A row",
+            refutes_if="No row",
+        )
+        result = await call(
+            SET_HYPOTHESIS_STATUS_TOOL, hypothesis_id=hypothesis_id, status="refuted"
+        )
+    return result
+
+
 def _observation(
     hypothesis_id: str,
     ref: str,
@@ -226,11 +247,11 @@ def _observation(
     stance: str = "supports",
     **overrides: Any,
 ) -> dict[str, Any]:
-    """Arguments that record a fact and assess it against one hypothesis."""
+    """Arguments that record a fact and weigh it against one hypothesis."""
     return {
         "statement": "evidence",
         "citation": {"type": "payload_path", "ref": ref},
-        "assessments": [
+        "evidence": [
             {"hypothesis_id": hypothesis_id, "stance": stance, "level": level}
         ],
         **overrides,
@@ -339,7 +360,7 @@ async def test_scripted_run_records_evidence_and_the_engine_sets_the_verdict(
 
     first = await call(RECORD_FACT_TOOL, **_observation(theft, "$.process.name"))
     assert first["stop"] is False and first["reused"] is False
-    assert first["assessments"][0]["counted"] is True
+    assert first["evidence"][0]["counted"] is True
     queried = await call(
         EXECUTE_SQL_TOOL,
         sql="select 1",
@@ -373,7 +394,7 @@ async def test_scripted_run_records_evidence_and_the_engine_sets_the_verdict(
     assert tested.queries[0].columns == ["host", "logons"]
     assert tested.queries[0].rows == [["ws-01", 40]]
     assert tested.queries[0].cited_row_indexes == [0]
-    cited = tested.assessments[0].fact
+    cited = tested.evidence[0].fact
     assert str(cited.query_id) == queried["query_id"]
     assert cited.query_row_index == 0
     # The fact points back at the intent stated before the query ran.
@@ -528,12 +549,15 @@ async def test_failed_run_that_never_scored_reports_no_verdict(
 
 
 async def test_failed_rerun_keeps_the_last_score(
-    session: AsyncSession, svc_role: Role
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     case = await _case(session, svc_role)
     claims = await _running_triage(session, svc_role, case)
     call = _caller(claims)
     roots = await _open_roots(call)
+    await _rule_out(
+        call, monkeypatch, roots["Credential theft"], roots["Malware execution"]
+    )
     await call(
         RECORD_FACT_TOOL,
         **_observation(
@@ -833,7 +857,7 @@ async def test_decisive_level_needs_a_decisive_card(
     call = _caller(await _running_triage(session, svc_role, case))
     roots = await _open_roots(call)
 
-    # The fact is kept; only the decisive assessment is refused.
+    # The fact is kept; only the decisive evidence is refused.
     with pytest.raises(ToolError, match="decisive.*fact_id"):
         await call(
             RECORD_FACT_TOOL,
@@ -845,10 +869,10 @@ async def test_decisive_level_needs_a_decisive_card(
     assert score["counted_facts"] == 0
 
 
-# === Facts and assessments ===
+# === Facts and evidence ===
 
 
-async def test_one_fact_is_assessed_against_several_hypotheses_and_counts_once(
+async def test_one_fact_is_weighed_against_several_hypotheses_and_counts_once(
     session: AsyncSession, svc_role: Role
 ) -> None:
     case = await _case(session, svc_role)
@@ -856,27 +880,27 @@ async def test_one_fact_is_assessed_against_several_hypotheses_and_counts_once(
     roots = await _open_roots(call)
     theft, malware = roots["Credential theft"], roots["Malware execution"]
 
-    # A fact can be recorded before any hypothesis is assessed.
+    # A fact can be recorded before any hypothesis is weighed.
     bare = await call(
         RECORD_FACT_TOOL,
         statement="powershell.exe ran",
         citation={"type": "payload_path", "ref": "$.process.name"},
     )
-    assert bare["assessments"] == [] and bare["counted_facts"] == 0
+    assert bare["evidence"] == [] and bare["counted_facts"] == 0
     assert bare["posterior_bps"] == bare["prior_bps"]
 
     both = await call(
         RECORD_FACT_TOOL,
         statement="Reworded",
         citation={"type": "payload_path", "ref": "payload.process.name"},
-        assessments=[
+        evidence=[
             {"hypothesis_id": theft, "stance": "supports", "level": "high"},
             {"hypothesis_id": malware, "stance": "supports", "level": "critical"},
         ],
     )
     assert both["reused"] is True and both["fact_id"] == bare["fact_id"]
     # One fact under two hypotheses counts once, at its strongest reading.
-    assert [a["counted"] for a in both["assessments"]] == [False, True]
+    assert [a["counted"] for a in both["evidence"]] == [False, True]
     assert both["counted_facts"] == 1
     critical_only = both["posterior_bps"]
 
@@ -886,7 +910,7 @@ async def test_one_fact_is_assessed_against_several_hypotheses_and_counts_once(
             **_observation(
                 theft,
                 "$.user.name",
-                assessments=[
+                evidence=[
                     {"hypothesis_id": theft, "stance": "supports", "level": "low"},
                     {"hypothesis_id": theft, "stance": "refutes", "level": "low"},
                 ],
@@ -894,14 +918,14 @@ async def test_one_fact_is_assessed_against_several_hypotheses_and_counts_once(
         )
     with pytest.raises(ToolError, match="level is required"):
         await call(
-            ASSESS_FACT_TOOL,
+            WEIGH_FACT_TOOL,
             fact_id=both["fact_id"],
             hypothesis_id=theft,
             stance="refutes",
         )
     # The same fact also supports the benign explanation: the two cancel.
     cancelled = await call(
-        ASSESS_FACT_TOOL,
+        WEIGH_FACT_TOOL,
         fact_id=both["fact_id"],
         hypothesis_id=roots["Admin maintenance script"],
         stance="supports",
@@ -918,7 +942,7 @@ async def test_one_fact_is_assessed_against_several_hypotheses_and_counts_once(
 
 
 async def test_refuting_hypotheses_never_stops_the_run_as_benign(
-    session: AsyncSession, svc_role: Role
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     case = await _case(session, svc_role, severity=CaseSeverity.INFORMATIONAL)
     claims = await _running_triage(session, svc_role, case)
@@ -939,7 +963,7 @@ async def test_refuting_hypotheses_never_stops_the_run_as_benign(
             level="critical",
         ),
     )
-    assert refuted["assessments"][0]["counted"] is False
+    assert refuted["evidence"][0]["counted"] is False
     assert refuted["posterior_bps"] == 100
     assert (refuted["verdict"], refuted["stop"]) == (CaseVerdict.UNKNOWN.value, False)
     assert refuted["confidence_bps"] is None
@@ -967,8 +991,50 @@ async def test_refuting_hypotheses_never_stops_the_run_as_benign(
         RECORD_FACT_TOOL,
         **_observation(roots["Admin maintenance script"], "$.user.name", level="low"),
     )
-    assert (benign["verdict"], benign["stop"]) == (CaseVerdict.BENIGN.value, True)
-    assert benign["stop_reason"] == "benign_threshold"
+    theft, malware = roots["Credential theft"], roots["Malware execution"]
+
+    # In the benign band on benign evidence, but both attacks are still open.
+    assert benign["posterior_bps"] < benign["benign_threshold_bps"]
+    assert (benign["verdict"], benign["stop"]) == (CaseVerdict.UNKNOWN.value, False)
+    assert benign["confidence_bps"] is None
+    assert benign["benign_blocked"] is True
+    assert benign["untested_malicious_hypotheses"] == [
+        {"hypothesis_id": theft, "reason": "open"},
+        {"hypothesis_id": malware, "reason": "open"},
+    ]
+
+    # The refuting evidence already checked one; the other was never checked.
+    await call(SET_HYPOTHESIS_STATUS_TOOL, hypothesis_id=malware, status="refuted")
+    status = await call(
+        SET_HYPOTHESIS_STATUS_TOOL, hypothesis_id=theft, status="inconclusive"
+    )
+    assert status["untested_malicious_hypotheses"] == [
+        {"hypothesis_id": theft, "reason": "not_checked"}
+    ]
+    blocked = await call(GET_TRIAGE_SCORE_TOOL)
+    assert (blocked["verdict"], blocked["stop"]) == (CaseVerdict.UNKNOWN.value, False)
+
+    # A query that finds nothing is a check, and moves nothing.
+    monkeypatch.setattr(triage_tools, "execute_action", AsyncMock(return_value=[]))
+    empty = await call(
+        EXECUTE_SQL_TOOL,
+        sql="select 1 where false",
+        title="Look for stolen credentials",
+        hypothesis_id=theft,
+        supports_if="A logon from a new device",
+        refutes_if="No logon from a new device",
+    )
+    assert empty["outcome"] == "not_found"
+    assert (empty["record_count"], empty["records_returned"]) == (0, 0)
+    assert "cannot be cited" in empty["note"]
+    # Still only the two facts recorded above.
+    assert await session.scalar(sa.select(sa.func.count()).select_from(CaseFact)) == 2
+    done = await call(GET_TRIAGE_SCORE_TOOL)
+    assert done["posterior_bps"] == benign["posterior_bps"]
+    assert (done["verdict"], done["stop"]) == (CaseVerdict.BENIGN.value, True)
+    assert done["stop_reason"] == "benign_threshold"
+    assert done["untested_malicious_hypotheses"] == []
+    assert done["benign_blocked"] is False
 
 
 # === Telemetry queries ===
@@ -1190,7 +1256,7 @@ async def test_fact_without_a_resolvable_citation_is_rejected(
     stored = await session.scalar(sa.select(sa.func.count()).select_from(CaseFact))
     assert stored == 0
     linked = await record({"type": "linked_row", "ref": str(own_link.id)})
-    assert linked["assessments"][0]["counted"] is True
+    assert linked["evidence"][0]["counted"] is True
 
 
 async def test_tool_arguments_are_validated(

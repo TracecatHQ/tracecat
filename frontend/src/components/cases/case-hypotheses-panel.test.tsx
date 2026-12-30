@@ -44,7 +44,7 @@ const TRIAGE = {
       source: "agent",
       mitre_tactic: "execution",
       mitre_technique: "T1059",
-      assessments: [
+      evidence: [
         {
           id: "obs-1",
           fact_id: "fact-1",
@@ -89,7 +89,7 @@ const TRIAGE = {
       source: "analyst",
       mitre_tactic: null,
       mitre_technique: null,
-      assessments: [],
+      evidence: [],
     },
   ],
 }
@@ -172,16 +172,16 @@ describe("CaseHypothesesPanel", () => {
         {
           ...first,
           queries: [query, failed],
-          assessments: [
+          evidence: [
             {
-              ...first.assessments[0],
+              ...first.evidence[0],
               fact: {
-                ...first.assessments[0].fact,
+                ...first.evidence[0].fact,
                 query_id: "query-1",
                 query_row_index: 0,
               },
             },
-            first.assessments[1],
+            first.evidence[1],
           ],
         },
         second,

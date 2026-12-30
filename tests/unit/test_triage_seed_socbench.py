@@ -532,12 +532,17 @@ def test_calibration_skips_untriaged_and_inconclusive() -> None:
 @pytest.mark.parametrize("posterior_bps", [0, 100, 500, 501, 4_999, 5_000, 9_000])
 @pytest.mark.parametrize("malicious_evidence", [True, False])
 @pytest.mark.parametrize("benign_evidence", [True, False])
+@pytest.mark.parametrize("benign_covered", [True, False])
 def test_verdict_at_matches_the_engine(
-    posterior_bps: int, malicious_evidence: bool, benign_evidence: bool
+    posterior_bps: int,
+    malicious_evidence: bool,
+    benign_evidence: bool,
+    benign_covered: bool,
 ) -> None:
     evidence = {
         "malicious_evidence": malicious_evidence,
         "benign_evidence": benign_evidence,
+        "benign_covered": benign_covered,
     }
     assert verdict_at(posterior_bps, BENIGN_THRESHOLD_BPS, **evidence) == verdict_for(
         posterior_bps, **evidence
