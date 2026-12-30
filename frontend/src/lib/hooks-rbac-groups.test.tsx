@@ -84,7 +84,10 @@ describe("useRbacGroups addGroupMembers", () => {
       requestBody: { user_id: "user-1" },
     })
     expect(outcome).toEqual({ failedUserIds: [], failures: [] })
-    expect(invalidateQueries).toHaveBeenCalledTimes(2)
+    expect(invalidateQueries).toHaveBeenCalledTimes(3)
+    expect(invalidateQueries).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: ["workspace"] })
+    )
     expect(toast).toHaveBeenCalledTimes(1)
     expect(toast).toHaveBeenCalledWith({ title: "3 members added" })
   })
@@ -130,7 +133,7 @@ describe("useRbacGroups addGroupMembers", () => {
         { userId: "u7", reason: "Failed to add member" },
       ],
     })
-    expect(invalidateQueries).toHaveBeenCalledTimes(2)
+    expect(invalidateQueries).toHaveBeenCalledTimes(3)
     expect(toast).toHaveBeenCalledTimes(1)
     expect(toast).toHaveBeenCalledWith({
       title: "Added 1 of 7 members",

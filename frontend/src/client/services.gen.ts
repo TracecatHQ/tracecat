@@ -1541,6 +1541,8 @@ import type {
   WorkspacesGetWorkspaceMembershipData,
   WorkspacesGetWorkspaceMembershipResponse,
   WorkspacesGetWorkspaceResponse,
+  WorkspacesListWorkspaceAssigneesData,
+  WorkspacesListWorkspaceAssigneesResponse,
   WorkspacesListWorkspaceMembersData,
   WorkspacesListWorkspaceMembershipsData,
   WorkspacesListWorkspaceMembershipsResponse,
@@ -22561,6 +22563,38 @@ export const workspacesListWorkspaceMembers = (
       workspace_id: data.workspaceId,
     },
     errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Assignees
+ * Page through active users assignable to cases or tasks in a workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor Opaque continuation cursor from a previous page
+ * @param data.search Case-insensitive substring match against name or email
+ * @returns CursorPaginatedResponse_WorkspaceAssignee_ Successful Response
+ * @throws ApiError
+ */
+export const workspacesListWorkspaceAssignees = (
+  data: WorkspacesListWorkspaceAssigneesData
+): CancelablePromise<WorkspacesListWorkspaceAssigneesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/assignees",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+    },
+    errors: {
+      400: "Invalid pagination cursor.",
       422: "Validation Error",
     },
   })

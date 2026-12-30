@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event"
 import type { CaseRead, CaseTaskRead, ResponseActionRead } from "@/client"
 import { CaseTasksPanel } from "@/components/cases/case-tasks-panel"
 import { useAllResponseActions } from "@/hooks/use-response-actions"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceAssignees } from "@/hooks/use-workspace"
 import {
   useCaseTasks,
   useCreateCaseTask,
@@ -48,7 +48,7 @@ jest.mock("@/hooks/use-workflow-runs", () => ({
 }))
 
 jest.mock("@/hooks/use-workspace", () => ({
-  useWorkspaceMembers: jest.fn(),
+  useWorkspaceAssignees: jest.fn(),
 }))
 
 // The run pill's dialog: a marker that records whether it is open.
@@ -93,8 +93,8 @@ const mockUseDeleteCaseTask = useDeleteCaseTask as jest.MockedFunction<
 const mockUseAllResponseActions = useAllResponseActions as jest.MockedFunction<
   typeof useAllResponseActions
 >
-const mockUseWorkspaceMembers = useWorkspaceMembers as jest.MockedFunction<
-  typeof useWorkspaceMembers
+const mockUseWorkspaceAssignees = useWorkspaceAssignees as jest.MockedFunction<
+  typeof useWorkspaceAssignees
 >
 
 class ResizeObserverMock {
@@ -203,17 +203,16 @@ describe("CaseTasksPanel", () => {
       isLoading: false,
       error: null,
     })
-    mockUseWorkspaceMembers.mockReturnValue({
-      members: [
+    mockUseWorkspaceAssignees.mockReturnValue({
+      assignees: [
         {
           user_id: "user-1",
           email: "analyst@example.com",
           first_name: "Ana",
           last_name: "Lyst",
-          role_name: "basic",
         },
       ],
-    } as unknown as ReturnType<typeof useWorkspaceMembers>)
+    } as unknown as ReturnType<typeof useWorkspaceAssignees>)
   })
 
   // --- Read mode ----------------------------------------------------------

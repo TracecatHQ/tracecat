@@ -17,7 +17,7 @@ import type {
   CasesSearchCasesData,
   CaseTagRead,
   CaseUpdate,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { CaseItem } from "@/components/cases/case-item"
 import { useCaseSelection } from "@/components/cases/case-selection-context"
@@ -75,7 +75,10 @@ interface CasesLayoutProps {
   appliedSearchQuery: string
   effectiveHierarchy: NonNullable<CasesSearchCasesData["hierarchy"]>
   isSearchPending: boolean
-  members?: WorkspaceMember[]
+  /** Active assignable users for new case assignments (row menus). */
+  members?: WorkspaceAssignee[]
+  /** Known users for assignee filters (includes deactivated workspace members). */
+  filterMembers?: WorkspaceAssignee[]
   tags?: CaseTagRead[]
   onSearchModeChange?: (mode: "full_text" | "literal") => void
   onSearchChange: (query: string) => void
@@ -138,6 +141,7 @@ export function CasesLayout({
   effectiveHierarchy,
   isSearchPending,
   members,
+  filterMembers,
   tags,
   onSearchModeChange,
   onSearchChange,
@@ -435,6 +439,36 @@ export function CasesLayout({
     )
   }, [durationDefinitions])
 
+  const resolvedFilterMembers = filterMembers ?? members
+
+  const fallbackAssignees = useMemo<WorkspaceAssignee[]>(() => {
+    const knownIds = new Set(
+      (resolvedFilterMembers ?? []).map((member) => member.user_id)
+    )
+    const byId = new Map<string, WorkspaceAssignee>()
+    const collect = (list: CaseReadMinimal[]) => {
+      for (const item of list) {
+        const assignee = item.assignee
+        if (!assignee || knownIds.has(assignee.id) || byId.has(assignee.id)) {
+          continue
+        }
+        byId.set(assignee.id, {
+          user_id: assignee.id,
+          first_name: assignee.first_name ?? null,
+          last_name: assignee.last_name ?? null,
+          email: assignee.email,
+        })
+      }
+    }
+    collect(cases)
+    if (statusGroupQueries) {
+      for (const group of Object.values(statusGroupQueries)) {
+        if (group) collect(group.cases)
+      }
+    }
+    return Array.from(byId.values())
+  }, [cases, resolvedFilterMembers, statusGroupQueries])
+
   const handleDeleteRequest = useCallback((caseData: CaseReadMinimal) => {
     setCaseToDelete(caseData)
   }, [])
@@ -485,7 +519,8 @@ export function CasesLayout({
     onCreatedTimeOfDayChange,
     includeSubCases: filters.includeSubCases,
     onIncludeSubCasesChange,
-    members,
+    members: resolvedFilterMembers,
+    fallbackAssignees,
     tags,
     dropdownDefinitions,
     fieldDefinitions,

@@ -4,10 +4,12 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Query,
     status,
 )
 from sqlalchemy.exc import IntegrityError, NoResultFound
 
+from tracecat import config
 from tracecat.auth.credentials import RoleACL
 from tracecat.auth.dependencies import OrgActorRole
 from tracecat.auth.types import Role
@@ -25,8 +27,10 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers import UserID, WorkspaceID
 from tracecat.logger import logger
+from tracecat.pagination import CursorPaginatedResponse, PageParams, PaginationError
 from tracecat.settings.service import workspace_allows_error_details
 from tracecat.workspaces.schemas import (
+    WorkspaceAssignee,
     WorkspaceCreate,
     WorkspaceMember,
     WorkspaceMembershipCreate,
@@ -286,6 +290,51 @@ async def list_workspace_members(
     service = MembershipService(session, role=role)
     memberships = await service.list_workspace_members(workspace_id)
     return memberships
+
+
+@router.get(
+    "/{workspace_id}/assignees",
+    response_model=CursorPaginatedResponse[WorkspaceAssignee],
+    responses={
+        status.HTTP_400_BAD_REQUEST: {"description": "Invalid pagination cursor."},
+    },
+)
+@require_scope("workspace:member:read")
+async def list_workspace_assignees(
+    *,
+    role: WorkspaceUserInPath,
+    workspace_id: WorkspaceID,
+    session: AsyncDBSession,
+    limit: int = Query(
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        ge=config.TRACECAT__LIMIT_MIN,
+        le=config.TRACECAT__LIMIT_CURSOR_MAX,
+        description="Maximum items per page",
+    ),
+    cursor: str | None = Query(
+        default=None,
+        max_length=8192,
+        description="Opaque continuation cursor from a previous page",
+    ),
+    search: str | None = Query(
+        default=None,
+        max_length=255,
+        description="Case-insensitive substring match against name or email",
+    ),
+) -> CursorPaginatedResponse[WorkspaceAssignee]:
+    """Page through active users assignable to cases or tasks in a workspace."""
+    service = MembershipService(session, role=role)
+    try:
+        return await service.list_workspace_assignees(
+            workspace_id,
+            PageParams(limit=limit, cursor=cursor),
+            search=search,
+        )
+    except PaginationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail or str(exc),
+        ) from exc
 
 
 @router.get("/{workspace_id}/memberships")

@@ -611,7 +611,13 @@
 <ResponseField name="list_workspace_members" type="tool">
   List the people in a workspace with their role, all in one response.
 
-  Use a member's `user_id` as `assignee_id` on cases and tasks, to mention them in a case comment, or to filter cases and runs by person. Requires `workspace:member:read`.
+  Use a member's `user_id` to mention them in a case comment, or to filter cases and runs by person. For case and task `assignee_id` (which also includes org owners and admins without a workspace role), use `list_workspace_assignees`. Requires `workspace:member:read`.
+</ResponseField>
+
+<ResponseField name="list_workspace_assignees" type="tool">
+  Page through active users assignable to cases and tasks in a workspace.
+
+  Includes workspace members plus organization owners and admins of the workspace's organization (even without a direct workspace role). Use a returned `user_id` as `assignee_id` on cases and tasks or when filtering cases by assignee. Requires `workspace:member:read`.
 </ResponseField>
 
 <ResponseField name="list_case_comments" type="tool">

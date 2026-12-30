@@ -8,7 +8,7 @@ import type {
   CaseFieldReadMinimal,
   CaseListLayout,
   CaseTagRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import {
@@ -35,7 +35,10 @@ import {
 } from "@/hooks/use-case-view-state"
 import { useCases } from "@/hooks/use-cases"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
+import {
+  useWorkspaceAssigneeFilterOptions,
+  useWorkspaceDetails,
+} from "@/hooks/use-workspace"
 import {
   durationColumnId,
   parseDurationColumnId,
@@ -57,7 +60,8 @@ export default function CasesPage() {
   } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
 
-  const { members } = useWorkspaceMembers(workspaceId)
+  const { assignees, filterAssignees } =
+    useWorkspaceAssigneeFilterOptions(workspaceId)
   const { caseTags } = useCaseTagCatalog(workspaceId)
   const { dropdownDefinitions, dropdownDefinitionsIsFetching } =
     useCaseDropdownDefinitions(workspaceId, caseAddonsEnabled)
@@ -183,7 +187,8 @@ export default function CasesPage() {
       viewsEnabled={viewsEnabled}
       activeView={effectiveActiveView}
       caseAddonsEnabled={caseAddonsEnabled}
-      members={members}
+      members={assignees}
+      filterMembers={filterAssignees}
       caseTags={caseTags}
       dropdownDefinitions={dropdownDefinitions}
       caseFields={caseFields}
@@ -203,7 +208,8 @@ interface CasesPageBodyProps {
   viewsEnabled: boolean
   activeView: ActiveCaseView
   caseAddonsEnabled: boolean
-  members: WorkspaceMember[] | undefined
+  members: WorkspaceAssignee[] | undefined
+  filterMembers: WorkspaceAssignee[] | undefined
   caseTags: CaseTagRead[] | undefined
   dropdownDefinitions: CaseDropdownDefinitionRead[] | undefined
   caseFields: CaseFieldReadMinimal[] | undefined
@@ -222,6 +228,7 @@ function CasesPageBody({
   activeView,
   caseAddonsEnabled,
   members,
+  filterMembers,
   caseTags,
   dropdownDefinitions,
   caseFields,
@@ -382,6 +389,7 @@ function CasesPageBody({
         effectiveHierarchy={effectiveHierarchy}
         isSearchPending={isSearchPending}
         members={members}
+        filterMembers={filterMembers}
         tags={caseTags}
         onSearchModeChange={setSearchMode}
         onSearchChange={setSearchQuery}

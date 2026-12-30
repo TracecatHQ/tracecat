@@ -186,6 +186,13 @@ class WorkspaceReadMinimal(Schema):
     name: str
 
 
+class WorkspaceAssignee(Schema):
+    user_id: UserID
+    first_name: str | None
+    last_name: str | None
+    email: EmailStr
+
+
 class WorkspaceMember(Schema):
     user_id: UserID
     first_name: str | None

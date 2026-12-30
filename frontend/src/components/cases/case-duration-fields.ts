@@ -2,7 +2,7 @@ import type {
   CaseDropdownDefinitionRead,
   CaseFieldRead,
   CaseTagRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 
 const FIXED_CHANGE_FIELD_NAMES = [
@@ -290,7 +290,7 @@ export interface CaseDurationLookups {
   fields?: Array<Pick<CaseFieldRead, "id" | "display_name" | "reserved">>
   dropdowns?: Array<Pick<CaseDropdownDefinitionRead, "id" | "name" | "options">>
   members?: Array<
-    Pick<WorkspaceMember, "user_id" | "email" | "first_name" | "last_name">
+    Pick<WorkspaceAssignee, "user_id" | "email" | "first_name" | "last_name">
   >
 }
 

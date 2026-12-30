@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     CompoundSelect,
+    String,
     Uuid,
     cast,
     delete,
@@ -55,8 +56,10 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
+from tracecat.pagination import CursorPaginatedResponse, PageParams, paginate
 from tracecat.service import BaseService
 from tracecat.workspaces.schemas import (
+    WorkspaceAssignee,
     WorkspaceMember,
     WorkspaceMembershipCreate,
 )
@@ -561,6 +564,71 @@ class MembershipService(BaseService):
             )
             for user, role_name, via_group in rows
         ]
+
+    async def list_workspace_assignees(
+        self,
+        workspace_id: WorkspaceID,
+        page: PageParams | None = None,
+        *,
+        search: str | None = None,
+    ) -> CursorPaginatedResponse[WorkspaceAssignee]:
+        """Page through active users assignable to cases or tasks in a workspace.
+
+        Includes workspace members and organization owners/admins of the
+        workspace's organization (direct or via group). Inactive users are
+        excluded.
+
+        Raises:
+            PaginationError: If the cursor is invalid.
+        """
+        users = User.__table__.c
+        assignable = _assignable_user_ids_query(workspace_id).subquery(
+            "assignable_user_ids"
+        )
+        email_lower = func.lower(users.email, type_=String)
+        statement = select(
+            users.id,
+            users.first_name,
+            users.last_name,
+            users.email,
+        ).where(
+            users.is_active.is_(True),
+            users.id.in_(select(assignable.c.user_id)),
+        )
+        if needle := (search.strip() if search else ""):
+            statement = statement.where(
+                or_(
+                    users.email.icontains(needle, autoescape=True),
+                    users.first_name.icontains(needle, autoescape=True),
+                    users.last_name.icontains(needle, autoescape=True),
+                    func.concat(
+                        func.coalesce(users.first_name, ""),
+                        " ",
+                        func.coalesce(users.last_name, ""),
+                    ).icontains(needle, autoescape=True),
+                )
+            )
+        result = await paginate(
+            self.session,
+            statement,
+            page=page or PageParams(),
+            order_by=(email_lower.asc(), type_coerce(users.id, Uuid).asc()),
+            row_factory=lambda values: WorkspaceAssignee.model_validate(
+                {
+                    "user_id": values[0],
+                    "first_name": values[1],
+                    "last_name": values[2],
+                    "email": values[3],
+                }
+            ),
+        )
+        return CursorPaginatedResponse(
+            items=result.items,
+            next_cursor=result.next_cursor,
+            prev_cursor=result.prev_cursor,
+            has_more=result.has_more,
+            has_previous=result.has_previous,
+        )
 
     async def get_membership(
         self, workspace_id: WorkspaceID, user_id: UserID

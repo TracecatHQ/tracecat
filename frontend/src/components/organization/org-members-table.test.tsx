@@ -371,6 +371,8 @@ it("refreshes cached workspace member lists after saving organization roles", as
   const memberKeys = [
     ["workspace", "A", "members"],
     ["workspace", "B", "members"],
+    ["workspace", "A", "assignees"],
+    ["workspace", "B", "assignees"],
   ]
   for (const queryKey of memberKeys) {
     client.setQueryData(queryKey, ["old role"])

@@ -17,7 +17,7 @@ import {
 import type {
   CaseTaskRead,
   ResponseActionRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { PRIORITIES } from "@/components/cases/case-categories"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
@@ -98,7 +98,7 @@ export interface CaseTaskComposerProps {
   caseId: string
   workspaceId: string
   responseActions: readonly ResponseActionRead[]
-  members: readonly WorkspaceMember[]
+  members: readonly WorkspaceAssignee[]
   /** Leaves the composer: Escape, and (when editing) a saved edit. */
   onClose: () => void
 }

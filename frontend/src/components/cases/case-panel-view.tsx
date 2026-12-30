@@ -73,7 +73,10 @@ import { useCaseDurations } from "@/hooks/use-case-durations"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
-import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
+import {
+  useWorkspaceAssignees,
+  useWorkspaceDetails,
+} from "@/hooks/use-workspace"
 import {
   isCustomFieldValueEmpty,
   orderCustomFieldsForDisplay,
@@ -142,7 +145,7 @@ export function CasePanelView({
   onTabChange,
 }: CasePanelViewProps) {
   const workspaceId = useWorkspaceId()
-  const { members } = useWorkspaceMembers(workspaceId)
+  const { assignees } = useWorkspaceAssignees(workspaceId)
   const { workspace } = useWorkspaceDetails()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -583,7 +586,7 @@ export function CasePanelView({
               <div className={panelControlClassName}>
                 <AssigneeSelect
                   assignee={caseData.assignee}
-                  workspaceMembers={members ?? []}
+                  workspaceMembers={assignees ?? []}
                   onValueChange={handleAssigneeChange}
                   showLabel={false}
                   triggerClassName={panelSelectTriggerClassName}

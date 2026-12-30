@@ -20,7 +20,7 @@ import type {
   CaseTaskRead,
   CaseTaskStatus,
   ResponseActionRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 import { PRIORITIES } from "@/components/cases/case-categories"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
@@ -85,7 +85,7 @@ export interface CaseTaskRowProps {
   /** The workspace's response actions, for the composer picker and submenu. */
   responseActions: readonly ResponseActionRead[]
   /** Workspace members, for the assignee palette and submenu. */
-  members: readonly WorkspaceMember[]
+  members: readonly WorkspaceAssignee[]
   caseData: CaseRead
   caseId: string
   workspaceId: string
@@ -180,7 +180,7 @@ interface CaseTaskReadRowProps {
   task: CaseTaskRead
   responseAction: ResponseActionRead | null
   responseActions: readonly ResponseActionRead[]
-  members: readonly WorkspaceMember[]
+  members: readonly WorkspaceAssignee[]
   caseData: CaseRead
   caseId: string
   workspaceId: string

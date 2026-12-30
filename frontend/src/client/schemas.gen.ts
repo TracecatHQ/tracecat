@@ -24195,6 +24195,69 @@ export const $CursorPaginatedResponse_WorkflowRunViewRead_ = {
   title: "CursorPaginatedResponse[WorkflowRunViewRead]",
 } as const
 
+export const $CursorPaginatedResponse_WorkspaceAssignee_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/WorkspaceAssignee",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[WorkspaceAssignee]",
+} as const
+
 export const $CustomOAuthProviderCreate = {
   properties: {
     name: {
@@ -64714,6 +64777,46 @@ export const $WorkspaceAgentModelRead = {
   title: "WorkspaceAgentModelRead",
   description:
     "Catalog entry a workspace can use, with its provider's runtime URL.",
+} as const
+
+export const $WorkspaceAssignee = {
+  properties: {
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    first_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "First Name",
+    },
+    last_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Name",
+    },
+    email: {
+      type: "string",
+      format: "email",
+      title: "Email",
+    },
+  },
+  type: "object",
+  required: ["user_id", "first_name", "last_name", "email"],
+  title: "WorkspaceAssignee",
 } as const
 
 export const $WorkspaceCreate = {

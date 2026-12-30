@@ -177,7 +177,10 @@ import { useSkillTagCatalog } from "@/hooks/use-skill-tags"
 import { useSkill } from "@/hooks/use-skills"
 import { useTrigger } from "@/hooks/use-triggers"
 import { holdDoubleTapKey } from "@/hooks/use-type-to-focus"
-import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
+import {
+  useWorkspaceAssignees,
+  useWorkspaceDetails,
+} from "@/hooks/use-workspace"
 import { getFormErrorDetail } from "@/lib/forms/errors"
 import {
   useCaseDropdownDefinitions,
@@ -948,9 +951,10 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
   })
   const requiredProperties =
     workspace?.settings?.case_closure_required_properties
-  const { members, membersLoading } = useWorkspaceMembers(workspaceId, {
-    enabled: shouldLoadCatalogData,
-  })
+  const { assignees: members, assigneesLoading: membersLoading } =
+    useWorkspaceAssignees(workspaceId, {
+      enabled: shouldLoadCatalogData,
+    })
   const { caseTags, caseTagsIsLoading } = useCaseTagCatalog(workspaceId, {
     enabled: shouldLoadCatalogData,
   })

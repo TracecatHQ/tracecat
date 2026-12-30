@@ -23,7 +23,7 @@ import type {
   CaseStatus,
   CaseStatusGroupCounts,
   CaseTagRead,
-  WorkspaceMember,
+  WorkspaceAssignee,
 } from "@/client"
 
 import { CaseItem } from "@/components/cases/case-item"
@@ -206,7 +206,7 @@ interface CasesAccordionProps {
   onDeleteRequest?: (caseData: CaseReadMinimal) => void
   onOpenInSidePanel?: (caseData: CaseReadMinimal) => void
   tags?: CaseTagRead[]
-  members?: WorkspaceMember[]
+  members?: WorkspaceAssignee[]
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldMetadataById?: ReadonlyMap<string, CaseFieldMetadata>
   durationNamesById?: ReadonlyMap<CaseDurationDefinitionRead["id"], string>
@@ -248,7 +248,7 @@ interface VirtualizedGroupRowsProps {
   onDeleteRequest?: (caseData: CaseReadMinimal) => void
   onOpenInSidePanel?: (caseData: CaseReadMinimal) => void
   tags?: CaseTagRead[]
-  members?: WorkspaceMember[]
+  members?: WorkspaceAssignee[]
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldMetadataById?: ReadonlyMap<string, CaseFieldMetadata>
   durationNamesById?: ReadonlyMap<CaseDurationDefinitionRead["id"], string>
