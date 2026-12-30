@@ -4615,6 +4615,9 @@ class CaseTriage(WorkspaceModel):
     completed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+    first_scored_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
 
 
 class HypothesisCard(WorkspaceModel):

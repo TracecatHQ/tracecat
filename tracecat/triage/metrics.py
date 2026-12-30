@@ -1,8 +1,9 @@
 """Funnel and evaluation metrics for agentic case triage.
 
 An override is a ``verdict_changed`` case event that a person made directly
-(not an agent, and not via a workflow or MCP) and that is still the case's
-latest verdict change, on a case the engine has scored. The final verdict is
+(not an agent, and not via a workflow or MCP) after the engine first scored
+the case (``case_triage.first_scored_at``) and that is still the case's
+latest verdict change. The final verdict is
 the current ``case.verdict``; malicious (``TRUE_POSITIVE``) is the positive
 class.
 """
@@ -89,8 +90,9 @@ def analyst_verdicts(
         .join(CaseEvent, CaseEvent.id == latest.c.event_id)
         .join(CaseTriage, CaseTriage.case_id == latest.c.case_id)
         .where(
-            # A verdict set before triage began is the engine's to replace.
-            latest.c.created_at > CaseTriage.created_at,
+            # A verdict set before the engine first scored the case is the
+            # engine's to replace. Null (never scored) compares as no match.
+            latest.c.created_at > CaseTriage.first_scored_at,
             ChangeSet.actor_type == ChangeActorType.USER,
             ChangeSet.via.is_(None),
             CaseEvent.type == CaseEventType.VERDICT_CHANGED,

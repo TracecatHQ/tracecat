@@ -565,9 +565,6 @@ class CaseTriageService(BaseWorkspaceService):
                 status=TriageStatus.COMPLETED.value,
                 trigger=TriageTrigger.CASE_CREATED.value,
                 agent_preset_id=settings.agent_preset_id if settings else None,
-                # Verdict changes are compared against this, so use the wall
-                # clock like case events do, not the transaction start.
-                created_at=datetime.now(UTC),
             )
             self.session.add(triage)
         analyst_holds = (
@@ -588,6 +585,10 @@ class CaseTriageService(BaseWorkspaceService):
         triage.confidence_bps = result.confidence_bps
         triage.engine_verdict = result.verdict.value
         triage.engine_version = result.engine_version
+        if triage.first_scored_at is None:
+            # Verdict changes are compared against this, so use the wall
+            # clock like case events do, not the transaction start.
+            triage.first_scored_at = datetime.now(UTC)
         await self.session.flush()
 
         if not analyst_holds and case.verdict != result.verdict:

@@ -1016,3 +1016,78 @@ async def test_verdict_set_before_triage_is_not_an_override(
 
     await session.refresh(case)
     assert case.verdict == CaseVerdict.TRUE_POSITIVE
+
+
+async def test_first_scored_at_is_set_once(
+    session: AsyncSession, cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+
+    async def first_scored_at() -> datetime | None:
+        return await session.scalar(
+            sa.select(CaseTriage.first_scored_at)
+            .where(CaseTriage.case_id == case.id)
+            .execution_options(populate_existing=True)
+        )
+
+    await triage.recompute(case.id)
+    first = await first_scored_at()
+    assert first is not None
+
+    await triage.recompute(case.id)
+    assert await first_scored_at() == first
+
+
+async def test_verdict_set_while_triage_is_pending_is_not_an_override(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+    dispatched: list[tuple[uuid.UUID, str]],
+) -> None:
+    assert svc_role.workspace_id is not None
+    preset = await _preset(session, svc_role.workspace_id)
+    await settings.update_settings(CaseTriageSettingsUpdate(agent_preset_id=preset.id))
+    case = await _case(cases, payload={"alert": 1})
+    pending = await session.scalar(
+        sa.select(CaseTriage).where(CaseTriage.case_id == case.id)
+    )
+    assert pending is not None
+    assert pending.status == TriageStatus.PENDING.value
+    assert pending.first_scored_at is None
+
+    # After the triage row exists, before the engine has scored anything.
+    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.BENIGN))
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    assert (await metrics.get_funnel()).overridden == 0
+
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis("Beacon to 10.9.9.9"), source=HypothesisSource.AGENT
+    )
+    # The engine agrees, so the analyst's change stays the latest one.
+    await triage.recompute(case.id)
+    assert len(await _verdict_events(session, case.id)) == 1
+
+    assert (await metrics.get_funnel()).overridden == 0
+    evals = await metrics.get_eval_metrics()
+    assert evals.overridden == 0
+    page = await metrics.list_eval_rows(PageParams(limit=10))
+    assert [row.overridden for row in page.items] == [False]
+    hits = await triage.search_past_hypotheses(entities=["10.9.9.9"])
+    assert hits[0].analyst_overrode_verdict is False
+
+    # The pending verdict does not hold: new evidence still moves the verdict.
+    await triage.add_observation(
+        hypothesis.id, _observation("$.a", is_smoking_gun=True)
+    )
+    await triage.recompute(case.id)
+    await session.refresh(case)
+    assert case.verdict == CaseVerdict.TRUE_POSITIVE
+
+    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.FALSE_POSITIVE))
+    assert (await metrics.get_funnel()).overridden == 1
+    assert (await metrics.get_eval_metrics()).overridden == 1
