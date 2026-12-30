@@ -700,8 +700,7 @@ async def get_triage_score(
 ) -> dict[str, Any]:
     _parse(_NoParams, args)
     async with _triage_run(claims) as run:
-        triage = await run.service.recompute(run.case_id)
-        result, stop = _score(triage.hypotheses, triage.prior_bps or 0)
+        result, stop = await _preview(run)
         return _score_payload(result, stop)
 
 
@@ -875,8 +874,11 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
     _tool(
         GET_TRIAGE_SCORE_TOOL,
         "Get triage score",
-        "Rescore the case from its observations and return the posterior, "
-        "verdict and whether to stop. The engine sets the verdict; you cannot.",
+        "Preview the score of the observations recorded so far: posterior_bps "
+        "(chance the case is malicious), the verdict it would give, "
+        "confidence_bps (set only for a benign or true positive verdict) and "
+        "whether to stop. Nothing is saved; the engine scores the case and "
+        "sets the verdict when the run ends. You cannot set it.",
         _NoParams,
         get_triage_score,
     ),

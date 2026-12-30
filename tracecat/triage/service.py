@@ -922,8 +922,13 @@ class CaseTriageService(BaseWorkspaceService):
 
 
 def _auto_closes(
-    rules: Sequence[dict[str, object]], verdict: CaseVerdict, confidence_bps: int
+    rules: Sequence[dict[str, object]],
+    verdict: CaseVerdict,
+    confidence_bps: int | None,
 ) -> bool:
+    # An undecided verdict has no confidence, so no rule can close on it.
+    if confidence_bps is None:
+        return False
     for raw in rules:
         rule = AutoCloseRule.model_validate(raw)
         if rule.verdict == verdict and confidence_bps >= rule.min_confidence_bps:

@@ -737,6 +737,67 @@ async def test_auto_close_when_a_rule_matches(
     assert len(closed.all()) == 1
 
 
+async def test_undecided_verdict_has_no_confidence_and_never_auto_closes(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.UNKNOWN, min_confidence_bps=0),
+                AutoCloseRule(verdict=CaseVerdict.SUSPICIOUS, min_confidence_bps=0),
+            ]
+        )
+    )
+    unknown = await _case(cases)
+    suspicious = await _case(cases)
+    hypothesis = await triage.create_hypothesis(
+        suspicious.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    # Two tactics, critical and high: the posterior lands between 50% and 90%.
+    await triage.add_observation(
+        hypothesis.id, _observation("$.a", level=EvidenceLevel.CRITICAL)
+    )
+    await triage.add_observation(
+        hypothesis.id,
+        _observation("$.b", level=EvidenceLevel.HIGH, tactic=MitreTactic.DISCOVERY),
+    )
+
+    for case, verdict in (
+        (unknown, CaseVerdict.UNKNOWN),
+        (suspicious, CaseVerdict.SUSPICIOUS),
+    ):
+        read = await triage.recompute(case.id)
+        assert read.engine_verdict == verdict
+        assert read.posterior_bps is not None
+        assert read.confidence_bps is None
+        assert read.auto_closed is False
+        await session.refresh(case)
+        assert case.status == CaseStatus.NEW
+
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    evals = await metrics.get_eval_metrics()
+    assert evals.triaged == 2
+    assert evals.mean_confidence_bps is None
+    rows = await metrics.list_eval_rows(PageParams(limit=10))
+    assert [row.confidence_bps for row in rows.items] == [None, None]
+
+    decided = await _scored(cases, triage, malicious=True)
+    decided_read = await triage.get_triage(decided.id)
+    assert decided_read is not None
+    assert decided_read.confidence_bps == decided_read.posterior_bps
+    evals = await metrics.get_eval_metrics()
+    assert evals.triaged == 3
+    # Only the decided case has a confidence to average.
+    assert evals.mean_confidence_bps == decided_read.confidence_bps
+    assert [b.mean_confidence_bps for b in evals.series] == [
+        decided_read.confidence_bps
+    ]
+
+
 async def test_analyst_verdict_is_not_overwritten(
     session: AsyncSession,
     cases: CasesService,

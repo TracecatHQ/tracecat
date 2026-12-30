@@ -712,6 +712,68 @@ async def test_crossing_the_malicious_threshold_stops_the_run(
     score = await call(GET_TRIAGE_SCORE_TOOL)
     assert score["verdict"] == CaseVerdict.TRUE_POSITIVE.value
     assert score["stop"] is True
+    assert score["confidence_bps"] == score["posterior_bps"]
+
+
+async def test_get_triage_score_previews_without_saving(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+    call = _caller(claims)
+
+    undecided = await call(GET_TRIAGE_SCORE_TOOL)
+    assert undecided["verdict"] == CaseVerdict.UNKNOWN.value
+    assert undecided["posterior_bps"] == undecided["prior_bps"]
+    assert undecided["confidence_bps"] is None
+
+    roots = await _open_roots(call)
+    for ref, tactic in (
+        ("$.process.name", "execution"),
+        ("$.user.name", "persistence"),
+        ("$.note", "exfiltration"),
+    ):
+        await call(
+            RECORD_OBSERVATION_TOOL,
+            **_observation(
+                roots["Malware execution"], ref, mitre_tactic=tactic, level="critical"
+            ),
+        )
+    decided = await call(GET_TRIAGE_SCORE_TOOL)
+    assert decided["verdict"] == CaseVerdict.TRUE_POSITIVE.value
+
+    triage = await session.scalar(
+        sa.select(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .execution_options(populate_existing=True)
+    )
+    assert triage is not None
+    assert triage.status == TriageStatus.RUNNING.value
+    assert triage.prior_bps is None
+    assert triage.posterior_bps is None
+    assert triage.confidence_bps is None
+    assert triage.engine_verdict is None
+    assert triage.first_scored_at is None
+    assert triage.auto_closed is False
+    await session.refresh(case)
+    assert case.verdict is None
+    assert case.status is CaseStatus.NEW
+    verdict_events = await session.scalars(
+        sa.select(CaseEvent).where(
+            CaseEvent.case_id == case.id,
+            CaseEvent.type == CaseEventType.VERDICT_CHANGED,
+        )
+    )
+    assert verdict_events.all() == []
+
+    # A pass that fails after previewing still leaves the case unscored.
+    ctx_agent_session_id.set(None)
+    failed = await TriageRunService(session, svc_role).finish_pass(
+        case.id, claims.session_id, error="model provider timed out"
+    )
+    assert failed is not None
+    assert failed.engine_verdict is None
+    assert failed.first_scored_at is None
 
 
 async def test_decisive_level_needs_a_decisive_card(
