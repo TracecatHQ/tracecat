@@ -208,7 +208,7 @@ export const scheduleInputsSchema = z
     duration: rawDurationSchema,
     cronExpression: z.string().optional(),
     inputsYaml: z.string().optional(),
-    timeout: z.number().optional(),
+    timeout: z.number().min(0, "Timeout must be 0 or greater").optional(),
     offset: z.string().optional(),
     startAt: z.string().optional(),
     endAt: z.string().optional(),

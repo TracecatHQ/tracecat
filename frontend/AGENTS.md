@@ -127,7 +127,7 @@ closest existing page and copy its pattern; do not invent a page-specific one.
 - Buttons in headers and toolbars are compact (`size="sm"`, usually
   `variant="outline"`); do not use large primary buttons.
 - Use a dialog for single-item create or edit forms; keep drawers for browsing
-  rich details.
+  rich details. See "When to use a dialog" under Dialogs.
 - Persist user-toggled view state (accordions, panel widths) across navigation
   to a detail page and back.
 
@@ -184,6 +184,42 @@ New dialogs follow the flat panel convention in
   </DialogContent>
 </Dialog>
 ```
+
+### When to use a dialog
+
+Unless explicitly asked otherwise, configuring one item happens in a dialog,
+not inline. This covers forms with their own Save, Create or Connect button,
+editable tables, and code or YAML editors. If you are unsure which approach
+is best for the UI and UX (dialog or inline, which surface, what size),
+always ask the user before building it.
+
+- Do not build these inside a side panel tab, a detail page section, an
+  accordion row, a popover, a `Sheet`, or a hand-rolled `<aside>`. The
+  workflow trigger panel, trigger detail pages, and Channels were migrated
+  away from this.
+- The surface itself shows a read-only summary plus one obvious button that
+  opens the dialog ("Manage schedules", "Edit settings"). Do not hide the
+  only entry point in a row menu.
+- When an item is configured from more than one surface (the workflow canvas
+  and the global Triggers view), both open the same dialog component.
+- A list of sub-items (a workflow's schedules) lives in the same dialog as
+  its create and edit form: list view first, then the form in place with a
+  back link. Do not stack a second dialog on top.
+- Pick the size by content, and go wider or taller rather than cramming:
+  `sm` for one or two fields, `md` for a short form, `lg` for a form with a
+  code editor or a list, `xl` for a full editor. Shrink a dialog that is
+  mostly empty.
+- Lead with the fields most users set. Put rarely used fields behind a
+  collapsed "Advanced" section that opens by itself when one has a value or
+  an error.
+- A user who can read but not update opens the same dialog read-only: fields
+  disabled, no footer action, and the button reads "View" instead of "Edit".
+- Still inline by design: auto-saving settings rows (see the settings layout
+  below), single controls that save on change (a per-row select or switch),
+  property panels for the selected canvas node, and full-page editors (action
+  panel, agent builder, form editor, skills studio).
+
+### Dialog structure
 
 - Always set `size` on `DialogContent` (`sm` 320px, `md` 520px, `lg` 680px,
   `xl` 840px). Heights are fixed and capped to the viewport, so the dialog does
