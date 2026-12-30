@@ -22398,6 +22398,10 @@ export type AgentSessionsSearchSessionsData = {
    * Column to order by. Defaults to created_at.
    */
   orderBy?: "created_at" | "updated_at" | null
+  /**
+   * Only your chats: copilot sessions you created, and copilot or channel sessions you sent a message in.
+   */
+  participating?: boolean
   reverse?: boolean
   /**
    * Case-insensitive search on session title

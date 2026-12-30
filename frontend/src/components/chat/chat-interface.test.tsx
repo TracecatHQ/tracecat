@@ -21,26 +21,12 @@ jest.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: { id: "user-1" } }),
 }))
 
-jest.mock("@/hooks/use-entitlements", () => ({
-  useEntitlements: () => ({
-    hasEntitlement: () => false,
-    isLoading: false,
-  }),
-}))
-
 jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: () => true,
 }))
 
 jest.mock("@/hooks/use-chat", () => ({
   parseChatError: () => "Error",
-  useAgentBackends: () => ({
-    backends: [],
-    backendsLoading: false,
-    backendsReady: true,
-    backendsError: null,
-    refetchBackends: jest.fn(),
-  }),
   useCreateChat: () => ({
     createChat: jest.fn(),
     createChatPending: false,

@@ -9243,6 +9243,12 @@ async def search_agent_sessions(
     created_by: Annotated[
         uuid.UUID | None, Field(description="Creator's user ID.")
     ] = None,
+    participating: Annotated[
+        bool,
+        Field(
+            description="Only your chats: workspace chats you created, and workspace chats or channel sessions you sent a message in."
+        ),
+    ] = False,
     agent_preset_id: uuid.UUID | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
@@ -9284,6 +9290,7 @@ async def search_agent_sessions(
                 statuses=set(status) if status else None,
                 entity_type=entity_type,
                 created_by=created_by,
+                participating=participating,
                 agent_preset_id=agent_preset_id,
                 created_after=created_after,
                 updated_after=updated_after,

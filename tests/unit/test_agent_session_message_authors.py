@@ -13,13 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.agent.adapter.vercel import convert_chat_messages_to_ui
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
+from tracecat.agent.common.stream_types import HarnessType
 from tracecat.agent.session.activities import (
     LoadSessionMessagesInput,
     load_session_messages_activity,
 )
 from tracecat.agent.session.enums import UserMessageOrigin
+from tracecat.agent.session.search import AgentSessionSearchService
 from tracecat.agent.session.service import AgentSessionService
-from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.session.types import AgentSessionEntity, AgentSessionStatusGroup
 from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org, seed_system_scopes
@@ -372,6 +374,7 @@ async def test_participating_lists_my_chats_and_channel_sessions_i_sent_in(
             entity_type=entity.value,
             entity_id=uuid.uuid4(),
             created_by=creator.id if creator else None,
+            harness_type=HarnessType.CLAUDE_CODE.value,
         )
 
     copilot, channel = (
@@ -405,8 +408,18 @@ async def test_participating_lists_my_chats_and_channel_sessions_i_sent_in(
         participating=True
     )
 
-    assert {item.title for item in listed} == {
-        "Mine",
-        "Joined chat",
-        "Joined thread",
-    }
+    mine = {"Mine", "Joined chat", "Joined thread"}
+    assert {item.title for item in listed} == mine
+
+    search = AgentSessionSearchService(session, role)
+    page = await search.list_items(participating=True)
+    assert {item.title for item in page.items} == mine
+    by_status = await search.list_items(
+        participating=True, statuses={AgentSessionStatusGroup.COMPLETED}
+    )
+    assert {item.title for item in by_status.items} == mine
+
+    no_user = AgentSessionSearchService(
+        session, role.model_copy(update={"user_id": None})
+    )
+    assert (await no_user.list_items(participating=True)).items == []

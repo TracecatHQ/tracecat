@@ -567,6 +567,13 @@ async def search_sessions(
         default=None,
         description="Only sessions created by this user",
     ),
+    participating: bool = Query(
+        default=False,
+        description=(
+            "Only your chats: copilot sessions you created, and copilot or "
+            "channel sessions you sent a message in."
+        ),
+    ),
     agent_preset_id: uuid.UUID | None = Query(
         default=None,
         description="Only sessions that run this agent preset",
@@ -602,6 +609,7 @@ async def search_sessions(
             statuses=statuses,
             entity_type=entity_type,
             created_by=created_by,
+            participating=participating,
             agent_preset_id=agent_preset_id,
             created_after=created_after,
             updated_after=updated_after,

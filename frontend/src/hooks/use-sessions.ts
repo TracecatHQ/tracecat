@@ -42,6 +42,8 @@ export interface UseSessionsOptions {
   enabled?: boolean
   autoRefresh?: boolean
   caseId?: string | null
+  /** Only the viewer's chats: created by them or sent a message in. */
+  participating?: boolean
   /** Session to open at first, when the filtered list holds it. */
   initialSelectedId?: string | null
 }
@@ -339,6 +341,7 @@ export function useSessions({
   enabled = true,
   autoRefresh = true,
   caseId = null,
+  participating = false,
   initialSelectedId = null,
 }: UseSessionsOptions): UseSessionsResult {
   const workspaceId = useWorkspaceId()
@@ -359,8 +362,10 @@ export function useSessions({
   )
   const createdBy =
     filters.createdBy === "me" ? (user?.id ?? null) : filters.createdBy
-  // "Created by me" cannot run until the current user is known.
-  const waitingForUser = filters.createdBy === "me" && !user
+  // The server reads the viewer from the session; the id keys the cache.
+  const participantId = participating ? (user?.id ?? null) : null
+  // Lists scoped to the viewer cannot run until the current user is known.
+  const waitingForUser = (filters.createdBy === "me" || participating) && !user
   const statuses = useMemo(
     () => [...filters.statuses].sort(),
     [filters.statuses]
@@ -383,6 +388,7 @@ export function useSessions({
       statuses,
       entityType,
       createdBy,
+      participantId,
       filters.agentPresetId,
       updated,
       created,
@@ -399,6 +405,7 @@ export function useSessions({
         status: statuses.length > 0 ? statuses : null,
         entityType,
         createdBy,
+        participating,
         agentPresetId: filters.agentPresetId,
         updatedAfter: updated.after,
         updatedBefore: updated.before,
@@ -448,6 +455,7 @@ export function useSessions({
       statuses.length > 0 ||
       entityType ||
       createdBy ||
+      participating ||
       filters.agentPresetId ||
       updated.after ||
       updated.before ||

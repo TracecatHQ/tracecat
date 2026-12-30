@@ -2,7 +2,6 @@ import * as aiSdk from "@ai-sdk/react"
 import type { ChatOnDataCallback, ChatStatus, UIMessage } from "ai"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
-  type AgentBackendRead,
   type AgentControlReceipt,
   type AgentPendingMessageRead,
   type AgentSessionCreate,
@@ -23,7 +22,6 @@ import {
   agentSessionsDeleteSession,
   agentSessionsGetSession,
   agentSessionsGetSessionVercel,
-  agentSessionsListAgentBackends,
   agentSessionsListPendingMessages,
   agentSessionsListSessions,
   agentSessionsRemoveSessionArtifact,
@@ -1182,28 +1180,5 @@ export function makeContinueMessage(
         data: { kind: "continue", source, decisions },
       } as UIMessage["parts"][number],
     ],
-  }
-}
-
-const EMPTY_BACKENDS: AgentBackendRead[] = []
-
-/** Discover enabled backend providers without coupling the UI to their names. */
-export function useAgentBackends(
-  workspaceId?: string,
-  options?: { enabled?: boolean }
-) {
-  const { data, isLoading, isSuccess, error, refetch } = useQuery({
-    queryKey: ["agent-backends", workspaceId],
-    queryFn: () =>
-      agentSessionsListAgentBackends({ workspaceId: workspaceId! }),
-    enabled: Boolean(workspaceId) && (options?.enabled ?? true),
-    staleTime: 60_000,
-  })
-  return {
-    backends: data ?? EMPTY_BACKENDS,
-    backendsLoading: isLoading,
-    backendsReady: isSuccess,
-    backendsError: error,
-    refetchBackends: refetch,
   }
 }

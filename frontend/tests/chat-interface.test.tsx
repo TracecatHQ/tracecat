@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ComponentProps } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ChatInterface } from "@/components/chat/chat-interface"
-import { useAgentBackends } from "@/hooks/use-chat"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/components/chat/chat-session-pane", () => ({
@@ -38,18 +37,12 @@ jest.mock("@/providers/workspace-id", () => ({
 jest.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: { id: "user-1" } }),
 }))
-const mockUseEntitlements = jest.fn()
-jest.mock("@/hooks/use-entitlements", () => ({
-  useEntitlements: (options?: { enabled?: boolean }) =>
-    mockUseEntitlements(options),
-}))
 const mockCreateChat = jest.fn()
 const mockListChats = jest.fn()
 const mockGetChat = jest.fn()
 const mockGetChatError = jest.fn()
 const mockRefetchChat = jest.fn()
 jest.mock("@/hooks/use-chat", () => ({
-  useAgentBackends: jest.fn(),
   useListChats: () => ({
     chats: mockListChats(),
     chatsLoading: false,
@@ -102,18 +95,6 @@ const mockUseScopeCheck = useScopeCheck as jest.MockedFunction<
   typeof useScopeCheck
 >
 
-const mockUseAgentBackends = jest.mocked(useAgentBackends)
-const mockRefetchBackends = jest.fn()
-const discoveryReady = {
-  backendsReady: true,
-  backendsError: null,
-  refetchBackends: mockRefetchBackends,
-}
-const multipleBackends = [
-  { id: "oss", name: "Open source" },
-  { id: "ee", name: "Enterprise" },
-]
-
 beforeEach(() => {
   jest.clearAllMocks()
   mockUseChatReadiness.mockReturnValue({
@@ -125,21 +106,6 @@ beforeEach(() => {
   mockGetChat.mockReturnValue(undefined)
   mockGetChatError.mockReturnValue(null)
   mockCreateChat.mockResolvedValue({ id: "chat-1" })
-  mockUseEntitlements.mockReturnValue({
-    hasEntitlement: (key: string) => key === "agent_runtime_preview",
-    isLoading: false,
-    hasEntitlementData: true,
-  })
-  mockUseAgentBackends.mockReturnValue({
-    ...discoveryReady,
-    backendsLoading: false,
-    backends: [
-      {
-        id: "oss",
-        name: "Open source",
-      },
-    ],
-  })
 })
 
 /** Drive `useScopeCheck` per scope so a single missing scope can be tested. */
@@ -198,245 +164,45 @@ describe("ChatInterface MCP gating", () => {
   })
 })
 
-describe("ChatInterface backend selection", () => {
+describe("ChatInterface header controls", () => {
   beforeEach(() => {
-    setScopeResult("integration:read", true)
+    mockUseScopeCheck.mockReturnValue(true)
+    mockListChats.mockReturnValue([
+      {
+        id: "chat-1",
+        title: "Existing chat",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ])
+    mockGetChat.mockReturnValue({ id: "chat-1", is_readonly: true })
   })
 
-  it("hides the selector when only the built-in mode is available", () => {
-    renderChat()
+  it("leaves listing and starting chats to the sidebar on the chat page", () => {
+    renderChat({ chatId: "chat-1" })
+
+    expect(screen.getByText("Transcript of chat-1")).toBeInTheDocument()
+    expect(screen.queryByText("Chats")).not.toBeInTheDocument()
     expect(
-      screen.queryByRole("combobox", { name: "Backend (dev)" })
+      screen.queryByRole("button", { name: "New chat" })
     ).not.toBeInTheDocument()
   })
 
-  it("keeps backend selection hidden without the entitlement", async () => {
-    mockUseEntitlements.mockReturnValue({
-      hasEntitlement: () => false,
-      isLoading: false,
-      hasEntitlementData: true,
-    })
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backends: multipleBackends,
-      backendsLoading: false,
-    })
+  it("keeps both controls where there is no chat sidebar", () => {
     renderChat({ surface: "regular" })
-    expect(
-      screen.queryByRole("combobox", { name: "Backend (dev)" })
-    ).not.toBeInTheDocument()
-    expect(mockUseAgentBackends).toHaveBeenCalledWith("workspace-1", {
-      enabled: false,
-    })
+
+    expect(screen.getByText("Chats")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "New chat" })).toBeEnabled()
+  })
+
+  it("creates chats on the server default backend", async () => {
+    mockListChats.mockReturnValue([])
+    mockGetChat.mockReturnValue(undefined)
+    renderChat()
+
+    fireEvent.click(screen.getByRole("button", { name: "Send first message" }))
+
     await waitFor(() => expect(mockCreateChat).toHaveBeenCalledTimes(1))
     expect(mockCreateChat.mock.calls[0][0].backend_id).toBeUndefined()
-  })
-
-  it("waits for entitlements before auto-creating a sidebar chat", () => {
-    mockUseEntitlements.mockReturnValue({
-      hasEntitlement: () => false,
-      isLoading: true,
-      hasEntitlementData: false,
-    })
-    renderChat({ surface: "regular" })
-    expect(mockCreateChat).not.toHaveBeenCalled()
-  })
-
-  it("hides the active backend badge without the entitlement", () => {
-    mockUseEntitlements.mockReturnValue({
-      hasEntitlement: () => false,
-      isLoading: false,
-      hasEntitlementData: true,
-    })
-    mockGetChat.mockReturnValue({ id: "chat-1", backend_id: "oss" })
-    renderChat({ chatId: "chat-1" })
-    expect(screen.queryByText("Open source")).not.toBeInTheDocument()
-  })
-
-  it("keeps a new sidebar draft open when prior chats exist", async () => {
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backends: multipleBackends,
-      backendsLoading: false,
-    })
-    mockListChats.mockReturnValue([
-      {
-        id: "chat-1",
-        title: "Existing chat",
-        created_at: "2026-01-01T00:00:00Z",
-      },
-    ])
-    mockGetChat.mockReturnValue({ id: "chat-1", backend_id: "oss" })
-    renderChat({ surface: "regular" })
-    expect(screen.getByText("Open source")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }))
-    fireEvent.click(screen.getByRole("button", { name: "Start new chat" }))
-    expect(
-      await screen.findByRole("button", { name: "Send first message" })
-    ).toBeInTheDocument()
-    expect(mockCreateChat).not.toHaveBeenCalled()
-  })
-
-  it("waits for backend discovery before auto-creating a sidebar chat", () => {
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backendsReady: false,
-      backends: [],
-      backendsLoading: true,
-    })
-    renderChat({ surface: "regular" })
-    expect(mockCreateChat).not.toHaveBeenCalled()
-  })
-
-  it("lets a sidebar choose a backend before its first message", async () => {
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backends: multipleBackends,
-      backendsLoading: false,
-    })
-    renderChat({ surface: "regular" })
-    const selector = screen.getByRole("combobox", { name: "Backend (dev)" })
-    expect(selector).toHaveTextContent("Server default")
-    expect(mockCreateChat).not.toHaveBeenCalled()
-    fireEvent.keyDown(selector, { key: "ArrowDown" })
-    fireEvent.click(await screen.findByRole("option", { name: "Enterprise" }))
-    expect(mockCreateChat).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole("button", { name: "Send first message" }))
-    await waitFor(() => expect(mockCreateChat).toHaveBeenCalledTimes(1))
-    expect(mockCreateChat).toHaveBeenCalledWith(
-      expect.objectContaining({ backend_id: "ee" })
-    )
-  })
-
-  it.each([false, true])(
-    "falls back after the selected backend disappears (selector visible: %s)",
-    async (keepChoice) => {
-      mockUseAgentBackends.mockReturnValue({
-        ...discoveryReady,
-        backends: multipleBackends,
-        backendsLoading: false,
-      })
-      const { rerender } = renderChat({ surface: "regular" })
-      fireEvent.keyDown(
-        screen.getByRole("combobox", { name: "Backend (dev)" }),
-        {
-          key: "ArrowDown",
-        }
-      )
-      fireEvent.click(await screen.findByRole("option", { name: "Enterprise" }))
-      mockUseAgentBackends.mockReturnValue({
-        ...discoveryReady,
-        backends: keepChoice
-          ? [multipleBackends[0], { id: "another", name: "Another backend" }]
-          : [multipleBackends[0]],
-        backendsLoading: false,
-      })
-      rerender(
-        <ChatInterface
-          entityId="workspace-1"
-          entityType="copilot"
-          surface="regular"
-        />
-      )
-      if (keepChoice) {
-        expect(
-          screen.getByRole("combobox", { name: "Backend (dev)" })
-        ).toHaveTextContent("Server default")
-        fireEvent.click(
-          screen.getByRole("button", { name: "Send first message" })
-        )
-      } else {
-        expect(
-          screen.queryByRole("combobox", { name: "Backend (dev)" })
-        ).not.toBeInTheDocument()
-      }
-      await waitFor(() => expect(mockCreateChat).toHaveBeenCalledTimes(1))
-      expect(mockCreateChat.mock.calls[0][0].backend_id).toBeUndefined()
-    }
-  )
-
-  it.each(["regular", "workspace-chat"] as const)(
-    "blocks new sessions on discovery failure on the %s surface",
-    (surface) => {
-      mockUseAgentBackends.mockReturnValue({
-        ...discoveryReady,
-        backends: [],
-        backendsLoading: false,
-        backendsReady: false,
-        backendsError: new Error("Discovery failed"),
-      })
-      renderChat({ surface })
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Unable to load chat backends"
-      )
-      expect(screen.getByRole("button", { name: "New chat" })).toBeDisabled()
-      // The mock pane deliberately invokes the callback even when disabled.
-      const sendButton = screen.queryByRole("button", {
-        name: "Send first message",
-      })
-      if (sendButton) fireEvent.click(sendButton)
-      expect(mockCreateChat).not.toHaveBeenCalled()
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }))
-      expect(mockRefetchBackends).toHaveBeenCalledTimes(1)
-    }
-  )
-
-  it("allows backend selection after discovery recovers", async () => {
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backends: [],
-      backendsLoading: false,
-      backendsReady: false,
-      backendsError: new Error("Discovery failed"),
-    })
-    const { rerender } = renderChat({ surface: "regular" })
-    expect(mockCreateChat).not.toHaveBeenCalled()
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backends: multipleBackends,
-      backendsLoading: false,
-    })
-    rerender(
-      <ChatInterface
-        entityId="workspace-1"
-        entityType="copilot"
-        surface="regular"
-      />
-    )
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-    expect(mockCreateChat).not.toHaveBeenCalled()
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Backend (dev)" }), {
-      key: "ArrowDown",
-    })
-    fireEvent.click(await screen.findByRole("option", { name: "Enterprise" }))
-    fireEvent.click(screen.getByRole("button", { name: "Send first message" }))
-    await waitFor(() => expect(mockCreateChat).toHaveBeenCalledTimes(1))
-    expect(mockCreateChat).toHaveBeenCalledWith(
-      expect.objectContaining({ backend_id: "ee" })
-    )
-  })
-
-  it("keeps existing chats accessible when discovery fails", () => {
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backends: [],
-      backendsLoading: false,
-      backendsReady: false,
-      backendsError: new Error("Discovery failed"),
-    })
-    mockListChats.mockReturnValue([
-      {
-        id: "chat-1",
-        title: "Existing chat",
-        created_at: "2026-01-01T00:00:00Z",
-      },
-    ])
-    mockGetChat.mockReturnValue({ id: "chat-1", backend_id: "oss" })
-    const onChatSelect = jest.fn()
-    renderChat({ surface: "regular", onChatSelect })
-    expect(onChatSelect).toHaveBeenCalledWith("chat-1")
-    expect(screen.getByTestId("chat-session-pane")).toBeInTheDocument()
-    expect(mockCreateChat).not.toHaveBeenCalled()
   })
 })
 
@@ -487,13 +253,8 @@ describe("ChatInterface agent:execute gating", () => {
 
   it("holds the first message of a draft chat until agent:execute resolves", async () => {
     // A deferred chat creates its session on the first send.
-    mockUseAgentBackends.mockReturnValue({
-      ...discoveryReady,
-      backends: multipleBackends,
-      backendsLoading: false,
-    })
     setScopeResult("agent:execute", undefined)
-    const view = renderChat({ surface: "regular" })
+    const view = renderChat()
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Send first message" })
@@ -505,7 +266,7 @@ describe("ChatInterface agent:execute gating", () => {
       <ChatInterface
         entityId="workspace-1"
         entityType="copilot"
-        surface="regular"
+        surface="workspace-chat"
       />
     )
     fireEvent.click(screen.getByRole("button", { name: "Send first message" }))
@@ -625,7 +386,6 @@ describe("ChatInterface session fetch errors", () => {
     renderChat({ chatId: "chat-1" })
 
     expect(screen.getByText("Failed to load chat")).toBeInTheDocument()
-    expect(screen.getByLabelText("New chat")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     expect(mockRefetchChat).toHaveBeenCalledTimes(1)
   })
