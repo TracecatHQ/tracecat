@@ -21051,6 +21051,7 @@ async def test_list_workspace_members_filters_and_requires_scope(
 async def test_list_workspace_assignees_filters_and_requires_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from tracecat.pagination import CursorPaginatedResponse
     from tracecat.workspaces.schemas import WorkspaceAssignee
 
     workspace_id = _scoped_workspace(monkeypatch, "workspace:member:read")
@@ -21068,15 +21069,25 @@ async def test_list_workspace_assignees_filters_and_requires_scope(
             email="bob@example.com",
         ),
     ]
-    calls: list[uuid.UUID] = []
+    calls: list[tuple[uuid.UUID, int, str | None, str | None]] = []
 
     class _Membership:
         def __init__(self, session, role=None):
             pass
 
-        async def list_workspace_assignees(self, requested_id):
-            calls.append(requested_id)
-            return assignees
+        async def list_workspace_assignees(
+            self, requested_id, page=None, *, search=None
+        ):
+            assert page is not None
+            calls.append((requested_id, page.limit, page.cursor, search))
+            items = assignees[:1] if search else assignees
+            return CursorPaginatedResponse(
+                items=items,
+                next_cursor="next-tok" if not search else None,
+                prev_cursor=None,
+                has_more=not search,
+                has_previous=False,
+            )
 
     monkeypatch.setattr(mcp_server, "MembershipService", _Membership)
     monkeypatch.setattr(
@@ -21085,21 +21096,28 @@ async def test_list_workspace_assignees_filters_and_requires_scope(
         lambda: _AsyncContext(SimpleNamespace()),
     )
 
-    everyone = await _tool(mcp_server.list_workspace_assignees)(
-        workspace_id=workspace_id
+    page = await _tool(mcp_server.list_workspace_assignees)(
+        workspace_id=workspace_id, limit=50, cursor="prev-tok"
     )
-    assert [a.email for a in everyone] == ["ada@example.com", "bob@example.com"]
-    assert set(everyone[0].model_dump()) == {
+    assert [a.email for a in page.items] == ["ada@example.com", "bob@example.com"]
+    assert page.next_cursor == "next-tok"
+    assert page.has_more is True
+    assert set(page.items[0].model_dump()) == {
         "user_id",
         "email",
         "first_name",
         "last_name",
     }
+
     matched = await _tool(mcp_server.list_workspace_assignees)(
-        workspace_id=workspace_id, search="  ada ad "
+        workspace_id=workspace_id, search="ada ad", limit=999
     )
-    assert [a.user_id for a in matched] == [assignees[0].user_id]
-    assert calls == [workspace_id, workspace_id]
+    assert [a.user_id for a in matched.items] == [assignees[0].user_id]
+    assert matched.has_more is False
+    assert calls == [
+        (workspace_id, 50, "prev-tok", None),
+        (workspace_id, 200, None, "ada ad"),
+    ]
 
     calls.clear()
     _scoped_workspace(monkeypatch)

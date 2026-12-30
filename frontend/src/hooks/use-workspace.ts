@@ -123,6 +123,36 @@ export function useWorkspaceMembers(
   return { members, membersLoading, membersError }
 }
 
+const WORKSPACE_ASSIGNEES_PAGE_SIZE = 200
+
+async function listAllWorkspaceAssignees(
+  workspaceId: string
+): Promise<WorkspaceAssignee[]> {
+  const assignees: WorkspaceAssignee[] = []
+  let cursor: string | undefined
+  const seenCursors = new Set<string>()
+
+  while (true) {
+    const page = await workspacesListWorkspaceAssignees({
+      workspaceId,
+      limit: WORKSPACE_ASSIGNEES_PAGE_SIZE,
+      cursor,
+    })
+    assignees.push(...page.items)
+    if (
+      !page.has_more ||
+      !page.next_cursor ||
+      seenCursors.has(page.next_cursor)
+    ) {
+      break
+    }
+    seenCursors.add(page.next_cursor)
+    cursor = page.next_cursor
+  }
+
+  return assignees
+}
+
 /**
  * List active users assignable to cases and tasks in a workspace, including
  * organization owners and admins without a direct workspace role.
@@ -138,7 +168,7 @@ export function useWorkspaceAssignees(
     error: assigneesError,
   } = useQuery<WorkspaceAssignee[], ApiError>({
     queryKey: ["workspace", workspaceId, "assignees"],
-    queryFn: () => workspacesListWorkspaceAssignees({ workspaceId }),
+    queryFn: () => listAllWorkspaceAssignees(workspaceId),
     enabled: enabled && !!workspaceId,
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,

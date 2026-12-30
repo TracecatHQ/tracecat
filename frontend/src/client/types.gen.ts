@@ -7559,6 +7559,30 @@ export type CursorPaginatedResponse_WorkflowRunViewRead_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_WorkspaceAssignee_ = {
+  items: Array<WorkspaceAssignee>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 /**
  * Request payload for creating a custom OAuth provider.
  */
@@ -27519,10 +27543,23 @@ export type WorkspacesListWorkspaceMembersData = {
 export type WorkspacesListWorkspaceMembersResponse = Array<WorkspaceMember>
 
 export type WorkspacesListWorkspaceAssigneesData = {
+  /**
+   * Opaque continuation cursor from a previous page
+   */
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  /**
+   * Case-insensitive substring match against name or email
+   */
+  search?: string | null
   workspaceId: string
 }
 
-export type WorkspacesListWorkspaceAssigneesResponse = Array<WorkspaceAssignee>
+export type WorkspacesListWorkspaceAssigneesResponse =
+  CursorPaginatedResponse_WorkspaceAssignee_
 
 export type WorkspacesListWorkspaceMembershipsData = {
   workspaceId: string
@@ -39601,7 +39638,11 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: Array<WorkspaceAssignee>
+        200: CursorPaginatedResponse_WorkspaceAssignee_
+        /**
+         * Invalid pagination cursor.
+         */
+        400: unknown
         /**
          * Validation Error
          */

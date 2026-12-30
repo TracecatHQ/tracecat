@@ -582,9 +582,16 @@ async def test_list_workspace_assignees_and_members_separation(
     reader_role = svc_role.model_copy(
         update={"scopes": frozenset({"workspace:member:read"})}
     )
-    assignees = await workspaces_router.list_workspace_assignees(
-        role=reader_role, workspace_id=svc_workspace.id, session=session
+    assignees_page = await workspaces_router.list_workspace_assignees(
+        role=reader_role,
+        workspace_id=svc_workspace.id,
+        session=session,
+        limit=20,
+        cursor=None,
+        search=None,
     )
+    assignees = assignees_page.items
+    assert assignees_page.has_more is False
     assert [a.user_id for a in assignees] == [
         direct_owner.id,
         group_admin.id,
@@ -608,8 +615,142 @@ async def test_list_workspace_assignees_and_members_separation(
     no_scope_role = svc_role.model_copy(update={"scopes": frozenset()})
     with pytest.raises(TracecatAuthorizationError):
         await workspaces_router.list_workspace_assignees(
-            role=no_scope_role, workspace_id=svc_workspace.id, session=session
+            role=no_scope_role,
+            workspace_id=svc_workspace.id,
+            session=session,
+            limit=20,
+            cursor=None,
+            search=None,
         )
+
+
+async def test_list_workspace_assignees_pagination_and_search(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+) -> None:
+    org_id = svc_workspace.organization_id
+    # Shared email prefix and mixed casing exercise deterministic (lower(email), id) paging.
+    specs = [
+        ("alex1@example.com", "Alex", "One"),
+        ("Alex2@example.com", "Alex", "Two"),
+        ("alex3@example.com", "Alex", "Three"),
+        ("alex.smith@example.com", "Alex", "Smith"),
+        ("zara@example.com", "Zara", "Owner"),
+    ]
+    created_users: list[User] = []
+    owner_role_id = await _preset_role_id(session, org_id, "organization-owner")
+    for idx, (email, first, last) in enumerate(specs):
+        user = await _user(session, email=email, first_name=first, last_name=last)
+        if idx % 2 == 0:
+            await add_workspace_member(
+                session,
+                organization_id=org_id,
+                workspace_id=svc_workspace.id,
+                user_id=user.id,
+            )
+        else:
+            await _grant_org_role(
+                session,
+                organization_id=org_id,
+                user_id=user.id,
+                role_id=owner_role_id,
+                via="direct",
+            )
+        created_users.append(user)
+    await session.commit()
+
+    reader_role = svc_role.model_copy(
+        update={"scopes": frozenset({"workspace:member:read"})}
+    )
+
+    seen: list[uuid.UUID] = []
+    cursor: str | None = None
+    pages = 0
+    while True:
+        page = await workspaces_router.list_workspace_assignees(
+            role=reader_role,
+            workspace_id=svc_workspace.id,
+            session=session,
+            limit=2,
+            cursor=cursor,
+            search=None,
+        )
+        pages += 1
+        seen.extend(item.user_id for item in page.items)
+        if not page.has_more:
+            assert page.next_cursor is None
+            break
+        assert page.next_cursor is not None
+        cursor = page.next_cursor
+
+    full_page = await workspaces_router.list_workspace_assignees(
+        role=reader_role,
+        workspace_id=svc_workspace.id,
+        session=session,
+        limit=20,
+        cursor=None,
+        search=None,
+    )
+    assert full_page.has_more is False
+    assert pages == 3
+    assert seen == [a.user_id for a in full_page.items]
+    assert set(seen) == {u.id for u in created_users}
+    assert len(seen) == len(set(seen)) == 5
+    # Mixed-case emails sort case-insensitively (Alex2 between alex1 and alex3).
+    emails_in_order = [a.email for a in full_page.items]
+    assert (
+        emails_in_order.index("alex1@example.com")
+        < emails_in_order.index("Alex2@example.com")
+        < emails_in_order.index("alex3@example.com")
+    )
+
+    # Server-side search filters in SQL across email and full name.
+    filtered = await workspaces_router.list_workspace_assignees(
+        role=reader_role,
+        workspace_id=svc_workspace.id,
+        session=session,
+        limit=20,
+        cursor=None,
+        search="alex sm",
+    )
+    assert [a.email for a in filtered.items] == ["alex.smith@example.com"]
+    assert filtered.has_more is False
+
+    # Invalid cursor maps to HTTP 400.
+    with pytest.raises(HTTPException) as exc_info:
+        await workspaces_router.list_workspace_assignees(
+            role=reader_role,
+            workspace_id=svc_workspace.id,
+            session=session,
+            limit=20,
+            cursor="not-a-valid-cursor",
+            search=None,
+        )
+    assert exc_info.value.status_code == 400
+
+    # Deactivating an assigned user removes them from the picker endpoint while
+    # keeping their display info on already-assigned cases.
+    cases = CasesService(session, role=svc_role)
+    assigned_user = created_users[0]
+    assigned_case = await cases.create_case(_case_params(assigned_user.id))
+    assigned_user.is_active = False
+    await session.commit()
+
+    after_deactivation = await workspaces_router.list_workspace_assignees(
+        role=reader_role,
+        workspace_id=svc_workspace.id,
+        session=session,
+        limit=20,
+        cursor=None,
+        search=None,
+    )
+    assert assigned_user.id not in {a.user_id for a in after_deactivation.items}
+    loaded_case = await cases.get_case(assigned_case.id)
+    assert loaded_case is not None
+    assert loaded_case.assignee is not None
+    assert loaded_case.assignee.id == assigned_user.id
+    assert loaded_case.assignee.email == assigned_user.email
 
 
 async def _assert_refused_everywhere(

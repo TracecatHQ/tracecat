@@ -10197,6 +10197,7 @@ def _case_tool_error(e: Exception, action: str) -> ToolError:
             | TracecatValidationError()
             | TracecatConflictError()
             | TracecatAuthorizationError()
+            | PaginationError()
             | NoResultFound()
             | ValueError()
         ):
@@ -10875,8 +10876,16 @@ async def list_workspace_assignees(
         str | None,
         Field(description="Case-insensitive substring of the name or email."),
     ] = None,
-) -> list[MCPWorkspaceAssignee]:
-    """List active users assignable to cases and tasks in a workspace.
+    limit: Annotated[
+        int,
+        Field(description="Assignees per page; default 20, clamped to 1-200."),
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[
+        str | None,
+        Field(description="`next_cursor` or `prev_cursor` of a prior page."),
+    ] = None,
+) -> MCPPaginatedResponse[MCPWorkspaceAssignee]:
+    """Page through active users assignable to cases and tasks in a workspace.
 
     Includes workspace members plus organization owners and admins of the
     workspace's organization (even without a direct workspace role). Use a
@@ -10887,23 +10896,20 @@ async def list_workspace_assignees(
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workspace:member:read")
+        page_params = PageParams(limit=_search_views_limit(limit), cursor=cursor)
         async with get_async_session_context_manager() as session:
-            assignees = await MembershipService(
-                session, role=role
-            ).list_workspace_assignees(workspace_id)
-        needle = search.strip().lower() if search else ""
-        return [
-            MCPWorkspaceAssignee(
+            page = await MembershipService(session, role=role).list_workspace_assignees(
+                workspace_id, page_params, search=search
+            )
+        return _search_views_page(
+            page,
+            lambda assignee: MCPWorkspaceAssignee(
                 user_id=assignee.user_id,
                 email=assignee.email,
                 first_name=assignee.first_name,
                 last_name=assignee.last_name,
-            )
-            for assignee in assignees
-            if not needle
-            or needle
-            in f"{assignee.first_name or ''} {assignee.last_name or ''} {assignee.email}".lower()
-        ]
+            ),
+        )
     except Exception as e:
         raise _case_tool_error(e, "list workspace assignees") from e
 

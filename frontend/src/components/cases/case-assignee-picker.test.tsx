@@ -44,85 +44,150 @@ describe("useWorkspaceAssignees", () => {
     jest.clearAllMocks()
   })
 
-  it("reads the assignable users endpoint instead of workspace members", async () => {
-    const orgAdmin: WorkspaceAssignee = {
+  it("loads all pages of assignable users sequentially with limit 200", async () => {
+    const first: WorkspaceAssignee = {
       user_id: "org-admin-1",
       first_name: "Alice",
       last_name: "Admin",
       email: "alice-admin@example.com",
     }
-    mockedListAssignees.mockResolvedValue([orgAdmin])
+    const second: WorkspaceAssignee = {
+      user_id: "member-1",
+      first_name: "Bob",
+      last_name: "Member",
+      email: "bob@example.com",
+    }
+    mockedListAssignees
+      .mockResolvedValueOnce({
+        items: [first],
+        next_cursor: "cursor-page-2",
+        prev_cursor: null,
+        has_more: true,
+        has_previous: false,
+      })
+      .mockResolvedValueOnce({
+        items: [second],
+        next_cursor: null,
+        prev_cursor: "cursor-page-1",
+        has_more: false,
+        has_previous: true,
+      })
 
     const { result } = renderHook(() => useWorkspaceAssignees("ws-1"), {
       wrapper: createWrapper(),
     })
 
-    await waitFor(() => expect(result.current.assignees).toEqual([orgAdmin]))
-    expect(mockedListAssignees).toHaveBeenCalledWith({ workspaceId: "ws-1" })
+    await waitFor(() =>
+      expect(result.current.assignees).toEqual([first, second])
+    )
+    expect(mockedListAssignees).toHaveBeenNthCalledWith(1, {
+      workspaceId: "ws-1",
+      limit: 200,
+      cursor: undefined,
+    })
+    expect(mockedListAssignees).toHaveBeenNthCalledWith(2, {
+      workspaceId: "ws-1",
+      limit: 200,
+      cursor: "cursor-page-2",
+    })
     expect(mockedListMembers).not.toHaveBeenCalled()
   })
 })
 
+function renderHeader(props: {
+  assigneeFilter: string[]
+  members: WorkspaceAssignee[]
+  fallbackAssignees?: WorkspaceAssignee[]
+}) {
+  return render(
+    <CasesHeader
+      searchMode="full_text"
+      onSearchModeChange={jest.fn()}
+      searchQuery=""
+      appliedSearchQuery=""
+      effectiveHierarchy="all"
+      isSearchPending={false}
+      onSearchChange={jest.fn()}
+      sortBy={{ field: "created_at", direction: "desc" }}
+      onSortByChange={jest.fn()}
+      statusFilter={[]}
+      onStatusChange={jest.fn()}
+      statusMode="include"
+      onStatusModeChange={jest.fn()}
+      priorityFilter={[]}
+      onPriorityChange={jest.fn()}
+      priorityMode="include"
+      onPriorityModeChange={jest.fn()}
+      severityFilter={[]}
+      onSeverityChange={jest.fn()}
+      severityMode="include"
+      onSeverityModeChange={jest.fn()}
+      assigneeFilter={props.assigneeFilter}
+      onAssigneeChange={jest.fn()}
+      assigneeMode="include"
+      onAssigneeModeChange={jest.fn()}
+      tagFilter={[]}
+      onTagChange={jest.fn()}
+      tagMode="include"
+      onTagModeChange={jest.fn()}
+      updatedAfter={DEFAULT_DATE_FILTER}
+      onUpdatedAfterChange={jest.fn()}
+      createdAfter={DEFAULT_DATE_FILTER}
+      onCreatedAfterChange={jest.fn()}
+      includeSubCases={false}
+      onIncludeSubCasesChange={jest.fn()}
+      members={props.members}
+      fallbackAssignees={props.fallbackAssignees}
+      dropdownFilters={{}}
+      onDropdownFilterChange={jest.fn()}
+      onDropdownModeChange={jest.fn()}
+      onDropdownSortDirectionChange={jest.fn()}
+      layout="columns"
+      onLayoutChange={jest.fn()}
+      visibleColumnIds={[]}
+      onToggleColumn={jest.fn()}
+    />
+  )
+}
+
 describe("CasesHeader assignee filter chip", () => {
   it("displays an org admin assignee email instead of an empty value", () => {
-    const assignees: WorkspaceAssignee[] = [
-      {
-        user_id: "org-admin-1",
-        first_name: "Alice",
-        last_name: "Admin",
-        email: "alice-admin@example.com",
-      },
-    ]
-
-    render(
-      <CasesHeader
-        searchMode="full_text"
-        onSearchModeChange={jest.fn()}
-        searchQuery=""
-        appliedSearchQuery=""
-        effectiveHierarchy="all"
-        isSearchPending={false}
-        onSearchChange={jest.fn()}
-        sortBy={{ field: "created_at", direction: "desc" }}
-        onSortByChange={jest.fn()}
-        statusFilter={[]}
-        onStatusChange={jest.fn()}
-        statusMode="include"
-        onStatusModeChange={jest.fn()}
-        priorityFilter={[]}
-        onPriorityChange={jest.fn()}
-        priorityMode="include"
-        onPriorityModeChange={jest.fn()}
-        severityFilter={[]}
-        onSeverityChange={jest.fn()}
-        severityMode="include"
-        onSeverityModeChange={jest.fn()}
-        assigneeFilter={["org-admin-1"]}
-        onAssigneeChange={jest.fn()}
-        assigneeMode="include"
-        onAssigneeModeChange={jest.fn()}
-        tagFilter={[]}
-        onTagChange={jest.fn()}
-        tagMode="include"
-        onTagModeChange={jest.fn()}
-        updatedAfter={DEFAULT_DATE_FILTER}
-        onUpdatedAfterChange={jest.fn()}
-        createdAfter={DEFAULT_DATE_FILTER}
-        onCreatedAfterChange={jest.fn()}
-        includeSubCases={false}
-        onIncludeSubCasesChange={jest.fn()}
-        members={assignees}
-        dropdownFilters={{}}
-        onDropdownFilterChange={jest.fn()}
-        onDropdownModeChange={jest.fn()}
-        onDropdownSortDirectionChange={jest.fn()}
-        layout="columns"
-        onLayoutChange={jest.fn()}
-        visibleColumnIds={[]}
-        onToggleColumn={jest.fn()}
-      />
-    )
+    renderHeader({
+      assigneeFilter: ["org-admin-1"],
+      members: [
+        {
+          user_id: "org-admin-1",
+          first_name: "Alice",
+          last_name: "Admin",
+          email: "alice-admin@example.com",
+        },
+      ],
+    })
 
     expect(screen.getByText("alice-admin@example.com")).toBeInTheDocument()
+  })
+
+  it("still displays a deactivated assignee email in an active filter chip", () => {
+    renderHeader({
+      assigneeFilter: ["deactivated-1"],
+      members: [
+        {
+          user_id: "active-1",
+          first_name: "Alice",
+          last_name: "Active",
+          email: "alice@example.com",
+        },
+      ],
+      fallbackAssignees: [
+        {
+          user_id: "deactivated-1",
+          first_name: "Former",
+          last_name: "Analyst",
+          email: "former@example.com",
+        },
+      ],
+    })
+
+    expect(screen.getByText("former@example.com")).toBeInTheDocument()
   })
 })

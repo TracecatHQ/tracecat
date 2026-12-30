@@ -271,6 +271,8 @@ interface CasesHeaderProps {
   includeSubCases?: boolean
   onIncludeSubCasesChange?: (value: boolean) => void
   members?: WorkspaceAssignee[]
+  /** Assignees present on loaded cases but absent from the active assignable list (e.g. deactivated users). */
+  fallbackAssignees?: WorkspaceAssignee[]
   tags?: CaseTagRead[]
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldDefinitions?: CaseFieldReadMinimal[]
@@ -357,6 +359,7 @@ export function CasesHeader({
   includeSubCases = false,
   onIncludeSubCasesChange,
   members,
+  fallbackAssignees,
   tags,
   dropdownDefinitions,
   fieldDefinitions,
@@ -446,6 +449,36 @@ export function CasesHeader({
       ),
     ]
   }, [members])
+
+  const assigneeChipOptions = useMemo<FilterOption<string>[]>(() => {
+    if (!fallbackAssignees?.length || assigneeFilter.length === 0) {
+      return assigneeOptions
+    }
+    const existingIds = new Set(assigneeOptions.map((option) => option.value))
+    const selectedIds = new Set(assigneeFilter)
+    const extras: FilterOption<string>[] = []
+    for (const member of fallbackAssignees) {
+      if (!selectedIds.has(member.user_id) || existingIds.has(member.user_id)) {
+        continue
+      }
+      const initials = member.email[0].toUpperCase()
+      extras.push({
+        value: member.user_id,
+        label: member.email,
+        renderIcon: () => (
+          <Avatar className="size-5">
+            <AvatarFallback className="text-[10px] font-medium">
+              {initials}
+            </AvatarFallback>
+          </Avatar>
+        ),
+      })
+    }
+    if (extras.length === 0) {
+      return assigneeOptions
+    }
+    return [...assigneeOptions, ...extras]
+  }, [assigneeFilter, assigneeOptions, fallbackAssignees])
 
   const tagOptions = useMemo<FilterOption<string>[]>(() => {
     return (
@@ -778,7 +811,7 @@ export function CasesHeader({
               label="Assignee"
               noun="assignees"
               icon={<UserIcon className="size-3.5 text-muted-foreground" />}
-              options={assigneeOptions}
+              options={assigneeChipOptions}
               value={assigneeFilter}
               onChange={onAssigneeChange}
               mode={assigneeMode}

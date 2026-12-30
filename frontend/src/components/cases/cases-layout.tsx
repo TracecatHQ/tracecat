@@ -435,6 +435,32 @@ export function CasesLayout({
     )
   }, [durationDefinitions])
 
+  const fallbackAssignees = useMemo<WorkspaceAssignee[]>(() => {
+    const knownIds = new Set((members ?? []).map((member) => member.user_id))
+    const byId = new Map<string, WorkspaceAssignee>()
+    const collect = (list: CaseReadMinimal[]) => {
+      for (const item of list) {
+        const assignee = item.assignee
+        if (!assignee || knownIds.has(assignee.id) || byId.has(assignee.id)) {
+          continue
+        }
+        byId.set(assignee.id, {
+          user_id: assignee.id,
+          first_name: assignee.first_name ?? null,
+          last_name: assignee.last_name ?? null,
+          email: assignee.email,
+        })
+      }
+    }
+    collect(cases)
+    if (statusGroupQueries) {
+      for (const group of Object.values(statusGroupQueries)) {
+        if (group) collect(group.cases)
+      }
+    }
+    return Array.from(byId.values())
+  }, [cases, members, statusGroupQueries])
+
   const handleDeleteRequest = useCallback((caseData: CaseReadMinimal) => {
     setCaseToDelete(caseData)
   }, [])
@@ -486,6 +512,7 @@ export function CasesLayout({
     includeSubCases: filters.includeSubCases,
     onIncludeSubCasesChange,
     members,
+    fallbackAssignees,
     tags,
     dropdownDefinitions,
     fieldDefinitions,
