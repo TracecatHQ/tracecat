@@ -255,7 +255,8 @@ function EvalRow({
   const SeverityIcon = severity.icon
   return (
     <TableRow data-overridden={row.overridden}>
-      <TableCell className={cn(cellClass, "max-w-[260px]")}>
+      {/* Takes the width the other columns leave and truncates within it. */}
+      <TableCell className={cn(cellClass, "w-full min-w-[260px] max-w-0")}>
         <Link
           href={`/workspaces/${workspaceId}/cases/${row.case_id}?tab=hypotheses`}
           className="flex items-center gap-2 hover:underline"
@@ -263,7 +264,9 @@ function EvalRow({
           <span className="shrink-0 font-mono text-muted-foreground">
             {row.case_short_id}
           </span>
-          <span className="truncate font-medium">{row.case_summary}</span>
+          <span className="truncate font-medium" title={row.case_summary}>
+            {row.case_summary}
+          </span>
         </Link>
       </TableCell>
       <TableCell className={cellClass}>

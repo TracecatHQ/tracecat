@@ -39,6 +39,7 @@ from tracecat.content_pack.manifest import (
     load_manifest,
     load_response_action_spec,
     pack_dir,
+    shipped_hypothesis_card_level,
     skill_tools,
     validate_manifest,
 )
@@ -3084,6 +3085,8 @@ def test_shipped_hypothesis_cards_cover_every_tactic(
     assert {spec.mitre_tactic for spec in malicious} == set(MitreTactic)
     # Only a person makes a card decisive.
     assert all(spec.level is not EvidenceLevel.DECISIVE for spec in specs)
+    assert shipped_hypothesis_card_level(specs[0].slug) is specs[0].level
+    assert shipped_hypothesis_card_level("tc_no_such_card") is None
     techniques = [spec.mitre_technique for spec in malicious]
     assert len(techniques) == len(set(techniques))
     for spec in malicious:

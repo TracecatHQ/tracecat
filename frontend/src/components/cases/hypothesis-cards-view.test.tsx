@@ -45,7 +45,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   updateCard.mockResolvedValue({})
   mockCards.mockReturnValue({
-    cardsPage: { items: [BUILTIN, CUSTOM], next_cursor: null },
+    cardsPage: { items: [BUILTIN, CUSTOM], next_cursor: null, total: 66 },
     cardsIsLoading: false,
     cardsError: null,
   } as unknown as ReturnType<typeof useHypothesisCards>)

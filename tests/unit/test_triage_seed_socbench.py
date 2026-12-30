@@ -535,7 +535,10 @@ def test_benign_threshold_is_re_derived_from_posteriors(
     stored = evaluate(truths, results)
     at_500 = evaluate(truths, results, benign_threshold_bps=500)
     at_100 = evaluate(truths, results, benign_threshold_bps=100)
-    assert [row.correct for row in at_500.rows] == [row.correct for row in stored.rows]
+    at_engine = evaluate(truths, results, benign_threshold_bps=BENIGN_THRESHOLD_BPS)
+    assert [row.correct for row in at_engine.rows] == [
+        row.correct for row in stored.rows
+    ]
     # a, b, c, d, e are called benign at 500 bps; c is malicious.
     assert (at_500.benign_calls, at_500.benign_misses) == (5, 1)
     assert (at_100.benign_calls, at_100.benign_misses) == (3, 1)

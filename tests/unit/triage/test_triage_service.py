@@ -950,7 +950,8 @@ async def test_funnel_and_eval_metrics(
     funnel = await metrics.get_funnel()
     assert funnel.model_dump() == {
         "cases": 6,
-        "verdict_by_agent": 3,
+        # The undecided case has an engine verdict of unknown, so it is not counted.
+        "verdict_by_agent": 2,
         "auto_closed": 1,
         "needs_review": 1,
         "overridden": 2,

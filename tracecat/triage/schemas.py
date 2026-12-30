@@ -14,6 +14,7 @@ from pydantic import Field, StringConstraints
 
 from tracecat.cases.enums import CaseSeverity, CaseStatus, CaseVerdict
 from tracecat.core.schemas import Schema
+from tracecat.pagination import Page
 from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
 from tracecat.triage.enums import (
     CitationType,
@@ -194,6 +195,12 @@ class HypothesisCardRead(HypothesisCardCreate):
     updated_at: datetime
 
 
+class HypothesisCardPage(Page[HypothesisCardRead]):
+    """A page of cards with the number of cards matching the filters."""
+
+    total: int = Field(default=0)
+
+
 class MitreTacticRead(Schema):
     key: MitreTactic
     id: str
@@ -224,7 +231,7 @@ class TriageFunnelRead(Schema):
 
     cases: int
     verdict_by_agent: int
-    """Cases whose verdict was set by the triage engine."""
+    """Cases the engine decided (not unknown) whose verdict still stands."""
     auto_closed: int
     needs_review: int
     """Triaged cases the engine left undecided or suspicious, still open."""

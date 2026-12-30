@@ -3,6 +3,7 @@
 import {
   type EvidenceLevel,
   type HypothesisCardCreate,
+  type HypothesisCardPage,
   type HypothesisCardRead,
   type HypothesisCardSource,
   type HypothesisCardUpdate,
@@ -13,7 +14,6 @@ import {
   hypothesisCardsUpdateHypothesisCard,
   type MitreCatalogRead,
   type MitreTactic,
-  type Page_HypothesisCardRead_,
 } from "@/client"
 import type { TracecatApiError } from "@/lib/errors"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
@@ -54,7 +54,7 @@ export function useHypothesisCards({
     data: cardsPage,
     isLoading: cardsIsLoading,
     error: cardsError,
-  } = useQuery<Page_HypothesisCardRead_, TracecatApiError>({
+  } = useQuery<HypothesisCardPage, TracecatApiError>({
     queryKey: [
       HYPOTHESIS_CARDS_KEY,
       workspaceId,

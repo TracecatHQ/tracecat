@@ -14,6 +14,7 @@ from tracecat.exceptions import (
 )
 from tracecat.feature_flags.enums import FeatureFlag
 from tracecat.pagination import PageParams
+from tracecat.triage.cards import service as cards_service_module
 from tracecat.triage.cards.service import HypothesisCardService
 from tracecat.triage.enums import (
     EvidenceLevel,
@@ -180,6 +181,11 @@ async def test_list_filters_search_and_pagination(
         "c_maintenance",
     ]
     assert first.has_more is True
+    assert first.total == 4
+    filtered = await service.list_cards(
+        page=PageParams(limit=1), source=HypothesisCardSource.CUSTOM
+    )
+    assert (len(filtered.items), filtered.total) == (1, 3)
     second = await service.list_cards(
         page=PageParams(limit=3, cursor=first.next_cursor)
     )
@@ -270,7 +276,10 @@ async def test_builtin_card_can_only_be_enabled_or_disabled(
 
 
 async def test_builtin_card_level_can_only_move_to_or_from_decisive(
-    service: HypothesisCardService, session: AsyncSession, svc_role: Role
+    service: HypothesisCardService,
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     card = await _builtin(session, svc_role, "tc_builtin")
     shipped = card.level
@@ -286,10 +295,16 @@ async def test_builtin_card_level_can_only_move_to_or_from_decisive(
         card.id, HypothesisCardUpdate(level=EvidenceLevel.DECISIVE)
     )
     assert decisive.level == EvidenceLevel.DECISIVE.value
+    # Leaving decisive restores the shipped level, not the one the update names.
+    monkeypatch.setattr(
+        cards_service_module,
+        "shipped_hypothesis_card_level",
+        lambda slug: EvidenceLevel(shipped) if slug == "tc_builtin" else None,
+    )
     restored = await service.update_card(
         card.id, HypothesisCardUpdate(level=EvidenceLevel.CRITICAL)
     )
-    assert restored.level == EvidenceLevel.CRITICAL.value
+    assert restored.level == shipped
 
 
 async def test_delete_custom_card(service: HypothesisCardService) -> None:

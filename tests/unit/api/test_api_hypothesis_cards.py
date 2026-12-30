@@ -16,7 +16,6 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.pagination import Page
 from tracecat.triage.cards.service import HypothesisCardService
 from tracecat.triage.enums import (
     EvidenceLevel,
@@ -24,7 +23,7 @@ from tracecat.triage.enums import (
     HypothesisKind,
     MitreTactic,
 )
-from tracecat.triage.schemas import HypothesisCardRead
+from tracecat.triage.schemas import HypothesisCardPage, HypothesisCardRead
 
 
 def _card(**overrides: object) -> HypothesisCardRead:
@@ -54,7 +53,9 @@ async def test_list_passes_filters_to_the_service(
     client: TestClient, test_admin_role: Role
 ) -> None:
     card = _card()
-    page = Page(items=[card], next_cursor="next", prev_cursor=None)
+    page = HypothesisCardPage(
+        items=[card], next_cursor="next", prev_cursor=None, total=7
+    )
     with patch.object(
         HypothesisCardService, "list_cards", new_callable=AsyncMock, return_value=page
     ) as list_cards:
@@ -76,6 +77,7 @@ async def test_list_passes_filters_to_the_service(
     body = response.json()
     assert [item["slug"] for item in body["items"]] == ["encoded_powershell"]
     assert body["next_cursor"] == "next"
+    assert body["total"] == 7
     assert list_cards.await_args is not None
     kwargs = list_cards.await_args.kwargs
     assert kwargs["page"].limit == 5

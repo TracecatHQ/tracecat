@@ -140,6 +140,7 @@ export function HypothesisCardsView() {
     useHypothesisCardMutations(workspaceId)
 
   const cards = cardsPage?.items ?? []
+  const totalCards = cardsPage?.total ?? cards.length
   const techniqueNames = new Map(
     (mitreCatalog?.techniques ?? []).map((item) => [item.id, item.name])
   )
@@ -272,8 +273,8 @@ export function HypothesisCardsView() {
     try {
       await updateCard({
         cardId: card.id,
-        // The built-in pack restores its own level the next time it applies.
-        requestBody: { level: decisive ? "decisive" : "critical" },
+        // Leaving decisive restores the shipped level, whatever level is sent.
+        requestBody: { level: decisive ? "decisive" : "medium" },
       })
     } catch {
       toast({
@@ -379,8 +380,8 @@ export function HypothesisCardsView() {
         actions={
           <>
             <ListCount
-              count={cards.length}
-              label={cards.length === 1 ? "hypothesis" : "hypotheses"}
+              count={totalCards}
+              label={totalCards === 1 ? "hypothesis" : "hypotheses"}
             />
             <ListPagination
               hasPreviousPage={cursors.length > 1}

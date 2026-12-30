@@ -53,6 +53,26 @@ describe("TriageFunnel", () => {
     expect(screen.getByText("60 need review")).toBeInTheDocument()
   })
 
+  it("uses the singular for one case needing review", () => {
+    setSettings("preset-1")
+    mockFunnel.mockReturnValue({
+      funnel: {
+        cases: 3,
+        verdict_by_agent: 2,
+        auto_closed: 1,
+        needs_review: 1,
+        overridden: 0,
+      },
+    } as ReturnType<typeof useCaseTriageFunnel>)
+    render(
+      <TriageFunnel
+        workspaceId="ws-1"
+        createdFilter={{ type: "preset", value: null }}
+      />
+    )
+    expect(screen.getByText("1 needs review")).toBeInTheDocument()
+  })
+
   it("is hidden and does not load when no triage agent is selected", () => {
     setSettings(null)
     render(

@@ -93,7 +93,7 @@ export function TriageFunnel({
     {
       label: "Auto-closed",
       value: funnel.auto_closed,
-      detail: `${funnel.needs_review} need review`,
+      detail: `${funnel.needs_review} ${funnel.needs_review === 1 ? "needs" : "need"} review`,
     },
   ]
   const heights = stages.map((stage) =>

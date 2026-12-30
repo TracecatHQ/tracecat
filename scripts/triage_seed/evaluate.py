@@ -58,9 +58,9 @@ def main() -> int:
         "--benign-threshold-bps",
         type=int,
         nargs="+",
-        default=[100, BENIGN_THRESHOLD_BPS],
+        default=sorted({100, 500, BENIGN_THRESHOLD_BPS}),
         help="Re-derive verdicts from the stored posteriors at these benign "
-        "thresholds (default: 100 and the engine's)",
+        "thresholds (default: 100, 500 and the engine's)",
     )
     args = parser.parse_args()
 

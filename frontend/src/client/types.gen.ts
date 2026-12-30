@@ -9766,6 +9766,22 @@ export type HypothesisCardCreate = {
   reference?: string | null
 }
 
+/**
+ * A page of cards with the number of cards matching the filters.
+ */
+export type HypothesisCardPage = {
+  items: Array<HypothesisCardRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+  total?: number
+}
+
 export type HypothesisCardRead = {
   slug: string
   title: string
@@ -12234,18 +12250,6 @@ export type Page_ExternalGroupRead_ = {
 
 export type Page_GitTagInfo_ = {
   items: Array<GitTagInfo>
-  /**
-   * Next-page cursor
-   */
-  next_cursor?: string | null
-  /**
-   * Previous-page cursor
-   */
-  prev_cursor?: string | null
-}
-
-export type Page_HypothesisCardRead_ = {
-  items: Array<HypothesisCardRead>
   /**
    * Next-page cursor
    */
@@ -24565,8 +24569,7 @@ export type HypothesisCardsListHypothesisCardsData = {
   workspaceId: string
 }
 
-export type HypothesisCardsListHypothesisCardsResponse =
-  Page_HypothesisCardRead_
+export type HypothesisCardsListHypothesisCardsResponse = HypothesisCardPage
 
 export type HypothesisCardsCreateHypothesisCardData = {
   requestBody: HypothesisCardCreate
@@ -33767,7 +33770,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: Page_HypothesisCardRead_
+        200: HypothesisCardPage
         /**
          * Validation Error
          */

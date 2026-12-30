@@ -11977,7 +11977,7 @@ export const graphPreviewAutoLayout = (
  * @param data.level
  * @param data.enabled
  * @param data.source
- * @returns Page_HypothesisCardRead_ Successful Response
+ * @returns HypothesisCardPage Successful Response
  * @throws ApiError
  */
 export const hypothesisCardsListHypothesisCards = (

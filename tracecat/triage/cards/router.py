@@ -14,13 +14,14 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.pagination import Page, PageParams, PaginationError
+from tracecat.pagination import PageParams, PaginationError
 from tracecat.triage.cards.service import HypothesisCardService
 from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
 from tracecat.triage.enums import EvidenceLevel, HypothesisCardSource, MitreTactic
 from tracecat.triage.mitre import list_mitre_catalog
 from tracecat.triage.schemas import (
     HypothesisCardCreate,
+    HypothesisCardPage,
     HypothesisCardRead,
     HypothesisCardUpdate,
     MitreCatalogRead,
@@ -36,7 +37,7 @@ def _conflict(e: TracecatConflictError) -> HTTPException:
     )
 
 
-@router.get("", response_model=Page[HypothesisCardRead])
+@router.get("", response_model=HypothesisCardPage)
 @require_scope("case:read")
 async def list_hypothesis_cards(
     role: WorkspaceActorRouteRole,
@@ -58,7 +59,7 @@ async def list_hypothesis_cards(
     level: Annotated[EvidenceLevel | None, Query()] = None,
     enabled: Annotated[bool | None, Query()] = None,
     source: Annotated[HypothesisCardSource | None, Query()] = None,
-) -> Page[HypothesisCardRead]:
+) -> HypothesisCardPage:
     """List the workspace's known-hypothesis cards."""
     try:
         return await HypothesisCardService(session, role=role).list_cards(

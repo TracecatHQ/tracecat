@@ -30516,6 +30516,51 @@ export const $HypothesisCardCreate = {
   title: "HypothesisCardCreate",
 } as const
 
+export const $HypothesisCardPage = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/HypothesisCardRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+    total: {
+      type: "integer",
+      title: "Total",
+      default: 0,
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "HypothesisCardPage",
+  description: "A page of cards with the number of cards matching the filters.",
+} as const
+
 export const $HypothesisCardRead = {
   properties: {
     slug: {
@@ -38778,45 +38823,6 @@ export const $Page_GitTagInfo_ = {
   type: "object",
   required: ["items"],
   title: "Page[GitTagInfo]",
-} as const
-
-export const $Page_HypothesisCardRead_ = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/HypothesisCardRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-      description: "Next-page cursor",
-    },
-    prev_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Prev Cursor",
-      description: "Previous-page cursor",
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "Page[HypothesisCardRead]",
 } as const
 
 export const $Page_ManagedReferenceMatchItem_ = {

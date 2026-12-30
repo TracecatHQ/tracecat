@@ -24,6 +24,7 @@ from tracecat.content_pack.types import (
 )
 from tracecat.exceptions import TracecatValidationError
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.triage.enums import EvidenceLevel
 from tracecat.triage.mitre import validate_mitre
 from tracecat.triage.schemas import HypothesisCardCreate
 from tracecat.workspace_sync.schemas import (
@@ -147,6 +148,18 @@ def load_hypothesis_card_spec(card: ContentPackHypothesisCard) -> HypothesisCard
             f"hypothesis card {card.slug!r}: YAML root must be a mapping"
         )
     return HypothesisCardCreate.model_validate(raw)
+
+
+def shipped_hypothesis_card_level(slug: str) -> EvidenceLevel | None:
+    """The level the pack ships for a built-in card, or None if it has no such card."""
+    try:
+        manifest = load_manifest()
+    except ContentPackManifestError:
+        return None
+    for card in manifest.hypothesis_cards:
+        if card.slug == slug:
+            return load_hypothesis_card_spec(card).level
+    return None
 
 
 def response_action_yaml_path(response_action: ContentPackResponseAction) -> Path:

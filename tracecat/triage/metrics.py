@@ -137,7 +137,17 @@ class TriageMetricsService(BaseWorkspaceService):
     async def get_funnel(
         self, *, start: datetime | None = None, end: datetime | None = None
     ) -> TriageFunnelRead:
-        """Count the cases created in ``[start, end)`` at each funnel stage."""
+        """Count the cases created in ``[start, end)`` at each funnel stage.
+
+        - ``cases``: every case created in the range, triaged or not.
+        - ``verdict_by_agent``: the engine decided (any verdict but unknown),
+          no analyst has overridden it, and it is still the case's verdict.
+        - ``auto_closed``: an auto-close rule closed the case.
+        - ``needs_review``: the engine left it unknown or suspicious, no
+          analyst has overridden it, and the case is still open.
+        - ``overridden``: an analyst changed the verdict after the engine
+          first scored the case, and that is still the latest change.
+        """
         analyst = analyst_verdicts(self.workspace_id)
         scored = CaseTriage.engine_verdict.is_not(None)
         overridden = sa.and_(scored, analyst.c.case_id.is_not(None))
@@ -147,6 +157,7 @@ class TriageMetricsService(BaseWorkspaceService):
                 _count(
                     sa.and_(
                         scored,
+                        CaseTriage.engine_verdict != VERDICT_UNDECIDED.value,
                         sa.not_(overridden),
                         _final_verdict() == CaseTriage.engine_verdict,
                     )

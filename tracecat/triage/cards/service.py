@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tracecat.content_pack.constants import BUILTIN_NAME_PREFIX
 from tracecat.content_pack.flag import content_pack_enabled
+from tracecat.content_pack.manifest import shipped_hypothesis_card_level
 from tracecat.db.models import HypothesisCard
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -22,7 +23,7 @@ from tracecat.managed_resources.guard import (
     hold_for_customer_write,
     refresh_for_customer_write,
 )
-from tracecat.pagination import Page, PageParams, paginate
+from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.enums import (
     EvidenceLevel,
@@ -32,6 +33,7 @@ from tracecat.triage.enums import (
 from tracecat.triage.mitre import validate_mitre
 from tracecat.triage.schemas import (
     HypothesisCardCreate,
+    HypothesisCardPage,
     HypothesisCardRead,
     HypothesisCardUpdate,
 )
@@ -59,11 +61,11 @@ class HypothesisCardService(BaseWorkspaceService):
         level: EvidenceLevel | None = None,
         enabled: bool | None = None,
         source: HypothesisCardSource | None = None,
-    ) -> Page[HypothesisCardRead]:
+    ) -> HypothesisCardPage:
         """List the workspace's cards by slug, one page at a time.
 
         ``search`` is a full-text search over the title and description; every
-        word must match.
+        word must match. ``total`` counts every card matching the filters.
         """
         statement = select(HypothesisCard).where(
             HypothesisCard.workspace_id == self.workspace_id
@@ -88,16 +90,20 @@ class HypothesisCardService(BaseWorkspaceService):
                     sa.func.plainto_tsquery("pg_catalog.simple", term)
                 )
             )
+        total = await self.session.scalar(
+            select(sa.func.count()).select_from(statement.subquery())
+        )
         rows = await paginate(
             self.session,
             statement,
             page=page,
             order_by=(HypothesisCard.slug.asc(), HypothesisCard.id.asc()),
         )
-        return Page(
+        return HypothesisCardPage(
             items=[HypothesisCardRead.model_validate(card) for card in rows.items],
             next_cursor=rows.next_cursor,
             prev_cursor=rows.prev_cursor,
+            total=total or 0,
         )
 
     async def get_card(self, identifier: uuid.UUID | str) -> HypothesisCard:
@@ -187,7 +193,8 @@ class HypothesisCardService(BaseWorkspaceService):
         """Update a card.
 
         A built-in card can only be enabled or disabled, or have its level
-        moved to or from decisive.
+        moved to or from decisive. Moving it from decisive restores the level
+        the content pack ships, whatever level the update names.
 
         Raises:
             TracecatNotFoundError: No such card in this workspace.
@@ -211,6 +218,14 @@ class HypothesisCardService(BaseWorkspaceService):
                 "have their level set to or from decisive",
                 detail={"code": "hypothesis_card_builtin", "fields": locked},
             )
+        if (
+            card.source == HypothesisCardSource.BUILTIN.value
+            and card.level == decisive
+            and updates.get("level", decisive) != decisive
+            and (shipped := shipped_hypothesis_card_level(card.slug)) is not None
+        ):
+            # Leaving decisive puts a built-in card back on the pack's level.
+            updates["level"] = shipped.value
         nullable = {"mitre_tactic", "mitre_technique", "log_source", "reference"}
         if nulled := sorted(
             name
