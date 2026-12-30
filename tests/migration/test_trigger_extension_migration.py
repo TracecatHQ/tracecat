@@ -98,9 +98,15 @@ def _only_touched_tables(
     return type_ != "table" or name in TOUCHED_TABLES
 
 
-# ``trigger_emission_receipt`` indexes added by later revisions (d47282d4c0a0),
-# so revision 3c1877c71824's schema differs from the current models there.
-_LATER_INDEXES = frozenset({"ix_trigger_emission_receipt_created_at"})
+# ``trigger_emission_receipt`` indexes added by later revisions
+# (d47282d4c0a0, c4b8e2f19a37), so revision 3c1877c71824's schema differs from
+# the current models there.
+_LATER_INDEXES = frozenset(
+    {
+        "ix_trigger_emission_receipt_created_at",
+        "ix_trigger_emission_receipt_workspace_trigger_created_at",
+    }
+)
 
 
 def _changed_later(diff: Any) -> bool:
