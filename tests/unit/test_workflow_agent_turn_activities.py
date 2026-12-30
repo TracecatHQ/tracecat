@@ -40,7 +40,6 @@ from tracecat.agent.backends.types import (
 from tracecat.agent.mcp.stdio_probe_types import StdioMCPProbeResult
 from tracecat.agent.mcp.stdio_runner import StdioMCPServer
 from tracecat.agent.parsers import resolve_agent_output
-from tracecat.agent.preset.activities import CustomModelProviderConfigResult
 from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.types import AgentSessionEntity, PreparedAgentTurn
@@ -61,7 +60,13 @@ from tracecat.agent.workflow_turns.schemas import (
 )
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession
-from tracecat.exceptions import EntitlementRequired, TracecatConflictError
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    EntitlementRequired,
+    TracecatConflictError,
+)
+from tracecat.runtime.errors import RuntimeErrorKind
+from tracecat.temporal.errors import extract_error_classification
 
 ACTIVITIES = "tracecat.agent.workflow_turns.activities"
 
@@ -232,6 +237,10 @@ def _service(
     )
 
 
+# Credential checks resolve through the shared stub.
+pytestmark = pytest.mark.usefixtures("provider_credentials")
+
+
 @contextlib.contextmanager
 def _activity_env(service: SimpleNamespace, *, selected: str) -> Iterator[AsyncMock]:
     @contextlib.asynccontextmanager
@@ -324,7 +333,7 @@ async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
     assert created.entity_id == args.entity_id
     service.prepare_auto_title.assert_not_awaited()
     # The turn runs on the action's configuration, not the session's.
-    assert service.prepare_new_turn.await_args.kwargs["config"] is (
+    assert service.prepare_new_turn.await_args.kwargs["config"] == (
         args.agent_args.config
     )
 
@@ -572,13 +581,14 @@ async def test_preset_action_layers_its_overrides_on_the_preset() -> None:
         tool_tunnels={"core.http_request": "tunnel-a", "core.script": "tunnel-b"},
     )
 
-    @contextlib.asynccontextmanager
-    async def with_preset_config(**kwargs: Any) -> AsyncIterator[AgentConfig]:
+    async def resolve_agent_preset_config(**kwargs: Any) -> AgentConfig:
         assert kwargs["slug"] == "triage"
         assert kwargs["prune_tool_tunnels"] is False
-        yield preset_config
+        return preset_config
 
-    agents = Mock(with_preset_config=with_preset_config)
+    presets = Mock(
+        resolve_agent_preset_config=AsyncMock(side_effect=resolve_agent_preset_config)
+    )
     args = _args(
         preset_slug="triage",
         config=AgentConfig(
@@ -590,7 +600,7 @@ async def test_preset_action_layers_its_overrides_on_the_preset() -> None:
     )
     with (
         _activity_env(service, selected="external"),
-        patch(f"{ACTIVITIES}.AgentManagementService", return_value=agents),
+        patch(f"{ACTIVITIES}.AgentPresetService", return_value=presets),
     ):
         await _prepare(args)
 
@@ -765,7 +775,9 @@ async def test_busy_session_fails_the_action_without_retry() -> None:
 
 
 @pytest.mark.anyio
-async def test_gateway_provider_uses_the_organizations_endpoint() -> None:
+async def test_gateway_provider_uses_the_organizations_endpoint(
+    provider_credentials: AsyncMock,
+) -> None:
     """A gateway provider uses the organization's endpoint, as on the built-in
     path, so an action's base URL cannot redirect that provider's key. Other
     providers keep the action's base URL on both paths."""
@@ -779,25 +791,76 @@ async def test_gateway_provider_uses_the_organizations_endpoint() -> None:
             base_url="https://elsewhere.invalid",
         )
     )
-    resolve = AsyncMock(
-        return_value=CustomModelProviderConfigResult(
-            base_url="https://gateway.internal.invalid",
-            passthrough=True,
-            model_name="org-model",
-        )
-    )
-    with (
-        _activity_env(service, selected="external"),
-        patch(f"{ACTIVITIES}.resolve_custom_model_provider_config_activity", resolve),
-    ):
+    provider_credentials.return_value = {
+        "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://gateway.internal.invalid",
+        "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+        "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "org-model",
+    }
+    with _activity_env(service, selected="external"):
         await _prepare(args)
-    resolve.assert_awaited_once_with(
-        args.role, catalog_id, False, "custom-model-provider"
+    provider_credentials.assert_awaited_once_with(
+        "custom-model-provider",
+        preset_id=None,
+        catalog_id=catalog_id,
+        preset_run=False,
     )
     config = service.prepare_new_turn.await_args.kwargs["config"]
     assert config.base_url == "https://gateway.internal.invalid"
     assert config.passthrough is True
     assert config.model_name == "org-model"
+
+
+@pytest.mark.anyio
+async def test_inline_config_preflights_its_preset_provider_key(
+    provider_credentials: AsyncMock,
+) -> None:
+    service = _service()
+    catalog_id, preset_id = uuid.uuid4(), uuid.uuid4()
+    args = _args(
+        config=AgentConfig(
+            model_name="gpt-5",
+            model_provider="openai",
+            catalog_id=catalog_id,
+            preset_id=preset_id,
+        )
+    )
+    provider_credentials.side_effect = AgentProviderCredentialsNotFoundError(
+        "No credentials."
+    )
+    with (
+        _activity_env(service, selected="external"),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await _prepare(args)
+
+    provider_credentials.assert_awaited_once_with(
+        "openai", preset_id=preset_id, catalog_id=catalog_id, preset_run=False
+    )
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.kind is RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING
+    service.prepare_new_turn.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_legacy_inline_config_preflights_the_run_preset_key(
+    provider_credentials: AsyncMock,
+) -> None:
+    """Inline configs built before named keys take the run's preset, as the workflow does."""
+    service = _service()
+    run_preset_id = uuid.uuid4()
+    args = _args().model_copy(update={"agent_preset_id": run_preset_id})
+    provider_credentials.side_effect = AgentProviderCredentialsNotFoundError(
+        "No credentials."
+    )
+    with (
+        _activity_env(service, selected="external"),
+        pytest.raises(ApplicationError),
+    ):
+        await _prepare(args)
+
+    assert provider_credentials.await_args is not None
+    assert provider_credentials.await_args.kwargs["preset_id"] == run_preset_id
 
 
 @pytest.mark.anyio

@@ -7,6 +7,7 @@ import traceback
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import get_args
 
 import httpx
@@ -29,12 +30,14 @@ from tests.unit.federation.conftest import (
     WORKSPACE_ID,
     decode_assertion,
     gateway_role,
+    resolved_credentials,
 )
 from tracecat import config as tracecat_config
 from tracecat.agent.exceptions import FederationSigningKeyError
 from tracecat.agent.federation import cli, internal_router, issuer, keyring, keys
 from tracecat.agent.federation.router import router
 from tracecat.agent.federation.schemas import FEDERATED_CREDENTIALS_PATH
+from tracecat.agent.provider.types import ResolvedProviderCredentials
 from tracecat.api import app as api_app
 from tracecat.auth.dependencies import OrgUserRole, ServiceRole
 from tracecat.auth.types import Role
@@ -281,18 +284,20 @@ async def test_federation_routes_return_typed_503_without_hitting_generic_handle
 
     monkeypatch.setattr(api_app, "generic_exception_handler", _fail_generic)
 
-    class _CatalogService:
-        async def get_catalog_credentials(
-            self, _: uuid.UUID, *, expected_provider: str | None = None
-        ) -> dict[str, str]:
-            return dict(OPENAI_FEDERATED)
+    async def _resolve(
+        _session: object, *, provider: str, **_: object
+    ) -> ResolvedProviderCredentials:
+        return resolved_credentials(provider, OPENAI_FEDERATED)
 
     @asynccontextmanager
-    async def _with_session(**_: object) -> AsyncIterator[_CatalogService]:
-        yield _CatalogService()
+    async def _with_session(**_: object) -> AsyncIterator[SimpleNamespace]:
+        yield SimpleNamespace(session=None)
 
     monkeypatch.setattr(
         internal_router.AgentManagementService, "with_session", _with_session
+    )
+    monkeypatch.setattr(
+        internal_router.resolution, "resolve_provider_credentials", _resolve
     )
 
     app = api_app.create_app()

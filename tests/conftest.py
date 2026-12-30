@@ -13,7 +13,7 @@ from collections.abc import AsyncGenerator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from dotenv import dotenv_values, load_dotenv
 
@@ -45,6 +45,10 @@ from temporalio.worker import Worker
 from tests.database import TEST_DB_CONFIG
 from tests.support.executor_backend import TestBackend
 from tracecat import config
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import (
     ADMIN_SCOPES,
@@ -2372,3 +2376,33 @@ async def mock_agent_session(session: AsyncSession, svc_role: Role):
     await session.commit()
     await session.refresh(agent_session)
     return agent_session
+
+
+@pytest.fixture
+def provider_credentials(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Resolve every run's provider credentials to what the returned mock gives.
+
+    The mock gets ``(provider, **kwargs)`` and returns the values, or a whole
+    ``ResolvedProviderCredentials``. Tests of resolution itself seed Postgres.
+    """
+    values = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+
+    async def resolve(
+        _session: object, *, role: Role, provider: str | None, **kwargs: Any
+    ) -> ResolvedProviderCredentials:
+        del role
+        kwargs.pop("checks", None)
+        resolved = await values(provider, **kwargs)
+        if isinstance(resolved, ResolvedProviderCredentials):
+            return resolved
+        return ResolvedProviderCredentials(
+            source=ProviderCredentialSource.ORG_DEFAULT,
+            provider=provider or "",
+            values=resolved,
+            catalog_id=kwargs.get("catalog_id"),
+        )
+
+    monkeypatch.setattr(
+        "tracecat.agent.provider_key.resolution.resolve_provider_credentials", resolve
+    )
+    return values

@@ -25,6 +25,9 @@ from tracecat.agent.exceptions import (
 )
 from tracecat.agent.federation import exchange as exchange_module
 from tracecat.agent.federation import issuer, keys
+from tracecat.agent.provider.types import ResolvedProviderCredentials
+from tracecat.agent.provider_key.resolution import resolve_provider_credentials
+from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.schemas import (
     JwksPasteFormat,
     ModelCredentialCreate,
@@ -428,7 +431,21 @@ async def test_switching_direct_provider_to_workload_identity_reads_live_secret(
 
     await session.refresh(row)
     assert row.encrypted_config is None
-    assert await service.get_catalog_credentials(row.id) == federated
+
+    async def resolve(provider: str) -> ResolvedProviderCredentials:
+        return await resolve_provider_credentials(
+            service.session,
+            role=service.role,
+            provider=provider,
+            preset_id=None,
+            catalog_id=row.id,
+            checks=CredentialChecks(),
+        )
+
+    resolved = await resolve(provider)
+    assert (resolved.provider, resolved.values) == (provider, federated)
+    # The row's provider wins; the internal router rejects the mismatch.
+    assert (await resolve("azure_ai")).provider == provider
 
 
 @pytest.mark.anyio

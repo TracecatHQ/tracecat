@@ -64,6 +64,10 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.otel_config import ResolvedAgentOtelConfig
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.runtime.claude_code.broker import (
     ClaudeRuntimeBroker,
     ClaudeTurnRequest,
@@ -87,7 +91,10 @@ from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
-from tracecat.exceptions import TracecatAuthorizationError
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    TracecatAuthorizationError,
+)
 from tracecat.executor.enums import ExecutorBackendType
 from tracecat.observability.types import PlatformErrorCapture
 from tracecat.runtime.errors import (
@@ -973,29 +980,37 @@ class _FakeCompressedMCPUnixSocketProxy:
         await writer.wait_closed()
 
 
-class _FakeAgentManagementService:
-    async def get_catalog_credentials(self, _catalog_id: uuid.UUID) -> dict[str, str]:
-        return {"CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test"}
-
-    async def get_runtime_provider_credentials(
-        self,
-        _provider: str,
-    ) -> dict[str, str]:
-        return {"CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test"}
-
-    async def get_workspace_provider_credentials(
-        self,
-        _provider: str,
-    ) -> dict[str, str]:
-        return {"CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test"}
+_CHILD_CATALOG_ID = uuid.uuid4()
 
 
-def _patch_agent_management_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+async def _route_credentials(
+    _provider: str, *, catalog_id: uuid.UUID | None = None, **_: object
+) -> dict[str, str]:
+    # Each route's credentials configure the endpoint its preparation resolved.
+    base_url = (
+        "https://child-litellm.example/v1"
+        if catalog_id == _CHILD_CATALOG_ID
+        else "https://customer-litellm.example/v1"
+    )
+    return {
+        "CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test",
+        "CUSTOM_MODEL_PROVIDER_BASE_URL": base_url,
+        "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+    }
+
+
+@pytest.fixture(autouse=True)
+def route_credentials(provider_credentials: AsyncMock) -> AsyncMock:
+    provider_credentials.side_effect = _route_credentials
+    return provider_credentials
+
+
+def _patch_agent_management_session(monkeypatch: pytest.MonkeyPatch) -> None:
     @contextlib.asynccontextmanager
     async def fake_agent_management_context(
         _role: Role,
-    ) -> AsyncIterator[_FakeAgentManagementService]:
-        yield _FakeAgentManagementService()
+    ) -> AsyncIterator[SimpleNamespace]:
+        yield SimpleNamespace(session=None, role=None)
 
     monkeypatch.setattr(
         AgentManagementService,
@@ -1179,7 +1194,7 @@ async def _run_full_claude_harness_runtime_case(
     scripted_bash_command: str | None = None,
     scripted_bash_ready: asyncio.Event | None = None,
 ) -> None:
-    _patch_agent_management_credentials(monkeypatch)
+    _patch_agent_management_session(monkeypatch)
     _FakeLLMSocketProxy.instances.clear()
     broker = ClaudeRuntimeBroker()
     await broker.start()
@@ -1472,7 +1487,7 @@ async def _run_mcp_compression_initialize_case(
     tmp_path: Path,
     expect_success: bool,
 ) -> AgentExecutorResult:
-    _patch_agent_management_credentials(monkeypatch)
+    _patch_agent_management_session(monkeypatch)
     _FakeLLMSocketProxy.instances.clear()
     broker = ClaudeRuntimeBroker()
     await broker.start()
@@ -2559,7 +2574,7 @@ async def test_run_agent_activity_with_fake_litellm_provider_spawns_runtime_in_e
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _patch_agent_management_credentials(monkeypatch)
+    _patch_agent_management_session(monkeypatch)
     _FakeLLMSocketProxy.instances.clear()
     _FakeRuntimeConnectingTransport.instances.clear()
     broker = ClaudeRuntimeBroker()
@@ -2670,7 +2685,7 @@ async def _run_attached_skills_visible_case(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _patch_agent_management_credentials(monkeypatch)
+    _patch_agent_management_session(monkeypatch)
     _FakeLLMSocketProxy.instances.clear()
     _FakeRuntimeReadingTransport.instances.clear()
     _FakeRuntimeReadingTransport.messages.clear()
@@ -2833,7 +2848,7 @@ async def _run_duckdb_cli_available_case(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _patch_agent_management_credentials(monkeypatch)
+    _patch_agent_management_session(monkeypatch)
     _FakeLLMSocketProxy.instances.clear()
     _FakeRuntimeReadingDuckDBTransport.instances.clear()
     _FakeRuntimeReadingDuckDBTransport.messages.clear()
@@ -3246,34 +3261,38 @@ async def test_executor_classifies_passthrough_without_base_url_as_platform(
 
 
 @pytest.mark.anyio
-async def test_executor_classifies_revoked_passthrough_catalog_as_invalid_config(
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (
+            TracecatAuthorizationError("catalog access revoked"),
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            AgentProviderCredentialsNotFoundError("The bound key cannot be read."),
+            RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING,
+        ),
+    ],
+)
+async def test_executor_classifies_passthrough_credential_failures(
+    route_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    error: Exception,
+    kind: RuntimeErrorKind,
 ) -> None:
-    catalog_id = uuid.uuid4()
+    revoked_catalog_id = uuid.uuid4()
     valid_input = _make_passthrough_executor_input(enable_internet_access=False)
     executor_input = valid_input.model_copy(
-        update={"config": replace(valid_input.config, catalog_id=catalog_id)}
+        update={"config": replace(valid_input.config, catalog_id=revoked_catalog_id)}
     )
 
-    class _RevokedCatalogService(_FakeAgentManagementService):
-        async def get_catalog_credentials(
-            self, requested_catalog_id: uuid.UUID
-        ) -> dict[str, str]:  # ty: ignore[lost-keyword-for-regular-parameter]
-            assert requested_catalog_id == catalog_id
-            raise TracecatAuthorizationError("catalog access revoked")
+    async def _fail(_provider: str, **kwargs: object) -> dict[str, str]:
+        assert kwargs["catalog_id"] == revoked_catalog_id
+        raise error
 
-    @contextlib.asynccontextmanager
-    async def fake_agent_management_context(
-        _role: Role,
-    ) -> AsyncIterator[_RevokedCatalogService]:
-        yield _RevokedCatalogService()
-
-    monkeypatch.setattr(
-        AgentManagementService,
-        "with_session",
-        fake_agent_management_context,
-    )
+    _patch_agent_management_session(monkeypatch)
+    route_credentials.side_effect = _fail
 
     result = await _run_executor_through_route_materialization(
         executor_input=executor_input,
@@ -3284,7 +3303,7 @@ async def test_executor_classifies_revoked_passthrough_catalog_as_invalid_config
     assert result.success is False
     assert result.classification is not None
     assert result.classification.owner is RuntimeErrorOwner.USER
-    assert result.classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert result.classification.kind is kind
     assert result.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert "catalog access revoked" not in result.classification.message
 
@@ -3424,7 +3443,7 @@ async def test_executor_keeps_direct_passthrough_available_for_root_with_subagen
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _patch_agent_management_credentials(monkeypatch)
+    _patch_agent_management_session(monkeypatch)
     subagent = SandboxSubagentConfig(
         alias="analyst",
         description="Use for enrichment analysis.",
@@ -3463,7 +3482,7 @@ async def test_executor_routes_passthrough_subagent_by_its_own_model_config(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _patch_agent_management_credentials(monkeypatch)
+    _patch_agent_management_session(monkeypatch)
     subagent = SandboxSubagentConfig(
         alias="analyst",
         description="Use for enrichment analysis.",
@@ -3471,6 +3490,7 @@ async def test_executor_routes_passthrough_subagent_by_its_own_model_config(
         config=SandboxAgentConfig(
             model_name="child-alias",
             model_provider="custom-model-provider",
+            catalog_id=_CHILD_CATALOG_ID,
             base_url="https://child-litellm.example/v1",
             passthrough=True,
         ),
@@ -3499,6 +3519,7 @@ async def test_executor_routes_passthrough_subagent_by_its_own_model_config(
             base_url="https://child-litellm.example",
             model_provider="custom-model-provider",
             upstream_model_name="child-alias",
+            catalog_id=_CHILD_CATALOG_ID,
             authorization="Bearer sk-test",
         ),
     }
@@ -3702,7 +3723,23 @@ async def test_sandbox_shim_starts_bridge_and_sets_child_base_url(
     assert "TRACECAT__AGENT_OTEL_AUTH_TOKEN" not in child_env
 
 
+async def _resolve_route_credentials(
+    _session: object, *, provider: str | None, **kwargs: Any
+) -> ResolvedProviderCredentials:
+    return ResolvedProviderCredentials(
+        source=ProviderCredentialSource.ORG_DEFAULT,
+        provider=provider or "",
+        values=await _route_credentials(provider or "", **kwargs),
+        catalog_id=kwargs.get("catalog_id"),
+    )
+
+
 if __name__ == "__main__":
+    # Outside pytest the shared credential fixture is absent.
+    pytest.MonkeyPatch().setattr(
+        "tracecat.agent.provider_key.resolution.resolve_provider_credentials",
+        _resolve_route_credentials,
+    )
     if sys.argv[1:] == ["--run-nsjail-cgroup-smoke"]:
         _run_nsjail_cgroup_smoke_from_cli()
     elif sys.argv[1:] == ["--run-nsjail-harness-smoke"]:

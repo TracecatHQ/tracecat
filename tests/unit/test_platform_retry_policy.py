@@ -450,19 +450,19 @@ async def test_prepare_agent_run_activity_classifies_malformed_vertex_token_uri_
         async def __aexit__(self, *_args: object) -> None:
             return None
 
-    def _trigger_vertex_refresh(*_args: object, **_kwargs: object) -> object:
+    async def _trigger_vertex_refresh(*_args: object, **_kwargs: object) -> object:
         _refresh_vertex_token(blob)
         raise AssertionError("expected _refresh_vertex_token to fail")
 
-    mgmt_service = SimpleNamespace(
+    preset_service = SimpleNamespace(
         session=object(),
-        with_preset_config=_trigger_vertex_refresh,
+        resolve_agent_preset_config=_trigger_vertex_refresh,
     )
 
     with (
         patch(
-            "tracecat.agent.preset.activities.AgentManagementService.with_session",
-            return_value=_AsyncContext(mgmt_service),
+            "tracecat.agent.preset.activities.AgentPresetService.with_session",
+            return_value=_AsyncContext(preset_service),
         ),
         pytest.raises(ApplicationError) as exc_info,
     ):

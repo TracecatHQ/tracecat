@@ -21,7 +21,14 @@ from typing import Any, Literal
 
 import jwt
 from jwt import PyJWTError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    computed_field,
+    field_validator,
+)
 
 from tracecat import config
 from tracecat.agent.mcp.utils import canonical_mcp_tool_name
@@ -347,6 +354,12 @@ class LLMRouteClaim(BaseModel):
     agent_preset: AgentPresetVersionRef | None = None
     """A subagent route's preset, which its calls' usage is recorded against."""
 
+    @computed_field
+    @property
+    def preset_id(self) -> uuid.UUID | None:
+        """Preset whose bound provider key this route resolves first."""
+        return self.agent_preset.preset_id if self.agent_preset else None
+
 
 class LLMTokenClaims(BaseModel):
     """Claims extracted from a verified LLM token.
@@ -374,11 +387,9 @@ class LLMTokenClaims(BaseModel):
     catalog_id: uuid.UUID | None = Field(
         default=None,
         description=(
-            "Catalog row backing this request. When set, the gateway loads "
-            "credentials (and the invocation target for cloud/custom "
-            "providers) from ``agent_catalog.encrypted_config`` instead of "
-            "the legacy ``agent-{provider}-credentials`` secret. Null for "
-            "direct-provider platform rows and for legacy-replay tokens."
+            "Catalog row backing this request. Only with one may the gateway "
+            "fall back to the organization's credentials. Null for legacy "
+            "no-catalog runs, which never use them."
         ),
     )
     use_workspace_credentials: bool = Field(
@@ -392,6 +403,10 @@ class LLMTokenClaims(BaseModel):
     base_url: str | None = Field(
         default=None,
         description="Optional provider base URL override from the agent config/preset",
+    )
+    preset_id: uuid.UUID | None = Field(
+        default=None,
+        description="Preset whose bound provider key is resolved before the workspace key.",
     )
 
     # Model settings - passed through to LLM provider as-is
@@ -418,6 +433,7 @@ def mint_llm_token(
     base_url: str | None = None,
     model_settings: dict[str, Any] | None = None,
     use_workspace_credentials: bool = False,
+    preset_id: uuid.UUID | None = None,
     routes: dict[str, LLMRouteClaim] | None = None,
     usage: LLMUsageClaim,
     ttl_seconds: int | None = None,
@@ -442,6 +458,7 @@ def mint_llm_token(
             reasoning_effort, etc.) passed through to LLM provider
         use_workspace_credentials: Legacy credential scope for no-catalog tokens
         usage: Usage ledger attribution for the token's calls
+        preset_id: Preset whose bound provider key is resolved first
         ttl_seconds: Token TTL in seconds (defaults to the agent sandbox timeout
             plus a small buffer so the token outlives one full turn)
 
@@ -469,6 +486,7 @@ def mint_llm_token(
         "base_url": base_url,
         "model_settings": model_settings or {},
         "use_workspace_credentials": use_workspace_credentials,
+        "preset_id": str(preset_id) if preset_id is not None else None,
     }
     if routes:
         payload["routes"] = {

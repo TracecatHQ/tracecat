@@ -1,10 +1,9 @@
-"""Agent payloads from newer workers that name a preset decode here unchanged.
+"""Agent configs carry the preset they were built from across Temporal.
 
-A newer app version adds ``preset_id`` to the agent configs it writes to
-Temporal. While both versions share task queues, or after a rollback, this
-version must decode those payloads through the production converter. It
-neither uses nor re-emits the key, and ignores any other unknown key the same
-way.
+Configs naming a preset keep it through the production converter; configs
+recorded without one, or with an explicit null, decode unchanged. Configs
+ignore any other unknown key. An unset preset stays off the wire, which
+``test_dsl_converter`` covers.
 """
 
 import json
@@ -142,23 +141,31 @@ def _with_config_keys(
 
 
 @pytest.mark.parametrize(("build", "config_paths"), PAYLOAD_CASES, ids=PAYLOAD_CASE_IDS)
-@pytest.mark.parametrize(
-    "preset_id", [str(uuid.uuid4()), None], ids=["preset", "explicit-null"]
-)
-def test_payload_naming_a_preset_decodes_and_never_reemits_it(
-    build: Callable[[], BaseModel],
-    config_paths: ConfigPaths,
-    preset_id: str | None,
+def test_payload_naming_a_preset_keeps_it(
+    build: Callable[[], BaseModel], config_paths: ConfigPaths
 ) -> None:
     obj = build()
     converter = PydanticORJSONPayloadConverter()
+    preset_id = str(uuid.uuid4())
     payload = _with_config_keys(obj, config_paths, {"preset_id": preset_id})
 
     decoded = converter.from_payload(payload, type(obj))
 
     reencoded = converter.to_payload(decoded)
     assert reencoded is not None
-    assert "preset_id" not in json.dumps(config_paths(json.loads(reencoded.data)))
+    configs = config_paths(json.loads(reencoded.data))
+    assert [config["preset_id"] for config in configs] == [preset_id] * len(configs)
+
+
+@pytest.mark.parametrize(("build", "config_paths"), PAYLOAD_CASES, ids=PAYLOAD_CASE_IDS)
+def test_payload_with_a_null_preset_decodes_as_today(
+    build: Callable[[], BaseModel], config_paths: ConfigPaths
+) -> None:
+    obj = build()
+    converter = PydanticORJSONPayloadConverter()
+    payload = _with_config_keys(obj, config_paths, {"preset_id": None})
+
+    assert converter.from_payload(payload, type(obj)) == obj
 
 
 @pytest.mark.parametrize(("build", "config_paths"), PAYLOAD_CASES, ids=PAYLOAD_CASE_IDS)
@@ -202,11 +209,12 @@ def test_payload_with_an_unknown_future_key_decodes_and_never_reemits_it(
     ],
     ids=["sandbox-config", "config-payload"],
 )
-def test_configs_drop_preset_and_unknown_keys(
+def test_configs_keep_the_preset_and_drop_unknown_keys(
     config_type: type[BaseModel], required: dict[str, Any]
 ) -> None:
-    config = config_type.model_validate(required | {"preset_id": str(uuid.uuid4())})
-    assert "preset_id" not in config.model_dump()
+    preset_id = uuid.uuid4()
+    config = config_type.model_validate(required | {"preset_id": str(preset_id)})
+    assert config.model_dump()["preset_id"] == preset_id
 
     config = config_type.model_validate(required | {"unknown_key": "value"})
     assert "unknown_key" not in config.model_dump()
@@ -253,14 +261,21 @@ def test_config_naming_a_preset_with_unknown_keys_stays_a_config() -> None:
     activity_input = ResolveAgentConfigActivityInput(
         role=_role(), source=agent_config_to_payload(_agent_config())
     )
+    preset_id = uuid.uuid4()
     payload = _with_config_keys(
         activity_input,
         lambda data: [data["source"]],
-        {"preset_id": str(uuid.uuid4()), "future_key": "value"},
+        {"preset_id": str(preset_id), "future_key": "value"},
     )
 
     decoded = converter.from_payload(payload, ResolveAgentConfigActivityInput)
 
     assert isinstance(decoded.source, AgentConfigPayload)
     assert not isinstance(decoded.source, AgentPresetRef)
-    assert decoded == activity_input
+    assert decoded.source.preset_id == preset_id
+    assert (
+        decoded.model_copy(
+            update={"source": decoded.source.model_copy(update={"preset_id": None})}
+        )
+        == activity_input
+    )

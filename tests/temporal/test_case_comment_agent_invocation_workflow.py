@@ -23,7 +23,6 @@ from tracecat.agent.error_policy import (
     agent_provider_credentials_missing,
 )
 from tracecat.agent.schemas import AgentOutput, RunAgentArgs
-from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.types import AgentConfig
 from tracecat.agent.worker import new_sandbox_runner
@@ -651,6 +650,7 @@ async def test_failure_cleanup_survives_repeated_cancellation(
 async def test_comment_mention_runs_agent_and_posts_reply(
     monkeypatch: pytest.MonkeyPatch,
     svc_role: Role,
+    provider_credentials: AsyncMock,
 ) -> None:
     role = svc_role.model_copy(
         update={
@@ -667,11 +667,7 @@ async def test_comment_mention_runs_agent_and_posts_reply(
     monkeypatch.setattr(DefaultBackend, "task_queue", queue)
     temporal_client_mock = AsyncMock()
     monkeypatch.setattr(invocation_queue, "get_temporal_client", temporal_client_mock)
-    monkeypatch.setattr(
-        AgentManagementService,
-        "get_workspace_runtime_provider_credentials",
-        AsyncMock(return_value={"OPENAI_API_KEY": "test-key"}),
-    )
+    provider_credentials.return_value = {"OPENAI_API_KEY": "test-key"}
 
     async with await WorkflowEnvironment.start_time_skipping(
         data_converter=get_data_converter()

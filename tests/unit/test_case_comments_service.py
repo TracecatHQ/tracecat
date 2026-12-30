@@ -11,7 +11,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.preset.service import AgentPresetService
-from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
@@ -781,6 +780,7 @@ class TestCaseCommentsService:
         case_comments_service: CaseCommentsService,
         session: AsyncSession,
         test_case: Case,
+        provider_credentials: AsyncMock,
     ) -> None:
         assert case_comments_service.role.user_id is not None
         session.add(
@@ -848,11 +848,6 @@ class TestCaseCommentsService:
         with (
             patch.object(
                 AgentPresetService, "has_entitlement", AsyncMock(return_value=True)
-            ),
-            patch.object(
-                AgentManagementService,
-                "get_workspace_runtime_provider_credentials",
-                AsyncMock(return_value={"OPENAI_API_KEY": "test-key"}),
             ),
         ):
             dispatcher = CaseCommentAgentInvocationDispatcher(

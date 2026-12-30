@@ -46,12 +46,6 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.db.rls import set_rls_context_from_role
-from tracecat.db.tenant_rls import (
-    enable_org_optional_workspace_table_rls,
-    enable_org_table_rls,
-    enable_workspace_special_rls,
-    enable_workspace_table_rls,
-)
 from tracecat.exceptions import (
     ScopeDeniedError,
     TracecatNotFoundError,
@@ -688,38 +682,6 @@ async def test_binding_requires_org_level_agent_update(
 
     with pytest.raises(ScopeDeniedError):
         await calls[operation]()
-
-
-@pytest.fixture
-async def enforced_db_role(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
-) -> str:
-    """Install the production policies, enforce RLS, and return a role they apply to."""
-    scripts = (
-        enable_workspace_special_rls(),
-        enable_workspace_table_rls("agent_preset"),
-        enable_org_table_rls("agent_provider_key"),
-        enable_org_optional_workspace_table_rls("agent_provider_key_binding"),
-    )
-    # Seeding left deferred FK checks queued; ALTER TABLE refuses to run past them.
-    await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
-    for script in scripts:
-        for statement in filter(str.strip, script.split(";")):
-            await session.execute(text(statement))
-    db_role = f"rls_provider_key_{uuid.uuid4().hex[:12]}"
-    await session.execute(text(f'CREATE ROLE "{db_role}" NOSUPERUSER NOBYPASSRLS'))
-    await session.execute(text(f'GRANT USAGE ON SCHEMA public TO "{db_role}"'))
-    await session.execute(
-        text(f'GRANT ALL ON ALL TABLES IN SCHEMA public TO "{db_role}"')
-    )
-    await session.execute(
-        text(f'GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "{db_role}"')
-    )
-    await session.flush()
-    monkeypatch.setattr(
-        tracecat_config, "TRACECAT__RLS_MODE", tracecat_config.RLSMode.ENFORCE
-    )
-    return db_role
 
 
 @pytest.mark.anyio
