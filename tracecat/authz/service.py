@@ -3,7 +3,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import CompoundSelect, cast, delete, exists, func, null, or_, select
+from sqlalchemy import (
+    CompoundSelect,
+    Uuid,
+    cast,
+    delete,
+    exists,
+    func,
+    null,
+    or_,
+    select,
+    type_coerce,
+    union_all,
+)
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -48,6 +60,10 @@ from tracecat.workspaces.schemas import (
     WorkspaceMember,
     WorkspaceMembershipCreate,
 )
+
+# Mirrors `_is_org_admin_via_rbac` in `tracecat/auth/credentials.py` and
+# `AgentPresetApproverService._options` in `tracecat/agent/preset/approvers.py`.
+_ORG_ADMIN_SCOPE = "org:member:invite"
 
 
 def effective_role_ids(
@@ -299,6 +315,105 @@ async def workspace_membership_exists(
             .where(
                 _role_paths.c.user_id == user_id,
                 _role_paths.c.workspace_id == workspace_id,
+            )
+        )
+    )
+    return bool((await session.execute(stmt)).scalar_one())
+
+
+def _assignable_user_ids_query(
+    workspace_id: WorkspaceID, *, user_id: UserID | None = None
+) -> CompoundSelect:
+    """Select user IDs assignable to work in ``workspace_id``.
+
+    Covers workspace members (via ``_role_paths``) plus users holding an
+    org-wide role carrying ``org:member:invite`` in the workspace's
+    organization (directly or through a group, matching ``effective_role_ids``
+    and ``_is_org_admin_via_rbac``).
+    """
+    org_admin_roles = (
+        select(RoleScope.role_id)
+        .join(Scope, Scope.id == RoleScope.scope_id)
+        .where(
+            Scope.organization_id.is_(None),
+            Scope.name == _ORG_ADMIN_SCOPE,
+        )
+    )
+    workspace_members = select(
+        type_coerce(_role_paths.c.user_id, Uuid).label("user_id")
+    ).where(_role_paths.c.workspace_id == workspace_id)
+    direct_org_admins = (
+        select(type_coerce(UserRoleAssignment.user_id, Uuid).label("user_id"))
+        .join(
+            Workspace,
+            Workspace.organization_id == UserRoleAssignment.organization_id,
+        )
+        .where(
+            Workspace.id == workspace_id,
+            UserRoleAssignment.workspace_id.is_(None),
+            UserRoleAssignment.role_id.in_(org_admin_roles),
+        )
+    )
+    group_org_admins = (
+        select(type_coerce(effective_group_members.c.user_id, Uuid).label("user_id"))
+        .join(
+            GroupRoleAssignment,
+            GroupRoleAssignment.group_id == effective_group_members.c.group_id,
+        )
+        .join(
+            Workspace,
+            Workspace.organization_id == GroupRoleAssignment.organization_id,
+        )
+        .where(
+            Workspace.id == workspace_id,
+            GroupRoleAssignment.workspace_id.is_(None),
+            GroupRoleAssignment.role_id.in_(org_admin_roles),
+        )
+    )
+    if user_id is not None:
+        workspace_members = workspace_members.where(_role_paths.c.user_id == user_id)
+        direct_org_admins = direct_org_admins.where(
+            UserRoleAssignment.user_id == user_id
+        )
+        group_org_admins = group_org_admins.where(
+            effective_group_members.c.user_id == user_id
+        )
+    return union_all(workspace_members, direct_org_admins, group_org_admins)
+
+
+async def is_assignable_to_workspace(
+    session: SupportsExecute,
+    *,
+    user_id: UserID,
+    workspace_id: WorkspaceID,
+) -> bool:
+    """Check whether an active user may be assigned to cases or tasks here.
+
+    Returns True when the user is active and either holds a workspace role
+    path (``workspace_membership_exists``) or holds an org-wide role with
+    ``org:member:invite`` in the workspace's organization, directly or via a
+    group.
+
+    Args:
+        session: Session used to run the existence query.
+        user_id: Candidate assignee user ID.
+        workspace_id: Workspace where the case or task lives.
+
+    Returns:
+        True if the user is active and assignable in ``workspace_id``.
+    """
+    users = User.__table__.c
+    assignable = _assignable_user_ids_query(workspace_id, user_id=user_id).subquery(
+        "assignable_user_ids"
+    )
+    stmt = select(
+        exists(
+            select(1)
+            .select_from(User.__table__)
+            .where(
+                users.id == user_id,
+                users.is_active.is_(True),
+                exists(select(1).select_from(assignable)),
             )
         )
     )
