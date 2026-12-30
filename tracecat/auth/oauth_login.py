@@ -201,6 +201,7 @@ async def _is_linked_identity(
 
 
 def _is_superadmin_email(email: str) -> bool:
+    # Ignores case, like the account lookup by email.
     superadmin_email = config.TRACECAT__AUTH_SUPERADMIN_EMAIL
     return bool(superadmin_email) and email.lower() == superadmin_email.lower()
 

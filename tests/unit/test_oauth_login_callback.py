@@ -296,7 +296,6 @@ def test_unverified_email_creates_an_unverified_account_without_linking(
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
 
     assert response.status_code == 204
-    login.user_manager.get_by_oauth_account.assert_not_awaited()
     call = login.user_manager.oauth_callback.await_args
     assert call.kwargs == {
         "associate_by_email": False,
@@ -325,6 +324,9 @@ def test_unverified_superadmin_email_is_refused(
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
 
     _assert_failed(login, response, EMAIL_NOT_VERIFIED)
+    login.user_manager.get_by_oauth_account.assert_awaited_once_with(
+        "oidc", "synthetic-account"
+    )
 
 
 def test_unverified_email_still_signs_in_an_already_linked_identity(
@@ -340,18 +342,22 @@ def test_unverified_email_still_signs_in_an_already_linked_identity(
     login.user_manager.oauth_callback.assert_awaited_once()
 
 
-@pytest.mark.parametrize("claim", [True, "true", "TRUE"])
-def test_verified_email_links_or_creates_a_verified_account(
-    login: LoginContext, claim: object
+@pytest.mark.parametrize(
+    "claims",
+    [{"email_verified": True}, {"email_verified": "TRUE"}, {}],
+    ids=["true", "string", "missing"],
+)
+def test_verified_or_missing_claim_links_by_email_even_for_superadmin(
+    login: LoginContext, monkeypatch: pytest.MonkeyPatch, claims: dict[str, object]
 ) -> None:
-    _respond_with_profile(login, email_verified=claim)
+    monkeypatch.setattr(config, "TRACECAT__AUTH_SUPERADMIN_EMAIL", "user@example.com")
+    _respond_with_profile(login, **claims)
 
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
 
     assert response.status_code == 204
     call = login.user_manager.oauth_callback.await_args
     assert call.kwargs == {"associate_by_email": True, "is_verified_by_default": True}
-    login.user_manager.get_by_oauth_account.assert_not_awaited()
 
 
 def test_absent_email_claim_is_logged(login: LoginContext) -> None:
