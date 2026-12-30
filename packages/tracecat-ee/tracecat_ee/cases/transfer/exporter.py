@@ -406,7 +406,9 @@ class CaseExporter(BaseWorkspaceService):
         state: ExportState,
     ) -> None:
         """Copy attachment bytes once per content hash, verifying each copy."""
-        file_ids = [row["file_id"] for row in attachments]
+        file_ids = {
+            row["file_id"] for row in attachments if row["file_deleted_at"] is None
+        }
         files = await self.session.scalars(
             select(File).where(File.id.in_(file_ids), File.deleted_at.is_(None))
         )

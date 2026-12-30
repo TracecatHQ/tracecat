@@ -535,6 +535,12 @@ class CaseAttachmentService(BaseWorkspaceService):
 
         # Waits for uploads of the same bytes, which may reuse this file.
         await pg_advisory_xact_lock(self.session, blob_lock_key(attachment.file.sha256))
+        # Before removing the link, which a case deletion also locks.
+        await self.session.execute(
+            select(Case.id)
+            .where(Case.id == case.id)
+            .with_for_update(read=True, key_share=True)
+        )
         # Read again: a delete that held the lock may have removed it.
         attachment = await self._require_attachment(case, attachment_id)
         file = attachment.file
@@ -571,7 +577,9 @@ class CaseAttachmentService(BaseWorkspaceService):
         """Delete a soft-deleted file's object unless something uses it again."""
         storage_key = attachment_storage_key(file)
         try:
-            if await self._object_is_unused(file):
+            if await self._lock_blob_for_delete(file) and await self._object_is_unused(
+                file
+            ):
                 await blob.delete_file(key=storage_key, bucket=self.attachments_bucket)
             # Ends the transaction, releasing the delete locks.
             await self.session.commit()
@@ -587,8 +595,6 @@ class CaseAttachmentService(BaseWorkspaceService):
 
     async def _object_is_unused(self, file: File) -> bool:
         """Whether the file is still deleted and nothing else uses its object."""
-        if not await self._lock_blob_for_delete(file.sha256):
-            return False
         deleted_at = await self.session.scalar(
             select(File.deleted_at).where(File.id == file.id)
         )
@@ -600,9 +606,13 @@ class CaseAttachmentService(BaseWorkspaceService):
             or not await self._blob_used_by_other_workspaces(file)
         )
 
-    async def _lock_blob_for_delete(self, sha256: str) -> bool:
+    async def _lock_blob_for_delete(self, file: File) -> bool:
         """Take the delete locks until commit; False if a write holds one."""
-        for key in (blob_lock_key(sha256), blob_import_lock_key(sha256)):
+        keys = [blob_lock_key(file.sha256)]
+        # Imports only write hash-path objects.
+        if not file.uses_workspace_path:
+            keys.append(blob_import_lock_key(file.sha256))
+        for key in keys:
             if not await try_pg_advisory_xact_lock(self.session, key):
                 return False
         return True

@@ -10,7 +10,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from botocore.exceptions import ClientError
 from dotenv import dotenv_values
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, event, select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -963,3 +964,50 @@ async def test_failed_delete_commit_keeps_the_stored_file(
             await attachments_service.delete_attachment(case, created.id)
 
     assert await file_exists(created.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_delete_locks_the_case_before_removing_its_link(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+):
+    case_a, cases_service = test_case
+    case_b = await cases_service.create_case(
+        CaseCreate(
+            summary="Second case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    on_a = await attachments_service.create_attachment(case_a, attachment_params)
+    await attachments_service.create_attachment(case_b, attachment_params)
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        statements.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        await attachments_service.delete_attachment(case_a, on_a.id)
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+
+    # A case deletion locks the case row, then the link; take them in that order.
+    case_lock = next(
+        (
+            i
+            for i, sql in enumerate(statements)
+            if 'FROM "case"' in sql and sql.endswith("FOR KEY SHARE")
+        ),
+        len(statements),
+    )
+    link_delete = next(
+        i
+        for i, sql in enumerate(statements)
+        if sql.startswith("DELETE FROM case_attachment")
+    )
+    assert case_lock < link_delete
