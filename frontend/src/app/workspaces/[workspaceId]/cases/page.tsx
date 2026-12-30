@@ -36,7 +36,7 @@ import {
 import { useCases } from "@/hooks/use-cases"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
-  useWorkspaceAssignees,
+  useWorkspaceAssigneeFilterOptions,
   useWorkspaceDetails,
 } from "@/hooks/use-workspace"
 import {
@@ -60,7 +60,8 @@ export default function CasesPage() {
   } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
 
-  const { assignees } = useWorkspaceAssignees(workspaceId)
+  const { assignees, filterAssignees } =
+    useWorkspaceAssigneeFilterOptions(workspaceId)
   const { caseTags } = useCaseTagCatalog(workspaceId)
   const { dropdownDefinitions, dropdownDefinitionsIsFetching } =
     useCaseDropdownDefinitions(workspaceId, caseAddonsEnabled)
@@ -187,6 +188,7 @@ export default function CasesPage() {
       activeView={effectiveActiveView}
       caseAddonsEnabled={caseAddonsEnabled}
       members={assignees}
+      filterMembers={filterAssignees}
       caseTags={caseTags}
       dropdownDefinitions={dropdownDefinitions}
       caseFields={caseFields}
@@ -207,6 +209,7 @@ interface CasesPageBodyProps {
   activeView: ActiveCaseView
   caseAddonsEnabled: boolean
   members: WorkspaceAssignee[] | undefined
+  filterMembers: WorkspaceAssignee[] | undefined
   caseTags: CaseTagRead[] | undefined
   dropdownDefinitions: CaseDropdownDefinitionRead[] | undefined
   caseFields: CaseFieldReadMinimal[] | undefined
@@ -225,6 +228,7 @@ function CasesPageBody({
   activeView,
   caseAddonsEnabled,
   members,
+  filterMembers,
   caseTags,
   dropdownDefinitions,
   caseFields,
@@ -385,6 +389,7 @@ function CasesPageBody({
         effectiveHierarchy={effectiveHierarchy}
         isSearchPending={isSearchPending}
         members={members}
+        filterMembers={filterMembers}
         tags={caseTags}
         onSearchModeChange={setSearchMode}
         onSearchChange={setSearchQuery}

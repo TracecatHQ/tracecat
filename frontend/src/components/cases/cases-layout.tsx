@@ -75,7 +75,10 @@ interface CasesLayoutProps {
   appliedSearchQuery: string
   effectiveHierarchy: NonNullable<CasesSearchCasesData["hierarchy"]>
   isSearchPending: boolean
+  /** Active assignable users for new case assignments (row menus). */
   members?: WorkspaceAssignee[]
+  /** Known users for assignee filters (includes deactivated workspace members). */
+  filterMembers?: WorkspaceAssignee[]
   tags?: CaseTagRead[]
   onSearchModeChange?: (mode: "full_text" | "literal") => void
   onSearchChange: (query: string) => void
@@ -138,6 +141,7 @@ export function CasesLayout({
   effectiveHierarchy,
   isSearchPending,
   members,
+  filterMembers,
   tags,
   onSearchModeChange,
   onSearchChange,
@@ -435,8 +439,12 @@ export function CasesLayout({
     )
   }, [durationDefinitions])
 
+  const resolvedFilterMembers = filterMembers ?? members
+
   const fallbackAssignees = useMemo<WorkspaceAssignee[]>(() => {
-    const knownIds = new Set((members ?? []).map((member) => member.user_id))
+    const knownIds = new Set(
+      (resolvedFilterMembers ?? []).map((member) => member.user_id)
+    )
     const byId = new Map<string, WorkspaceAssignee>()
     const collect = (list: CaseReadMinimal[]) => {
       for (const item of list) {
@@ -459,7 +467,7 @@ export function CasesLayout({
       }
     }
     return Array.from(byId.values())
-  }, [cases, members, statusGroupQueries])
+  }, [cases, resolvedFilterMembers, statusGroupQueries])
 
   const handleDeleteRequest = useCallback((caseData: CaseReadMinimal) => {
     setCaseToDelete(caseData)
@@ -511,7 +519,7 @@ export function CasesLayout({
     onCreatedTimeOfDayChange,
     includeSubCases: filters.includeSubCases,
     onIncludeSubCasesChange,
-    members,
+    members: resolvedFilterMembers,
     fallbackAssignees,
     tags,
     dropdownDefinitions,

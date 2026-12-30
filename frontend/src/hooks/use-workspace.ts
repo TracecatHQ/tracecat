@@ -1,4 +1,5 @@
 "use client"
+import { useMemo } from "react"
 import {
   type ApiError,
   type InvitationCreate,
@@ -175,4 +176,54 @@ export function useWorkspaceAssignees(
   })
 
   return { assignees, assigneesLoading, assigneesError }
+}
+
+/**
+ * List users for assignee filters and name lookups: the union of workspace
+ * members (including deactivated members who may still own historical cases)
+ * and active workspace assignees (including org owners/admins), deduplicated
+ * by user ID. Pickers for new assignments should use `useWorkspaceAssignees`.
+ */
+export function useWorkspaceAssigneeFilterOptions(
+  workspaceId: string,
+  options: { enabled?: boolean } = {}
+) {
+  const { assignees, assigneesLoading, assigneesError } = useWorkspaceAssignees(
+    workspaceId,
+    options
+  )
+  const { members, membersLoading, membersError } = useWorkspaceMembers(
+    workspaceId,
+    options
+  )
+
+  const filterAssignees = useMemo<WorkspaceAssignee[] | undefined>(() => {
+    if (assignees === undefined && members === undefined) {
+      return undefined
+    }
+    const byId = new Map<string, WorkspaceAssignee>()
+    for (const assignee of assignees ?? []) {
+      byId.set(assignee.user_id, assignee)
+    }
+    for (const member of members ?? []) {
+      if (!byId.has(member.user_id)) {
+        byId.set(member.user_id, {
+          user_id: member.user_id,
+          first_name: member.first_name ?? null,
+          last_name: member.last_name ?? null,
+          email: member.email,
+        })
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) =>
+      a.email.localeCompare(b.email, undefined, { sensitivity: "base" })
+    )
+  }, [assignees, members])
+
+  return {
+    assignees,
+    filterAssignees,
+    isLoading: assigneesLoading || membersLoading,
+    error: assigneesError ?? membersError,
+  }
 }

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react"
 import type { CaseDurationLookups } from "@/components/cases/case-duration-fields"
-import { useWorkspaceAssignees } from "@/hooks/use-workspace"
+import { useWorkspaceAssigneeFilterOptions } from "@/hooks/use-workspace"
 import {
   useCaseDropdownDefinitions,
   useCaseFields,
@@ -27,17 +27,20 @@ export function useCaseDurationLookups(
     workspaceId ?? "",
     isEnabled
   )
-  const { assignees } = useWorkspaceAssignees(workspaceId ?? "", {
-    enabled: isEnabled,
-  })
+  const { filterAssignees } = useWorkspaceAssigneeFilterOptions(
+    workspaceId ?? "",
+    {
+      enabled: isEnabled,
+    }
+  )
 
   return useMemo<CaseDurationLookups>(
     () => ({
       tags: caseTags,
       fields: caseFields,
       dropdowns: dropdownDefinitions,
-      members: assignees,
+      members: filterAssignees,
     }),
-    [caseTags, caseFields, dropdownDefinitions, assignees]
+    [caseTags, caseFields, dropdownDefinitions, filterAssignees]
   )
 }

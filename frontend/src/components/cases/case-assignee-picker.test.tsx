@@ -1,12 +1,23 @@
-import { render, renderHook, screen, waitFor } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import type { ReactNode } from "react"
 import {
   type WorkspaceAssignee,
+  type WorkspaceMember,
   workspacesListWorkspaceAssignees,
   workspacesListWorkspaceMembers,
 } from "@/client"
+import { AssigneeSelect } from "@/components/cases/case-panel-selectors"
 import { CasesHeader } from "@/components/cases/cases-header"
-import { useWorkspaceAssignees } from "@/hooks/use-workspace"
+import {
+  useWorkspaceAssigneeFilterOptions,
+  useWorkspaceAssignees,
+} from "@/hooks/use-workspace"
 import { DEFAULT_DATE_FILTER } from "@/lib/case-query"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
@@ -91,6 +102,92 @@ describe("useWorkspaceAssignees", () => {
       cursor: "cursor-page-2",
     })
     expect(mockedListMembers).not.toHaveBeenCalled()
+  })
+})
+
+describe("useWorkspaceAssigneeFilterOptions", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it("unions members (including deactivated) and assignees deduplicated by user_id while keeping new-assignment pickers active-only", async () => {
+    const activeMember: WorkspaceAssignee = {
+      user_id: "member-active",
+      first_name: "Bob",
+      last_name: "Active",
+      email: "bob@example.com",
+    }
+    const orgAdmin: WorkspaceAssignee = {
+      user_id: "org-admin-1",
+      first_name: "Alice",
+      last_name: "Admin",
+      email: "alice-admin@example.com",
+    }
+    const deactivatedMember: WorkspaceMember = {
+      user_id: "member-deactivated",
+      first_name: "Former",
+      last_name: "Analyst",
+      email: "former@example.com",
+      role_name: "Analyst",
+      via_group: false,
+    }
+    mockedListAssignees.mockResolvedValue({
+      items: [orgAdmin, activeMember],
+      next_cursor: null,
+      prev_cursor: null,
+      has_more: false,
+      has_previous: false,
+    })
+    mockedListMembers.mockResolvedValue([
+      {
+        ...activeMember,
+        role_name: "Analyst",
+        via_group: false,
+      },
+      deactivatedMember,
+    ])
+
+    const { result } = renderHook(
+      () => useWorkspaceAssigneeFilterOptions("ws-1"),
+      { wrapper: createWrapper() }
+    )
+
+    await waitFor(() =>
+      expect(result.current.filterAssignees?.map((u) => u.user_id)).toEqual([
+        "org-admin-1",
+        "member-active",
+        "member-deactivated",
+      ])
+    )
+    // Active-only assignees exclude the deactivated member so pickers don't offer them.
+    expect(result.current.assignees?.map((u) => u.user_id)).toEqual([
+      "org-admin-1",
+      "member-active",
+    ])
+
+    // Filter header lets users filter by the deactivated member and shows their email.
+    renderHeader({
+      assigneeFilter: ["member-deactivated"],
+      members: result.current.filterAssignees ?? [],
+    })
+    expect(screen.getByText("former@example.com")).toBeInTheDocument()
+
+    // New-assignment picker (AssigneeSelect) receives only active assignees,
+    // so it offers the org admin and active member, not the deactivated member.
+    render(
+      <AssigneeSelect
+        assignee={null}
+        workspaceMembers={result.current.assignees ?? []}
+        onValueChange={jest.fn()}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: /unassigned/i }))
+    expect(
+      await screen.findByText("alice-admin@example.com")
+    ).toBeInTheDocument()
+    expect(screen.getByText("bob@example.com")).toBeInTheDocument()
+    // The deactivated member appears only once (in the filter chip above), not in the picker.
+    expect(screen.getAllByText("former@example.com")).toHaveLength(1)
   })
 })
 
