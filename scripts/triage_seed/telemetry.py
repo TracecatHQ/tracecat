@@ -29,7 +29,7 @@ class TelemetryStore:
     secret_key: str
 
     @classmethod
-    def from_env(cls) -> Self:
+    def from_env(cls, prefix: str = DEFAULT_PREFIX) -> Self:
         access_key = os.environ.get("MINIO_ROOT_USER")
         secret_key = os.environ.get("MINIO_ROOT_PASSWORD")
         if not access_key or not secret_key:
@@ -43,7 +43,7 @@ class TelemetryStore:
             read_endpoint=os.environ.get("TRACECAT__SEED_S3_READ_ENDPOINT")
             or DEFAULT_READ_ENDPOINT,
             bucket=os.environ.get("TRACECAT__SEED_S3_BUCKET") or DEFAULT_BUCKET,
-            prefix=DEFAULT_PREFIX,
+            prefix=prefix,
             access_key=access_key,
             secret_key=secret_key,
         )

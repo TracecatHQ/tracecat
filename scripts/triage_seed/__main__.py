@@ -1,6 +1,7 @@
-"""Seed nano-bench cases into a running dev stack.
+"""Seed triage eval cases into a running dev stack.
 
-Usage: uv run python -m scripts.triage_seed --workspace <id> [--limit N]
+Usage: uv run python -m scripts.triage_seed --workspace <id>
+           [--dataset nano-bench|socbench] [--limit N] [--seed S]
 """
 
 from __future__ import annotations
@@ -14,14 +15,16 @@ from .client import (
     TracecatClient,
     ensure_not_production,
 )
-from .scenarios import build_case_create, load_scenarios
+from .datasets import add_dataset_arguments, load_dataset
+from .scenarios import build_case_create
+from .socbench import DatasetError
 from .telemetry import TelemetryStore, upload_telemetry
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True, help="Workspace ID")
-    parser.add_argument("--limit", type=int, default=None, help="Seed first N only")
+    add_dataset_arguments(parser)
     parser.add_argument("--api-url", default=None, help="Public API base URL")
     parser.add_argument(
         "--skip-upload", action="store_true", help="Do not upload telemetry"
@@ -34,10 +37,15 @@ def main() -> int:
         print(exc, file=sys.stderr)
         return 2
 
-    scenarios = load_scenarios()[: args.limit]
-    store = TelemetryStore.from_env()
+    try:
+        dataset = load_dataset(args)
+    except DatasetError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    scenarios = dataset.scenarios
+    store = TelemetryStore.from_env(prefix=dataset.prefix)
     if not args.skip_upload:
-        uploaded = upload_telemetry(store, scenarios)
+        uploaded = upload_telemetry(store, scenarios, dataset.data_dir)
         print(f"uploaded {uploaded} telemetry files to {store.base_url}")
 
     settings = ApiSettings.from_env(workspace_id=args.workspace, api_url=args.api_url)

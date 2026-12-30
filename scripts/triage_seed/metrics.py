@@ -5,10 +5,32 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tracecat.cases.enums import CaseVerdict
-from tracecat.triage.constants import BPS_SCALE, VERDICT_MALICIOUS
+from tracecat.triage.constants import (
+    BPS_SCALE,
+    MALICIOUS_THRESHOLD_BPS,
+    SUSPICIOUS_THRESHOLD_BPS,
+    VERDICT_BENIGN,
+    VERDICT_MALICIOUS,
+    VERDICT_SUSPICIOUS,
+    VERDICT_UNDECIDED,
+)
 from tracecat.triage.enums import TriageStatus
 
 from .scenarios import GroundTruth
+
+CALIBRATION_EDGES_BPS: tuple[int, ...] = (
+    0,
+    100,
+    500,
+    1_000,
+    2_500,
+    5_000,
+    7_500,
+    9_000,
+    9_900,
+    BPS_SCALE,
+)
+"""Posterior bucket edges; the engine's thresholds are all on an edge."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +42,7 @@ class CaseResult:
     short_id: str | None = None
     verdict: CaseVerdict | None = None
     confidence_bps: int | None = None
+    posterior_bps: int | None = None
     status: TriageStatus | None = None
 
     @property
@@ -32,6 +55,8 @@ class ScenarioRow:
     truth: GroundTruth
     result: CaseResult
     correct: bool
+    verdict: CaseVerdict | None = None
+    """The scored verdict: the case's, or one re-derived from the posterior."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +68,10 @@ class EvalReport:
     true_positives: int
     false_positives: int
     false_negatives: int
+    benign_calls: int
+    """Cases called benign, which is what auto-close acts on."""
+    benign_misses: int
+    """Cases called benign that are actually malicious."""
     accuracy_bps: int | None
     precision_bps: int | None
     recall_bps: int | None
@@ -55,27 +84,62 @@ def ratio_bps(numerator: int, denominator: int) -> int | None:
     return round(numerator * BPS_SCALE / denominator)
 
 
-def evaluate(truths: list[GroundTruth], results: dict[str, CaseResult]) -> EvalReport:
+def verdict_at(posterior_bps: int, benign_threshold_bps: int) -> CaseVerdict:
+    """The engine's ``verdict_for`` with the benign threshold as a parameter."""
+    if posterior_bps >= MALICIOUS_THRESHOLD_BPS:
+        return VERDICT_MALICIOUS
+    if posterior_bps <= benign_threshold_bps:
+        return VERDICT_BENIGN
+    if posterior_bps >= SUSPICIOUS_THRESHOLD_BPS:
+        return VERDICT_SUSPICIOUS
+    return VERDICT_UNDECIDED
+
+
+def _scored_verdict(
+    result: CaseResult, benign_threshold_bps: int | None
+) -> CaseVerdict | None:
+    if not result.triaged:
+        return None
+    if benign_threshold_bps is None:
+        return result.verdict
+    if result.posterior_bps is None:
+        return None
+    return verdict_at(result.posterior_bps, benign_threshold_bps)
+
+
+def evaluate(
+    truths: list[GroundTruth],
+    results: dict[str, CaseResult],
+    benign_threshold_bps: int | None = None,
+) -> EvalReport:
     """Score every scenario; a case that was not seeded or triaged is wrong.
 
     Precision and recall treat the malicious verdict as the positive class.
     Accuracy divides by all scenarios so skipped cases cannot inflate it.
+
+    With ``benign_threshold_bps`` the verdict is re-derived from each stored
+    posterior instead of read from the case, so one run can be scored at
+    several thresholds. The posteriors themselves are not re-run.
     """
     rows: list[ScenarioRow] = []
-    tp = fp = fn = 0
+    tp = fp = fn = benign_calls = benign_misses = 0
     confidences: list[int] = []
     for truth in truths:
         result = results.get(truth.key) or CaseResult(key=truth.key)
-        verdict = result.verdict if result.triaged else None
+        verdict = _scored_verdict(result, benign_threshold_bps)
         correct = verdict is not None and verdict in truth.acceptable_verdicts
         predicted_malicious = verdict == VERDICT_MALICIOUS
         actually_malicious = truth.expected_verdict == VERDICT_MALICIOUS
         tp += predicted_malicious and actually_malicious
         fp += predicted_malicious and not actually_malicious
         fn += actually_malicious and not predicted_malicious
+        benign_calls += verdict == VERDICT_BENIGN
+        benign_misses += verdict == VERDICT_BENIGN and actually_malicious
         if result.triaged and result.confidence_bps is not None:
             confidences.append(result.confidence_bps)
-        rows.append(ScenarioRow(truth=truth, result=result, correct=correct))
+        rows.append(
+            ScenarioRow(truth=truth, result=result, correct=correct, verdict=verdict)
+        )
     correct_count = sum(row.correct for row in rows)
     return EvalReport(
         rows=rows,
@@ -85,6 +149,8 @@ def evaluate(truths: list[GroundTruth], results: dict[str, CaseResult]) -> EvalR
         true_positives=tp,
         false_positives=fp,
         false_negatives=fn,
+        benign_calls=benign_calls,
+        benign_misses=benign_misses,
         accuracy_bps=ratio_bps(correct_count, len(rows)),
         precision_bps=ratio_bps(tp, tp + fp),
         recall_bps=ratio_bps(tp, tp + fn),
@@ -92,8 +158,119 @@ def evaluate(truths: list[GroundTruth], results: dict[str, CaseResult]) -> EvalR
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CalibrationBucket:
+    low_bps: int
+    high_bps: int
+    """Exclusive, except in the last bucket."""
+    count: int
+    malicious: int
+    malicious_fraction_bps: int | None
+    mean_posterior_bps: int | None
+
+
+def calibration(
+    truths: list[GroundTruth],
+    results: dict[str, CaseResult],
+    edges_bps: tuple[int, ...] = CALIBRATION_EDGES_BPS,
+) -> list[CalibrationBucket]:
+    """Group triaged cases by posterior and count how many are malicious.
+
+    A calibrated engine has ``malicious_fraction_bps`` close to
+    ``mean_posterior_bps`` in every bucket. Scenarios whose answer is neither
+    malicious nor benign are left out.
+    """
+    scored: list[tuple[int, bool]] = []
+    for truth in truths:
+        result = results.get(truth.key)
+        if result is None or not result.triaged or result.posterior_bps is None:
+            continue
+        if truth.expected_verdict not in (VERDICT_MALICIOUS, VERDICT_BENIGN):
+            continue
+        scored.append(
+            (result.posterior_bps, truth.expected_verdict == VERDICT_MALICIOUS)
+        )
+    buckets: list[CalibrationBucket] = []
+    last = len(edges_bps) - 2
+    for index, (low, high) in enumerate(zip(edges_bps, edges_bps[1:], strict=False)):
+        members = [
+            (posterior, malicious)
+            for posterior, malicious in scored
+            if low <= posterior < high or (index == last and posterior == high)
+        ]
+        malicious_count = sum(malicious for _, malicious in members)
+        buckets.append(
+            CalibrationBucket(
+                low_bps=low,
+                high_bps=high,
+                count=len(members),
+                malicious=malicious_count,
+                malicious_fraction_bps=ratio_bps(malicious_count, len(members)),
+                mean_posterior_bps=ratio_bps(
+                    sum(posterior for posterior, _ in members),
+                    len(members) * BPS_SCALE,
+                ),
+            )
+        )
+    return buckets
+
+
 def _pct(bps: int | None) -> str:
     return "n/a" if bps is None else f"{bps / 100:.1f}%"
+
+
+def _table(table: list[tuple[str, ...]]) -> list[str]:
+    widths = [max(len(line[i]) for line in table) for i in range(len(table[0]))]
+    return [
+        "  ".join(
+            cell.ljust(width) for cell, width in zip(line, widths, strict=True)
+        ).rstrip()
+        for line in table
+    ]
+
+
+def format_calibration(buckets: list[CalibrationBucket]) -> str:
+    table: list[tuple[str, ...]] = [
+        ("posterior", "cases", "malicious", "actual", "mean posterior")
+    ]
+    for index, bucket in enumerate(buckets):
+        closing = "]" if index == len(buckets) - 1 else ")"
+        table.append(
+            (
+                f"[{_pct(bucket.low_bps)}, {_pct(bucket.high_bps)}{closing}",
+                str(bucket.count),
+                str(bucket.malicious),
+                _pct(bucket.malicious_fraction_bps),
+                _pct(bucket.mean_posterior_bps),
+            )
+        )
+    return "\n".join(["calibration (triaged cases with a posterior):", *_table(table)])
+
+
+def format_thresholds(reports: dict[int, EvalReport]) -> str:
+    """One line per benign threshold, all from the same stored posteriors."""
+    table: list[tuple[str, ...]] = [
+        (
+            "benign <=",
+            "accuracy",
+            "precision",
+            "recall",
+            "called benign",
+            "of which malicious",
+        )
+    ]
+    for threshold_bps, report in sorted(reports.items()):
+        table.append(
+            (
+                f"{threshold_bps} bps",
+                _pct(report.accuracy_bps),
+                _pct(report.precision_bps),
+                _pct(report.recall_bps),
+                str(report.benign_calls),
+                str(report.benign_misses),
+            )
+        )
+    return "\n".join(["verdicts re-derived from posteriors:", *_table(table)])
 
 
 def format_report(report: EvalReport) -> str:
@@ -105,11 +282,13 @@ def format_report(report: EvalReport) -> str:
         f"recall: {_pct(report.recall_bps)}  "
         f"mean confidence: {_pct(report.mean_confidence_bps)}",
         f"malicious class: tp={report.true_positives} fp={report.false_positives} "
-        f"fn={report.false_negatives}",
+        f"fn={report.false_negatives}  called benign: {report.benign_calls} "
+        f"(actually malicious: {report.benign_misses})",
         "",
     ]
-    header = ("scenario", "archetype", "case", "expected", "verdict", "conf", "ok")
-    table = [header]
+    table: list[tuple[str, ...]] = [
+        ("scenario", "archetype", "case", "expected", "verdict", "post", "conf", "ok")
+    ]
     for row in report.rows:
         result = row.result
         table.append(
@@ -119,15 +298,10 @@ def format_report(report: EvalReport) -> str:
                 result.short_id or "-",
                 row.truth.expected_verdict.value,
                 result.verdict.value if result.verdict else "-",
+                _pct(result.posterior_bps),
                 _pct(result.confidence_bps),
                 "yes" if row.correct else "no",
             )
         )
-    widths = [max(len(line[i]) for line in table) for i in range(len(header))]
-    lines.extend(
-        "  ".join(
-            cell.ljust(width) for cell, width in zip(line, widths, strict=True)
-        ).rstrip()
-        for line in table
-    )
+    lines.extend(_table(table))
     return "\n".join(lines)
