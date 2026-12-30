@@ -1,0 +1,8 @@
+The files under data/ are derived from nano-bench
+(https://github.com/nano-rs/nano-bench), Copyright 2026 nano Security,
+licensed under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).
+
+Changes: scenarios were reduced to the case_shadow handoff, re-keyed with
+opaque identifiers, and their telemetry exported to Parquet. Ground truth was
+split into a separate file and mapped to Tracecat case verdicts.

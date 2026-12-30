@@ -1,0 +1,1165 @@
+[
+  {
+    "key": "nb-0fb998eed3d0",
+    "title": "Database Dump & Outbound Transfer Involving core-payment-db-01",
+    "rule_name": "Production Database Credential Access & Egress Volume",
+    "severity": "high",
+    "trigger_summary": "Secrets Manager access via PaymentSettlementOpsRole preceded pg_dump against core-payment-db-01 and 472MB HTTP/8080 egress from bastion-prod-01.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "core-payment-db-01"
+      },
+      {
+        "type": "host",
+        "value": "bastion-prod-01"
+      },
+      {
+        "type": "user",
+        "value": "PaymentSettlementOpsRole"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-26T22:59:48Z"
+  },
+  {
+    "key": "nb-10724ca86651",
+    "title": "Directory Replication Access on dc-prod-01 by k.nakamura",
+    "rule_name": "Active Directory Replication & Kerberos Ticket Activity",
+    "severity": "high",
+    "trigger_summary": "Domain controller dc-prod-01 recorded EventID 4662 replication-rights access by k.nakamura originating from workstation IP 10.20.9.21.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "dc-prod-01"
+      },
+      {
+        "type": "user",
+        "value": "k.nakamura"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "windows_security"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-25T19:59:59Z"
+  },
+  {
+    "key": "nb-131b27a03344",
+    "title": "Periodic Outbound DNS and TLS Alert for app-billing-01",
+    "rule_name": "Periodic Outbound DNS and TLS Session Pattern",
+    "severity": "high",
+    "trigger_summary": "Periodic DNS lookups and outbound HTTPS connections were observed from app-billing-01 (10.30.5.11).",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "app-billing-01"
+      },
+      {
+        "type": "ip",
+        "value": "192.0.2.88"
+      }
+    ],
+    "log_sources": [
+      "zeek_dns",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-20T01:59:55Z"
+  },
+  {
+    "key": "nb-13bdc0bc22f5",
+    "title": "External Authentication Spray & SSH Probes from 198.51.100.214",
+    "rule_name": "External Authentication Failure Burst & SSH Probing",
+    "severity": "medium",
+    "trigger_summary": "External IP 198.51.100.214 generated multi-account SSO failures and denied SSH attempts against perimeter infrastructure.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "198.51.100.214"
+      },
+      {
+        "type": "host",
+        "value": "vpn-gw-01"
+      }
+    ],
+    "log_sources": [
+      "cloudflare_waf",
+      "okta_system",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-21T07:59:24Z"
+  },
+  {
+    "key": "nb-17c00e6be4c4",
+    "title": "Directory and IAM Enumeration Burst on siem-fwd-01",
+    "rule_name": "Directory Service and Cloud IAM Enumeration Burst",
+    "severity": "medium",
+    "trigger_summary": "Elevated cloud inventory API calls originated from siem-fwd-01 under svc-metrics-collector.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "siem-fwd-01"
+      },
+      {
+        "type": "service_account",
+        "value": "svc-metrics-collector"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "aws_cloudtrail"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-17T06:29:54Z"
+  },
+  {
+    "key": "nb-27ddfafcaf94",
+    "title": "High-Volume Archive Staging Alert on backup-srv-01",
+    "rule_name": "High-Volume Data Staging and Archive Creation",
+    "severity": "medium",
+    "trigger_summary": "Large compressed archive writes occurred on backup-srv-01 under svc-backup-agent.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "backup-srv-01"
+      },
+      {
+        "type": "service_account",
+        "value": "svc-backup-agent"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-19T05:29:58Z"
+  },
+  {
+    "key": "nb-37e62953ec66",
+    "title": "Web Worker Process Execution on app-api-02",
+    "rule_name": "Edge Gateway Session & Endpoint Correlation",
+    "severity": "high",
+    "trigger_summary": "Application worker process on app-api-02 invoked a configuration utility after an inbound edge POST.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "app-api-02"
+      },
+      {
+        "type": "ip",
+        "value": "192.0.2.54"
+      }
+    ],
+    "log_sources": [
+      "cloudflare_waf",
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-14T07:59:42Z"
+  },
+  {
+    "key": "nb-3b3ec93377ee",
+    "title": "Periodic Outbound DNS and TLS Alert for 10.20.45.11",
+    "rule_name": "Periodic Outbound DNS and TLS Session Pattern",
+    "severity": "high",
+    "trigger_summary": "Periodic DNS lookups and outbound HTTPS connections were observed from internal IP 10.20.45.11.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "10.20.45.11"
+      },
+      {
+        "type": "ip",
+        "value": "198.51.100.211"
+      }
+    ],
+    "log_sources": [
+      "zeek_dns",
+      "palo_alto_ngfw",
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-20T04:59:52Z"
+  },
+  {
+    "key": "nb-3e759cc4151b",
+    "title": "Scheduled Task Registration on wkstn-dev-033",
+    "rule_name": "Scheduled Automation Registration Activity",
+    "severity": "medium",
+    "trigger_summary": "A recurring host task was registered on wkstn-dev-033 alongside outbound network traffic from 10.20.44.33.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "wkstn-dev-033"
+      },
+      {
+        "type": "ip",
+        "value": "10.20.44.33"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-16T13:29:57Z"
+  },
+  {
+    "key": "nb-403870f88e4f",
+    "title": "Snapshot Removal and File Rewrite Alert on filesrv-01",
+    "rule_name": "Storage Snapshot Removal and Bulk File Modification",
+    "severity": "high",
+    "trigger_summary": "Volume snapshot operations and rapid file modifications were detected on filesrv-01 under account t.okafor.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "filesrv-01"
+      },
+      {
+        "type": "user",
+        "value": "t.okafor"
+      }
+    ],
+    "log_sources": [
+      "windows_security",
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-22T04:30:00Z"
+  },
+  {
+    "key": "nb-4d538dbe009d",
+    "title": "Edge API Discovery Spike from 203.0.113.42",
+    "rule_name": "External API Surface Telemetry Spike",
+    "severity": "medium",
+    "trigger_summary": "Source 203.0.113.42 generated elevated HTTP 403/404 discovery requests against portal endpoints.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "203.0.113.42"
+      },
+      {
+        "type": "host",
+        "value": "app-web-03"
+      }
+    ],
+    "log_sources": [
+      "cloudflare_waf",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-12T09:59:58Z"
+  },
+  {
+    "key": "nb-57e51297be69",
+    "title": "Audit State Modification on siem-fwd-01",
+    "rule_name": "Endpoint Telemetry State Modification",
+    "severity": "medium",
+    "trigger_summary": "Collector logging configuration updated on siem-fwd-01 during log rotation cycle.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "siem-fwd-01"
+      },
+      {
+        "type": "user",
+        "value": "svc-secops-deploy"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "gcp_audit"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-18T08:28:59Z"
+  },
+  {
+    "key": "nb-5c06cb447207",
+    "title": "Periodic Outbound HTTPS Traffic from bld-appliance-03",
+    "rule_name": "Periodic Outbound HTTPS Connection Pattern",
+    "severity": "medium",
+    "trigger_summary": "Firewall logged periodic TCP/443 flows from 10.40.2.33 (bld-appliance-03) to 198.51.100.242 without accompanying DNS or EDR telemetry.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "bld-appliance-03"
+      },
+      {
+        "type": "ip",
+        "value": "198.51.100.242"
+      }
+    ],
+    "log_sources": [
+      "palo_alto_ngfw",
+      "crowdstrike_edr",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-23T03:59:58Z"
+  },
+  {
+    "key": "nb-698be66e8f1b",
+    "title": "Outbound Object Transfer Alert for db-analytics-01",
+    "rule_name": "Elevated Outbound Object Transfer to External Endpoint",
+    "severity": "medium",
+    "trigger_summary": "High-volume outbound transfer traffic to external endpoint 198.51.100.57 originated from db-analytics-01.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "db-analytics-01"
+      },
+      {
+        "type": "service_account",
+        "value": "svc-compliance-xfr"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-21T05:59:59Z"
+  },
+  {
+    "key": "nb-6ce209fc00b9",
+    "title": "Edge API Discovery Spike from 198.51.100.74",
+    "rule_name": "External API Surface Telemetry Spike",
+    "severity": "medium",
+    "trigger_summary": "Source 198.51.100.74 generated elevated HTTP 403/404 discovery requests against portal endpoints.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "198.51.100.74"
+      },
+      {
+        "type": "host",
+        "value": "app-web-03"
+      }
+    ],
+    "log_sources": [
+      "cloudflare_waf",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-12T13:59:48Z"
+  },
+  {
+    "key": "nb-6f75536881b2",
+    "title": "Directory and IAM Enumeration Burst on app-api-02",
+    "rule_name": "Directory Service and Cloud IAM Enumeration Burst",
+    "severity": "medium",
+    "trigger_summary": "Elevated directory queries and IAM read calls were observed across app-api-02 and associated corporate subnets.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "app-api-02"
+      },
+      {
+        "type": "user",
+        "value": "a.kowalski"
+      }
+    ],
+    "log_sources": [
+      "palo_alto_ngfw",
+      "crowdstrike_edr",
+      "aws_cloudtrail"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-17T03:29:58Z"
+  },
+  {
+    "key": "nb-7571ba8af228",
+    "title": "IAM Policy Elevation from bastion-prod-01",
+    "rule_name": "Elevated Session & Policy Binding Change",
+    "severity": "high",
+    "trigger_summary": "Role policy elevation occurred from bastion-prod-01 during an interactive SRE session.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "bastion-prod-01"
+      },
+      {
+        "type": "user",
+        "value": "s.oconnor"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "okta_system"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-17T14:29:55Z"
+  },
+  {
+    "key": "nb-75c8c727768d",
+    "title": "Memory Access and Secret Store Alert on wkstn-ops-021",
+    "rule_name": "Endpoint Memory Access and Secret Store Activity",
+    "severity": "high",
+    "trigger_summary": "Process memory access on wkstn-ops-021 coincided with secret manager API reads in the same 30-minute window.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "wkstn-ops-021"
+      },
+      {
+        "type": "user",
+        "value": "j.morales"
+      }
+    ],
+    "log_sources": [
+      "windows_security",
+      "crowdstrike_edr",
+      "gcp_audit"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-16T05:29:46Z"
+  },
+  {
+    "key": "nb-77fd1ac3ffb6",
+    "title": "Audit State Modification on wkstn-fin-012",
+    "rule_name": "Endpoint Telemetry State Modification",
+    "severity": "medium",
+    "trigger_summary": "Endpoint audit utility modified local logging state on wkstn-fin-012.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "wkstn-fin-012"
+      },
+      {
+        "type": "user",
+        "value": "e.brooks"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "windows_security"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-18T12:30:00Z"
+  },
+  {
+    "key": "nb-7c0554b37f28",
+    "title": "Encoded Script Interpreter Invocation on wkstn-fin-008",
+    "rule_name": "Encoded Script Interpreter Telemetry",
+    "severity": "high",
+    "trigger_summary": "Workstation wkstn-fin-008 launched powershell.exe with encoded arguments followed by external DNS activity.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "wkstn-fin-008"
+      },
+      {
+        "type": "user",
+        "value": "r.patel"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-15T09:59:16Z"
+  },
+  {
+    "key": "nb-9101f361fd1c",
+    "title": "Snapshot Removal and File Rewrite Alert on backup-srv-01",
+    "rule_name": "Storage Snapshot Removal and Bulk File Modification",
+    "severity": "high",
+    "trigger_summary": "Snapshot pruning and index file rewrites occurred on backup-srv-01 under svc-backup-agent.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "backup-srv-01"
+      },
+      {
+        "type": "service_account",
+        "value": "svc-backup-agent"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-22T01:29:59Z"
+  },
+  {
+    "key": "nb-94f01e9de1ab",
+    "title": "IAM Policy Elevation from ci-runner-05",
+    "rule_name": "Elevated Session & Policy Binding Change",
+    "severity": "high",
+    "trigger_summary": "Role policy elevation occurred from ci-runner-05 without a matching infrastructure release record.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "ci-runner-05"
+      },
+      {
+        "type": "user",
+        "value": "svc-ci-deploy"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-17T09:59:56Z"
+  },
+  {
+    "key": "nb-9c1e31227324",
+    "title": "Off-Hours Cloud Storage Reads in acme-staging-gcp",
+    "rule_name": "Off-Hours Cloud Storage Object Access Burst",
+    "severity": "medium",
+    "trigger_summary": "Staging project acme-staging-gcp logged off-hours GCS object reads by h.lindqvist@acme-corp.example from 203.0.113.244 with no matching IdP login.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "h.lindqvist@acme-corp.example"
+      },
+      {
+        "type": "ip",
+        "value": "203.0.113.244"
+      }
+    ],
+    "log_sources": [
+      "gcp_audit",
+      "okta_system"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-24T05:59:55Z"
+  },
+  {
+    "key": "nb-a0cf8ffc7a5c",
+    "title": "High-Volume Archive Staging Alert on filesrv-01",
+    "rule_name": "High-Volume Data Staging and Archive Creation",
+    "severity": "medium",
+    "trigger_summary": "Large archive writes on filesrv-01 coincided with elevated cloud object reads under account e.brooks.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "filesrv-01"
+      },
+      {
+        "type": "user",
+        "value": "e.brooks"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "gcp_audit"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-19T02:29:57Z"
+  },
+  {
+    "key": "nb-a576ce331497",
+    "title": "Remote Administration Session Alert on jump-ops-01",
+    "rule_name": "Remote Administration Session Across Production Hosts",
+    "severity": "high",
+    "trigger_summary": "Remote management sessions originated from jump-ops-01 to application hosts under svc-patch-mgmt.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "jump-ops-01"
+      },
+      {
+        "type": "service_account",
+        "value": "svc-patch-mgmt"
+      }
+    ],
+    "log_sources": [
+      "windows_security",
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-18T01:29:54Z"
+  },
+  {
+    "key": "nb-aa19e3ca8d91",
+    "title": "Web Worker Process Execution on app-web-03",
+    "rule_name": "Edge Gateway Session & Endpoint Correlation",
+    "severity": "high",
+    "trigger_summary": "Application worker process on app-web-03 spawned a shell immediately after an inbound edge POST.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "app-web-03"
+      },
+      {
+        "type": "ip",
+        "value": "203.0.113.88"
+      }
+    ],
+    "log_sources": [
+      "cloudflare_waf",
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-14T11:59:51Z"
+  },
+  {
+    "key": "nb-ab405d22d381",
+    "title": "Remote Administration Session Alert on erp-app-02",
+    "rule_name": "Remote Administration Session Across Production Hosts",
+    "severity": "high",
+    "trigger_summary": "Remote management traffic and child shell execution were observed on erp-app-02 outside standard patch hours.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "erp-app-02"
+      },
+      {
+        "type": "user",
+        "value": "r.patel"
+      }
+    ],
+    "log_sources": [
+      "palo_alto_ngfw",
+      "windows_security",
+      "crowdstrike_edr"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-18T04:30:00Z"
+  },
+  {
+    "key": "nb-ac61bf02d31e",
+    "title": "IAM Policy & Access Key Activity for o.mensah",
+    "rule_name": "Cloud IAM Credential Provisioning & Policy Modification",
+    "severity": "high",
+    "trigger_summary": "Principal o.mensah created ext-audit-sync-bot, attached AdministratorAccess, and minted an access key from 198.51.100.209.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "o.mensah"
+      },
+      {
+        "type": "ip",
+        "value": "198.51.100.209"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "okta_system"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-20T02:59:11Z"
+  },
+  {
+    "key": "nb-b22ce5fdc8b5",
+    "title": "Outbound Object Transfer Alert for 10.20.46.10",
+    "rule_name": "Elevated Outbound Object Transfer to External Endpoint",
+    "severity": "medium",
+    "trigger_summary": "High-volume outbound transfer traffic to external endpoint 203.0.113.210 originated from 10.20.46.10.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "10.20.46.10"
+      },
+      {
+        "type": "user",
+        "value": "v.rossi"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "palo_alto_ngfw",
+      "aws_cloudtrail"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-21T02:59:46Z"
+  },
+  {
+    "key": "nb-c1a477000757",
+    "title": "Directory Enumeration via OAuth Client for contractor.m.silva",
+    "rule_name": "SaaS Directory Enumeration & OAuth Client Activity",
+    "severity": "high",
+    "trigger_summary": "Contractor account performed bulk Okta user and group listing via OAuth client 0oa9x7k2m4p8 from 203.0.113.231.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "contractor.m.silva@acme-corp.example"
+      },
+      {
+        "type": "ip",
+        "value": "203.0.113.231"
+      }
+    ],
+    "log_sources": [
+      "okta_system",
+      "cloudflare_waf"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-22T15:59:47Z"
+  },
+  {
+    "key": "nb-cca717be9b66",
+    "title": "External Staging Domain Lookup on ci-runner-04",
+    "rule_name": "Newly Observed External Domain Resolution",
+    "severity": "medium",
+    "trigger_summary": "Host ci-runner-04 resolved newly provisioned external endpoint sync-edge.example during pipeline execution.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "ci-runner-04"
+      },
+      {
+        "type": "user",
+        "value": "svc-ci-deploy"
+      }
+    ],
+    "log_sources": [
+      "zeek_dns",
+      "aws_cloudtrail"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-13T12:59:23Z"
+  },
+  {
+    "key": "nb-cce090a92c66",
+    "title": "Encoded Script Interpreter Invocation on wkstn-ops-021",
+    "rule_name": "Encoded Script Interpreter Telemetry",
+    "severity": "high",
+    "trigger_summary": "Workstation wkstn-ops-021 invoked powershell.exe with encoded arguments during an endpoint management cycle.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "wkstn-ops-021"
+      },
+      {
+        "type": "user",
+        "value": "svc-patch-mgmt"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-15T14:59:54Z"
+  },
+  {
+    "key": "nb-d053e0b1056c",
+    "title": "Scheduled Task Registration on jump-ops-01",
+    "rule_name": "Scheduled Automation Registration Activity",
+    "severity": "medium",
+    "trigger_summary": "A recurring host task was registered on jump-ops-01 by svc-patch-mgmt.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "jump-ops-01"
+      },
+      {
+        "type": "user",
+        "value": "svc-patch-mgmt"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "windows_security"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-16T08:59:46Z"
+  },
+  {
+    "key": "nb-d6970526173e",
+    "title": "Memory Access and Secret Store Alert on wkstn-ops-024",
+    "rule_name": "Endpoint Memory Access and Secret Store Activity",
+    "severity": "high",
+    "trigger_summary": "Process memory dump creation on wkstn-ops-024 coincided with secret manager API reads in the same 30-minute window.",
+    "entities": [
+      {
+        "type": "hostname",
+        "value": "wkstn-ops-024"
+      },
+      {
+        "type": "service_account",
+        "value": "svc-ci-deploy"
+      }
+    ],
+    "log_sources": [
+      "crowdstrike_edr",
+      "gcp_audit"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-16T02:29:59Z"
+  },
+  {
+    "key": "nb-d72ac60696ad",
+    "title": "Web Worker Subprocess & IMDS Activity on app-billing-01",
+    "rule_name": "Application Worker Subprocess & Metadata Query",
+    "severity": "medium",
+    "trigger_summary": "HTTP request from 203.0.113.204 preceded gunicorn child shell activity and IMDS queries on app-billing-01.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "app-billing-01"
+      },
+      {
+        "type": "ip",
+        "value": "203.0.113.204"
+      }
+    ],
+    "log_sources": [
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "aws_cloudtrail"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-19T04:59:43Z"
+  },
+  {
+    "key": "nb-e22758129526",
+    "title": "External Staging Domain Lookup via 10.20.44.11",
+    "rule_name": "Newly Observed External Domain Resolution",
+    "severity": "medium",
+    "trigger_summary": "Endpoint leased at 10.20.44.11 resolved and contacted newly observed external domain cdn-telemetry.example.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "10.20.44.11"
+      },
+      {
+        "type": "host",
+        "value": "wkstn-mkt-011"
+      }
+    ],
+    "log_sources": [
+      "zeek_dns",
+      "palo_alto_ngfw"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-01-13T08:58:59Z"
+  }
+]

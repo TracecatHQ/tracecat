@@ -1,0 +1,303 @@
+"""Scenario-to-case mapping, answer-key isolation and metric maths for the dev seed."""
+
+from datetime import UTC, datetime
+
+import httpx
+import orjson
+import pytest
+
+from scripts.triage_seed.client import (
+    ApiSettings,
+    SeedEnvironmentError,
+    TracecatClient,
+    ensure_not_production,
+)
+from scripts.triage_seed.metrics import CaseResult, evaluate, format_report, ratio_bps
+from scripts.triage_seed.scenarios import (
+    Entity,
+    GroundTruth,
+    SeedScenario,
+    build_case_create,
+    load_ground_truth,
+    load_scenarios,
+    map_severity,
+    map_verdict,
+    scenario_key,
+    technique_parent,
+)
+from tracecat.cases.enums import CaseSeverity, CaseVerdict
+from tracecat.cases.schemas import CaseCreate
+from tracecat.triage.enums import TriageStatus
+
+BASE_URL = "http://minio:9000/tracecat-triage-seed/nano-bench"
+
+
+@pytest.fixture
+def scenario() -> SeedScenario:
+    return SeedScenario(
+        key=scenario_key("synthetic_scheduled_task"),
+        title="Scheduled task created on host-01",
+        rule_name="Suspicious Scheduled Task",
+        severity=CaseSeverity.HIGH,
+        trigger_summary="schtasks.exe created a task running from a temp path.",
+        entities=[
+            Entity(type="host", value="host-01"),
+            Entity(type="user", value="alice"),
+            Entity(type="mailbox", value="alice@example.com"),
+        ],
+        log_sources=["edr"],
+        tables=["events", "asset_inventory"],
+        alert_time=datetime(2027, 1, 1, tzinfo=UTC),
+    )
+
+
+def _truth(key: str, label: str) -> GroundTruth:
+    expected, acceptable = map_verdict(label)
+    return GroundTruth(
+        key=key,
+        scenario_id=f"synthetic_{key}",
+        archetype="synthetic",
+        label=label,
+        expected_verdict=expected,
+        acceptable_verdicts=acceptable,
+        tactic_id="TA0003",
+    )
+
+
+def _result(
+    key: str,
+    verdict: CaseVerdict | None,
+    confidence_bps: int | None = 9_000,
+    status: TriageStatus = TriageStatus.COMPLETED,
+) -> CaseResult:
+    return CaseResult(
+        key=key,
+        case_id=f"id-{key}",
+        short_id=f"CASE-{key}",
+        verdict=verdict,
+        confidence_bps=confidence_bps,
+        status=status,
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "expected", "acceptable"),
+    [
+        ("malicious", CaseVerdict.TRUE_POSITIVE, [CaseVerdict.TRUE_POSITIVE]),
+        ("true_positive", CaseVerdict.TRUE_POSITIVE, [CaseVerdict.TRUE_POSITIVE]),
+        ("Benign", CaseVerdict.BENIGN, [CaseVerdict.BENIGN]),
+        (
+            "inconclusive",
+            CaseVerdict.UNKNOWN,
+            [CaseVerdict.SUSPICIOUS, CaseVerdict.UNKNOWN],
+        ),
+        (
+            "needs_investigation",
+            CaseVerdict.UNKNOWN,
+            [CaseVerdict.SUSPICIOUS, CaseVerdict.UNKNOWN],
+        ),
+    ],
+)
+def test_map_verdict(
+    label: str, expected: CaseVerdict, acceptable: list[CaseVerdict]
+) -> None:
+    assert map_verdict(label) == (expected, acceptable)
+
+
+def test_map_severity_falls_back_to_unknown() -> None:
+    assert map_severity(" High ") == CaseSeverity.HIGH
+    assert map_severity("sev1") == CaseSeverity.UNKNOWN
+
+
+def test_technique_parent_drops_sub_technique() -> None:
+    assert technique_parent("T1053.005") == "T1053"
+    assert technique_parent("T1059") == "T1059"
+
+
+def test_scenario_key_is_stable_and_opaque() -> None:
+    key = scenario_key("benign_admin_script")
+    assert key == scenario_key("benign_admin_script")
+    assert key.startswith("nb-")
+    assert "benign" not in key
+
+
+def test_build_case_create_is_title_and_alert_payload_only(
+    scenario: SeedScenario,
+) -> None:
+    body = build_case_create(scenario, BASE_URL)
+    case = CaseCreate.model_validate(body)
+
+    assert case.summary == scenario.title
+    assert case.description == ""
+    assert case.severity == CaseSeverity.HIGH
+    assert case.verdict is None
+    assert set(body) == {
+        "summary",
+        "description",
+        "status",
+        "priority",
+        "severity",
+        "payload",
+    }
+    payload = body["payload"]
+    assert payload["class_uid"] == 2004
+    assert payload["severity_id"] == 4
+    assert payload["finding_info"]["uid"] == scenario.key
+    assert payload["finding_info"]["analytic"]["name"] == scenario.rule_name
+    assert [o["type_id"] for o in payload["observables"]] == [1, 4, 99]
+    telemetry = payload["unmapped"]["telemetry"]
+    assert telemetry["tables"] == {
+        "events": f"{BASE_URL}/{scenario.key}/events.parquet",
+        "asset_inventory": f"{BASE_URL}/{scenario.key}/asset_inventory.parquet",
+    }
+    assert f"{BASE_URL}/{scenario.key}/events.parquet" in telemetry["example_query"]
+
+
+def test_checked_in_cases_do_not_leak_the_answer_key() -> None:
+    scenarios = load_scenarios()
+    truths = load_ground_truth()
+    assert {s.key for s in scenarios} == set(truths)
+    assert not set(SeedScenario.model_fields) & {
+        "label",
+        "expected_verdict",
+        "acceptable_verdicts",
+        "scenario_id",
+        "archetype",
+        "technique_ids",
+    }
+    for seed in scenarios:
+        truth = truths[seed.key]
+        body = orjson.dumps(build_case_create(seed, BASE_URL)).decode()
+        assert truth.scenario_id not in body
+        assert truth.archetype not in body
+        assert "ground_truth" not in body
+        assert '"verdict"' not in body
+
+
+def test_ratio_bps() -> None:
+    assert ratio_bps(1, 3) == 3_333
+    assert ratio_bps(2, 2) == 10_000
+    assert ratio_bps(0, 0) is None
+
+
+def test_evaluate_metrics() -> None:
+    truths = [
+        _truth("tp-hit", "true_positive"),
+        _truth("tp-miss", "true_positive"),
+        _truth("benign-hit", "benign"),
+        _truth("benign-fp", "benign"),
+        _truth("unsure-hit", "inconclusive"),
+        _truth("tp-untriaged", "true_positive"),
+        _truth("tp-unseeded", "true_positive"),
+    ]
+    results = {
+        "tp-hit": _result("tp-hit", CaseVerdict.TRUE_POSITIVE, 9_000),
+        "tp-miss": _result("tp-miss", CaseVerdict.SUSPICIOUS, 6_000),
+        "benign-hit": _result("benign-hit", CaseVerdict.BENIGN, 8_000),
+        "benign-fp": _result("benign-fp", CaseVerdict.TRUE_POSITIVE, 7_000),
+        "unsure-hit": _result("unsure-hit", CaseVerdict.SUSPICIOUS, 5_000),
+        # A verdict set before triage finished must not count.
+        "tp-untriaged": _result(
+            "tp-untriaged", CaseVerdict.TRUE_POSITIVE, None, TriageStatus.RUNNING
+        ),
+    }
+
+    report = evaluate(truths, results)
+
+    assert report.total == 7
+    assert report.triaged == 5
+    assert report.correct == 3
+    assert (report.true_positives, report.false_positives) == (1, 1)
+    assert report.false_negatives == 3
+    assert report.accuracy_bps == ratio_bps(3, 7)
+    assert report.precision_bps == 5_000
+    assert report.recall_bps == 2_500
+    assert report.mean_confidence_bps == 7_000
+    assert [row.correct for row in report.rows] == [
+        True,
+        False,
+        True,
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
+def test_evaluate_without_positives_reports_undefined_metrics() -> None:
+    report = evaluate(
+        [_truth("b", "benign")], {"b": _result("b", CaseVerdict.BENIGN, 8_000)}
+    )
+    assert report.accuracy_bps == 10_000
+    assert report.precision_bps is None
+    assert report.recall_bps is None
+
+
+def test_format_report_lists_every_scenario() -> None:
+    truths = [_truth("a", "true_positive"), _truth("b", "benign")]
+    report = evaluate(truths, {"a": _result("a", CaseVerdict.TRUE_POSITIVE)})
+    text = format_report(report)
+    assert "accuracy: 50.0%  precision: 100.0%  recall: 100.0%" in text
+    assert "synthetic_a" in text
+    assert "synthetic_b" in text
+    assert text.splitlines()[-1].endswith("no")
+
+
+def test_refuses_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRACECAT__APP_ENV", "Production")
+    with pytest.raises(SeedEnvironmentError):
+        ensure_not_production()
+    monkeypatch.setenv("TRACECAT__APP_ENV", "development")
+    ensure_not_production()
+
+
+def test_client_finds_seeded_cases_across_pages() -> None:
+    pages = {
+        None: {
+            "items": [
+                {
+                    "id": "1",
+                    "short_id": "CASE-0001",
+                    "payload": {"finding_info": {"uid": "nb-a"}},
+                },
+                {"id": "2", "short_id": "CASE-0002", "payload": None},
+            ],
+            "next_cursor": "c1",
+        },
+        "c1": {
+            "items": [
+                {
+                    "id": "3",
+                    "short_id": "CASE-0003",
+                    "verdict": "benign",
+                    "payload": {"finding_info": {"uid": "nb-b"}},
+                }
+            ],
+            "next_cursor": None,
+        },
+    }
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=pages[request.url.params.get("cursor")])
+
+    settings = ApiSettings(
+        api_url="http://test/api",
+        workspace_id="ws-1",
+        api_key="key",
+        email="",
+        password="",
+    )
+    http = httpx.Client(
+        base_url=settings.api_url, transport=httpx.MockTransport(handler)
+    )
+    with TracecatClient(settings, http) as client:
+        client.login()
+        seeded = client.seeded_cases()
+
+    assert set(seeded) == {"nb-a", "nb-b"}
+    assert seeded["nb-b"].verdict == CaseVerdict.BENIGN
+    assert all(r.url.params["workspace_id"] == "ws-1" for r in seen)
+    assert seen[0].url.params["payload_paths"] == '[["finding_info","uid"]]'
+    assert seen[0].headers["Authorization"] == "Bearer key"
