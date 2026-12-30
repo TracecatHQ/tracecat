@@ -23,8 +23,9 @@ from fastapi_users.router.oauth import (
     CSRF_TOKEN_KEY,
     STATE_TOKEN_AUDIENCE,
 )
+from httpx_oauth.clients.openid import OpenID
 from httpx_oauth.exceptions import GetProfileError
-from httpx_oauth.oauth2 import BaseOAuth2, GetAccessTokenError
+from httpx_oauth.oauth2 import GetAccessTokenError
 
 from tracecat import config
 from tracecat.auth.enums import OAuthLoginErrorCode
@@ -68,7 +69,7 @@ class OAuthIdentity:
 
 
 def get_oauth_login_router(
-    oauth_client: BaseOAuth2[Any],
+    oauth_client: OpenID,
     *,
     state_secret: str,
     redirect_url: str,
@@ -138,19 +139,22 @@ def get_oauth_login_router(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=ErrorCode.OAUTH_NOT_AVAILABLE_EMAIL,
             )
-        email_is_trusted = True
         if identity.email_verified is None:
             logger.info(
                 "OAuth provider did not report email_verified",
                 oauth_name=oauth_client.name,
             )
-        elif not identity.email_verified and not await _is_linked_identity(
-            user_manager, oauth_client.name, identity.account_id
+        # An unverified email must not claim an existing account or superadmin.
+        # A linked identity signs in before either flag below is read.
+        email_is_trusted = identity.email_verified is not False
+        if (
+            not email_is_trusted
+            and _is_superadmin_email(identity.account_email)
+            and not await _is_linked_identity(
+                user_manager, oauth_client.name, identity.account_id
+            )
         ):
-            # An unverified email must not claim an existing account or superadmin.
-            if _is_superadmin_email(identity.account_email):
-                _refuse_unverified_email(oauth_client.name)
-            email_is_trusted = False
+            _refuse_unverified_email(oauth_client.name)
 
         try:
             user = await user_manager.oauth_callback(
@@ -226,7 +230,7 @@ def _is_valid_state(request: Request, state: str | None, state_secret: str) -> b
 
 
 async def _get_identity_or_raise(
-    oauth_client: BaseOAuth2[Any],
+    oauth_client: OpenID,
     code: str,
     redirect_url: str,
     code_verifier: str | None,
@@ -256,7 +260,7 @@ async def _get_identity_or_raise(
 
 
 async def _fetch_identity(
-    oauth_client: BaseOAuth2[Any],
+    oauth_client: OpenID,
     code: str,
     redirect_url: str,
     code_verifier: str | None,

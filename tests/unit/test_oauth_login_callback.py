@@ -58,6 +58,7 @@ def login(monkeypatch: pytest.MonkeyPatch) -> Iterator[LoginContext]:
     monkeypatch.setenv("USER_AUTH_SECRET", "synthetic-user-auth-secret-of-32-bytes")
 
     user_manager = AsyncMock()
+    user_manager.get_by_oauth_account.side_effect = UserNotExists()
     user_manager.oauth_callback.return_value = User(
         id=uuid.uuid4(), email="user@example.com", is_active=True
     )
@@ -290,15 +291,12 @@ def _respond_with_profile(login: LoginContext, **claims: object) -> None:
 def test_unverified_email_creates_an_unverified_account_without_linking(
     login: LoginContext, claim: object
 ) -> None:
-    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
     _respond_with_profile(login, email_verified=claim)
 
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
 
     assert response.status_code == 204
-    login.user_manager.get_by_oauth_account.assert_awaited_once_with(
-        "oidc", "synthetic-account"
-    )
+    login.user_manager.get_by_oauth_account.assert_not_awaited()
     call = login.user_manager.oauth_callback.await_args
     assert call.kwargs == {
         "associate_by_email": False,
@@ -309,7 +307,6 @@ def test_unverified_email_creates_an_unverified_account_without_linking(
 def test_unverified_email_of_an_existing_account_is_refused(
     login: LoginContext,
 ) -> None:
-    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
     login.user_manager.oauth_callback.side_effect = UserAlreadyExists()
     _respond_with_profile(login, email_verified=False)
 
@@ -323,7 +320,6 @@ def test_unverified_superadmin_email_is_refused(
     login: LoginContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__AUTH_SUPERADMIN_EMAIL", "User@Example.com")
-    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
     _respond_with_profile(login, email_verified=False)
 
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
@@ -335,6 +331,7 @@ def test_unverified_email_still_signs_in_an_already_linked_identity(
     login: LoginContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__AUTH_SUPERADMIN_EMAIL", "user@example.com")
+    login.user_manager.get_by_oauth_account.side_effect = None
     _respond_with_profile(login, email_verified=False)
 
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
@@ -343,14 +340,11 @@ def test_unverified_email_still_signs_in_an_already_linked_identity(
     login.user_manager.oauth_callback.assert_awaited_once()
 
 
-@pytest.mark.parametrize(
-    "claims", [{"email_verified": True}, {"email_verified": "true"}, {}]
-)
-def test_verified_or_absent_email_claim_signs_in(
-    login: LoginContext, claims: dict[str, object]
+@pytest.mark.parametrize("claim", [True, "true", "TRUE"])
+def test_verified_email_links_or_creates_a_verified_account(
+    login: LoginContext, claim: object
 ) -> None:
-    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
-    _respond_with_profile(login, **claims)
+    _respond_with_profile(login, email_verified=claim)
 
     response = _callback(login, {"code": "synthetic-code", "state": _state()})
 
