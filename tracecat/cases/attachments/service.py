@@ -346,16 +346,12 @@ class CaseAttachmentService(BaseWorkspaceService):
                 # Update the file record with correct size
                 file.size = actual_size
 
-            # If the file entity exists but has been soft deleted, restore and re-upload
+            # If the file entity exists but has been soft deleted, restore it
             if file.deleted_at is not None:
                 file.deleted_at = None
                 restored = True
-                await self._upload_to_attachments_bucket(
-                    content=params.content,
-                    sha256=sha256,
-                    content_type=validation_result.content_type,
-                )
-            elif not await blob.file_exists(
+            # Store the bytes again if the object is missing
+            if not await blob.file_exists(
                 self._storage_key_for(sha256), self.attachments_bucket
             ):
                 await self._upload_to_attachments_bucket(
@@ -579,12 +575,7 @@ class CaseAttachmentService(BaseWorkspaceService):
         await self.session.commit()
 
     async def _may_delete_blob(self, file: File) -> bool:
-        """Whether this file is the last user of its stored object.
-
-        The object is shared by content hash across workspaces and
-        organizations. If an upload or import of the same bytes is in
-        flight, the object is kept.
-        """
+        """True if nothing else uses the object and no write of it is in flight."""
         sha256 = file.sha256
         for key in (blob_lock_key(sha256), blob_import_lock_key(sha256)):
             if not await try_pg_advisory_xact_lock(self.session, key):

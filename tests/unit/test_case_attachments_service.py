@@ -29,7 +29,7 @@ from tracecat.db.models import Case, CaseAttachment, CaseEvent, File, Workspace
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.db.tenant_rls import enable_workspace_table_rls
 from tracecat.exceptions import TracecatAuthorizationError, TracecatException
-from tracecat.storage.blob import ensure_bucket_exists
+from tracecat.storage.blob import ensure_bucket_exists, file_exists
 from tracecat.storage.exceptions import (
     FileExtensionError,
     FileNameError,
@@ -616,14 +616,6 @@ async def _other_workspace(
     return case, CaseAttachmentService(session=session, role=role)
 
 
-def _object_exists(minio_client, bucket: str, key: str) -> bool:
-    try:
-        minio_client.stat_object(bucket, key)
-    except Exception:
-        return False
-    return True
-
-
 async def _enforce_file_rls(session: AsyncSession) -> str:
     """Enforce workspace RLS on files and return a role it applies to."""
     await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
@@ -651,7 +643,6 @@ async def test_delete_keeps_object_another_workspace_uses(
     session: AsyncSession,
     svc_role: Role,
     minio_bucket: str,
-    minio_client,
 ):
     case, _ = test_case
     other_case, other_service = await _other_workspace(session, svc_role)
@@ -668,13 +659,12 @@ async def test_delete_keeps_object_another_workspace_uses(
     finally:
         await session.execute(text("RESET ROLE"))
 
-    assert _object_exists(minio_client, minio_bucket, theirs.storage_path)
     content, _, _ = await other_service.download_attachment(other_case, theirs.id)
     assert content == attachment_params.content
 
     # The last user's delete removes the object.
     await other_service.delete_attachment(other_case, theirs.id)
-    assert not _object_exists(minio_client, minio_bucket, theirs.storage_path)
+    assert not await file_exists(theirs.storage_path, minio_bucket)
 
 
 @pytest.mark.anyio
@@ -684,7 +674,6 @@ async def test_delete_keeps_object_while_same_bytes_upload_in_flight(
     attachments_service: CaseAttachmentService,
     attachment_params: CaseAttachmentCreate,
     minio_bucket: str,
-    minio_client,
 ):
     case, _ = test_case
     created = await attachments_service.create_attachment(case, attachment_params)
@@ -701,7 +690,7 @@ async def test_delete_keeps_object_while_same_bytes_upload_in_flight(
     finally:
         await engine.dispose()
 
-    assert _object_exists(minio_client, minio_bucket, created.storage_path)
+    assert await file_exists(created.storage_path, minio_bucket)
 
 
 @pytest.mark.anyio
