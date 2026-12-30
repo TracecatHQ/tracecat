@@ -18,6 +18,7 @@ import {
   formatBps,
   formatDuration,
   isTriageActive,
+  isTriageRerun,
   TRIAGE_STATUS_LABELS,
 } from "@/lib/triage"
 
@@ -66,10 +67,9 @@ export function CaseTriageSidebarGroup({
   const hasOdds =
     !failed &&
     (caseTriage.prior_bps !== null || caseTriage.posterior_bps !== null)
-  const statusLabel =
-    active && caseTriage.run_count > 0
-      ? "Triage is re-running"
-      : TRIAGE_STATUS_LABELS[caseTriage.status]
+  const statusLabel = isTriageRerun(caseTriage.status, caseTriage.run_count)
+    ? "Triage is re-running"
+    : TRIAGE_STATUS_LABELS[caseTriage.status]
   if (compact) {
     return (
       <SidebarGroup aria-label="Triage">

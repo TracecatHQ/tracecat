@@ -253,7 +253,7 @@ describe("EvalsView", () => {
     expect(table.getByText("1m 42s")).toBeInTheDocument()
     expect(screen.getByText("False positive")).toBeInTheDocument()
     expect(screen.getByText("True positive")).toBeInTheDocument()
-    expect(screen.getByText("Yes, by Test Analyst")).toBeInTheDocument()
+    expect(screen.getByText("Test Analyst")).toBeInTheDocument()
   })
 
   it("shows a failed run without its verdict, confidence or timing", () => {

@@ -3,6 +3,7 @@
 import { useState } from "react"
 import type { ObservationRead, TriageQueryRead } from "@/client"
 import { ObservationItem } from "@/components/cases/triage-observation-item"
+import { TriageStatusIcon } from "@/components/cases/triage-status-icon"
 import {
   emptyColumnIndexes,
   formatSqlForDisplay,
@@ -75,10 +76,11 @@ export function TriageQueryCell({
           {query.error ? (
             <span
               role="alert"
-              className="truncate text-destructive"
+              className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
               title={query.error}
             >
-              Query failed: {query.error}
+              <TriageStatusIcon status="failed" />
+              <span className="truncate">Query failed: {query.error}</span>
             </span>
           ) : (
             <>

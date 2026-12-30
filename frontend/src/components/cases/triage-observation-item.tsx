@@ -1,5 +1,7 @@
 "use client"
 
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
+
 import type { ObservationDirection, ObservationRead } from "@/client"
 import {
   getCategoryTextClass,
@@ -40,6 +42,8 @@ export function ObservationItem({
   rowLabel,
 }: ObservationItemProps) {
   const reason = uncountedReason(observation, siblings)
+  const DirectionIcon =
+    observation.direction === "supports_malicious" ? ArrowUpIcon : ArrowDownIcon
   return (
     <li
       className={cn(
@@ -54,7 +58,14 @@ export function ObservationItem({
         {observation.summary}
       </span>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-        <span className={cn(!reason && DIRECTION_CLASS[observation.direction])}>
+        <span className="flex items-center gap-1">
+          <DirectionIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0",
+              !reason && DIRECTION_CLASS[observation.direction]
+            )}
+          />
           {OBSERVATION_DIRECTION_LABELS[observation.direction]}
         </span>
         <span>{EVIDENCE_LEVEL_LABELS[observation.level]}</span>

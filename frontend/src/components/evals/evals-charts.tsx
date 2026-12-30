@@ -25,8 +25,8 @@ import { BPS_SCALE, formatBps, formatDuration } from "@/lib/triage"
 const DAY_MS = 86_400_000
 
 const PRIMARY = "hsl(var(--primary))"
-const PRIMARY_TINT = "hsl(var(--primary) / 0.4)"
-const NEUTRAL = "hsl(var(--muted-foreground) / 0.2)"
+const PRIMARY_TINT = "hsl(var(--primary) / 0.55)"
+const NEUTRAL = "hsl(var(--muted-foreground) / 0.18)"
 
 /** The UTC window the evals page covers: whole days ending with today. */
 export interface EvalRange {

@@ -253,3 +253,17 @@ export function formatDuration(seconds: number | null | undefined): string {
   }
   return `${rest}s`
 }
+
+/**
+ * Whether an active triage run is a re-run. The run count rises when a run
+ * starts, so a first run that is working already counts one.
+ */
+export function isTriageRerun(
+  status: TriageStatus | null | undefined,
+  runCount: number
+): boolean {
+  if (status === "running") {
+    return runCount > 1
+  }
+  return status === "pending" && runCount > 0
+}

@@ -63,6 +63,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import UserAvatar from "@/components/user-avatar"
 import { ClearFiltersButton } from "@/components/views/saved-view-switcher"
 import {
   type TriageEvalFilters,
@@ -275,11 +276,16 @@ export function EvalsView() {
   const hasChips = chips.some((chip) => chip.value.length > 0)
   const hasFilters = filters.search.trim() !== "" || hasChips
   const { members } = useWorkspaceMembers(workspaceId)
-  const memberNames = new Map(
+  const analysts = new Map(
     (members ?? []).map((member) => [
       member.user_id,
-      [member.first_name, member.last_name].filter(Boolean).join(" ") ||
-        member.email,
+      {
+        name:
+          [member.first_name, member.last_name].filter(Boolean).join(" ") ||
+          member.email,
+        email: member.email,
+        firstName: member.first_name,
+      },
     ])
   )
   const rows = evalsPage?.items ?? []
@@ -329,7 +335,7 @@ export function EvalsView() {
                 workspaceId={workspaceId}
                 overriddenBy={
                   row.overridden_by
-                    ? (memberNames.get(row.overridden_by) ?? null)
+                    ? (analysts.get(row.overridden_by) ?? null)
                     : null
                 }
               />
@@ -468,7 +474,11 @@ function EvalRow({
   row: TriageEvalRowRead
   workspaceId: string
   /** Name of the analyst who changed the verdict, when it is known. */
-  overriddenBy: string | null
+  overriddenBy: {
+    name: string
+    email: string
+    firstName?: string | null
+  } | null
 }) {
   const cellClass = cn(
     "whitespace-nowrap py-2 text-xs",
@@ -538,17 +548,31 @@ function EvalRow({
       <TableCell className={cellClass}>
         {row.overridden ? (
           <span
-            className="flex max-w-[130px] flex-col"
-            title={overriddenBy ? `Overridden by ${overriddenBy}` : undefined}
+            className="flex max-w-[240px] items-center gap-2"
+            title={
+              overriddenBy
+                ? `Overridden by ${overriddenBy.name} (${overriddenBy.email})`
+                : undefined
+            }
           >
-            <span className="truncate font-medium text-primary">
-              Yes{overriddenBy ? `, by ${overriddenBy}` : ""}
-            </span>
-            {row.overridden_at ? (
-              <span className="truncate text-muted-foreground">
-                {formatDateTime(row.overridden_at)}
-              </span>
+            {overriddenBy ? (
+              <UserAvatar
+                email={overriddenBy.email}
+                firstName={overriddenBy.firstName}
+                className="size-5 shrink-0"
+                fallbackClassName="text-[9px]"
+              />
             ) : null}
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate font-medium text-primary">
+                {overriddenBy ? overriddenBy.name : "Yes"}
+              </span>
+              {row.overridden_at ? (
+                <span className="truncate text-muted-foreground">
+                  {formatDateTime(row.overridden_at)}
+                </span>
+              ) : null}
+            </span>
           </span>
         ) : (
           <span className="text-muted-foreground">No</span>

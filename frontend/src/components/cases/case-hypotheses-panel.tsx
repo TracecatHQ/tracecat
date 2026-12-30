@@ -5,8 +5,8 @@ import {
   CircleDotIcon,
   CircleHelpIcon,
   CircleXIcon,
+  ConeIcon,
   DatabaseIcon,
-  LightbulbIcon,
   type LucideIcon,
   MousePointerClickIcon,
   PlusIcon,
@@ -37,6 +37,7 @@ import {
   HYPOTHESIS_KIND_LABELS,
   HYPOTHESIS_STATUS_LABELS,
   isTriageActive,
+  isTriageRerun,
   MITRE_TACTIC_LABELS,
   orderHypothesisTree,
 } from "@/lib/triage"
@@ -141,7 +142,7 @@ export function CaseHypothesesPanel({
         className="mb-1 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
       >
         <TriageStatusIcon status="running" />
-        {caseTriage.run_count > 0
+        {isTriageRerun(caseTriage.status, caseTriage.run_count)
           ? "Triage is re-running"
           : "Triage is running"}
       </p>
@@ -183,9 +184,21 @@ export function CaseHypothesesPanel({
     return (
       <>
         <ListEmptyState
-          icon={LightbulbIcon}
+          icon={ConeIcon}
           title="No hypotheses yet"
-          description={emptyDescription}
+          description={
+            caseTriage?.status === "failed" ? (
+              <>
+                <TriageStatusIcon
+                  status="failed"
+                  className="mr-1.5 inline-block align-[-2px]"
+                />
+                {emptyDescription}
+              </>
+            ) : (
+              emptyDescription
+            )
+          }
         >
           {addButton}
         </ListEmptyState>
@@ -195,7 +208,7 @@ export function CaseHypothesesPanel({
   }
 
   return (
-    <div className="grid min-h-0 grid-cols-[260px_minmax(0,1fr)] items-start [@container(max-width:640px)]:grid-cols-1 [@container(max-width:640px)]:gap-4">
+    <div className="grid min-h-0 grid-cols-[clamp(240px,26%,380px)_minmax(0,1fr)] items-start [@container(max-width:640px)]:grid-cols-1 [@container(max-width:640px)]:gap-4">
       <nav
         aria-label="Hypotheses"
         className="group/hypotheses sticky top-0 flex flex-col gap-0.5 pr-4"
@@ -295,13 +308,13 @@ function NavButton({
         aria-current={selected ? "true" : undefined}
         onClick={onSelect}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md py-1.5 pr-2 text-left text-xs hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex w-full items-start gap-2 rounded-md py-1.5 pr-2 text-left text-xs leading-4 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
           selected && "bg-muted font-medium"
         )}
         style={{ paddingLeft: 8 + depth * DEPTH_INDENT_PX }}
       >
         {icon}
-        <span className="truncate" title={title}>
+        <span className="line-clamp-2 min-w-0" title={title}>
           {title}
         </span>
       </button>
@@ -314,7 +327,7 @@ function NavButton({
             <li key={step.key}>
               <a
                 href={step.href}
-                className="block truncate rounded-sm py-1 pr-2 text-xs text-muted-foreground hover:text-foreground"
+                className="line-clamp-2 rounded-sm py-1 pr-2 text-xs text-muted-foreground hover:text-foreground"
                 title={step.title}
               >
                 {step.title}
@@ -425,7 +438,7 @@ function HypothesisDetail({
           ) : null}
           {hypothesis.card_id ? (
             <Badge variant="outline" className={cn(BADGE_CLASS, "gap-1")}>
-              <LightbulbIcon className="size-3" />
+              <ConeIcon className="size-3" />
               {cardTitle ?? "Known hypothesis"}
             </Badge>
           ) : null}

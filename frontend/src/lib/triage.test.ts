@@ -3,6 +3,7 @@ import {
   bpsToPercent,
   formatBps,
   isTriageActive,
+  isTriageRerun,
   orderHypothesisTree,
   percentToBps,
   uncountedReason,
@@ -99,5 +100,15 @@ describe("orderHypothesisTree", () => {
       "other",
       "orphan",
     ])
+  })
+})
+
+describe("isTriageRerun", () => {
+  it("is false for a first run and true for a later one", () => {
+    expect(isTriageRerun("pending", 0)).toBe(false)
+    expect(isTriageRerun("running", 1)).toBe(false)
+    expect(isTriageRerun("pending", 1)).toBe(true)
+    expect(isTriageRerun("running", 2)).toBe(true)
+    expect(isTriageRerun("completed", 2)).toBe(false)
   })
 })

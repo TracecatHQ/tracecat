@@ -1,9 +1,9 @@
 "use client"
 
 import {
+  ConeIcon,
   CrosshairIcon,
   LibraryIcon,
-  LightbulbIcon,
   PowerIcon,
   SignalIcon,
   SwordsIcon,
@@ -21,6 +21,7 @@ import {
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
 import { HypothesisCardDialog } from "@/components/cases/hypothesis-card-dialog"
+import { HypothesisCardDrawer } from "@/components/cases/hypothesis-card-drawer"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import {
   ListCount,
@@ -117,6 +118,7 @@ export function HypothesisCardsView() {
   // Cursors of the pages before the current one, with the current page's last.
   const [cursors, setCursors] = useState<Array<string | null>>([null])
   const [editing, setEditing] = useState<HypothesisCardRead | null>(null)
+  const [openCardId, setOpenCardId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<HypothesisCardRead | null>(
     null
   )
@@ -144,6 +146,7 @@ export function HypothesisCardsView() {
   const techniqueNames = new Map(
     (mitreCatalog?.techniques ?? []).map((item) => [item.id, item.name])
   )
+  const openCard = cards.find((card) => card.id === openCardId) ?? null
   const tacticOptions: FilterOption<string>[] = (
     mitreCatalog?.tactics ?? []
   ).map((item) => ({ value: item.key, label: item.name }))
@@ -313,7 +316,7 @@ export function HypothesisCardsView() {
   } else if (cards.length === 0) {
     content = (
       <ListEmptyState
-        icon={LightbulbIcon}
+        icon={ConeIcon}
         title={
           hasFilters ? "No known hypotheses found" : "No known hypotheses yet"
         }
@@ -362,6 +365,7 @@ export function HypothesisCardsView() {
                     ? techniqueNames.get(card.mitre_technique)
                     : undefined
                 }
+                onOpen={(opened) => setOpenCardId(opened.id)}
                 onToggle={toggleEnabled}
                 onSetDecisive={setDecisive}
                 onEdit={setEditing}
@@ -450,6 +454,24 @@ export function HypothesisCardsView() {
       </PageFilterBar>
       <div className="flex min-h-0 flex-1 flex-col">{content}</div>
 
+      <HypothesisCardDrawer
+        card={openCard}
+        techniqueName={
+          openCard?.mitre_technique
+            ? techniqueNames.get(openCard.mitre_technique)
+            : undefined
+        }
+        sourceLabel={openCard ? SOURCE_LABELS[openCard.source] : ""}
+        onOpenChange={(open) => {
+          if (!open) {
+            setOpenCardId(null)
+          }
+        }}
+        onToggle={toggleEnabled}
+        onSetDecisive={setDecisive}
+        onEdit={setEditing}
+        onDelete={setPendingDelete}
+      />
       <HypothesisCardDialog
         open={editing !== null}
         onOpenChange={(open) => {
@@ -480,6 +502,7 @@ export function HypothesisCardsView() {
 function HypothesisCardRow({
   card,
   techniqueName,
+  onOpen,
   onToggle,
   onSetDecisive,
   onEdit,
@@ -487,6 +510,7 @@ function HypothesisCardRow({
 }: {
   card: HypothesisCardRead
   techniqueName: string | undefined
+  onOpen: (card: HypothesisCardRead) => void
   onToggle: (card: HypothesisCardRead, checked: boolean) => void
   onSetDecisive: (card: HypothesisCardRead, decisive: boolean) => void
   onEdit: (card: HypothesisCardRead) => void
@@ -497,7 +521,20 @@ function HypothesisCardRow({
   const cellClass = cn("py-2 text-xs", PAGE_TABLE_CELL_GUTTER_CLASS)
   return (
     <RowMenuTarget>
-      <TableRow className={cn(!card.enabled && "text-muted-foreground")}>
+      <TableRow
+        tabIndex={0}
+        aria-label={`Open details for ${card.title}`}
+        className={cn(
+          "cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          !card.enabled && "text-muted-foreground"
+        )}
+        onClick={() => onOpen(card)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && event.target === event.currentTarget) {
+            onOpen(card)
+          }
+        }}
+      >
         <TableCell className={cn(cellClass, "max-w-[360px]")}>
           <div className="truncate font-medium">{card.title}</div>
         </TableCell>
@@ -525,14 +562,20 @@ function HypothesisCardRow({
             {SOURCE_LABELS[card.source]}
           </Badge>
         </TableCell>
-        <TableCell className={cellClass}>
+        <TableCell
+          className={cellClass}
+          onClick={(event) => event.stopPropagation()}
+        >
           <Switch
             aria-label={`Enable ${card.title}`}
             checked={card.enabled ?? true}
             onCheckedChange={(checked) => onToggle(card, checked)}
           />
         </TableCell>
-        <TableCell className={cn(cellClass, "w-10 text-right")}>
+        <TableCell
+          className={cn(cellClass, "w-10 text-right")}
+          onClick={(event) => event.stopPropagation()}
+        >
           <RowMenu>
             <RowMenuButton label={`Open menu for ${card.title}`} />
             <RowMenuContent>

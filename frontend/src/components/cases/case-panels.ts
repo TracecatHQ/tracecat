@@ -2,8 +2,8 @@ import {
   Activity,
   AlignLeft,
   Braces,
+  Cone,
   Info,
-  Lightbulb,
   ListChecks,
   ListTree,
   type LucideIcon,
@@ -93,7 +93,7 @@ export const CASE_PANELS: readonly CasePanelDefinition[] = [
     icon: MousePointerClick,
     shortcut: 9,
   },
-  { key: "hypotheses", label: "Hypotheses", icon: Lightbulb },
+  { key: "hypotheses", label: "Hypotheses", icon: Cone },
 ]
 
 /**
