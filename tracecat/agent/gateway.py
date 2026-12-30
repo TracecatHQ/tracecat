@@ -996,12 +996,15 @@ class TracecatCallbackHandler(CustomLogger):
             "anthropic",
             CUSTOM_MODEL_PROVIDER_SLUG,
         }:
-            # Only workspace secrets take the agent's base_url. Custom sources
-            # skip it: run setup copies their URL, and the copy may be stale.
+            # Only the workspace secret takes the agent's base_url. Otherwise the
+            # custom provider ignores it: run setup copies its URL, which may be stale.
             if resolved.source is ProviderCredentialSource.WORKSPACE_SECRET:
                 data["api_base"] = base_url
-            elif provider != CUSTOM_MODEL_PROVIDER_SLUG and not _matches_org_base_url(
-                provider, base_url, data.get("api_base")
+            elif (
+                provider != CUSTOM_MODEL_PROVIDER_SLUG
+                and not _matches_credentials_base_url(
+                    provider, base_url, data.get("api_base")
+                )
             ):
                 raise ProxyException(
                     message=(
@@ -1261,7 +1264,7 @@ def _filter_allowed_model_settings(
     return filtered
 
 
-def _matches_org_base_url(
+def _matches_credentials_base_url(
     provider: str, requested: str, configured: str | None
 ) -> bool:
     """Return whether an agent base URL names the credentials' own endpoint."""

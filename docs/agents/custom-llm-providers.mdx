@@ -52,7 +52,7 @@ Requests for that subagent go directly to `https://child-litellm.example`. Reque
 
 Tracecat resolves passthrough credentials from the custom provider selected by the agent's model configuration. If a root agent and subagent use different passthrough providers, each route uses its own provider credentials.
 
-A base URL set on the agent itself does not change where passthrough requests go. A route without a custom source uses the key bound to its preset or workspace, or else the workspace secret, for both the base URL and the API key.
+A base URL set on the agent itself does not change where passthrough requests go. Other routes take both the base URL and the API key from the provider credentials the run resolves.
 
 Managed LiteLLM requests keep the sandbox's managed gateway token.
 

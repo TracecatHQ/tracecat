@@ -84,10 +84,12 @@ _AZURE_AI_CREDS = {
 _BEDROCK_KEYS = {"AWS_ACCESS_KEY_ID": "AKIA123", "AWS_SECRET_ACCESS_KEY": "secret"}
 
 
-def _resolved_credentials(values: dict[str, str]) -> ResolvedProviderCredentials:
-    return ResolvedProviderCredentials(
-        source=ProviderCredentialSource.WORKSPACE_SECRET, provider="", values=values
-    )
+def _resolved_credentials(
+    values: dict[str, str],
+    source: ProviderCredentialSource = ProviderCredentialSource.WORKSPACE_SECRET,
+    provider: str = "",
+) -> ResolvedProviderCredentials:
+    return ResolvedProviderCredentials(source=source, provider=provider, values=values)
 
 
 @pytest.mark.parametrize(
@@ -1862,7 +1864,9 @@ async def test_pre_call_hook_pins_federated_tokens_to_official_host(
                 "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
                 "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
                 "OPENAI_API_KEY": "exchanged",
-            }
+            },
+            # Only the workspace secret lets the agent's base_url reach pinning.
+            ProviderCredentialSource.WORKSPACE_SECRET,
         )
 
     monkeypatch.setattr(
@@ -2115,6 +2119,7 @@ async def test_concurrent_federated_cache_miss_coalesces_exchange(
     _, _, _, results = await _run_concurrent_misses(
         monkeypatch, _fetch, started=started, release=release
     )
+    assert {r.source for r in results} == {ProviderCredentialSource.ORG_DEFAULT}
     assert [r.values for r in results] == [
         {**_OPENAI_FEDERATED, "OPENAI_API_KEY": token_value}
     ] * 2
@@ -2246,9 +2251,7 @@ def _patch_hook_credentials(
     async def mock_get_provider_credentials(
         *, provider: str, **_: object
     ) -> ResolvedProviderCredentials:
-        return ResolvedProviderCredentials(
-            source=source, provider=provider, values=dict(creds)
-        )
+        return _resolved_credentials(dict(creds), source, provider)
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
@@ -2324,53 +2327,37 @@ async def _run_hook(
         ),
     ],
 )
-async def test_org_credentials_reject_a_different_agent_base_url(
+@pytest.mark.parametrize(
+    ("source", "catalog_id"),
+    [
+        pytest.param(ProviderCredentialSource.ORG_DEFAULT, _CATALOG_ID, id="org"),
+        # Bound keys resolve without a catalog row.
+        pytest.param(ProviderCredentialSource.PRESET_KEY, None, id="preset-key"),
+        pytest.param(ProviderCredentialSource.WORKSPACE_KEY, None, id="workspace-key"),
+    ],
+)
+async def test_non_secret_credentials_reject_a_different_agent_base_url(
     monkeypatch: pytest.MonkeyPatch,
     provider: str,
     creds: dict[str, str],
     base_url: str,
+    source: ProviderCredentialSource,
+    catalog_id: str | None,
 ) -> None:
-    _patch_hook_credentials(monkeypatch, creds)
+    _patch_hook_credentials(monkeypatch, creds, source)
 
     with pytest.raises(ProxyException) as exc_info:
         await _run_hook(
             _hook_auth(
                 model="synthetic-model",
                 provider=provider,
-                catalog_id=_CATALOG_ID,
+                catalog_id=catalog_id,
                 base_url=base_url,
             )
         )
 
     assert exc_info.value.type == "config_error"
     assert exc_info.value.code == "400"
-    assert exc_info.value.param == "base_url"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "source",
-    [ProviderCredentialSource.PRESET_KEY, ProviderCredentialSource.WORKSPACE_KEY],
-)
-async def test_bound_keys_reject_a_different_agent_base_url(
-    monkeypatch: pytest.MonkeyPatch, source: ProviderCredentialSource
-) -> None:
-    _patch_hook_credentials(
-        monkeypatch,
-        {"OPENAI_API_KEY": "key", "OPENAI_BASE_URL": _CONFIGURED_BASE_URL},
-        source=source,
-    )
-
-    # Bound keys resolve without a catalog row.
-    with pytest.raises(ProxyException) as exc_info:
-        await _run_hook(
-            _hook_auth(
-                model="synthetic-model",
-                provider="openai",
-                base_url="https://other.example.invalid/v1",
-            )
-        )
-
     assert exc_info.value.param == "base_url"
 
 
