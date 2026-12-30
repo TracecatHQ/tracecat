@@ -24,6 +24,10 @@ import {
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
 import {
+  TriageStatusIcon,
+  TriageVerdictIcon,
+} from "@/components/cases/triage-status-icon"
+import {
   ListCount,
   ListLimitSelect,
   ListPagination,
@@ -160,10 +164,9 @@ function VerdictLabel({
     return <span className="text-muted-foreground">{EMPTY_VALUE}</span>
   }
   const config = VERDICTS[verdict]
-  const Icon = config.icon
   return (
     <span className="flex items-center gap-1.5">
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+      <TriageVerdictIcon verdict={verdict} />
       {config.label}
     </span>
   )
@@ -499,11 +502,9 @@ function EvalRow({
       </TableCell>
       <TableCell className={cellClass}>
         {failed ? (
-          <span
-            className="text-destructive"
-            title={row.triage_error ?? undefined}
-          >
-            Triage failed
+          <span className="flex items-center gap-1.5">
+            <TriageStatusIcon status="failed" />
+            <span title={row.triage_error ?? undefined}>Triage failed</span>
           </span>
         ) : (
           <span className="flex items-center gap-2">
@@ -540,7 +541,7 @@ function EvalRow({
             className="flex max-w-[130px] flex-col"
             title={overriddenBy ? `Overridden by ${overriddenBy}` : undefined}
           >
-            <span className="truncate font-medium text-orange-700 dark:text-orange-400">
+            <span className="truncate font-medium text-primary">
               Yes{overriddenBy ? `, by ${overriddenBy}` : ""}
             </span>
             {row.overridden_at ? (

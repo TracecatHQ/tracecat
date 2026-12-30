@@ -25,12 +25,12 @@ import {
 } from "@/components/cases/case-categories"
 import { ObservationItem } from "@/components/cases/triage-observation-item"
 import { TriageQueryCell } from "@/components/cases/triage-query-cell"
+import { TriageStatusIcon } from "@/components/cases/triage-status-icon"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { useCaseTriage } from "@/hooks/use-case-triage"
 import { useHypothesisCards } from "@/hooks/use-hypothesis-cards"
 import {
@@ -140,7 +140,7 @@ export function CaseHypothesesPanel({
         role="status"
         className="mb-1 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
       >
-        <Spinner className="size-3.5" role="presentation" aria-hidden />
+        <TriageStatusIcon status="running" />
         {caseTriage.run_count > 0
           ? "Triage is re-running"
           : "Triage is running"}
@@ -148,8 +148,14 @@ export function CaseHypothesesPanel({
     )
   } else if (caseTriage?.status === "failed") {
     triageNote = (
-      <p role="alert" className="mb-1 px-2 py-1 text-xs text-destructive">
-        Triage failed{caseTriage.error ? `: ${caseTriage.error}` : ""}
+      <p
+        role="alert"
+        className="mb-1 flex items-start gap-2 px-2 py-1 text-xs text-muted-foreground"
+      >
+        <TriageStatusIcon status="failed" className="mt-0.5" />
+        <span>
+          Triage failed{caseTriage.error ? `: ${caseTriage.error}` : ""}
+        </span>
       </p>
     )
   }

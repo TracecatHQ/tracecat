@@ -1,15 +1,18 @@
 "use client"
 
-import { ArrowRightIcon, CircleDashedIcon } from "lucide-react"
+import { ArrowRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { VERDICTS } from "@/components/cases/case-categories"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
+import {
+  TriageStatusIcon,
+  TriageVerdictIcon,
+} from "@/components/cases/triage-status-icon"
 import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
 } from "@/components/ui/sidebar"
-import { Spinner } from "@/components/ui/spinner"
 import { useCaseTriage } from "@/hooks/use-case-triage"
 import {
   formatBps,
@@ -55,7 +58,6 @@ export function CaseTriageSidebarGroup({
     caseTriage.engine_verdict && caseTriage.status !== "failed"
       ? VERDICTS[caseTriage.engine_verdict]
       : null
-  const VerdictIcon = verdict?.icon ?? CircleDashedIcon
   // A failed run has no result: whatever verdict, confidence or timing the
   // row still carries is not shown, only the error.
   const failed = caseTriage.status === "failed"
@@ -77,14 +79,14 @@ export function CaseTriageSidebarGroup({
         <SidebarGroupContent className="px-2">
           <div className="flex min-h-7 flex-wrap items-center gap-x-4 gap-y-1 text-sm tabular-nums">
             <span className="flex items-center gap-1.5" role="status">
-              {active ? (
-                <Spinner className="size-3.5" role="presentation" aria-hidden />
-              ) : null}
+              <TriageStatusIcon
+                status={active ? "running" : caseTriage.status}
+              />
               {statusLabel}
             </span>
             {failed ? null : (
               <span className="flex items-center gap-1.5">
-                <VerdictIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <TriageVerdictIcon verdict={verdict?.value} />
                 {verdict?.label ?? "No verdict"}
                 {confidenceBps !== null ? (
                   <span className="text-muted-foreground">
@@ -126,7 +128,7 @@ export function CaseTriageSidebarGroup({
             ) : null}
           </div>
           {failed ? (
-            <p role="alert" className="py-1 text-xs text-destructive">
+            <p role="alert" className="py-1 text-xs text-muted-foreground">
               {caseTriage.error || "The triage run failed."}
             </p>
           ) : null}
@@ -143,15 +145,15 @@ export function CaseTriageSidebarGroup({
         <div className="flex flex-col gap-1">
           <Row label="Status">
             <span className="flex items-center gap-1.5" role="status">
-              {active ? (
-                <Spinner className="size-3.5" role="presentation" aria-hidden />
-              ) : null}
+              <TriageStatusIcon
+                status={active ? "running" : caseTriage.status}
+              />
               {statusLabel}
             </span>
           </Row>
           {failed ? null : (
             <Row label="Agent verdict">
-              <VerdictIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <TriageVerdictIcon verdict={verdict?.value} />
               <span className="truncate">{verdict?.label ?? "No verdict"}</span>
             </Row>
           )}
@@ -175,7 +177,7 @@ export function CaseTriageSidebarGroup({
           ) : null}
           {caseTriage.auto_closed ? <Row label="Auto-closed">Yes</Row> : null}
           {failed ? (
-            <p role="alert" className="py-1 text-xs text-destructive">
+            <p role="alert" className="py-1 text-xs text-muted-foreground">
               {caseTriage.error || "The triage run failed."}
             </p>
           ) : null}

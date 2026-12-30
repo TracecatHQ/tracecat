@@ -25,7 +25,7 @@ import { BPS_SCALE, formatBps, formatDuration } from "@/lib/triage"
 const DAY_MS = 86_400_000
 
 const PRIMARY = "hsl(var(--primary))"
-const SUCCESS = "hsl(var(--success))"
+const PRIMARY_TINT = "hsl(var(--primary) / 0.4)"
 const NEUTRAL = "hsl(var(--muted-foreground) / 0.2)"
 
 /** The UTC window the evals page covers: whole days ending with today. */
@@ -230,8 +230,8 @@ const RECALL_CONFIG = {
 } satisfies ChartConfig
 
 const VERDICT_CONFIG = {
-  upheld: { label: "Agent verdict upheld", color: SUCCESS },
-  overridden: { label: "Agent verdict overridden", color: PRIMARY },
+  upheld: { label: "Agent verdict upheld", color: PRIMARY },
+  overridden: { label: "Agent verdict overridden", color: PRIMARY_TINT },
   none: { label: "No agent verdict", color: NEUTRAL },
 } satisfies ChartConfig
 
