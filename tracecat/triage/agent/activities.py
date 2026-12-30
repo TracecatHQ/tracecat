@@ -121,7 +121,7 @@ async def complete_triage_pass_activity(
 async def fail_triage_pass_activity(
     input: FailTriagePassInput,
 ) -> FinishTriagePassResult:
-    """Rescore the case from what a failed pass recorded and mark it failed."""
+    """Mark the pass failed, leaving the case's last score as it was."""
     ctx_role.set(input.role)
     async with TriageRunService.with_session(role=input.role) as runner:
         triage = await runner.finish_pass(

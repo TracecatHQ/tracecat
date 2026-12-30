@@ -213,9 +213,12 @@ class TriageRunService(BaseWorkspaceService):
     ) -> CaseTriage | None:
         """Rescore the case and mark the pass completed or failed.
 
-        The score is recomputed from whatever was recorded, also after a
-        failure, and credited to the agent session. A triage that was queued
-        again while the pass ran stays pending for the next pass.
+        A completed pass is rescored from what was recorded, credited to the
+        agent session. A failed pass is not rescored: the case keeps the last
+        score the engine wrote, or none when it was never scored, so a run
+        that broke before gathering evidence does not read as a verdict. A
+        triage that was queued again while the pass ran stays pending for the
+        next pass.
 
         Args:
             case_id: The case.
@@ -231,7 +234,7 @@ class TriageRunService(BaseWorkspaceService):
         actor_session_id = triage.agent_session_id
         await self.session.commit()
 
-        if actor_session_id is not None:
+        if error is None and actor_session_id is not None:
             # Without a session the rescore would be credited to the person who
             # triggered the run and read as an analyst override.
             token = ctx_agent_session_id.set(actor_session_id)

@@ -87,7 +87,11 @@ written for the analyst who reads your investigation, not a restatement of \
 the SQL. Pass the `hypothesis_id` of the hypothesis the query tests so the \
 query and its result appear under that hypothesis; leave it out only for an \
 exploratory query run before any hypothesis fits. Failed queries are kept \
-too, so fix the SQL instead of rerunning it unchanged.
+too, so fix the SQL instead of rerunning it unchanged. Write each query the \
+way an analyst would want to read it: select only the named columns the \
+hypothesis needs instead of `SELECT *`, add an `ORDER BY` and a `LIMIT`, \
+and put each clause (`SELECT`, `FROM`, `WHERE`, `GROUP BY`, `ORDER BY`, \
+`LIMIT`) on its own line.
 4. Record each piece of evidence with `{RECORD_OBSERVATION_TOOL}`. Every \
 observation needs one citation that resolves: a payload path that exists, the \
 link_id of a table row linked to this case, or the _result_id of a record \

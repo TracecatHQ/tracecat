@@ -4,6 +4,7 @@ import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -42,6 +43,7 @@ from tracecat.db.models import (
     CaseTriageQuery,
     ChangeSet,
 )
+from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableRowInsert
@@ -56,6 +58,7 @@ from tracecat.triage.agent.citations import (
     resolve_payload_path,
     resolve_query_result,
 )
+from tracecat.triage.agent.prompt import TRIAGE_SYSTEM_PROMPT
 from tracecat.triage.agent.runner import (
     DENIED_ACTIONS,
     FORCED_ACTIONS,
@@ -73,7 +76,9 @@ from tracecat.triage.agent.tools import (
     SEARCH_PAST_HYPOTHESES_TOOL,
     SET_HYPOTHESIS_STATUS_TOOL,
     TRIAGE_TOOL_NAMES,
+    TRIAGE_TOOLS,
     UPDATE_CASE_TOOL,
+    _ExecuteSqlParams,
 )
 from tracecat.triage.constants import MAX_QUERY_ROWS
 from tracecat.triage.enums import (
@@ -82,8 +87,10 @@ from tracecat.triage.enums import (
     TriageStatus,
     TriageTrigger,
 )
+from tracecat.triage.metrics import TriageMetricsService
 from tracecat.triage.schemas import HypothesisCreate
 from tracecat.triage.service import CaseTriageService
+from tracecat.triage.types import TriageEvalFilters
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -409,7 +416,56 @@ async def test_scripted_run_records_evidence_and_the_engine_sets_the_verdict(
     )
 
 
-async def test_failed_run_is_scored_from_what_it_recorded(
+async def test_failed_run_that_never_scored_reports_no_verdict(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+    await session.execute(
+        sa.update(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .values(first_started_at=datetime.now(UTC), started_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    triage = await TriageRunService(session, svc_role).finish_pass(
+        case.id, claims.session_id, error="model provider rejected the API key"
+    )
+
+    assert triage is not None
+    assert triage.status == TriageStatus.FAILED.value
+    assert triage.first_scored_at is None
+    read = await CaseTriageService(session, svc_role).get_triage(case.id)
+    assert read is not None
+    assert read.status is TriageStatus.FAILED
+    assert read.error == "model provider rejected the API key"
+    assert read.prior_bps is None
+    assert read.posterior_bps is None
+    assert read.confidence_bps is None
+    assert read.engine_verdict is None
+    assert read.time_to_verdict_seconds is None
+    await session.refresh(case)
+    assert case.verdict is None
+
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    funnel = await metrics.get_funnel()
+    assert (funnel.cases, funnel.triaged, funnel.verdict_by_agent) == (1, 0, 0)
+    evals = await metrics.get_eval_metrics(
+        start=datetime.now(UTC) - timedelta(days=1), end=None
+    )
+    assert evals.triaged == 0
+    assert evals.accuracy_bps is None
+    assert evals.mean_confidence_bps is None
+    assert evals.median_time_to_verdict_seconds is None
+    assert evals.series == []
+    rows = await metrics.list_eval_rows(
+        PageParams(limit=10), filters=TriageEvalFilters(status=(TriageStatus.FAILED,))
+    )
+    assert rows.items == []
+    assert rows.total == 0
+
+
+async def test_failed_rerun_keeps_the_last_score(
     session: AsyncSession, svc_role: Role
 ) -> None:
     case = await _case(session, svc_role)
@@ -425,18 +481,57 @@ async def test_failed_run_is_scored_from_what_it_recorded(
             level="critical",
         ),
     )
-
     ctx_agent_session_id.set(None)
-    triage = await TriageRunService(session, svc_role).finish_pass(
+    runner = TriageRunService(session, svc_role)
+    scored = await runner.finish_pass(case.id, claims.session_id, error=None)
+    assert scored is not None
+    assert scored.status == TriageStatus.COMPLETED.value
+    posterior, first_scored_at = scored.posterior_bps, scored.first_scored_at
+    assert posterior is not None
+
+    # The next pass records stronger evidence the other way, then fails.
+    await session.execute(
+        sa.update(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .values(status=TriageStatus.RUNNING.value, run_count=2)
+    )
+    await session.commit()
+    ctx_agent_session_id.set(claims.session_id)
+    await call(
+        RECORD_OBSERVATION_TOOL,
+        **_observation(roots["Malware execution"], "$.process.name", level="critical"),
+    )
+    ctx_agent_session_id.set(None)
+    failed = await runner.finish_pass(
         case.id, claims.session_id, error="model provider timed out"
     )
 
-    assert triage is not None
-    assert triage.status == TriageStatus.FAILED.value
-    assert triage.error == "model provider timed out"
-    assert triage.engine_verdict == CaseVerdict.BENIGN.value
+    assert failed is not None
+    assert failed.status == TriageStatus.FAILED.value
+    assert failed.error == "model provider timed out"
+    assert failed.posterior_bps == posterior
+    assert failed.engine_verdict == CaseVerdict.BENIGN.value
+    assert failed.first_scored_at == first_scored_at
     await session.refresh(case)
     assert case.verdict is CaseVerdict.BENIGN
+
+
+def test_sql_style_is_instructed_not_enforced() -> None:
+    tool = next(t for t in TRIAGE_TOOLS if t.definition.name == EXECUTE_SQL_TOOL)
+    schema = tool.definition.parameters_json_schema
+    for text in (
+        TRIAGE_SYSTEM_PROMPT,
+        tool.definition.description,
+        schema["properties"]["sql"]["description"],
+    ):
+        assert "SELECT *" in text
+        assert "ORDER BY" in text
+        assert "LIMIT" in text
+        assert "own line" in text or "per line" in text
+    params = _ExecuteSqlParams.model_validate(
+        {"title": "Look at everything", "sql": "SELECT * FROM events"}
+    )
+    assert params.sql == "SELECT * FROM events"
 
 
 async def test_triage_queued_again_during_a_pass_stays_pending(
