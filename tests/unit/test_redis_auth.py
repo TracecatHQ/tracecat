@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import ssl
 import subprocess
 import sys
 import time
@@ -18,7 +19,11 @@ import orjson
 import pytest
 from azure.core.credentials import AccessToken
 from azure.core.exceptions import ClientAuthenticationError
-from redis.asyncio.connection import Connection, SSLConnection
+from redis.asyncio.connection import (
+    Connection,
+    SSLConnection,
+    UnixDomainSocketConnection,
+)
 from redis.auth.token import TokenInterface
 from redis.exceptions import (
     AuthenticationError,
@@ -26,11 +31,17 @@ from redis.exceptions import (
     NoPermissionError,
     ResponseError,
 )
+from redis.exceptions import (
+    TimeoutError as RedisTimeoutError,
+)
 
 from tracecat import config
 from tracecat.redis import auth
 from tracecat.redis.auth import (
+    DEFAULT_SOCKET_CONNECT_TIMEOUT_SECONDS,
     IamSSLConnection,
+    RetryingConnection,
+    RetryingSSLConnection,
     close_redis_client,
     create_redis_client,
 )
@@ -496,17 +507,269 @@ def test_azure_token_without_identity_claim_is_rejected() -> None:
 
 
 @pytest.mark.anyio
-async def test_password_mode_is_plain_from_url(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_password_mode_uses_retrying_connection_and_default_timeout() -> None:
     client = create_redis_client(
         "redis://user:pass@localhost:6379/0", auth=RedisPasswordAuth()
     )
     try:
         pool = client.connection_pool
-        assert pool.connection_class is Connection
+        assert pool.connection_class is RetryingConnection
         assert pool.connection_kwargs["password"] == "pass"
+        assert (
+            pool.connection_kwargs["socket_connect_timeout"]
+            == DEFAULT_SOCKET_CONNECT_TIMEOUT_SECONDS
+        )
         assert pool.connection_kwargs.get("credential_provider") is None
     finally:
         await close_redis_client(client)
+
+
+@pytest.mark.anyio
+async def test_password_tls_mode_uses_retrying_ssl_connection() -> None:
+    client = create_redis_client(
+        "rediss://:pass@localhost:6379/0", auth=RedisPasswordAuth()
+    )
+    try:
+        pool = client.connection_pool
+        assert pool.connection_class is RetryingSSLConnection
+        assert (
+            pool.connection_kwargs["socket_connect_timeout"]
+            == DEFAULT_SOCKET_CONNECT_TIMEOUT_SECONDS
+        )
+    finally:
+        await close_redis_client(client)
+
+
+@pytest.mark.anyio
+async def test_unix_url_keeps_unix_connection_class() -> None:
+    client = create_redis_client("unix:///tmp/redis.sock", auth=RedisPasswordAuth())
+    try:
+        assert client.connection_pool.connection_class is UnixDomainSocketConnection
+    finally:
+        await close_redis_client(client)
+
+
+@pytest.mark.anyio
+async def test_explicit_connect_timeout_and_url_override_default() -> None:
+    from_kwarg = create_redis_client(
+        "rediss://localhost:6379/0",
+        auth=RedisPasswordAuth(),
+        socket_connect_timeout=1.0,
+    )
+    from_url = create_redis_client(
+        "rediss://localhost:6379/0?socket_connect_timeout=2",
+        auth=RedisPasswordAuth(),
+        socket_connect_timeout=1.0,
+    )
+    custom_cls = create_redis_client(
+        "redis://localhost:6379/0",
+        auth=RedisPasswordAuth(),
+        connection_class=Connection,
+    )
+    iam_from_kwarg = create_redis_client(
+        f"rediss://{AWS_HOST}:6379/0",
+        auth=AWS_AUTH,
+        socket_connect_timeout=1.5,
+    )
+    iam_from_url = create_redis_client(
+        f"rediss://{AWS_HOST}:6379/0?socket_connect_timeout=2.5",
+        auth=AWS_AUTH,
+        socket_connect_timeout=1.5,
+    )
+    client_opts = create_redis_client(
+        "redis://localhost:6379/0",
+        auth=RedisPasswordAuth(),
+        single_connection_client=True,
+        auto_close_connection_pool=False,
+    )
+    try:
+        assert (
+            from_kwarg.connection_pool.connection_kwargs["socket_connect_timeout"]
+            == 1.0
+        )
+        assert (
+            from_url.connection_pool.connection_kwargs["socket_connect_timeout"] == 2.0
+        )
+        assert custom_cls.connection_pool.connection_class is Connection
+        assert (
+            iam_from_kwarg.connection_pool.connection_kwargs["socket_connect_timeout"]
+            == 1.5
+        )
+        assert (
+            iam_from_url.connection_pool.connection_kwargs["socket_connect_timeout"]
+            == 2.5
+        )
+        assert client_opts.single_connection_client is True
+        assert client_opts.auto_close_connection_pool is False
+        # Client-only kwargs must not leak into ConnectionPool.connection_kwargs.
+        assert isinstance(
+            client_opts.connection_pool.make_connection(), RetryingConnection
+        )
+    finally:
+        await close_redis_client(from_kwarg)
+        await close_redis_client(from_url)
+        await close_redis_client(custom_cls)
+        await close_redis_client(iam_from_kwarg)
+        await close_redis_client(iam_from_url)
+        await close_redis_client(client_opts)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("conn_cls", "base_cls"),
+    [
+        (RetryingConnection, Connection),
+        (RetryingSSLConnection, SSLConnection),
+        (IamSSLConnection, SSLConnection),
+    ],
+)
+async def test_connect_retry_recovers_after_two_transient_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    conn_cls: type[RetryingConnection]
+    | type[RetryingSSLConnection]
+    | type[IamSSLConnection],
+    base_cls: type[Connection] | type[SSLConnection],
+) -> None:
+    attempts = 0
+    outcomes: list[BaseException | None] = [
+        TimeoutError("handshake stalled"),
+        OSError("connection reset"),
+        None,
+    ]
+
+    async def fake_connect(self: Connection | SSLConnection) -> None:
+        nonlocal attempts
+        del self
+        attempts += 1
+        outcome = outcomes.pop(0)
+        if outcome is not None:
+            raise outcome
+
+    async def fake_on_connect(
+        self: Connection | SSLConnection, check_health: bool = True
+    ) -> None:
+        del self, check_health
+
+    monkeypatch.setattr(base_cls, "_connect", fake_connect)
+    monkeypatch.setattr(base_cls, "on_connect_check_health", fake_on_connect)
+    monkeypatch.setattr(conn_cls, "connect_retry_base_seconds", 0.0)
+
+    await conn_cls(host="localhost").connect()
+
+    assert attempts == 3
+    assert outcomes == []
+
+
+@pytest.mark.anyio
+async def test_connect_retry_stops_on_cancellation_and_disconnects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+    closed: list[bool] = []
+
+    async def cancelled_connect(self: SSLConnection) -> None:
+        nonlocal attempts
+        del self
+        attempts += 1
+        raise asyncio.CancelledError
+
+    async def record_disconnect(
+        self: RetryingSSLConnection, nowait: bool = False
+    ) -> None:
+        del self
+        closed.append(nowait)
+
+    monkeypatch.setattr(SSLConnection, "_connect", cancelled_connect)
+    monkeypatch.setattr(RetryingSSLConnection, "disconnect", record_disconnect)
+
+    with pytest.raises(asyncio.CancelledError):
+        await RetryingSSLConnection(host="localhost").connect()
+
+    assert attempts == 1
+    assert closed == [True]
+
+
+@pytest.mark.anyio
+async def test_connect_retry_stops_after_max_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    async def always_timeout(self: SSLConnection) -> None:
+        nonlocal attempts
+        del self
+        attempts += 1
+        raise TimeoutError("handshake stalled")
+
+    monkeypatch.setattr(SSLConnection, "_connect", always_timeout)
+    monkeypatch.setattr(RetryingSSLConnection, "connect_retry_base_seconds", 0.0)
+
+    with pytest.raises(RedisTimeoutError, match="Timeout connecting to server"):
+        await RetryingSSLConnection(host="localhost").connect()
+
+    assert attempts == 3
+
+
+@pytest.mark.anyio
+async def test_connect_retry_does_not_retry_certificate_verification_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    async def bad_cert(self: SSLConnection) -> None:
+        nonlocal attempts
+        del self
+        attempts += 1
+        raise ssl.SSLCertVerificationError(1, "certificate verify failed")
+
+    monkeypatch.setattr(SSLConnection, "_connect", bad_cert)
+    monkeypatch.setattr(RetryingSSLConnection, "connect_retry_base_seconds", 0.0)
+
+    with pytest.raises(ConnectionError, match="certificate verify failed"):
+        await RetryingSSLConnection(host="localhost").connect()
+
+    assert attempts == 1
+
+
+@pytest.mark.anyio
+async def test_stalled_tls_handshake_aborts_at_socket_connect_timeout_and_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A silent peer that stalls the TLS handshake times out promptly and retries."""
+    accepted = 0
+    writers: list[asyncio.StreamWriter] = []
+
+    async def silent_peer(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        nonlocal accepted
+        del reader
+        accepted += 1
+        writers.append(writer)
+        await asyncio.sleep(5)
+
+    server = await asyncio.start_server(silent_peer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(RetryingSSLConnection, "connect_retry_base_seconds", 0.0)
+    client = create_redis_client(
+        f"rediss://127.0.0.1:{port}/0?ssl_cert_reqs=none",
+        auth=RedisPasswordAuth(),
+        socket_connect_timeout=0.1,
+    )
+    try:
+        start = time.monotonic()
+        with pytest.raises(RedisTimeoutError, match="Timeout connecting to server"):
+            await client.execute_command("PING")
+        elapsed = time.monotonic() - start
+        # 3 attempts x 0.1 s must finish well below asyncio's 60 s default.
+        assert accepted == 3
+        assert elapsed < 3.0
+    finally:
+        await close_redis_client(client)
+        for writer in writers:
+            writer.close()
+        server.close()
+        await server.wait_closed()
 
 
 @pytest.mark.anyio
@@ -522,6 +785,10 @@ async def test_aws_iam_mode_builds_tls_pool_with_provider() -> None:
         assert pool.connection_class is IamSSLConnection
         assert pool.max_connections == 7
         assert pool.connection_kwargs["decode_responses"] is True
+        assert (
+            pool.connection_kwargs["socket_connect_timeout"]
+            == DEFAULT_SOCKET_CONNECT_TIMEOUT_SECONDS
+        )
         assert isinstance(
             pool.connection_kwargs["credential_provider"], AwsIamCredentialProvider
         )

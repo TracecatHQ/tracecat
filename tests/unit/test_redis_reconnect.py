@@ -33,6 +33,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from tracecat.redis import auth
 from tracecat.redis import client as redis_client_module
 from tracecat.redis.auth import (
+    ConnectRetry,
     IamConnectionPool,
     IamHandshakeRetry,
     close_redis_client,
@@ -232,7 +233,7 @@ async def test_factory_client_does_not_replay_in_flight_commands() -> None:
 # --- IAM modes against local Redis (no TLS, no cloud) ---
 
 
-class PlainIamConnection(IamHandshakeRetry, Connection):
+class PlainIamConnection(IamHandshakeRetry, ConnectRetry, Connection):
     """``IamSSLConnection`` without TLS, for the local Redis."""
 
 

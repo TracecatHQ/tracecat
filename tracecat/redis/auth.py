@@ -26,6 +26,7 @@ from typing import Any, ClassVar, Final
 import redis.asyncio as redis
 from redis.asyncio.connection import (
     AbstractConnection,
+    Connection,
     ConnectionPool,
     SSLConnection,
     parse_url,
@@ -69,6 +70,58 @@ _IAM_TLS_OPTIONS: Final = frozenset({"ssl_cert_reqs", "ssl_check_hostname"})
 data, verify flags, ciphers, minimum version, client certificates) could weaken
 or re-root verification from the URL. The managed endpoints chain to roots in
 the system trust store."""
+
+DEFAULT_SOCKET_CONNECT_TIMEOUT_SECONDS: Final[float] = 5.0
+"""Default ceiling for TCP connect and TLS handshake on new Redis sockets."""
+
+DEFAULT_CONNECT_MAX_RETRIES: Final[int] = 2
+"""Default retries for transient TCP/TLS connect failures on a fresh socket."""
+
+_CONNECT_RETRY_BASE_SECONDS: Final[float] = 0.2
+
+
+class ConnectRetry(AbstractConnection):
+    """Retry transient TCP/TLS connect failures without replaying commands.
+
+    Retrying inside ``_connect()`` limits retries strictly to opening a socket
+    and completing the TLS handshake. Command execution stays on redis-py's
+    default zero-retry policy so in-flight commands are never re-sent.
+    """
+
+    connect_max_retries: ClassVar[int] = DEFAULT_CONNECT_MAX_RETRIES
+    connect_retry_base_seconds: ClassVar[float] = _CONNECT_RETRY_BASE_SECONDS
+
+    async def _connect(self) -> None:
+        for attempt in range(self.connect_max_retries + 1):
+            try:
+                await super()._connect()
+                return
+            except ssl.SSLCertVerificationError:
+                await self.disconnect(nowait=True)
+                raise
+            except (TimeoutError, OSError) as exc:
+                await self.disconnect(nowait=True)
+                if attempt == self.connect_max_retries:
+                    raise
+                delay = self.connect_retry_base_seconds * (2**attempt)
+                logger.warning(
+                    "Redis connect failed, retrying",
+                    error=str(exc) or type(exc).__name__,
+                    attempt=attempt + 1,
+                    delay_seconds=delay,
+                )
+                await asyncio.sleep(delay)
+            except BaseException:
+                await self.disconnect(nowait=True)
+                raise
+
+
+class RetryingConnection(ConnectRetry, Connection):
+    """Plain TCP connection with bounded connect-only retries."""
+
+
+class RetryingSSLConnection(ConnectRetry, SSLConnection):
+    """TLS connection with bounded connect-only retries."""
 
 
 class IamHandshakeRetry(AbstractConnection):
@@ -118,7 +171,7 @@ class IamHandshakeRetry(AbstractConnection):
                 raise
 
 
-class IamSSLConnection(IamHandshakeRetry, SSLConnection):
+class IamSSLConnection(IamHandshakeRetry, ConnectRetry, SSLConnection):
     """Verified-TLS connection used by the IAM auth modes."""
 
 
@@ -193,28 +246,56 @@ def create_redis_client(
     """Create an asyncio Redis client that logs in per ``auth``.
 
     Takes the same arguments as ``redis.asyncio.Redis.from_url``. ``auth``
-    defaults to ``config.REDIS_AUTH``. With ``RedisPasswordAuth`` it is exactly
-    ``from_url``. For an IAM login it builds an ``IamConnectionPool`` of
+    defaults to ``config.REDIS_AUTH``. Applies a bounded default
+    ``socket_connect_timeout`` (overridable via kwargs or URL query params) and
+    retries transient TCP/TLS connect failures on a fresh socket without
+    replaying commands. For an IAM login it builds an ``IamConnectionPool`` of
     ``IamSSLConnection`` with the credential provider, after checking the URL
     uses verified TLS and carries no static credentials.
 
     Close the client with ``close_redis_client`` so a token refresh task stops.
     """
     auth = config.REDIS_AUTH if auth is None else auth
-    if isinstance(auth, RedisPasswordAuth):
-        return redis.from_url(url, **kwargs)
-
     # Mirror ConnectionPool.from_url, where URL options win over kwargs.
     # ``ConnectKwargs`` is a TypedDict; widen it to merge with caller kwargs.
-    options: dict[str, Any] = {**kwargs, **parse_url(url)}
+    single_connection_client = bool(kwargs.pop("single_connection_client", False))
+    auto_close_connection_pool = kwargs.pop("auto_close_connection_pool", None)
+    options: dict[str, Any] = {
+        "socket_connect_timeout": DEFAULT_SOCKET_CONNECT_TIMEOUT_SECONDS,
+        **kwargs,
+        **parse_url(url),
+    }
+    auto_close = (
+        True if auto_close_connection_pool is None else bool(auto_close_connection_pool)
+    )
+    if isinstance(auth, RedisPasswordAuth):
+        if "connection_class" not in kwargs:
+            parsed_class = options.get("connection_class", Connection)
+            if parsed_class is Connection:
+                options["connection_class"] = RetryingConnection
+            elif parsed_class is SSLConnection:
+                options["connection_class"] = RetryingSSLConnection
+        pool = ConnectionPool(**options)
+        client = redis.Redis(
+            connection_pool=pool,
+            single_connection_client=single_connection_client,
+        )
+        # Like from_url: closing the client also closes the pool it created.
+        client.auto_close_connection_pool = auto_close
+        return client
+
     _validate_iam_url(url, options, auth.mode)
     provider = build_credential_provider(auth)
     options["connection_class"] = IamSSLConnection
     options["credential_provider"] = provider
     pool = IamConnectionPool(**options)
-    client = redis.Redis(connection_pool=pool, credential_provider=provider)
+    client = redis.Redis(
+        connection_pool=pool,
+        credential_provider=provider,
+        single_connection_client=single_connection_client,
+    )
     # Like from_url: closing the client also closes the pool it created.
-    client.auto_close_connection_pool = True
+    client.auto_close_connection_pool = auto_close
     return client
 
 
