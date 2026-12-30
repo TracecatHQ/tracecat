@@ -1159,7 +1159,9 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       })
 
       expect(
-        await screen.findByText(AGENT_EXECUTE_REQUIRED_MESSAGE)
+        await screen.findByText(AGENT_EXECUTE_REQUIRED_MESSAGE, {
+          selector: "div",
+        })
       ).toBeInTheDocument()
       expect(screen.queryByText("Read only")).not.toBeInTheDocument()
       expect(
