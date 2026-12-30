@@ -12364,18 +12364,6 @@ export type Page_SyncOperationRead_ = {
   prev_cursor?: string | null
 }
 
-export type Page_TriageEvalRowRead_ = {
-  items: Array<TriageEvalRowRead>
-  /**
-   * Next-page cursor
-   */
-  next_cursor?: string | null
-  /**
-   * Previous-page cursor
-   */
-  prev_cursor?: string | null
-}
-
 export type Page_TunnelRead_ = {
   items: Array<TunnelRead>
   /**
@@ -17985,6 +17973,31 @@ export type TriageEvalMetricsRead = {
   series: Array<TriageEvalBucket>
 }
 
+/**
+ * How the engine verdict of a scored case compares with the final verdict.
+ */
+export type TriageEvalOutcome =
+  | "correct"
+  | "incorrect"
+  | "overridden"
+  | "not_reviewed"
+
+/**
+ * A page of scored cases with the number of cases matching the filters.
+ */
+export type TriageEvalPage = {
+  items: Array<TriageEvalRowRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+  total?: number
+}
+
 export type TriageEvalRowRead = {
   case_id: string
   case_short_id: string
@@ -23537,20 +23550,30 @@ export type CaseTriageGetCaseTriageEvalMetricsData = {
 export type CaseTriageGetCaseTriageEvalMetricsResponse = TriageEvalMetricsRead
 
 export type CaseTriageListCaseTriageEvalsData = {
+  autoClosed?: boolean | null
   cursor?: string | null
   /**
    * Only cases created before this time.
    */
   end?: string | null
+  engineVerdict?: Array<CaseVerdict> | null
+  finalVerdict?: Array<CaseVerdict> | null
   limit?: number
+  outcome?: Array<TriageEvalOutcome> | null
+  /**
+   * Match the case title or short ID.
+   */
+  search?: string | null
+  severity?: Array<CaseSeverity> | null
   /**
    * Only cases created at or after this time.
    */
   start?: string | null
+  triageStatus?: Array<TriageStatus> | null
   workspaceId: string
 }
 
-export type CaseTriageListCaseTriageEvalsResponse = Page_TriageEvalRowRead_
+export type CaseTriageListCaseTriageEvalsResponse = TriageEvalPage
 
 export type CaseTriageGetCaseTriageData = {
   caseId: string
@@ -32217,7 +32240,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: Page_TriageEvalRowRead_
+        200: TriageEvalPage
         /**
          * Validation Error
          */

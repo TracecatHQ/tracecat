@@ -39187,45 +39187,6 @@ export const $Page_SyncOperationRead_ = {
   title: "Page[SyncOperationRead]",
 } as const
 
-export const $Page_TriageEvalRowRead_ = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/TriageEvalRowRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-      description: "Next-page cursor",
-    },
-    prev_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Prev Cursor",
-      description: "Previous-page cursor",
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "Page[TriageEvalRowRead]",
-} as const
-
 export const $Page_TunnelRead_ = {
   properties: {
     items: {
@@ -56820,6 +56781,60 @@ export const $TriageEvalMetricsRead = {
   title: "TriageEvalMetricsRead",
   description:
     "Totals for the requested range, the range before it, and each day.",
+} as const
+
+export const $TriageEvalOutcome = {
+  type: "string",
+  enum: ["correct", "incorrect", "overridden", "not_reviewed"],
+  title: "TriageEvalOutcome",
+  description:
+    "How the engine verdict of a scored case compares with the final verdict.",
+} as const
+
+export const $TriageEvalPage = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TriageEvalRowRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+    total: {
+      type: "integer",
+      title: "Total",
+      default: 0,
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "TriageEvalPage",
+  description:
+    "A page of scored cases with the number of cases matching the filters.",
 } as const
 
 export const $TriageEvalRowRead = {

@@ -1,15 +1,8 @@
 "use client"
 
+import { InfoIcon } from "lucide-react"
 import type { ReactNode } from "react"
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  Line,
-  LineChart,
-  XAxis,
-} from "recharts"
+import { Bar, BarChart, Line, LineChart, XAxis } from "recharts"
 import type {
   TriageEvalBucket,
   TriageEvalMetricsRead,
@@ -21,6 +14,12 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { BPS_SCALE, formatBps, formatDuration } from "@/lib/triage"
 
 const DAY_MS = 86_400_000
@@ -131,20 +130,57 @@ function bpsTooltip(value: unknown): string {
   return typeof value === "number" ? formatBps(value) : ""
 }
 
+const REVIEWED_DEFINITION =
+  "A case is reviewed once an analyst changed its verdict, or closed it without auto-close."
+
+/** What each widget and the funnel measure, shown behind the info icon. */
+export const EVAL_DEFINITIONS = {
+  accuracy: `Share of reviewed cases where the agent's verdict matched the final verdict. ${REVIEWED_DEFINITION}`,
+  recall: `Share of real attacks the agent caught: reviewed cases where the agent and the final verdict are both true positive, out of reviewed cases whose final verdict is true positive. ${REVIEWED_DEFINITION}`,
+  verdict:
+    "Share of triaged cases where the agent reached a benign or true positive verdict, rather than unknown or suspicious. Bars split each day into verdicts that stood, verdicts an analyst overrode, and cases with no agent verdict.",
+  time: "Median time from the start of a case's first triage run to its first score. Later re-runs do not count.",
+  funnel:
+    "Cases created in the range, and how many reach each stage. Triaged: the agent run scored the case. Verdict set by agent: the verdict is benign or true positive. Auto-closed: an auto-close rule closed the case. Verdict upheld: no analyst overrode the verdict. Each stage is a subset of the one before it.",
+} as const
+
+function Definition({ title, text }: { title: string; text: string }) {
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label={`What ${title} means`}
+            className="shrink-0 rounded-sm text-muted-foreground/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <InfoIcon className="size-3" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-[280px] text-xs font-normal leading-relaxed">
+          {text}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 function Widget({
   title,
-  aside,
-  asideTitle,
+  definition,
+  delta,
+  deltaTitle,
   value,
   emptyHint,
   children,
 }: {
   title: string
-  /** The small text at the top right: a delta or a caption. */
-  aside: string | null
-  asideTitle?: string
-  /** The big current value; null renders the empty state instead of a chart. */
-  value: ReactNode | null
+  definition: string
+  /** The change against the previous period, at the top right. */
+  delta: string | null
+  deltaTitle: string
+  /** The value over the whole range; null renders the empty state instead of a chart. */
+  value: string | null
   /** What the widget needs before it can show a value. */
   emptyHint: string
   children: ReactNode
@@ -152,21 +188,22 @@ function Widget({
   return (
     <section
       aria-label={title}
-      className="flex min-w-0 flex-col gap-2 border-r px-4 py-3 last:border-r-0"
+      className="flex min-w-0 flex-col gap-2 border-r px-4 py-3 first:pl-[18px] last:border-r-0"
     >
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex items-center gap-1.5">
         <h2 className="truncate text-xs text-muted-foreground">{title}</h2>
-        {value !== null && aside ? (
+        <Definition title={title} text={definition} />
+        {value !== null && delta ? (
           <span
-            className="shrink-0 text-xs tabular-nums text-muted-foreground"
-            title={asideTitle}
+            className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground"
+            title={deltaTitle}
           >
-            {aside}
+            {delta}
           </span>
         ) : null}
       </div>
       {value === null ? (
-        <div className="flex h-[92px] flex-col gap-1">
+        <div className="flex h-[116px] flex-col gap-1">
           <span className="text-sm text-muted-foreground">No data yet</span>
           <span className="text-xs text-muted-foreground/70">{emptyHint}</span>
         </div>
@@ -180,16 +217,16 @@ function Widget({
   )
 }
 
-const CHART_CLASS = "aspect-auto h-14 w-full"
-const CHART_MARGIN = { top: 4, right: 0, bottom: 0, left: 0 }
+const CHART_CLASS = "aspect-auto h-20 w-full"
+const CHART_MARGIN = { top: 4, right: 12, bottom: 0, left: 12 }
+const BAR_RADIUS: [number, number, number, number] = [1, 1, 0, 0]
 
 const ACCURACY_CONFIG = {
   accuracy: { label: "Accuracy", color: PRIMARY },
 } satisfies ChartConfig
 
-const PRECISION_RECALL_CONFIG = {
-  precision: { label: "Precision", color: PRIMARY },
-  recall: { label: "Recall", color: "hsl(var(--primary) / 0.6)" },
+const RECALL_CONFIG = {
+  recall: { label: "Recall", color: PRIMARY },
 } satisfies ChartConfig
 
 const VERDICT_CONFIG = {
@@ -202,8 +239,74 @@ const TIME_CONFIG = {
   seconds: { label: "Median time to verdict", color: PRIMARY },
 } satisfies ChartConfig
 
-function DayAxis() {
-  return <XAxis dataKey="day" hide />
+/** The first, middle and last day of the range, as x-axis ticks. */
+export function dayTicks(points: { day: string }[]): string[] {
+  if (points.length === 0) {
+    return []
+  }
+  const indexes = [0, Math.floor((points.length - 1) / 2), points.length - 1]
+  return [...new Set(indexes.map((index) => points[index].day))]
+}
+
+const AXIS_TICK = { fontSize: 10, fill: "hsl(var(--muted-foreground))" }
+
+function dayAxis(points: { day: string }[]) {
+  return (
+    <XAxis
+      dataKey="day"
+      ticks={dayTicks(points)}
+      tickFormatter={formatDay}
+      tick={AXIS_TICK}
+      tickLine={false}
+      axisLine={false}
+      tickMargin={4}
+      height={18}
+      interval="preserveStartEnd"
+    />
+  )
+}
+
+function durationTooltip(value: unknown): string {
+  return typeof value === "number" ? formatDuration(value) : ""
+}
+
+/** A day at 0% keeps a thin bar; a day without a value has none. */
+function zeroBarSize(value: unknown): number {
+  return typeof value === "number" ? 2 : 0
+}
+
+/** A daily rate as bars. A day without a value has no bar. */
+function RateBars({
+  points,
+  dataKey,
+  config,
+}: {
+  points: DayPoint[]
+  dataKey: "accuracy" | "recall"
+  config: ChartConfig
+}) {
+  return (
+    <ChartContainer config={config} className={CHART_CLASS}>
+      <BarChart data={points} margin={CHART_MARGIN} barCategoryGap={1}>
+        {dayAxis(points)}
+        <ChartTooltip
+          content={
+            <ChartTooltipContent
+              labelFormatter={formatDay}
+              valueFormatter={bpsTooltip}
+            />
+          }
+        />
+        <Bar
+          dataKey={dataKey}
+          fill={`var(--color-${dataKey})`}
+          radius={BAR_RADIUS}
+          minPointSize={zeroBarSize}
+          isAnimationActive={false}
+        />
+      </BarChart>
+    </ChartContainer>
+  )
 }
 
 /** Props for {@link EvalWidgets}. */
@@ -215,9 +318,9 @@ export interface EvalWidgetsProps {
 }
 
 /**
- * The four eval widgets: accuracy, precision and recall, verdict set by
- * agent, and median time to verdict. Each shows the value over the range, the
- * change against the range before it, and one point per day.
+ * The four eval widgets: accuracy, recall, verdict set by agent, and median
+ * time to verdict. Each shows the value over the whole range, the change
+ * against the range before it, and one bar or point per day.
  */
 export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
   const points = dayPoints(metrics.series, range)
@@ -225,111 +328,46 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
   const versus = `Compared with the previous ${days} days`
   const reviewedHint =
     "Needs cases an analyst has closed or given a different verdict."
-  const overrideRate = metrics.agent_verdict_override_rate_bps
 
   return (
     <div
       aria-label="Eval metrics"
-      className="mx-4 mt-3 grid shrink-0 grid-cols-4 rounded-lg border"
+      className="grid shrink-0 grid-cols-4 border-b"
     >
       <Widget
         title="Accuracy"
-        aside={pointsDelta(metrics.accuracy_bps, previous?.accuracy_bps)}
-        asideTitle={versus}
+        definition={EVAL_DEFINITIONS.accuracy}
+        delta={pointsDelta(metrics.accuracy_bps, previous?.accuracy_bps)}
+        deltaTitle={versus}
         value={
           metrics.accuracy_bps === null ? null : formatBps(metrics.accuracy_bps)
         }
         emptyHint={reviewedHint}
       >
-        <ChartContainer config={ACCURACY_CONFIG} className={CHART_CLASS}>
-          <AreaChart data={points} margin={CHART_MARGIN}>
-            <DayAxis />
-            <ChartTooltip
-              content={
-                <ChartTooltipContent
-                  labelFormatter={formatDay}
-                  valueFormatter={bpsTooltip}
-                />
-              }
-            />
-            <Area
-              dataKey="accuracy"
-              type="monotone"
-              connectNulls
-              stroke="var(--color-accuracy)"
-              strokeWidth={1.5}
-              fill="var(--color-accuracy)"
-              fillOpacity={0.15}
-              dot={points.length <= 31 ? { r: 1.5 } : false}
-              isAnimationActive={false}
-            />
-          </AreaChart>
-        </ChartContainer>
+        <RateBars points={points} dataKey="accuracy" config={ACCURACY_CONFIG} />
       </Widget>
 
       <Widget
-        title="Precision and recall"
-        aside={pointsDelta(metrics.precision_bps, previous?.precision_bps)}
-        asideTitle={`Precision. ${versus}`}
+        title="Recall"
+        definition={EVAL_DEFINITIONS.recall}
+        delta={pointsDelta(metrics.recall_bps, previous?.recall_bps)}
+        deltaTitle={versus}
         value={
-          metrics.precision_bps === null &&
-          metrics.recall_bps === null ? null : (
-            <span className="flex items-baseline gap-1.5">
-              <span title="Precision">{formatBps(metrics.precision_bps)}</span>
-              <span className="text-sm font-normal text-muted-foreground">
-                / <span title="Recall">{formatBps(metrics.recall_bps)}</span>{" "}
-                recall
-              </span>
-            </span>
-          )
+          metrics.recall_bps === null ? null : formatBps(metrics.recall_bps)
         }
-        emptyHint="Needs reviewed cases with a true positive verdict."
+        emptyHint="Needs reviewed cases with a true positive final verdict."
       >
-        <ChartContainer
-          config={PRECISION_RECALL_CONFIG}
-          className={CHART_CLASS}
-        >
-          <LineChart data={points} margin={CHART_MARGIN}>
-            <DayAxis />
-            <ChartTooltip
-              content={
-                <ChartTooltipContent
-                  labelFormatter={formatDay}
-                  valueFormatter={bpsTooltip}
-                />
-              }
-            />
-            <Line
-              dataKey="precision"
-              type="monotone"
-              connectNulls
-              stroke="var(--color-precision)"
-              strokeWidth={1.5}
-              dot={points.length <= 31 ? { r: 1.5 } : false}
-              isAnimationActive={false}
-            />
-            <Line
-              dataKey="recall"
-              type="monotone"
-              connectNulls
-              stroke="var(--color-recall)"
-              strokeWidth={1.5}
-              strokeDasharray="3 3"
-              dot={points.length <= 31 ? { r: 1.5 } : false}
-              isAnimationActive={false}
-            />
-          </LineChart>
-        </ChartContainer>
+        <RateBars points={points} dataKey="recall" config={RECALL_CONFIG} />
       </Widget>
 
       <Widget
         title="Verdict set by agent"
-        aside={
-          overrideRate === null
-            ? null
-            : `${formatBps(overrideRate, 0)} overridden`
-        }
-        asideTitle="Agent verdicts an analyst changed"
+        definition={EVAL_DEFINITIONS.verdict}
+        delta={pointsDelta(
+          metrics.agent_verdict_rate_bps,
+          previous?.agent_verdict_rate_bps
+        )}
+        deltaTitle={versus}
         value={
           metrics.agent_verdict_rate_bps === null
             ? null
@@ -339,7 +377,7 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
       >
         <ChartContainer config={VERDICT_CONFIG} className={CHART_CLASS}>
           <BarChart data={points} margin={CHART_MARGIN} barCategoryGap={1}>
-            <DayAxis />
+            {dayAxis(points)}
             <ChartTooltip
               content={<ChartTooltipContent labelFormatter={formatDay} />}
             />
@@ -367,11 +405,12 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
 
       <Widget
         title="Median time to verdict"
-        aside={percentDelta(
+        definition={EVAL_DEFINITIONS.time}
+        delta={percentDelta(
           metrics.median_time_to_verdict_seconds,
           previous?.median_time_to_verdict_seconds
         )}
-        asideTitle={versus}
+        deltaTitle={versus}
         value={
           metrics.median_time_to_verdict_seconds === null
             ? null
@@ -380,148 +419,171 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
         emptyHint="Needs cases the triage agent has scored."
       >
         <ChartContainer config={TIME_CONFIG} className={CHART_CLASS}>
-          <AreaChart data={points} margin={CHART_MARGIN}>
-            <DayAxis />
+          <LineChart data={points} margin={CHART_MARGIN}>
+            {dayAxis(points)}
             <ChartTooltip
               content={
                 <ChartTooltipContent
                   labelFormatter={formatDay}
-                  valueFormatter={(value) =>
-                    typeof value === "number" ? formatDuration(value) : ""
-                  }
+                  valueFormatter={durationTooltip}
                 />
               }
             />
-            <Area
+            <Line
               dataKey="seconds"
               type="monotone"
-              connectNulls
               stroke="var(--color-seconds)"
               strokeWidth={1.5}
-              fill="var(--color-seconds)"
-              fillOpacity={0.15}
-              dot={points.length <= 31 ? { r: 1.5 } : false}
+              dot={false}
+              activeDot={false}
               isAnimationActive={false}
             />
-          </AreaChart>
+          </LineChart>
         </ChartContainer>
       </Widget>
     </div>
   )
 }
 
-const FUNNEL_CONFIG = {
-  count: { label: "Cases", color: PRIMARY },
-} satisfies ChartConfig
-
-/** One funnel stage: its count and what the cases that left before it are. */
+/** One funnel stage and its count. */
 interface FunnelStage {
   stage: string
   count: number
-  /** Names the cases of the previous stage that did not reach this one. */
-  dropLabel: string | null
 }
 
 /** The funnel stages in order; each is a subset of the one before it. */
 export function funnelStages(funnel: TriageFunnelRead): FunnelStage[] {
   return [
-    { stage: "Cases created", count: funnel.cases, dropLabel: null },
-    { stage: "Triaged", count: funnel.triaged, dropLabel: "not triaged" },
-    {
-      stage: "Verdict set by agent",
-      count: funnel.verdict_by_agent,
-      dropLabel: "left for review",
-    },
-    {
-      stage: "Auto-closed",
-      count: funnel.auto_closed,
-      dropLabel: "not auto-closed",
-    },
-    {
-      stage: "Verdict upheld",
-      count: funnel.verdict_upheld,
-      dropLabel: "overridden",
-    },
+    { stage: "Cases created", count: funnel.cases },
+    { stage: "Triaged", count: funnel.triaged },
+    { stage: "Verdict set by agent", count: funnel.verdict_by_agent },
+    { stage: "Auto-closed", count: funnel.auto_closed },
+    { stage: "Verdict upheld", count: funnel.verdict_upheld },
   ]
 }
 
-function ratioBps(part: number, whole: number): number | null {
-  return whole > 0 ? Math.round((part / whole) * BPS_SCALE) : null
+/** The change of a stage against the one before it, like "-97%"; null when nothing dropped. */
+export function stageDrop(count: number, before: number): string | null {
+  if (before <= 0 || count >= before) {
+    return null
+  }
+  return `-${Math.round((1 - count / before) * 100)}%`
+}
+
+const BAND_WIDTH = 1000
+const BAND_HEIGHT = 100
+/** Thinnest band drawn, so a tiny stage stays a visible line. */
+const BAND_MIN_HEIGHT = 2
+/** Half the width of the curve between two stages, as a share of a column. */
+const BAND_CURVE = 0.22
+
+/**
+ * The outline of the funnel band: one flat run per stage, as tall as the
+ * stage's share of the first, joined by S-curves centred on the dividers.
+ */
+export function funnelBandPath(counts: number[]): string {
+  if (counts.length === 0) {
+    return ""
+  }
+  const largest = Math.max(...counts, 1)
+  const column = BAND_WIDTH / counts.length
+  const curve = column * BAND_CURVE
+  const middle = BAND_HEIGHT / 2
+  const halves = counts.map(
+    (count) => Math.max(BAND_MIN_HEIGHT, (count / largest) * BAND_HEIGHT) / 2
+  )
+  const edge = (sign: 1 | -1, reverse: boolean): string => {
+    const y = (index: number) => (middle + sign * halves[index]).toFixed(2)
+    const parts: string[] = []
+    if (reverse) {
+      for (let index = counts.length - 1; index > 0; index -= 1) {
+        const x = column * index
+        parts.push(
+          `L${x + curve},${y(index)}`,
+          `C${x},${y(index)} ${x},${y(index - 1)} ${x - curve},${y(index - 1)}`
+        )
+      }
+      parts.push(`L0,${y(0)}`)
+    } else {
+      for (let index = 1; index < counts.length; index += 1) {
+        const x = column * index
+        parts.push(
+          `L${x - curve},${y(index - 1)}`,
+          `C${x},${y(index - 1)} ${x},${y(index)} ${x + curve},${y(index)}`
+        )
+      }
+      parts.push(`L${BAND_WIDTH},${y(counts.length - 1)}`)
+    }
+    return parts.join(" ")
+  }
+  const start = (middle - halves[0]).toFixed(2)
+  const end = (middle + halves[counts.length - 1]).toFixed(2)
+  return `M0,${start} ${edge(-1, false)} L${BAND_WIDTH},${end} ${edge(1, true)} Z`
 }
 
 /**
- * The triage funnel under the widgets: cases created, triaged, given a
- * verdict by the agent, auto-closed, and still upheld, with how many cases
- * dropped off before each stage.
+ * The triage funnel under the widgets: one band that narrows from cases
+ * created through triaged, verdict set by agent and auto-closed to verdict
+ * upheld, with the change at each stage.
  */
 export function EvalFunnel({ funnel }: { funnel: TriageFunnelRead }) {
   const stages = funnelStages(funnel)
   return (
     <section
       aria-label="Triage funnel"
-      className="mx-4 mt-3 shrink-0 overflow-hidden rounded-lg border"
+      className="shrink-0 border-b pb-3 pl-[18px] pr-4 pt-3"
     >
+      <div className="flex items-center gap-1.5">
+        <h2 className="text-xs text-muted-foreground">Triage funnel</h2>
+        <Definition title="Triage funnel" text={EVAL_DEFINITIONS.funnel} />
+      </div>
       {funnel.cases === 0 ? (
-        <div className="flex flex-col gap-1 px-4 py-3">
-          <h2 className="text-xs text-muted-foreground">Triage funnel</h2>
+        <div className="flex flex-col gap-1 pt-2">
           <span className="text-sm text-muted-foreground">No data yet</span>
           <span className="text-xs text-muted-foreground/70">
             No cases were created in this range.
           </span>
         </div>
       ) : (
-        <>
-          <ol className="grid grid-cols-5">
+        <div className="relative mt-2">
+          <ol className="relative grid h-[168px] grid-cols-5">
             {stages.map((stage, index) => {
               const before = stages[index - 1]
-              const dropped = before ? before.count - stage.count : 0
               return (
                 <li
                   key={stage.stage}
-                  className="flex min-w-0 flex-col gap-0.5 px-4 pt-3"
+                  className="flex min-w-0 flex-col justify-between border-l pl-3 pr-2 first:border-l-0 first:pl-0"
                 >
-                  <span className="truncate text-xs text-muted-foreground">
-                    {stage.stage}
-                  </span>
-                  <span className="flex items-baseline gap-2">
-                    <span className="text-base font-medium tabular-nums">
+                  <span className="flex flex-col">
+                    <span className="text-lg font-medium leading-tight tabular-nums">
                       {stage.count.toLocaleString()}
                     </span>
-                    {index > 0 ? (
-                      <span className="text-xs tabular-nums text-muted-foreground">
-                        {formatBps(ratioBps(stage.count, funnel.cases), 0)}
-                      </span>
-                    ) : null}
+                    <span className="truncate text-xs text-muted-foreground">
+                      {stage.stage}
+                    </span>
                   </span>
-                  <span className="h-4 truncate text-xs tabular-nums text-muted-foreground">
-                    {before && stage.dropLabel
-                      ? `-${dropped.toLocaleString()} ${stage.dropLabel}`
-                      : null}
+                  <span className="h-4 text-xs tabular-nums text-muted-foreground">
+                    {before ? stageDrop(stage.count, before.count) : null}
                   </span>
                 </li>
               )
             })}
           </ol>
-          <ChartContainer
-            config={FUNNEL_CONFIG}
-            className="aspect-auto mt-1 h-20 w-full"
+          <svg
+            aria-hidden
+            viewBox={`0 0 ${BAND_WIDTH} ${BAND_HEIGHT}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-x-0 top-[46px] h-[92px] w-full"
           >
-            <BarChart
-              data={stages}
-              margin={{ top: 4, right: 16, bottom: 0, left: 16 }}
-              barCategoryGap={8}
-            >
-              <XAxis dataKey="stage" hide />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <Bar
-                dataKey="count"
-                fill="var(--color-count)"
-                radius={[3, 3, 0, 0]}
-                isAnimationActive={false}
-              />
-            </BarChart>
-          </ChartContainer>
-        </>
+            <path
+              d={funnelBandPath(stages.map((stage) => stage.count))}
+              fill="hsl(var(--primary) / 0.3)"
+              stroke="hsl(var(--primary))"
+              strokeWidth={1.25}
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        </div>
       )}
     </section>
   )

@@ -20,6 +20,7 @@ from sqlalchemy.orm import aliased
 
 from tracecat.authz.controls import require_scope
 from tracecat.cases.enums import CaseEventType, CaseStatus
+from tracecat.cases.search_service import parse_case_short_id
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import (
     Case,
@@ -30,20 +31,23 @@ from tracecat.db.models import (
     CaseTriage,
     ChangeSet,
 )
-from tracecat.pagination import Page, PageParams, paginate
+from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.constants import (
     BPS_SCALE,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
 )
+from tracecat.triage.enums import TriageEvalOutcome
 from tracecat.triage.schemas import (
     TriageEvalBucket,
     TriageEvalMetricsRead,
+    TriageEvalPage,
     TriageEvalRowRead,
     TriageEvalTotals,
     TriageFunnelRead,
 )
+from tracecat.triage.types import TriageEvalFilters
 
 _VERDICT_FIELD_KEY = "verdict"
 _DONE_STATUSES = (CaseStatus.CLOSED, CaseStatus.RESOLVED)
@@ -141,13 +145,82 @@ def _time_to_verdict_seconds() -> sa.ColumnElement[float | None]:
     return sa.case((seconds >= 0, seconds), else_=None)
 
 
-def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
-    """The aggregates behind ``TriageEvalTotals``, over scored cases."""
-    overridden = analyst.c.case_id.is_not(None)
-    reviewed = sa.or_(
-        overridden,
+def _overridden(analyst: sa.Subquery) -> sa.ColumnElement[bool]:
+    return analyst.c.case_id.is_not(None)
+
+
+def _reviewed(analyst: sa.Subquery) -> sa.ColumnElement[bool]:
+    """An analyst overrode the verdict, or closed the case the engine left open."""
+    return sa.or_(
+        _overridden(analyst),
         sa.and_(Case.status.in_(_DONE_STATUSES), CaseTriage.auto_closed.is_(False)),
     )
+
+
+def _correct(analyst: sa.Subquery) -> sa.ColumnElement[bool]:
+    """Reviewed, and the final verdict equals the engine verdict."""
+    return sa.and_(
+        _reviewed(analyst),
+        Case.verdict.is_not(None),
+        _final_verdict() == CaseTriage.engine_verdict,
+    )
+
+
+def _outcome_condition(
+    outcome: TriageEvalOutcome, analyst: sa.Subquery
+) -> sa.ColumnElement[bool]:
+    match outcome:
+        case TriageEvalOutcome.CORRECT:
+            return _correct(analyst)
+        case TriageEvalOutcome.INCORRECT:
+            return sa.and_(_reviewed(analyst), sa.not_(_correct(analyst)))
+        case TriageEvalOutcome.OVERRIDDEN:
+            return _overridden(analyst)
+        case TriageEvalOutcome.NOT_REVIEWED:
+            return sa.not_(_reviewed(analyst))
+
+
+def _search_condition(search: str) -> sa.ColumnElement[bool] | None:
+    """Match the case title, or the case number when the term is a short ID."""
+    if not (term := search.strip()):
+        return None
+    conditions: list[sa.ColumnElement[bool]] = [
+        Case.summary.icontains(term, autoescape=True)
+    ]
+    if (number := parse_case_short_id(term)) is not None:
+        conditions.append(Case.case_number == number)
+    return sa.or_(*conditions)
+
+
+def _filter_conditions(
+    filters: TriageEvalFilters, analyst: sa.Subquery
+) -> list[sa.ColumnElement[bool]]:
+    conditions: list[sa.ColumnElement[bool]] = []
+    if filters.search and (search := _search_condition(filters.search)) is not None:
+        conditions.append(search)
+    if filters.engine_verdict:
+        conditions.append(
+            CaseTriage.engine_verdict.in_([v.value for v in filters.engine_verdict])
+        )
+    if filters.final_verdict:
+        conditions.append(Case.verdict.in_(filters.final_verdict))
+    if filters.outcome:
+        conditions.append(
+            sa.or_(*(_outcome_condition(o, analyst) for o in filters.outcome))
+        )
+    if filters.severity:
+        conditions.append(Case.severity.in_(filters.severity))
+    if filters.status:
+        conditions.append(CaseTriage.status.in_([s.value for s in filters.status]))
+    if filters.auto_closed is not None:
+        conditions.append(CaseTriage.auto_closed.is_(filters.auto_closed))
+    return conditions
+
+
+def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
+    """The aggregates behind ``TriageEvalTotals``, over scored cases."""
+    overridden = _overridden(analyst)
+    reviewed = _reviewed(analyst)
     decided = CaseTriage.engine_verdict.in_(_DECIDED_VERDICTS)
     engine_positive = CaseTriage.engine_verdict == VERDICT_MALICIOUS.value
     final_positive = Case.verdict == VERDICT_MALICIOUS
@@ -155,13 +228,7 @@ def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
         sa.func.count().label("triaged"),
         _count(reviewed).label("reviewed"),
         _count(overridden).label("overridden"),
-        _count(
-            sa.and_(
-                reviewed,
-                Case.verdict.is_not(None),
-                _final_verdict() == CaseTriage.engine_verdict,
-            )
-        ).label("correct"),
+        _count(_correct(analyst)).label("correct"),
         _count(sa.and_(reviewed, engine_positive)).label("engine_positive"),
         _count(sa.and_(reviewed, final_positive)).label("final_positive"),
         _count(sa.and_(reviewed, engine_positive, final_positive)).label(
@@ -320,8 +387,11 @@ class TriageMetricsService(BaseWorkspaceService):
         *,
         start: datetime | None = None,
         end: datetime | None = None,
-    ) -> Page[TriageEvalRowRead]:
+        filters: TriageEvalFilters | None = None,
+    ) -> TriageEvalPage:
         """A page of scored cases, newest first, each with its engine and final verdict.
+
+        ``total`` counts every scored case matching the range and the filters.
 
         Raises:
             PaginationError: The cursor is not valid for this list.
@@ -356,14 +426,26 @@ class TriageMetricsService(BaseWorkspaceService):
                 Case.workspace_id == self.workspace_id,
                 CaseTriage.engine_verdict.is_not(None),
                 *_created_between(start, end),
+                *_filter_conditions(filters or TriageEvalFilters(), analyst),
             )
         )
-        return await paginate(
+        total = await self.session.scalar(
+            sa.select(sa.func.count()).select_from(
+                statement.with_only_columns(Case.id).subquery()
+            )
+        )
+        rows = await paginate(
             self.session,
             statement,
             page=page,
             order_by=(Case.created_at.desc(), Case.id.desc()),
             row_factory=_eval_row,
+        )
+        return TriageEvalPage(
+            items=rows.items,
+            next_cursor=rows.next_cursor,
+            prev_cursor=rows.prev_cursor,
+            total=total or 0,
         )
 
 

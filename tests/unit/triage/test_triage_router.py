@@ -15,16 +15,17 @@ from tests.unit.test_mcp_server import _AsyncContext, _tool
 from tracecat.auth.types import Role
 from tracecat.cases import internal_router as internal_cases_router
 from tracecat.cases import router as cases_router
+from tracecat.cases.enums import CaseSeverity, CaseVerdict
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.mcp import server as mcp_server
-from tracecat.pagination import Page
 from tracecat.triage import router as triage_router
 from tracecat.triage.constants import DEFAULT_SEVERITY_PRIORS_BPS
 from tracecat.triage.enums import (
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
+    TriageEvalOutcome,
     TriageStatus,
     TriageTrigger,
 )
@@ -34,9 +35,11 @@ from tracecat.triage.schemas import (
     CaseTriageSettingsRead,
     HypothesisRead,
     TriageEvalMetricsRead,
+    TriageEvalPage,
     TriageFunnelRead,
     TriageQueryRead,
 )
+from tracecat.triage.types import TriageEvalFilters
 
 pytestmark = pytest.mark.anyio
 
@@ -338,7 +341,9 @@ async def test_funnel_and_eval_routes(
             previous=None,
             series=[],
         )
-        service.list_eval_rows.return_value = Page(items=[], next_cursor=None)
+        service.list_eval_rows.return_value = TriageEvalPage(
+            items=[], next_cursor=None, total=0
+        )
         service_cls.return_value = service
 
         funnel = client.get(
@@ -355,6 +360,25 @@ async def test_funnel_and_eval_routes(
         rows = client.get(
             "/case-triage/evals", params={**_params(test_admin_role), "limit": 5}
         )
+        default_filters = service.list_eval_rows.await_args.kwargs["filters"]
+        filtered = client.get(
+            "/case-triage/evals",
+            params={
+                **_params(test_admin_role),
+                "search": "CASE-0042",
+                "engine_verdict": ["benign", "true_positive"],
+                "final_verdict": "false_positive",
+                "outcome": ["incorrect", "overridden"],
+                "severity": "high",
+                "triage_status": "completed",
+                "auto_closed": "false",
+            },
+        )
+        filters = service.list_eval_rows.await_args.kwargs["filters"]
+        bad_outcome = client.get(
+            "/case-triage/evals",
+            params={**_params(test_admin_role), "outcome": "unsure"},
+        )
         bad_limit = client.get(
             "/case-triage/evals", params={**_params(test_admin_role), "limit": 0}
         )
@@ -370,7 +394,19 @@ async def test_funnel_and_eval_routes(
     assert metrics.json()["series"] == []
     assert rows.status_code == status.HTTP_200_OK
     assert rows.json()["items"] == []
-    assert service.list_eval_rows.await_args.args[0].limit == 5
+    assert rows.json()["total"] == 0
+    assert default_filters == TriageEvalFilters()
+    assert filtered.status_code == status.HTTP_200_OK
+    assert filters == TriageEvalFilters(
+        search="CASE-0042",
+        engine_verdict=(CaseVerdict.BENIGN, CaseVerdict.TRUE_POSITIVE),
+        final_verdict=(CaseVerdict.FALSE_POSITIVE,),
+        outcome=(TriageEvalOutcome.INCORRECT, TriageEvalOutcome.OVERRIDDEN),
+        severity=(CaseSeverity.HIGH,),
+        status=(TriageStatus.COMPLETED,),
+        auto_closed=False,
+    )
+    assert bad_outcome.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     assert bad_limit.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 

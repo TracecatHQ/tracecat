@@ -51,6 +51,7 @@ import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
 import { CaseTriageConfidence } from "@/components/cases/case-triage-confidence"
+import { CaseTriageSidebarGroup } from "@/components/cases/case-triage-sidebar-group"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
@@ -505,6 +506,7 @@ export function CasePanelView({
           className="mb-4"
         />
       )}
+      <CaseTriageSidebarGroup caseId={caseId} workspaceId={workspaceId} />
       <SidebarGroup>
         <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
           Properties
@@ -669,8 +671,12 @@ export function CasePanelView({
     </>
   )
 
+  // The hypotheses tab lays out a list beside the evidence, so on the full
+  // page it takes the whole width left of the details rail.
+  const isWidePanel = activePanel === "hypotheses" && !embedded
   const columnClassName = cn(
-    "mx-auto w-full min-w-0 max-w-4xl",
+    "mx-auto w-full min-w-0",
+    isWidePanel ? "max-w-none" : "max-w-4xl",
     embedded
       ? "px-4 pt-3 [@container(max-width:280px)]:px-3 [@container(max-width:360px)]:px-3.5"
       : "px-4 pt-8 lg:px-6"

@@ -1,9 +1,11 @@
 "use client"
 
 import {
+  type CaseSeverity,
   type CaseTriageRead,
   type CaseTriageSettingsRead,
   type CaseTriageSettingsUpdate,
+  type CaseVerdict,
   caseTriageCreateCaseHypothesis,
   caseTriageGetCaseTriage,
   caseTriageGetCaseTriageEvalMetrics,
@@ -13,9 +15,11 @@ import {
   caseTriageUpdateCaseTriageSettings,
   type HypothesisCreate,
   type HypothesisRead,
-  type Page_TriageEvalRowRead_,
   type TriageEvalMetricsRead,
+  type TriageEvalOutcome,
+  type TriageEvalPage,
   type TriageFunnelRead,
+  type TriageStatus,
 } from "@/client"
 import type { TracecatApiError } from "@/lib/errors"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
@@ -188,29 +192,65 @@ export function useCaseTriageEvalMetrics({
   return { metrics, metricsIsLoading, metricsError }
 }
 
+/** The evals table's filters. An empty list or null matches every case. */
+export interface TriageEvalFilters {
+  /** Matches the case title or short ID. */
+  search: string
+  engineVerdict: CaseVerdict[]
+  finalVerdict: CaseVerdict[]
+  outcome: TriageEvalOutcome[]
+  severity: CaseSeverity[]
+  triageStatus: TriageStatus[]
+  autoClosed: boolean | null
+}
+
 /** One page of triaged cases for the evals table. */
 export function useCaseTriageEvals({
   workspaceId,
   range,
+  filters,
   limit,
   cursor,
 }: {
   workspaceId: string
   range?: TriageDateRange
+  filters: TriageEvalFilters
   limit: number
   cursor: string | null
 }) {
   const start = range?.start ?? null
   const end = range?.end ?? null
+  const search = filters.search.trim()
   const {
     data: evalsPage,
     isLoading: evalsIsLoading,
     isFetching: evalsIsFetching,
     error: evalsError,
-  } = useQuery<Page_TriageEvalRowRead_, TracecatApiError>({
-    queryKey: ["case-triage-evals", workspaceId, start, end, limit, cursor],
+  } = useQuery<TriageEvalPage, TracecatApiError>({
+    queryKey: [
+      "case-triage-evals",
+      workspaceId,
+      start,
+      end,
+      { ...filters, search },
+      limit,
+      cursor,
+    ],
     queryFn: () =>
-      caseTriageListCaseTriageEvals({ workspaceId, start, end, limit, cursor }),
+      caseTriageListCaseTriageEvals({
+        workspaceId,
+        start,
+        end,
+        limit,
+        cursor,
+        search: search || null,
+        engineVerdict: filters.engineVerdict,
+        finalVerdict: filters.finalVerdict,
+        outcome: filters.outcome,
+        severity: filters.severity,
+        triageStatus: filters.triageStatus,
+        autoClosed: filters.autoClosed,
+      }),
     enabled: Boolean(workspaceId),
     placeholderData: (previous) => previous,
     meta: { suppressErrorToast: true },

@@ -1,10 +1,28 @@
 "use client"
 
-import { GaugeIcon } from "lucide-react"
+import {
+  CalendarIcon,
+  CircleCheckIcon,
+  FlagIcon,
+  GaugeIcon,
+  LoaderIcon,
+  ScaleIcon,
+  SignalIcon,
+  ZapIcon,
+} from "lucide-react"
 import Link from "next/link"
 import { type ReactNode, useMemo, useState } from "react"
-import type { CaseVerdict, TriageEvalRowRead } from "@/client"
+import type {
+  CaseVerdict,
+  TriageEvalOutcome,
+  TriageEvalRowRead,
+} from "@/client"
 import { SEVERITIES, VERDICTS } from "@/components/cases/case-categories"
+import {
+  CaseAddFilterMenu,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
 import {
   ListCount,
   ListLimitSelect,
@@ -15,11 +33,14 @@ import {
   EvalWidgets,
   evalRange,
 } from "@/components/evals/evals-charts"
+import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { ListEmptyState } from "@/components/list-empty-state"
+import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import {
   PAGE_TABLE_CELL_GUTTER_CLASS,
+  PageFilterBar,
   PageToolbar,
   TablePage,
 } from "@/components/page-toolbar"
@@ -38,13 +59,22 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { ClearFiltersButton } from "@/components/views/saved-view-switcher"
 import {
+  type TriageEvalFilters,
   useCaseTriageEvalMetrics,
   useCaseTriageEvals,
   useCaseTriageFunnel,
 } from "@/hooks/use-case-triage"
+import { useDebounce } from "@/hooks/use-debounce"
 import { useWorkspaceMembers } from "@/hooks/use-workspace"
-import { EMPTY_VALUE, formatBps, formatDuration } from "@/lib/triage"
+import {
+  EMPTY_VALUE,
+  formatBps,
+  formatDuration,
+  isKeyOf,
+  TRIAGE_STATUS_LABELS,
+} from "@/lib/triage"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -58,14 +88,57 @@ const COLUMNS = [
   "Time to verdict",
   "Final verdict",
   "Overridden",
-  "Auto-closed",
-  "Hypotheses",
-  "Observations",
-  "Completed",
+  "Evidence",
 ] as const
 
 const RANGE_DAYS = [7, 30, 90] as const
 const DEFAULT_RANGE_DAYS = 30
+
+const FILTER_ICON_CLASS = "size-3.5 text-muted-foreground"
+
+/** What each outcome filter value is called. */
+export const EVAL_OUTCOME_LABELS: Record<TriageEvalOutcome, string> = {
+  correct: "Correct",
+  incorrect: "Incorrect",
+  overridden: "Overridden",
+  not_reviewed: "Not reviewed",
+}
+
+const AUTO_CLOSED_LABELS = { true: "Yes", false: "No" } as const
+
+function labelOptions(labels: Record<string, string>): FilterOption<string>[] {
+  return Object.entries(labels).map(([value, label]) => ({ value, label }))
+}
+
+function badgeOptions(
+  badges: Record<string, { label: string; value: string }>
+): FilterOption<string>[] {
+  return Object.values(badges).map(({ value, label }) => ({ value, label }))
+}
+
+const VERDICT_OPTIONS = badgeOptions(VERDICTS)
+const SEVERITY_OPTIONS = badgeOptions(SEVERITIES)
+const OUTCOME_OPTIONS = labelOptions(EVAL_OUTCOME_LABELS)
+const STATUS_OPTIONS = labelOptions(TRIAGE_STATUS_LABELS)
+const AUTO_CLOSED_OPTIONS = labelOptions(AUTO_CLOSED_LABELS)
+
+const NO_FILTERS: TriageEvalFilters = {
+  search: "",
+  engineVerdict: [],
+  finalVerdict: [],
+  outcome: [],
+  severity: [],
+  triageStatus: [],
+  autoClosed: null,
+}
+
+function keysOf<T extends object>(record: T, values: string[]): (keyof T)[] {
+  return values.filter((value): value is string & keyof T =>
+    isKeyOf(record, value)
+  )
+}
+
+function noMode() {}
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) {
@@ -114,8 +187,92 @@ export function EvalsView() {
     range,
   })
   const { funnel, funnelError } = useCaseTriageFunnel({ workspaceId, range })
+  const [filters, setFilters] = useState<TriageEvalFilters>(NO_FILTERS)
+  const [debouncedSearch] = useDebounce(filters.search, 300)
   const { evalsPage, evalsIsLoading, evalsIsFetching, evalsError } =
-    useCaseTriageEvals({ workspaceId, range, limit, cursor })
+    useCaseTriageEvals({
+      workspaceId,
+      range,
+      filters: { ...filters, search: debouncedSearch },
+      limit,
+      cursor,
+    })
+  function changeFilters(next: Partial<TriageEvalFilters>) {
+    setFilters((current) => ({ ...current, ...next }))
+    setCursors([null])
+  }
+  const autoClosedValue =
+    filters.autoClosed === null ? [] : [`${filters.autoClosed}`]
+  const chips = [
+    {
+      key: "engine-verdict",
+      label: "Agent verdict",
+      noun: "verdicts",
+      icon: <ScaleIcon className={FILTER_ICON_CLASS} />,
+      options: VERDICT_OPTIONS,
+      value: filters.engineVerdict,
+      onChange: (next: string[]) =>
+        changeFilters({ engineVerdict: keysOf(VERDICTS, next) }),
+    },
+    {
+      key: "final-verdict",
+      label: "Final verdict",
+      noun: "verdicts",
+      icon: <FlagIcon className={FILTER_ICON_CLASS} />,
+      options: VERDICT_OPTIONS,
+      value: filters.finalVerdict,
+      onChange: (next: string[]) =>
+        changeFilters({ finalVerdict: keysOf(VERDICTS, next) }),
+    },
+    {
+      key: "outcome",
+      label: "Outcome",
+      noun: "outcomes",
+      icon: <CircleCheckIcon className={FILTER_ICON_CLASS} />,
+      options: OUTCOME_OPTIONS,
+      value: filters.outcome,
+      onChange: (next: string[]) =>
+        changeFilters({ outcome: keysOf(EVAL_OUTCOME_LABELS, next) }),
+    },
+    {
+      key: "severity",
+      label: "Severity",
+      noun: "severities",
+      icon: <SignalIcon className={FILTER_ICON_CLASS} />,
+      options: SEVERITY_OPTIONS,
+      value: filters.severity,
+      onChange: (next: string[]) =>
+        changeFilters({ severity: keysOf(SEVERITIES, next) }),
+    },
+    {
+      key: "auto-closed",
+      label: "Auto-closed",
+      noun: "options",
+      icon: <ZapIcon className={FILTER_ICON_CLASS} />,
+      options: AUTO_CLOSED_OPTIONS,
+      value: autoClosedValue,
+      onChange: (next: string[]) => {
+        // One choice at a time: picking the other value replaces the first.
+        const choice = next.find((value) => value !== autoClosedValue[0])
+        changeFilters({ autoClosed: choice ? choice === "true" : null })
+      },
+    },
+    {
+      key: "triage-status",
+      label: "Triage status",
+      noun: "statuses",
+      icon: <LoaderIcon className={FILTER_ICON_CLASS} />,
+      options: STATUS_OPTIONS,
+      value: filters.triageStatus,
+      onChange: (next: string[]) =>
+        changeFilters({ triageStatus: keysOf(TRIAGE_STATUS_LABELS, next) }),
+    },
+  ]
+  const filterProperties: CaseFilterProperty[] = chips.map(
+    ({ noun: _noun, ...chip }) => ({ kind: "multi", ...chip })
+  )
+  const hasChips = chips.some((chip) => chip.value.length > 0)
+  const hasFilters = filters.search.trim() !== "" || hasChips
   const { members } = useWorkspaceMembers(workspaceId)
   const memberNames = new Map(
     (members ?? []).map((member) => [
@@ -125,8 +282,7 @@ export function EvalsView() {
     ])
   )
   const rows = evalsPage?.items ?? []
-  // The page of rows is capped by the limit; the metrics count every triaged case.
-  const triagedCount = metrics?.triaged ?? rows.length
+  const matchingCount = evalsPage?.total ?? rows.length
 
   let content: ReactNode
   if (evalsIsLoading) {
@@ -137,13 +293,17 @@ export function EvalsView() {
     content = (
       <ListEmptyState
         icon={GaugeIcon}
-        title="No triaged cases yet"
-        description="Cases created in this range appear here once the triage agent scores them."
+        title={hasFilters ? "No matching cases" : "No triaged cases yet"}
+        description={
+          hasFilters
+            ? "No triaged case in this range matches the search and filters."
+            : "Cases created in this range appear here once the triage agent scores them."
+        }
       />
     )
   } else {
     content = (
-      <div className="border-t">
+      <div>
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -183,12 +343,24 @@ export function EvalsView() {
 
   return (
     <TablePage>
+      {metrics ? (
+        <EvalWidgets metrics={metrics} range={range} days={days} />
+      ) : null}
+      {funnel ? <EvalFunnel funnel={funnel} /> : null}
+      {chartsError ? (
+        <p
+          role="alert"
+          className="border-b py-2 pl-[18px] pr-4 text-xs text-destructive"
+        >
+          Could not load eval metrics: {chartsError.message}
+        </p>
+      ) : null}
       <PageToolbar
         actions={
           <>
             <ListCount
-              count={triagedCount}
-              label={triagedCount === 1 ? "case" : "cases"}
+              count={matchingCount}
+              label={matchingCount === 1 ? "case" : "cases"}
             />
             <ListPagination
               hasPreviousPage={cursors.length > 1}
@@ -204,6 +376,27 @@ export function EvalsView() {
               }}
               isLoading={evalsIsFetching}
             />
+          </>
+        }
+      >
+        <ListHeaderSearch
+          aria-label="Search triaged cases"
+          placeholder="Search by case title or ID..."
+          value={filters.search}
+          onChange={(event) => changeFilters({ search: event.target.value })}
+        />
+      </PageToolbar>
+      <PageFilterBar
+        trailing={
+          <>
+            {hasFilters && (
+              <ClearFiltersButton
+                onClick={() => {
+                  setFilters(NO_FILTERS)
+                  setCursors([null])
+                }}
+              />
+            )}
             <ListLimitSelect
               value={limit}
               onChange={(next) => {
@@ -214,41 +407,54 @@ export function EvalsView() {
           </>
         }
       >
-        <Select
-          value={`${days}`}
-          onValueChange={(next) => {
-            setDays(Number(next))
-            setCursors([null])
-          }}
-        >
-          <SelectTrigger
-            aria-label="Date range"
-            className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium"
+        <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Eval filters</legend>
+          <Select
+            value={`${days}`}
+            onValueChange={(next) => {
+              setDays(Number(next))
+              setCursors([null])
+            }}
           >
-            <span className="text-muted-foreground">Created in the</span>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="start">
-            {RANGE_DAYS.map((option) => (
-              <SelectItem key={option} value={`${option}`}>
-                last {option} days
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </PageToolbar>
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-        {metrics ? (
-          <EvalWidgets metrics={metrics} range={range} days={days} />
-        ) : null}
-        {funnel ? <EvalFunnel funnel={funnel} /> : null}
-        {chartsError ? (
-          <p role="alert" className="mx-4 mt-2 text-xs text-destructive">
-            Could not load eval metrics: {chartsError.message}
-          </p>
-        ) : null}
-        <div className="mt-3 flex min-h-[240px] flex-1 flex-col">{content}</div>
-      </div>
+            <SelectTrigger
+              aria-label="Date range"
+              className="h-6 w-auto gap-1.5 rounded-md px-2 text-xs font-medium"
+            >
+              <CalendarIcon className={FILTER_ICON_CLASS} />
+              <span className="text-muted-foreground">Created in the</span>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start">
+              {RANGE_DAYS.map((option) => (
+                <SelectItem key={option} value={`${option}`}>
+                  last {option} days
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {chips.map((chip) =>
+            chip.value.length > 0 ? (
+              <CaseMultiFilterChip
+                key={chip.key}
+                label={chip.label}
+                icon={chip.icon}
+                noun={chip.noun}
+                options={chip.options}
+                value={chip.value}
+                onChange={chip.onChange}
+                mode="include"
+                onModeChange={noMode}
+                allowExclude={false}
+              />
+            ) : null
+          )}
+          <CaseAddFilterMenu
+            properties={filterProperties}
+            showLabel={!hasChips}
+          />
+        </fieldset>
+      </PageFilterBar>
+      <div className="flex min-h-[240px] flex-1 flex-col">{content}</div>
     </TablePage>
   )
 }
@@ -272,7 +478,7 @@ function EvalRow({
   return (
     <TableRow data-overridden={row.overridden}>
       {/* Takes the width the other columns leave and truncates within it. */}
-      <TableCell className={cn(cellClass, "w-full min-w-[260px] max-w-0")}>
+      <TableCell className={cn(cellClass, "w-full min-w-[160px] max-w-0")}>
         <Link
           href={`/workspaces/${workspaceId}/cases/${row.case_id}?tab=hypotheses`}
           className="flex items-center gap-2 hover:underline"
@@ -305,16 +511,24 @@ function EvalRow({
         )}
       </TableCell>
       <TableCell className={cellClass}>
-        <VerdictLabel verdict={row.final_verdict} />
+        <span className="flex items-center gap-2">
+          <VerdictLabel verdict={row.final_verdict} />
+          {row.auto_closed ? (
+            <span className="text-muted-foreground">Auto-closed</span>
+          ) : null}
+        </span>
       </TableCell>
       <TableCell className={cellClass}>
         {row.overridden ? (
-          <span className="flex flex-col">
-            <span className="font-medium text-orange-700 dark:text-orange-400">
+          <span
+            className="flex max-w-[170px] flex-col"
+            title={overriddenBy ? `Overridden by ${overriddenBy}` : undefined}
+          >
+            <span className="truncate font-medium text-orange-700 dark:text-orange-400">
               Yes{overriddenBy ? `, by ${overriddenBy}` : ""}
             </span>
             {row.overridden_at ? (
-              <span className="text-muted-foreground">
+              <span className="truncate text-muted-foreground">
                 {formatDateTime(row.overridden_at)}
               </span>
             ) : null}
@@ -323,23 +537,15 @@ function EvalRow({
           <span className="text-muted-foreground">No</span>
         )}
       </TableCell>
-      <TableCell className={cellClass}>
-        {row.auto_closed ? (
-          <span className="font-medium">Yes</span>
-        ) : (
-          <span className="text-muted-foreground">No</span>
-        )}
-      </TableCell>
-      <TableCell className={cn(cellClass, "tabular-nums")}>
-        {row.hypothesis_count}
-      </TableCell>
-      <TableCell className={cn(cellClass, "tabular-nums")}>
-        {row.observation_count}
-      </TableCell>
       <TableCell
-        className={cn(cellClass, "whitespace-nowrap text-muted-foreground")}
+        className={cn(cellClass, "tabular-nums")}
+        title={`${row.hypothesis_count} hypotheses, ${row.observation_count} observations`}
       >
-        {formatDateTime(row.completed_at)}
+        {row.hypothesis_count}
+        <span className="text-muted-foreground">
+          {" "}
+          / {row.observation_count}
+        </span>
       </TableCell>
     </TableRow>
   )

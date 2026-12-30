@@ -65,6 +65,7 @@ from tracecat.triage.enums import (
     HypothesisStatus,
     MitreTactic,
     ObservationDirection,
+    TriageEvalOutcome,
     TriageStatus,
     TriageTrigger,
 )
@@ -87,6 +88,7 @@ from tracecat.triage.service import (
     extract_entities,
     parent_technique,
 )
+from tracecat.triage.types import TriageEvalFilters
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -955,6 +957,68 @@ async def test_funnel_and_eval_metrics(
         )
     )
     auto_closed = await _scored(cases, triage, malicious=False)
+
+    async def listed(filters: TriageEvalFilters) -> set[uuid.UUID]:
+        page = await metrics.list_eval_rows(PageParams(limit=50), filters=filters)
+        assert page.total == len(page.items)
+        return {row.case_id for row in page.items}
+
+    everything = {confirmed.id, false_alarm.id, missed.id, undecided.id, auto_closed.id}
+    assert untriaged.id not in everything
+    assert await listed(TriageEvalFilters()) == everything
+    assert await listed(
+        TriageEvalFilters(engine_verdict=(CaseVerdict.TRUE_POSITIVE,))
+    ) == {confirmed.id, false_alarm.id}
+    assert await listed(
+        TriageEvalFilters(final_verdict=(CaseVerdict.FALSE_POSITIVE,))
+    ) == {false_alarm.id}
+    assert await listed(TriageEvalFilters(outcome=(TriageEvalOutcome.CORRECT,))) == {
+        confirmed.id
+    }
+    assert await listed(TriageEvalFilters(outcome=(TriageEvalOutcome.INCORRECT,))) == {
+        false_alarm.id,
+        missed.id,
+    }
+    assert await listed(TriageEvalFilters(outcome=(TriageEvalOutcome.OVERRIDDEN,))) == {
+        false_alarm.id,
+        missed.id,
+    }
+    assert await listed(
+        TriageEvalFilters(outcome=(TriageEvalOutcome.NOT_REVIEWED,))
+    ) == {undecided.id, auto_closed.id}
+    assert await listed(
+        TriageEvalFilters(
+            outcome=(TriageEvalOutcome.CORRECT, TriageEvalOutcome.NOT_REVIEWED)
+        )
+    ) == {confirmed.id, undecided.id, auto_closed.id}
+    assert await listed(TriageEvalFilters(severity=(CaseSeverity.HIGH,))) == {
+        undecided.id
+    }
+    assert await listed(TriageEvalFilters(auto_closed=True)) == {auto_closed.id}
+    assert await listed(TriageEvalFilters(auto_closed=False)) == everything - {
+        auto_closed.id
+    }
+    assert (
+        await listed(TriageEvalFilters(status=(TriageStatus.COMPLETED,)))
+        | await listed(
+            TriageEvalFilters(
+                status=(TriageStatus.PENDING, TriageStatus.RUNNING, TriageStatus.FAILED)
+            )
+        )
+        == everything
+    )
+    assert await listed(TriageEvalFilters(search=missed.short_id)) == {missed.id}
+    assert await listed(TriageEvalFilters(search="no such case title")) == set()
+    assert confirmed.id in await listed(
+        TriageEvalFilters(
+            search=confirmed.summary.upper(),
+            engine_verdict=(CaseVerdict.TRUE_POSITIVE,),
+        )
+    )
+    first = await metrics.list_eval_rows(PageParams(limit=2))
+    assert len(first.items) == 2
+    assert first.total == 5
+    assert first.next_cursor is not None
 
     funnel = await metrics.get_funnel()
     assert funnel.model_dump() == {

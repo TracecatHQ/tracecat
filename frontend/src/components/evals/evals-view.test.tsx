@@ -1,10 +1,14 @@
 import { render, screen, within } from "@testing-library/react"
 import {
   dayPoints,
+  dayTicks,
+  EVAL_DEFINITIONS,
   evalRange,
+  funnelBandPath,
   funnelStages,
   percentDelta,
   pointsDelta,
+  stageDrop,
 } from "@/components/evals/evals-charts"
 import { EvalsView } from "@/components/evals/evals-view"
 import {
@@ -143,17 +147,25 @@ describe("EvalsView", () => {
     const accuracy = within(screen.getByRole("region", { name: "Accuracy" }))
     expect(accuracy.getByText("96.4%")).toBeInTheDocument()
     expect(accuracy.getByText("+8.3 pts")).toBeInTheDocument()
-    const precision = within(
-      screen.getByRole("region", { name: "Precision and recall" })
-    )
-    expect(precision.getByText("94.8%")).toBeInTheDocument()
-    expect(precision.getByText("90%")).toBeInTheDocument()
-    expect(precision.getByText("+10.8 pts")).toBeInTheDocument()
+    const recall = within(screen.getByRole("region", { name: "Recall" }))
+    expect(recall.getByText("90%")).toBeInTheDocument()
+    expect(metrics).not.toHaveTextContent("Precision")
     const verdict = within(
       screen.getByRole("region", { name: "Verdict set by agent" })
     )
     expect(verdict.getByText("75%")).toBeInTheDocument()
-    expect(verdict.getByText("11% overridden")).toBeInTheDocument()
+    expect(verdict.queryByText(/% overridden/)).not.toBeInTheDocument()
+    for (const title of [
+      "Accuracy",
+      "Recall",
+      "Verdict set by agent",
+      "Median time to verdict",
+      "Triage funnel",
+    ]) {
+      expect(
+        screen.getByRole("button", { name: `What ${title} means` })
+      ).toBeInTheDocument()
+    }
     const time = within(
       screen.getByRole("region", { name: "Median time to verdict" })
     )
@@ -192,11 +204,28 @@ describe("EvalsView", () => {
     ]) {
       expect(funnel.getByText(stage)).toBeInTheDocument()
     }
-    expect(funnel.getByText("-8 not triaged")).toBeInTheDocument()
-    expect(funnel.getByText("-3 left for review")).toBeInTheDocument()
-    expect(funnel.getByText("-3 not auto-closed")).toBeInTheDocument()
-    expect(funnel.getByText("-1 overridden")).toBeInTheDocument()
-    expect(funnel.getByText("60%")).toBeInTheDocument()
+    expect(funnel.getByText("-40%")).toBeInTheDocument()
+    expect(funnel.getByText("-25%")).toBeInTheDocument()
+    expect(funnel.getByText("-33%")).toBeInTheDocument()
+    expect(funnel.getByText("-17%")).toBeInTheDocument()
+    expect(screen.getByLabelText("Triage funnel")).not.toHaveTextContent(
+      /not triaged|left for review|overridden/
+    )
+  })
+
+  it("sends the search and filters to the list, not to the widgets", () => {
+    render(<EvalsView />)
+    expect(mockEvals.mock.calls[0]?.[0].filters).toEqual({
+      search: "",
+      engineVerdict: [],
+      finalVerdict: [],
+      outcome: [],
+      severity: [],
+      triageStatus: [],
+      autoClosed: null,
+    })
+    expect(mockMetrics.mock.calls[0]?.[0]).not.toHaveProperty("filters")
+    expect(mockFunnel.mock.calls[0]?.[0]).not.toHaveProperty("filters")
   })
 
   it("asks every endpoint for the same range", () => {
@@ -280,5 +309,41 @@ describe("eval chart helpers", () => {
       verdict_upheld: 1,
     })
     expect(stages.map((stage) => stage.count)).toEqual([5, 4, 3, 2, 1])
+  })
+
+  it("labels the first, middle and last day", () => {
+    expect(dayTicks([])).toEqual([])
+    expect(
+      dayTicks([
+        { day: "2026-01-08" },
+        { day: "2026-01-09" },
+        { day: "2026-01-10" },
+      ])
+    ).toEqual(["2026-01-08", "2026-01-09", "2026-01-10"])
+  })
+
+  it("gives the change of a stage against the one before it", () => {
+    expect(stageDrop(3, 100)).toBe("-97%")
+    expect(stageDrop(100, 100)).toBeNull()
+    expect(stageDrop(0, 0)).toBeNull()
+  })
+
+  it("draws one closed band that narrows with the counts", () => {
+    expect(funnelBandPath([])).toBe("")
+    const path = funnelBandPath([100, 50, 0])
+    expect(path.startsWith("M0,0.00")).toBe(true)
+    expect(path.endsWith("Z")).toBe(true)
+    // Two S-curves per edge, and the empty stage keeps a thin visible line.
+    expect(path.match(/C/g)).toHaveLength(4)
+    expect(path).toContain("L1000,49.00")
+    expect(path).toContain("L1000,51.00")
+  })
+
+  it("defines every metric with its denominator", () => {
+    expect(EVAL_DEFINITIONS.accuracy).toMatch(/reviewed cases/)
+    expect(EVAL_DEFINITIONS.recall).toMatch(/final verdict is true positive/)
+    expect(EVAL_DEFINITIONS.verdict).toMatch(/triaged cases/)
+    expect(EVAL_DEFINITIONS.time).toMatch(/first triage run/)
+    expect(EVAL_DEFINITIONS.funnel).toMatch(/Verdict upheld/)
   })
 })

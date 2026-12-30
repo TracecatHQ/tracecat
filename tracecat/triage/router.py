@@ -11,10 +11,16 @@ from fastapi import APIRouter, HTTPException, Query, status
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
+from tracecat.cases.enums import CaseSeverity, CaseVerdict
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
-from tracecat.pagination import Page, PageParams, PaginationError
-from tracecat.triage.enums import HypothesisSource, TriageTrigger
+from tracecat.pagination import PageParams, PaginationError
+from tracecat.triage.enums import (
+    HypothesisSource,
+    TriageEvalOutcome,
+    TriageStatus,
+    TriageTrigger,
+)
 from tracecat.triage.metrics import TriageMetricsService
 from tracecat.triage.schemas import (
     CaseTriageRead,
@@ -23,10 +29,11 @@ from tracecat.triage.schemas import (
     HypothesisCreate,
     HypothesisRead,
     TriageEvalMetricsRead,
-    TriageEvalRowRead,
+    TriageEvalPage,
     TriageFunnelRead,
 )
 from tracecat.triage.service import CaseTriageService, CaseTriageSettingsService
+from tracecat.triage.types import TriageEvalFilters
 
 router = APIRouter(tags=["case-triage"])
 
@@ -109,11 +116,36 @@ async def list_case_triage_evals(
     cursor: Annotated[str | None, Query()] = None,
     start: StartQuery = None,
     end: EndQuery = None,
-) -> Page[TriageEvalRowRead]:
-    """List scored cases, newest first, with the engine and final verdicts."""
+    search: Annotated[
+        str | None,
+        Query(max_length=255, description="Match the case title or short ID."),
+    ] = None,
+    engine_verdict: Annotated[list[CaseVerdict] | None, Query()] = None,
+    final_verdict: Annotated[list[CaseVerdict] | None, Query()] = None,
+    outcome: Annotated[list[TriageEvalOutcome] | None, Query()] = None,
+    severity: Annotated[list[CaseSeverity] | None, Query()] = None,
+    triage_status: Annotated[list[TriageStatus] | None, Query()] = None,
+    auto_closed: Annotated[bool | None, Query()] = None,
+) -> TriageEvalPage:
+    """List scored cases, newest first, with the engine and final verdicts.
+
+    Values of one filter are alternatives; different filters must all match.
+    """
+    filters = TriageEvalFilters(
+        search=search,
+        engine_verdict=tuple(engine_verdict or ()),
+        final_verdict=tuple(final_verdict or ()),
+        outcome=tuple(outcome or ()),
+        severity=tuple(severity or ()),
+        status=tuple(triage_status or ()),
+        auto_closed=auto_closed,
+    )
     try:
         return await TriageMetricsService(session, role=role).list_eval_rows(
-            PageParams(limit=limit, cursor=cursor), start=start, end=end
+            PageParams(limit=limit, cursor=cursor),
+            start=start,
+            end=end,
+            filters=filters,
         )
     except PaginationError as e:
         raise HTTPException(

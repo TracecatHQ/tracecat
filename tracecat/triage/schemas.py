@@ -342,3 +342,9 @@ class TriageEvalRowRead(Schema):
     observation_count: int
     completed_at: datetime | None
     time_to_verdict_seconds: int | None
+
+
+class TriageEvalPage(Page[TriageEvalRowRead]):
+    """A page of scored cases with the number of cases matching the filters."""
+
+    total: int = Field(default=0)

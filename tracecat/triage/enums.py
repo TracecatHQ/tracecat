@@ -103,3 +103,16 @@ class MitreTactic(StrEnum):
     COMMAND_AND_CONTROL = "command_and_control"
     EXFILTRATION = "exfiltration"
     IMPACT = "impact"
+
+
+class TriageEvalOutcome(StrEnum):
+    """How the engine verdict of a scored case compares with the final verdict."""
+
+    CORRECT = "correct"
+    """Reviewed, and the final verdict equals the engine verdict."""
+    INCORRECT = "incorrect"
+    """Reviewed, and the final verdict differs from the engine verdict."""
+    OVERRIDDEN = "overridden"
+    """An analyst changed the verdict after the engine scored the case."""
+    NOT_REVIEWED = "not_reviewed"
+    """No analyst has overridden the verdict or closed the case."""

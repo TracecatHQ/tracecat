@@ -9034,13 +9034,22 @@ export const caseTriageGetCaseTriageEvalMetrics = (
 /**
  * List Case Triage Evals
  * List scored cases, newest first, with the engine and final verdicts.
+ *
+ * Values of one filter are alternatives; different filters must all match.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.limit
  * @param data.cursor
  * @param data.start Only cases created at or after this time.
  * @param data.end Only cases created before this time.
- * @returns Page_TriageEvalRowRead_ Successful Response
+ * @param data.search Match the case title or short ID.
+ * @param data.engineVerdict
+ * @param data.finalVerdict
+ * @param data.outcome
+ * @param data.severity
+ * @param data.triageStatus
+ * @param data.autoClosed
+ * @returns TriageEvalPage Successful Response
  * @throws ApiError
  */
 export const caseTriageListCaseTriageEvals = (
@@ -9057,6 +9066,13 @@ export const caseTriageListCaseTriageEvals = (
       cursor: data.cursor,
       start: data.start,
       end: data.end,
+      search: data.search,
+      engine_verdict: data.engineVerdict,
+      final_verdict: data.finalVerdict,
+      outcome: data.outcome,
+      severity: data.severity,
+      triage_status: data.triageStatus,
+      auto_closed: data.autoClosed,
     },
     errors: {
       422: "Validation Error",

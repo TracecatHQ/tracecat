@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { CaseHypothesesPanel } from "@/components/cases/case-hypotheses-panel"
 import { useCaseTriage } from "@/hooks/use-case-triage"
 
@@ -95,28 +95,147 @@ function renderPanel() {
 }
 
 describe("CaseHypothesesPanel", () => {
-  it("shows the verdict, confidence, and prior to posterior", () => {
+  it("lists the hypotheses as a tree and shows the first one", () => {
     setTriage(TRIAGE)
     renderPanel()
-    expect(screen.getByText("True positive")).toBeInTheDocument()
-    expect(screen.getByText("94.8% confidence")).toBeInTheDocument()
-    expect(screen.getByLabelText("Prior")).toHaveTextContent("10%")
-    expect(screen.getByLabelText("Posterior")).toHaveTextContent("94.8%")
-    expect(screen.getByRole("status")).toHaveTextContent("Completed")
-  })
-
-  it("indents the tree and labels each hypothesis", () => {
-    setTriage(TRIAGE)
-    renderPanel()
-    const parent = screen.getByText("Malicious script execution").closest("li")
-    const child = screen.getByText("Scheduled admin task").closest("li")
-    expect(parent).toHaveAttribute("data-depth", "0")
-    expect(child).toHaveAttribute("data-depth", "1")
+    const nav = within(screen.getByRole("navigation", { name: "Hypotheses" }))
+    const parent = nav.getByRole("button", { name: /Malicious script/ })
+    const child = nav.getByRole("button", { name: /Scheduled admin task/ })
+    expect(parent.parentElement).toHaveAttribute("data-depth", "0")
+    expect(child.parentElement).toHaveAttribute("data-depth", "1")
+    expect(parent).toHaveAttribute("aria-current", "true")
     expect(screen.getByText("Agent")).toBeInTheDocument()
-    expect(screen.getByText("Analyst")).toBeInTheDocument()
     expect(screen.getByText("Execution")).toBeInTheDocument()
     expect(screen.getByText("T1059")).toBeInTheDocument()
     expect(screen.getByText("Encoded command line")).toBeInTheDocument()
+    expect(screen.queryByText("Analyst")).not.toBeInTheDocument()
+
+    fireEvent.click(child)
+    expect(child).toHaveAttribute("aria-current", "true")
+    expect(screen.getByText("Analyst")).toBeInTheDocument()
+    expect(screen.queryByText("T1059")).not.toBeInTheDocument()
+  })
+
+  it("leaves the triage status and verdict to the case sidebar", () => {
+    setTriage(TRIAGE)
+    renderPanel()
+    expect(screen.queryByText("True positive")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Posterior")).not.toBeInTheDocument()
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("shows each query with its result, cited rows and their observations", () => {
+    const query = {
+      id: "query-1",
+      hypothesis_id: "hyp-1",
+      title: "Find encoded PowerShell",
+      sql: "SELECT host, command_line\nFROM process_events\nWHERE command_line LIKE '%-enc%'",
+      columns: ["host", "command_line"],
+      rows: [
+        ["ws-0142", "powershell -enc AAAA"],
+        ["ws-0007", "<img src=x onerror=alert(1)>"],
+      ],
+      row_count: 40,
+      truncated: true,
+      error: null,
+      duration_ms: 12,
+      created_at: "2026-01-01T00:00:00Z",
+      cited_row_indexes: [0],
+    }
+    const failed = {
+      ...query,
+      id: "query-2",
+      title: "Check parent process",
+      rows: [],
+      row_count: 0,
+      truncated: false,
+      error: "relation does not exist",
+      cited_row_indexes: [],
+    }
+    const [first, second] = TRIAGE.hypotheses
+    setTriage({
+      ...TRIAGE,
+      queries: [],
+      hypotheses: [
+        {
+          ...first,
+          queries: [query, failed],
+          observations: [
+            {
+              ...first.observations[0],
+              query_id: "query-1",
+              query_row_index: 0,
+            },
+            first.observations[1],
+          ],
+        },
+        second,
+      ],
+    })
+    const { container } = renderPanel()
+
+    const nav = within(screen.getByRole("navigation", { name: "Hypotheses" }))
+    expect(
+      nav.getByRole("link", { name: "Find encoded PowerShell" })
+    ).toHaveAttribute("href", "#triage-query-query-1")
+    expect(nav.getByRole("link", { name: "Observations" })).toBeInTheDocument()
+
+    const cell = within(
+      screen.getByRole("region", { name: "Find encoded PowerShell" })
+    )
+    expect(cell.getByText("FROM process_events")).toBeInTheDocument()
+    expect(cell.getByText("Showing 2 of 40 rows")).toBeInTheDocument()
+    expect(cell.getByText("1 cited")).toBeInTheDocument()
+    expect(cell.getByText("ws-0142").closest("tr")).toHaveAttribute(
+      "data-cited",
+      "true"
+    )
+    expect(cell.getByText("ws-0007").closest("tr")).toHaveAttribute(
+      "data-cited",
+      "false"
+    )
+    // Result cells are telemetry: markup in them stays text.
+    expect(cell.getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument()
+    expect(container.querySelector("img")).toBeNull()
+    expect(cell.getByText("Encoded command line seen")).toBeInTheDocument()
+    expect(cell.getByText("Row 1")).toBeInTheDocument()
+
+    const failedCell = within(
+      screen.getByRole("region", { name: "Check parent process" })
+    )
+    expect(failedCell.getByRole("alert")).toHaveTextContent(
+      "relation does not exist"
+    )
+    expect(failedCell.queryByRole("table")).not.toBeInTheDocument()
+
+    const rest = within(screen.getByRole("region", { name: "Observations" }))
+    expect(rest.getByText("Same command line again")).toBeInTheDocument()
+  })
+
+  it("lists queries the agent did not attach to a hypothesis", () => {
+    setTriage({
+      ...TRIAGE,
+      queries: [
+        {
+          id: "query-9",
+          hypothesis_id: null,
+          title: "Count logins",
+          sql: "SELECT 1",
+          columns: ["n"],
+          rows: [[1]],
+          row_count: 1,
+          truncated: false,
+          error: null,
+          duration_ms: 3,
+          created_at: "2026-01-01T00:00:00Z",
+          cited_row_indexes: [],
+        },
+      ],
+    })
+    renderPanel()
+    fireEvent.click(screen.getByRole("button", { name: /Other queries/ }))
+    const cell = within(screen.getByRole("region", { name: "Count logins" }))
+    expect(cell.getByText("1 result")).toBeInTheDocument()
   })
 
   it("mutes an observation that did not count and says why", () => {
@@ -130,12 +249,6 @@ describe("CaseHypothesesPanel", () => {
     expect(
       screen.getByText("Not counted: same citation already counted")
     ).toBeInTheDocument()
-  })
-
-  it("says triage is re-running while a later run is active", () => {
-    setTriage({ ...TRIAGE, status: "running", run_count: 2 })
-    renderPanel()
-    expect(screen.getByRole("status")).toHaveTextContent("Triage is re-running")
   })
 
   it("offers the form on a case that was never triaged", () => {
