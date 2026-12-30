@@ -8,14 +8,14 @@ failures to generic 400 and 502 responses. The cause goes to the logs only.
 import secrets
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.routing import APIRoute
 from fastapi_users.authentication import Strategy
-from fastapi_users.exceptions import UserAlreadyExists
+from fastapi_users.exceptions import UserAlreadyExists, UserNotExists
 from fastapi_users.jwt import decode_jwt
 from fastapi_users.router.common import ErrorCode, ErrorModel
 from fastapi_users.router.oauth import (
@@ -23,9 +23,10 @@ from fastapi_users.router.oauth import (
     CSRF_TOKEN_KEY,
     STATE_TOKEN_AUDIENCE,
 )
-from httpx_oauth.exceptions import GetIdEmailError
+from httpx_oauth.exceptions import GetProfileError
 from httpx_oauth.oauth2 import BaseOAuth2, GetAccessTokenError
 
+from tracecat import config
 from tracecat.auth.enums import OAuthLoginErrorCode
 from tracecat.auth.users import (
     UserManager,
@@ -63,6 +64,7 @@ class OAuthIdentity:
     refresh_token: str | None
     account_id: str
     account_email: str | None
+    email_verified: bool | None
 
 
 def get_oauth_login_router(
@@ -136,6 +138,19 @@ def get_oauth_login_router(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=ErrorCode.OAUTH_NOT_AVAILABLE_EMAIL,
             )
+        email_is_trusted = True
+        if identity.email_verified is None:
+            logger.info(
+                "OAuth provider did not report email_verified",
+                oauth_name=oauth_client.name,
+            )
+        elif not identity.email_verified and not await _is_linked_identity(
+            user_manager, oauth_client.name, identity.account_id
+        ):
+            # An unverified email must not claim an existing account or superadmin.
+            if _is_superadmin_email(identity.account_email):
+                _refuse_unverified_email(oauth_client.name)
+            email_is_trusted = False
 
         try:
             user = await user_manager.oauth_callback(
@@ -147,10 +162,12 @@ def get_oauth_login_router(
                 identity.refresh_token,
                 request,
                 # XXX(security): See https://fastapi-users.github.io/fastapi-users/13.0/configuration/oauth/#existing-account-association
-                associate_by_email=True,
-                is_verified_by_default=True,
+                associate_by_email=email_is_trusted,
+                is_verified_by_default=email_is_trusted,
             )
         except UserAlreadyExists:
+            if not email_is_trusted:
+                _refuse_unverified_email(oauth_client.name)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=ErrorCode.OAUTH_USER_ALREADY_EXISTS,
@@ -167,6 +184,29 @@ def get_oauth_login_router(
         return response
 
     return router
+
+
+async def _is_linked_identity(
+    user_manager: UserManager, oauth_name: str, account_id: str
+) -> bool:
+    try:
+        await user_manager.get_by_oauth_account(oauth_name, account_id)
+    except UserNotExists:
+        return False
+    return True
+
+
+def _is_superadmin_email(email: str) -> bool:
+    superadmin_email = config.TRACECAT__AUTH_SUPERADMIN_EMAIL
+    return bool(superadmin_email) and email.lower() == superadmin_email.lower()
+
+
+def _refuse_unverified_email(oauth_name: str) -> NoReturn:
+    logger.info("Refused OAuth sign-in with an unverified email", oauth_name=oauth_name)
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=OAuthLoginErrorCode.EMAIL_NOT_VERIFIED,
+    ) from None
 
 
 def _is_valid_state(request: Request, state: str | None, state_secret: str) -> bool:
@@ -194,7 +234,7 @@ async def _get_identity_or_raise(
     """Exchange the code, mapping provider failures to generic HTTP errors."""
     try:
         return await _fetch_identity(oauth_client, code, redirect_url, code_verifier)
-    except (GetAccessTokenError, GetIdEmailError) as e:
+    except (GetAccessTokenError, GetProfileError) as e:
         rejected = e.response is not None and _is_rejection(e.response)
         _log_provider_failure(e, e.response)
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as e:
@@ -223,14 +263,26 @@ async def _fetch_identity(
 ) -> OAuthIdentity:
     token = await oauth_client.get_access_token(code, redirect_url, code_verifier)
     access_token = token["access_token"]
-    account_id, account_email = await oauth_client.get_id_email(access_token)
+    profile = await oauth_client.get_profile(access_token)
     return OAuthIdentity(
         access_token=access_token,
         expires_at=token.get("expires_at"),
         refresh_token=token.get("refresh_token"),
-        account_id=account_id,
-        account_email=account_email,
+        account_id=str(profile["sub"]),
+        account_email=profile.get("email"),
+        email_verified=_email_verified_claim(profile),
     )
+
+
+def _email_verified_claim(profile: dict[str, Any]) -> bool | None:
+    """Read ``email_verified``, which some providers send as a string."""
+    match profile.get("email_verified"):
+        case bool(verified):
+            return verified
+        case str(value) if value.lower() in ("true", "false"):
+            return value.lower() == "true"
+        case _:
+            return None
 
 
 def _is_rejection(response: httpx.Response) -> bool:

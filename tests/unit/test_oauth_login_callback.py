@@ -11,6 +11,7 @@ import httpx2
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from fastapi_users.exceptions import UserAlreadyExists, UserNotExists
 from fastapi_users.jwt import generate_jwt
 from fastapi_users.router.oauth import (
     CSRF_TOKEN_COOKIE_NAME,
@@ -34,6 +35,7 @@ STATE_TOKEN = "synthetic-csrf-token"
 INVALID_STATE = (400, {"detail": "OAUTH_INVALID_STATE"})
 SIGN_IN_FAILED = (400, {"detail": "OAUTH_SIGN_IN_FAILED"})
 PROVIDER_UNAVAILABLE = (502, {"detail": "OAUTH_PROVIDER_UNAVAILABLE"})
+EMAIL_NOT_VERIFIED = (400, {"detail": "OAUTH_EMAIL_NOT_VERIFIED"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +278,93 @@ def test_authorize_then_callback_signs_the_user_in(login: LoginContext) -> None:
     )
     assert call.kwargs == {"associate_by_email": True, "is_verified_by_default": True}
     login.user_manager.on_after_login.assert_awaited_once()
+
+
+def _respond_with_profile(login: LoginContext, **claims: object) -> None:
+    login.userinfo_route.respond(
+        json={"sub": "synthetic-account", "email": "user@example.com", **claims}
+    )
+
+
+@pytest.mark.parametrize("claim", [False, "false", "False"])
+def test_unverified_email_creates_an_unverified_account_without_linking(
+    login: LoginContext, claim: object
+) -> None:
+    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
+    _respond_with_profile(login, email_verified=claim)
+
+    response = _callback(login, {"code": "synthetic-code", "state": _state()})
+
+    assert response.status_code == 204
+    login.user_manager.get_by_oauth_account.assert_awaited_once_with(
+        "oidc", "synthetic-account"
+    )
+    call = login.user_manager.oauth_callback.await_args
+    assert call.kwargs == {
+        "associate_by_email": False,
+        "is_verified_by_default": False,
+    }
+
+
+def test_unverified_email_of_an_existing_account_is_refused(
+    login: LoginContext,
+) -> None:
+    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
+    login.user_manager.oauth_callback.side_effect = UserAlreadyExists()
+    _respond_with_profile(login, email_verified=False)
+
+    response = _callback(login, {"code": "synthetic-code", "state": _state()})
+
+    assert (response.status_code, response.json()) == EMAIL_NOT_VERIFIED
+    assert "set-cookie" not in response.headers
+
+
+def test_unverified_superadmin_email_is_refused(
+    login: LoginContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__AUTH_SUPERADMIN_EMAIL", "User@Example.com")
+    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
+    _respond_with_profile(login, email_verified=False)
+
+    response = _callback(login, {"code": "synthetic-code", "state": _state()})
+
+    _assert_failed(login, response, EMAIL_NOT_VERIFIED)
+
+
+def test_unverified_email_still_signs_in_an_already_linked_identity(
+    login: LoginContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__AUTH_SUPERADMIN_EMAIL", "user@example.com")
+    _respond_with_profile(login, email_verified=False)
+
+    response = _callback(login, {"code": "synthetic-code", "state": _state()})
+
+    assert response.status_code == 204
+    login.user_manager.oauth_callback.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "claims", [{"email_verified": True}, {"email_verified": "true"}, {}]
+)
+def test_verified_or_absent_email_claim_signs_in(
+    login: LoginContext, claims: dict[str, object]
+) -> None:
+    login.user_manager.get_by_oauth_account.side_effect = UserNotExists()
+    _respond_with_profile(login, **claims)
+
+    response = _callback(login, {"code": "synthetic-code", "state": _state()})
+
+    assert response.status_code == 204
+    call = login.user_manager.oauth_callback.await_args
+    assert call.kwargs == {"associate_by_email": True, "is_verified_by_default": True}
+    login.user_manager.get_by_oauth_account.assert_not_awaited()
+
+
+def test_absent_email_claim_is_logged(login: LoginContext) -> None:
+    response = _callback(login, {"code": "synthetic-code", "state": _state()})
+
+    assert response.status_code == 204
+    assert any("email_verified" in line for line in login.logs)
 
 
 def _assert_no_provider_detail(response: httpx2.Response, logs: str) -> None:
