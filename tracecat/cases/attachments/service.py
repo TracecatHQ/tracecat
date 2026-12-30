@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from tracecat import config
 from tracecat.auth.types import Role
+from tracecat.cases.attachment_storage import attachment_storage_key
 from tracecat.cases.attachments.schemas import CaseAttachmentCreate
 from tracecat.cases.event_schemas import (
     AttachmentCreatedEvent,
@@ -79,19 +80,14 @@ class CaseAttachmentService(BaseWorkspaceService):
         """Centralized accessor for the attachments blob bucket."""
         return config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS
 
-    @staticmethod
-    def _storage_key_for(sha256: str) -> str:
-        """Build the canonical storage key for an attachment content hash."""
-        return f"attachments/{sha256}"
-
     async def _upload_to_attachments_bucket(
-        self, *, content: bytes, sha256: str, content_type: str
+        self, *, content: bytes, file: File, content_type: str
     ) -> None:
         """Upload file bytes to the attachments bucket with standard error handling."""
         try:
             await blob.upload_file(
                 content=content,
-                key=self._storage_key_for(sha256),
+                key=attachment_storage_key(file),
                 bucket=self.attachments_bucket,
                 content_type=content_type,
             )
@@ -329,7 +325,7 @@ class CaseAttachmentService(BaseWorkspaceService):
             # Upload to blob storage
             await self._upload_to_attachments_bucket(
                 content=params.content,
-                sha256=sha256,
+                file=file,
                 content_type=validation_result.content_type,
             )
         else:
@@ -354,7 +350,7 @@ class CaseAttachmentService(BaseWorkspaceService):
             # Store the bytes again if the object is missing
             try:
                 stored = await blob.file_exists(
-                    self._storage_key_for(sha256), self.attachments_bucket
+                    attachment_storage_key(file), self.attachments_bucket
                 )
             except (BotoCoreError, ClientError):
                 # Writing the same bytes to the same key again is safe.
@@ -362,7 +358,7 @@ class CaseAttachmentService(BaseWorkspaceService):
             if not stored:
                 await self._upload_to_attachments_bucket(
                     content=params.content,
-                    sha256=sha256,
+                    file=file,
                     content_type=validation_result.content_type,
                 )
 
@@ -558,30 +554,13 @@ class CaseAttachmentService(BaseWorkspaceService):
                 )
             )
         )
-        delete_blob = False
+        delete_object = False
         if other_cases or not await self._lock_blob_for_delete(file.sha256):
             # The file stays for the other cases or the in-flight write.
             await self.session.delete(attachment)
         else:
-            delete_blob = not await self._blob_used_by_other_workspaces(file)
             file.deleted_at = datetime.now(UTC)
-
-        # Delete from blob storage
-        storage_key = attachment.storage_path
-        if delete_blob:
-            try:
-                await blob.delete_file(
-                    key=storage_key,
-                    bucket=self.attachments_bucket,
-                )
-            except Exception as e:
-                # Log but don't fail - we've already marked as deleted
-                logger.error(
-                    "Failed to delete file from blob storage",
-                    attachment_id=attachment_id,
-                    storage_key=storage_key,
-                    error=str(e),
-                )
+            delete_object = True
 
         # Record deletion event
         await CaseEventsService(self.session, self.role).create_event(
@@ -595,6 +574,42 @@ class CaseAttachmentService(BaseWorkspaceService):
         )
 
         await self.session.commit()
+        # After the commit, so a failed commit never loses the stored file.
+        if delete_object:
+            await self._delete_unused_object(file)
+
+    async def _delete_unused_object(self, file: File) -> None:
+        """Delete a soft-deleted file's object unless something uses it again."""
+        storage_key = attachment_storage_key(file)
+        try:
+            if await self._object_is_unused(file):
+                await blob.delete_file(key=storage_key, bucket=self.attachments_bucket)
+            # Ends the transaction, releasing the delete locks.
+            await self.session.commit()
+        except Exception as e:
+            await self.session.rollback()
+            # Log but don't fail - the file is already marked as deleted
+            logger.error(
+                "Failed to delete file from blob storage",
+                file_id=file.id,
+                storage_key=storage_key,
+                error=str(e),
+            )
+
+    async def _object_is_unused(self, file: File) -> bool:
+        """Whether the file is still deleted and nothing else uses its object."""
+        if not await self._lock_blob_for_delete(file.sha256):
+            return False
+        deleted_at = await self.session.scalar(
+            select(File.deleted_at).where(File.id == file.id)
+        )
+        if deleted_at is None:
+            return False
+        # An object under the workspace's own path belongs to this file alone.
+        return (
+            file.uses_workspace_path
+            or not await self._blob_used_by_other_workspaces(file)
+        )
 
     async def _lock_blob_for_delete(self, sha256: str) -> bool:
         """Take the delete locks until commit; False if a write holds one."""
@@ -604,7 +619,7 @@ class CaseAttachmentService(BaseWorkspaceService):
         return True
 
     async def _blob_used_by_other_workspaces(self, file: File) -> bool:
-        """Whether another live file, in any workspace, shares this object."""
+        """Whether another live file, in any workspace, shares this hash-path object."""
         # Other workspaces' rows are hidden by RLS; the bypass is rolled back
         # with the savepoint.
         savepoint = await self.session.begin_nested()
@@ -617,6 +632,7 @@ class CaseAttachmentService(BaseWorkspaceService):
                     exists().where(
                         File.sha256 == file.sha256,
                         File.id != file.id,
+                        File.uses_workspace_path.is_(False),
                         File.deleted_at.is_(None),
                     )
                 )

@@ -79,6 +79,7 @@ from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
 from tracecat.cases.agent_invocations.types import CaseCommentAgentInvocationError
+from tracecat.cases.attachment_storage import attachment_storage_key
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import (
     CaseAgentSessionInteractionOperation,
@@ -8325,6 +8326,13 @@ class File(WorkspaceModel):
         nullable=True,
         doc="Timestamp for soft deletion",
     )
+    uses_workspace_path: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        doc="Stored under its workspace's own path instead of the shared hash path",
+    )
     attachments: Mapped[list[CaseAttachment]] = relationship(
         "CaseAttachment",
         back_populates="file",
@@ -8376,7 +8384,7 @@ class CaseAttachment(TimestampMixin, Base):
     @hybrid_property
     def storage_path(self) -> str:
         """Generate the storage path for case attachments."""
-        return f"attachments/{self.file.sha256}"
+        return attachment_storage_key(self.file)
 
 
 class OAuthIntegration(TimestampMixin, Base):

@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
+from tracecat.cases.attachment_storage import attachment_storage_key
 from tracecat.cases.attachments.service import blob_import_lock_key
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.cases.schemas import CaseFieldCreate
@@ -994,7 +995,12 @@ class CaseImporter(BaseWorkspaceService):
         if _SHA256_NAME.fullmatch(sha256) is None:
             return False
         bucket = config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS
-        key = f"attachments/{sha256}"
+        # Imported files are stored at the hash path; the row is not created yet.
+        key = attachment_storage_key(
+            File(
+                workspace_id=self.workspace_id, sha256=sha256, uses_workspace_path=False
+            )
+        )
         # Held until the import commits, so no delete removes the object first.
         await pg_advisory_xact_lock_shared(self.session, blob_import_lock_key(sha256))
         if not self._reader.has_attachment(sha256):
@@ -1005,6 +1011,7 @@ class CaseImporter(BaseWorkspaceService):
                 .where(
                     File.workspace_id == self.workspace_id,
                     File.sha256 == sha256,
+                    File.uses_workspace_path.is_(False),
                     File.deleted_at.is_(None),
                 )
                 .limit(1)

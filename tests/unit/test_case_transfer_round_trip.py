@@ -1,5 +1,6 @@
 """Export cases from one workspace and import them into another."""
 
+import hashlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -42,6 +43,7 @@ from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases.attachment_storage import attachment_storage_key
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownOptionCreate,
@@ -1064,3 +1066,35 @@ async def test_attachment_row_without_a_hash_is_reported_as_missing(
 
     codes = [issue.code for issue in report.issues]
     assert "attachment_bytes_missing" in codes
+
+
+async def test_export_reads_attachment_bytes_from_the_files_storage_path(
+    session: AsyncSession, svc_role: Role, tmp_path: Path
+) -> None:
+    content = b"stored under the workspace path"
+    sha256 = hashlib.sha256(content).hexdigest()
+    file = File(
+        workspace_id=svc_role.workspace_id,
+        sha256=sha256,
+        name="notes.txt",
+        content_type="text/plain",
+        size=len(content),
+        uses_workspace_path=True,
+    )
+    session.add(file)
+    await session.flush()
+    await blob.upload_file(
+        content=content,
+        key=attachment_storage_key(file),
+        bucket=config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS,
+        content_type="text/plain",
+    )
+    writer = BundleWriter(tmp_path / "export", format="parquet", tables=t.TABLES)
+    state = ExportState()
+
+    await CaseExporter(session, svc_role)._copy_attachments(
+        writer, [{"file_id": file.id, "sha256": sha256, "file_deleted_at": None}], state
+    )
+
+    assert writer.has_attachment(sha256)
+    assert state.missing_attachments == 0
