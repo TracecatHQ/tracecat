@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import cast, func, select
+from sqlalchemy import cast, exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,7 +20,13 @@ from tracecat.cases.event_schemas import (
     AttachmentDeletedEvent,
 )
 from tracecat.cases.events import CaseEventsService
+from tracecat.db.locks import (
+    derive_lock_key_from_parts,
+    pg_advisory_xact_lock_shared,
+    try_pg_advisory_xact_lock,
+)
 from tracecat.db.models import Case, CaseAttachment, File, Workspace
+from tracecat.db.rls import RLS_BYPASS_ON, RLS_VAR_BYPASS
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatException,
@@ -40,6 +46,18 @@ from tracecat.storage.validation import FileSecurityValidator, mime_equivalence_
 IMAGE_PREVIEW_MIME_TYPES = frozenset(
     {"image/png", "image/jpeg", "image/gif", "image/webp"}
 )
+
+
+def blob_lock_key(sha256: str) -> int:
+    """Lock on one stored object: writers hold it shared, deletes exclusive."""
+    return derive_lock_key_from_parts("tracecat.case_attachment.blob", sha256)
+
+
+def blob_import_lock_key(sha256: str) -> int:
+    """Coarse lock for case imports, which hold one per hash prefix until commit."""
+    return derive_lock_key_from_parts(
+        "tracecat.case_attachment.blob_import", sha256[:2]
+    )
 
 
 class CaseAttachmentService(BaseWorkspaceService):
@@ -225,6 +243,11 @@ class CaseAttachmentService(BaseWorkspaceService):
                 f"({config.TRACECAT__MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024}MB)"
             )
 
+        # Compute content hash for deduplication and integrity
+        sha256 = self._compute_sha256(params.content)
+        # Taken before the case lock, in the same order as deletes.
+        await pg_advisory_xact_lock_shared(self.session, blob_lock_key(sha256))
+
         # Serialize concurrent uploads for the same case: the limit checks below
         # read aggregate state, so without a lock two in-flight uploads can both
         # observe pre-insert counts/storage and exceed the case limits. The lock
@@ -274,9 +297,6 @@ class CaseAttachmentService(BaseWorkspaceService):
             filename=params.file_name,
             declared_mime_type=declared_mime_type,
         )
-
-        # Compute content hash for deduplication and integrity
-        sha256 = self._compute_sha256(params.content)
 
         # Determine uploader ID (may be None for workflow/service uploads)
         creator_id: uuid.UUID | None = (
@@ -330,6 +350,14 @@ class CaseAttachmentService(BaseWorkspaceService):
             if file.deleted_at is not None:
                 file.deleted_at = None
                 restored = True
+                await self._upload_to_attachments_bucket(
+                    content=params.content,
+                    sha256=sha256,
+                    content_type=validation_result.content_type,
+                )
+            elif not await blob.file_exists(
+                self._storage_key_for(sha256), self.attachments_bucket
+            ):
                 await self._upload_to_attachments_bucket(
                     content=params.content,
                     sha256=sha256,
@@ -487,8 +515,9 @@ class CaseAttachmentService(BaseWorkspaceService):
     async def delete_attachment(self, case: Case, attachment_id: uuid.UUID) -> None:
         """Soft delete an attachment.
 
-        Implements soft deletion where the file is removed from blob storage
-        but the database record is preserved with a deletion timestamp.
+        Implements soft deletion where the database record is preserved with a
+        deletion timestamp. The stored object is removed once no other file
+        uses it.
 
         Args:
             case: The case the attachment belongs to
@@ -514,24 +543,27 @@ class CaseAttachmentService(BaseWorkspaceService):
                 "You don't have permission to delete this attachment"
             )
 
+        delete_blob = await self._may_delete_blob(attachment.file)
+
         # Soft delete the file
         attachment.file.deleted_at = datetime.now(UTC)
 
         # Delete from blob storage
         storage_key = attachment.storage_path
-        try:
-            await blob.delete_file(
-                key=storage_key,
-                bucket=self.attachments_bucket,
-            )
-        except Exception as e:
-            # Log but don't fail - we've already marked as deleted
-            logger.error(
-                "Failed to delete file from blob storage",
-                attachment_id=attachment_id,
-                storage_key=storage_key,
-                error=str(e),
-            )
+        if delete_blob:
+            try:
+                await blob.delete_file(
+                    key=storage_key,
+                    bucket=self.attachments_bucket,
+                )
+            except Exception as e:
+                # Log but don't fail - we've already marked as deleted
+                logger.error(
+                    "Failed to delete file from blob storage",
+                    attachment_id=attachment_id,
+                    storage_key=storage_key,
+                    error=str(e),
+                )
 
         # Record deletion event
         await CaseEventsService(self.session, self.role).create_event(
@@ -545,6 +577,37 @@ class CaseAttachmentService(BaseWorkspaceService):
         )
 
         await self.session.commit()
+
+    async def _may_delete_blob(self, file: File) -> bool:
+        """Whether this file is the last user of its stored object.
+
+        The object is shared by content hash across workspaces and
+        organizations. If an upload or import of the same bytes is in
+        flight, the object is kept.
+        """
+        sha256 = file.sha256
+        for key in (blob_lock_key(sha256), blob_import_lock_key(sha256)):
+            if not await try_pg_advisory_xact_lock(self.session, key):
+                return False
+        # Other workspaces' rows are hidden by RLS; the bypass is rolled back
+        # with the savepoint.
+        savepoint = await self.session.begin_nested()
+        try:
+            await self.session.execute(
+                text(f"SELECT set_config('{RLS_VAR_BYPASS}', '{RLS_BYPASS_ON}', true)")
+            )
+            in_use = await self.session.scalar(
+                select(
+                    exists().where(
+                        File.sha256 == sha256,
+                        File.id != file.id,
+                        File.deleted_at.is_(None),
+                    )
+                )
+            )
+        finally:
+            await savepoint.rollback()
+        return not in_use
 
     async def get_total_storage_used(self, case: Case) -> int:
         """Get total storage used by a case's attachments.
