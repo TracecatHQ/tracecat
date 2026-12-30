@@ -11497,8 +11497,10 @@ async def update_hypothesis_card(
 ) -> _HypothesisCard:
     """Update a known-hypothesis card. Omitted fields keep their value.
 
-    A built-in card (`source` is `builtin`) can only be enabled or disabled;
-    any other change is refused. Requires `case:update`.
+    A built-in card (`source` is `builtin`) can only be enabled or disabled,
+    or have its `level` set to or from `decisive`; any other change is
+    refused. `decisive` is the one level an observation can only take from
+    its hypothesis's card. Requires `case:update`.
     """
 
     try:

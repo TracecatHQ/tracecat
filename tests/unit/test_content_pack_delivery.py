@@ -1348,6 +1348,23 @@ async def test_hypothesis_cards_install_upgrade_and_retire(
     assert upgraded.level == "critical"
     assert upgraded.enabled is False
     assert upgraded.source == HypothesisCardSource.BUILTIN.value
+
+    # A level a person set to decisive survives the next upgrade.
+    await cards_service.update_card(
+        upgraded.id, HypothesisCardUpdate(level=EvidenceLevel.DECISIVE)
+    )
+    v3_spec = v2_spec.model_copy(update={"title": "Encoded PowerShell v3"})
+    monkeypatch.setattr(
+        pack_service_module, "load_hypothesis_card_spec", lambda _card: v3_spec
+    )
+    v3_manifest = v2_manifest.model_copy(update={"version": "0.3.0"})
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _self: v3_manifest)
+    )
+    assert await svc.auto_apply() is True
+    kept = (await _cards(session, ws))["tc_t1059_encoded_powershell"]
+    assert kept.title == "Encoded PowerShell v3"
+    assert kept.level == EvidenceLevel.DECISIVE.value
     retired = cards["tc_benign_scheduled_admin_maintenance"]
     assert retired.id == benign.id
     assert retired.source == HypothesisCardSource.CUSTOM.value

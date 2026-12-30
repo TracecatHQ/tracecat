@@ -97,7 +97,6 @@ _VERDICT_RE = re.compile(
     r"\b(?:benign|malicious|false positive|true positive|harmless|safe|closed|"
     r"resolved|verdict)\b"
     r"|\bclose (?:this|the) (?:case|alert|ticket|incident)\b"
-    r"|\b(?:is|as) (?:a )?(?:smoking gun|exculpatory)\b"
     r"|\bno further (?:investigation|analysis|action)\b"
 )
 _TOOL_RE = re.compile(

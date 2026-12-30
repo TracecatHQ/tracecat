@@ -98,6 +98,9 @@ export function CaseHypothesesPanel({
   }
 
   const hypotheses = orderHypothesisTree(caseTriage?.hypotheses ?? [])
+  const caseObservations = hypotheses.flatMap(
+    (hypothesis) => hypothesis.observations ?? []
+  )
   const cards = cardsPage?.items ?? []
   const cardTitles = new Map(cards.map((card) => [card.id, card.title]))
   const addButton = (
@@ -135,6 +138,7 @@ export function CaseHypothesesPanel({
             <HypothesisItem
               key={hypothesis.id}
               hypothesis={hypothesis}
+              caseObservations={caseObservations}
               cardTitle={
                 hypothesis.card_id
                   ? cardTitles.get(hypothesis.card_id)
@@ -227,9 +231,12 @@ function TriageSummary({
 
 function HypothesisItem({
   hypothesis,
+  caseObservations,
   cardTitle,
 }: {
   hypothesis: HypothesisRead
+  /** Every observation on the case: the engine dedupes across hypotheses. */
+  caseObservations: readonly ObservationRead[]
   cardTitle: string | undefined
 }) {
   const StatusIcon = STATUS_ICONS[hypothesis.status]
@@ -293,7 +300,7 @@ function HypothesisItem({
             <ObservationItem
               key={observation.id}
               observation={observation}
-              siblings={observations}
+              siblings={caseObservations}
             />
           ))}
         </ul>

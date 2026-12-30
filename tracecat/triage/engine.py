@@ -18,12 +18,10 @@ from tracecat.triage.constants import (
     BPS_SCALE,
     DEFAULT_SEVERITY_PRIORS_BPS,
     ENGINE_VERSION,
-    EXCULPATORY_POSTERIOR_BPS,
     LEVEL_LIKELIHOOD_RATIOS,
     MALICIOUS_THRESHOLD_BPS,
     MAX_BPS,
     MIN_BPS,
-    SMOKING_GUN_POSTERIOR_BPS,
     SUSPICIOUS_THRESHOLD_BPS,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
@@ -41,8 +39,6 @@ class ScoringObservation:
     level: EvidenceLevel
     citation_key: str
     cited: bool = True
-    is_smoking_gun: bool = False
-    is_exculpatory: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,8 +51,6 @@ class ScoreResult:
     verdict: CaseVerdict
     counted_ids: frozenset[uuid.UUID]
     """Observations that moved the score."""
-    smoking_gun: bool = False
-    exculpatory: bool = False
     engine_version: str = field(default=ENGINE_VERSION)
 
 
@@ -115,8 +109,9 @@ def score(prior_bps: int, observations: Iterable[ScoringObservation]) -> ScoreRe
     2. The same citation counts once per direction (strongest wins).
     3. Within a MITRE tactic only the strongest observation per direction
        counts, since evidence inside a tactic is correlated.
-    4. A smoking gun floors the posterior and exculpatory evidence caps it.
-       When both are present neither gate applies.
+
+    The posterior is the prior odds times the likelihood ratios of the counted
+    observations, clamped to ``[MIN_BPS, MAX_BPS]``. Nothing else gates it.
 
     Ties break on observation ID so the result does not depend on input order.
     """
@@ -148,25 +143,10 @@ def score(prior_bps: int, observations: Iterable[ScoringObservation]) -> ScoreRe
             log_odds -= delta
     posterior_bps = log_odds_to_bps(log_odds)
 
-    smoking_gun = any(
-        o.is_smoking_gun and o.direction is ObservationDirection.SUPPORTS_MALICIOUS
-        for o in cited
-    )
-    exculpatory = any(
-        o.is_exculpatory and o.direction is ObservationDirection.SUPPORTS_BENIGN
-        for o in cited
-    )
-    if smoking_gun and not exculpatory:
-        posterior_bps = max(posterior_bps, SMOKING_GUN_POSTERIOR_BPS)
-    elif exculpatory and not smoking_gun:
-        posterior_bps = min(posterior_bps, EXCULPATORY_POSTERIOR_BPS)
-
     return ScoreResult(
         prior_bps=prior_bps,
         posterior_bps=posterior_bps,
         confidence_bps=confidence_for(posterior_bps),
         verdict=verdict_for(posterior_bps),
         counted_ids=frozenset(o.id for o in by_tactic.values()),
-        smoking_gun=smoking_gun,
-        exculpatory=exculpatory,
     )

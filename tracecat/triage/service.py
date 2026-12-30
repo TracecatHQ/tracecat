@@ -412,9 +412,19 @@ class CaseTriageService(BaseWorkspaceService):
 
         Raises:
             TracecatNotFoundError: The hypothesis does not exist.
-            TracecatValidationError: The cited row is not linked to the case.
+            TracecatValidationError: The cited row is not linked to the case,
+                or the level is decisive and the hypothesis is not linked to
+                an enabled decisive card.
         """
         hypothesis = await self._get_hypothesis(hypothesis_id)
+        if params.level is EvidenceLevel.DECISIVE and not (
+            await self._has_decisive_card(hypothesis)
+        ):
+            raise TracecatValidationError(
+                "A decisive observation needs a hypothesis linked to an enabled "
+                "hypothesis card whose level is decisive",
+                detail={"code": "observation_decisive_needs_card"},
+            )
         ref = params.citation.ref.strip()
         if not ref:
             raise TracecatValidationError("The citation reference is empty")
@@ -435,8 +445,6 @@ class CaseTriageService(BaseWorkspaceService):
             mitre_technique=parent_technique(params.mitre_technique),
             direction=params.direction.value,
             level=params.level.value,
-            is_smoking_gun=params.is_smoking_gun,
-            is_exculpatory=params.is_exculpatory,
             citation_type=params.citation.type.value,
             citation_ref=ref,
             citation_key=citation_key(params.citation.type, ref),
@@ -446,6 +454,19 @@ class CaseTriageService(BaseWorkspaceService):
         await self.session.commit()
         await self.session.refresh(observation)
         return _observation_read(observation, {observation.id})
+
+    async def _has_decisive_card(self, hypothesis: CaseHypothesis) -> bool:
+        if hypothesis.card_id is None:
+            return False
+        card_id = await self.session.scalar(
+            sa.select(HypothesisCard.id).where(
+                HypothesisCard.id == hypothesis.card_id,
+                HypothesisCard.workspace_id == self.workspace_id,
+                HypothesisCard.enabled.is_(True),
+                HypothesisCard.level == EvidenceLevel.DECISIVE.value,
+            )
+        )
+        return card_id is not None
 
     async def _linked_row_id(self, case_id: uuid.UUID, ref: str) -> uuid.UUID | None:
         """The ``case_table_row`` link a citation names, if it is on the case."""
@@ -769,8 +790,6 @@ def _scoring_observations(
             level=EvidenceLevel(observation.level),
             citation_key=observation.citation_key,
             cited=observation.cited,
-            is_smoking_gun=observation.is_smoking_gun,
-            is_exculpatory=observation.is_exculpatory,
         )
         for observation in observations
     ]
@@ -788,8 +807,6 @@ def _observation_read(
         mitre_technique=observation.mitre_technique,
         direction=ObservationDirection(observation.direction),
         level=EvidenceLevel(observation.level),
-        is_smoking_gun=observation.is_smoking_gun,
-        is_exculpatory=observation.is_exculpatory,
         citation=Citation(
             type=CitationType(observation.citation_type), ref=observation.citation_ref
         ),

@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import case, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -95,7 +95,7 @@ from tracecat.managed_resources.guard import (
 from tracecat.managed_resources.identities import workspace_identities
 from tracecat.managed_resources.presets import preserve_customer_skill_bindings
 from tracecat.service import BaseWorkspaceService
-from tracecat.triage.enums import HypothesisCardSource
+from tracecat.triage.enums import EvidenceLevel, HypothesisCardSource
 from tracecat.workflow.schedules import bridge as schedules_bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
@@ -768,7 +768,7 @@ class ContentPackService(BaseWorkspaceService):
 
         Cards are owned through ``source=builtin`` and their slug rather than a
         ``managed_resource`` row. An upgrade rewrites a card's content but keeps
-        its ``enabled`` value, which is the one field a user may change. A card
+        its ``enabled`` value and a ``decisive`` level, the fields a user may change. A card
         dropped from the manifest is kept and becomes a custom card.
         """
         rows = [
@@ -804,7 +804,14 @@ class ContentPackService(BaseWorkspaceService):
                         "mitre_technique": stmt.excluded.mitre_technique,
                         "log_source": stmt.excluded.log_source,
                         "false_positives": stmt.excluded.false_positives,
-                        "level": stmt.excluded.level,
+                        # A person made the card decisive; the pack never does.
+                        "level": case(
+                            (
+                                HypothesisCard.level == EvidenceLevel.DECISIVE.value,
+                                HypothesisCard.level,
+                            ),
+                            else_=stmt.excluded.level,
+                        ),
                         "reference": stmt.excluded.reference,
                         "updated_at": func.now(),
                     },

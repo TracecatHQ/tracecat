@@ -104,7 +104,7 @@ describe("TriageSettingsView", () => {
     expect(updateTriageSettings).toHaveBeenLastCalledWith({
       auto_close_rules: [
         { verdict: "false_positive", min_confidence_bps: 9500 },
-        { verdict: "benign", min_confidence_bps: 9500 },
+        { verdict: "benign", min_confidence_bps: 9900 },
       ],
     })
     await userEvent.click(screen.getByRole("button", { name: "Remove rule 1" }))

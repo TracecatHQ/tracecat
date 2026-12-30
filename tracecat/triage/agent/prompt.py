@@ -89,11 +89,12 @@ observations are rejected. The same citation counts once, and only the \
 strongest observation per MITRE tactic and direction counts, so look for \
 independent evidence across tactics instead of repeating one finding.
 5. Use a MITRE ATT&CK tactic and parent technique (T1059, not T1059.001). \
-Choose the level honestly; mark a smoking gun or exculpatory evidence only \
-when that single fact settles the case on its own.
-6. Stop as soon as a tool result says `stop: true`: a smoking gun, exculpatory \
-evidence, or the posterior crossing {MALICIOUS_THRESHOLD_BPS} bps (malicious) \
-or {BENIGN_THRESHOLD_BPS} bps (benign). Call `{GET_TRIAGE_SCORE_TOOL}` when you \
+Choose the level honestly. The level `decisive` is reserved: it is accepted \
+only for a hypothesis based on a known hypothesis card whose level is \
+decisive, and rejected otherwise.
+6. Stop as soon as a tool result says `stop: true`: the posterior crossing \
+{MALICIOUS_THRESHOLD_BPS} bps (malicious) or {BENIGN_THRESHOLD_BPS} bps \
+(benign). Call `{GET_TRIAGE_SCORE_TOOL}` when you \
 need the current score. Also stop when no untested evidence remains.
 7. Set each hypothesis you worked on to supported, refuted or inconclusive \
 with `{SET_HYPOTHESIS_STATUS_TOOL}`.

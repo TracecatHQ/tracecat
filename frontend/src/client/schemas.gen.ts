@@ -26636,13 +26636,17 @@ export const $EventSourceUpdate = {
 
 export const $EvidenceLevel = {
   type: "string",
-  enum: ["informational", "low", "medium", "high", "critical"],
+  enum: ["informational", "low", "medium", "high", "critical", "decisive"],
   title: "EvidenceLevel",
   description: `Strength of a card or observation.
 
-The five Sigma rule levels, which map one-to-one onto the OCSF severity
-values \`\`CaseSeverity\`\` already uses. Unknown, fatal and other are not
-valid evidence levels.`,
+The first five are the Sigma rule levels, which map one-to-one onto the
+OCSF severity values \`\`CaseSeverity\`\` already uses. Unknown, fatal and
+other are not valid evidence levels.
+
+\`\`DECISIVE\`\` is not a Sigma level or a severity. Only a person can give it
+to a hypothesis card, and an observation can only be decisive when its
+hypothesis is linked to an enabled decisive card.`,
 } as const
 
 export const $ExecutionContext = {
@@ -36942,14 +36946,6 @@ export const $ObservationRead = {
     level: {
       $ref: "#/components/schemas/EvidenceLevel",
     },
-    is_smoking_gun: {
-      type: "boolean",
-      title: "Is Smoking Gun",
-    },
-    is_exculpatory: {
-      type: "boolean",
-      title: "Is Exculpatory",
-    },
     citation: {
       $ref: "#/components/schemas/Citation",
     },
@@ -36978,8 +36974,6 @@ export const $ObservationRead = {
     "mitre_technique",
     "direction",
     "level",
-    "is_smoking_gun",
-    "is_exculpatory",
     "citation",
     "cited",
     "created_at",

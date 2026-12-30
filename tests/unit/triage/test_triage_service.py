@@ -47,6 +47,7 @@ from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableRowInsert
 from tracecat.tables.service import TablesService
 from tracecat.triage import dispatch
+from tracecat.triage.cards.service import HypothesisCardService
 from tracecat.triage.constants import DEFAULT_SEVERITY_PRIORS_BPS, ENGINE_VERSION
 from tracecat.triage.enums import (
     CitationType,
@@ -65,6 +66,8 @@ from tracecat.triage.schemas import (
     AutoCloseRule,
     CaseTriageSettingsUpdate,
     Citation,
+    HypothesisCardCreate,
+    HypothesisCardUpdate,
     HypothesisCreate,
     ObservationCreate,
 )
@@ -175,6 +178,19 @@ def _observation(
         citation=Citation(type=citation_type, ref=ref),
         **kwargs,
     )
+
+
+async def _prove_malicious(triage: CaseTriageService, hypothesis_id: uuid.UUID) -> None:
+    """Independent critical evidence in three tactics: malicious from any prior."""
+    for ref, tactic in (
+        ("$.proof.execution", MitreTactic.EXECUTION),
+        ("$.proof.persistence", MitreTactic.PERSISTENCE),
+        ("$.proof.exfiltration", MitreTactic.EXFILTRATION),
+    ):
+        await triage.add_observation(
+            hypothesis_id,
+            _observation(ref, tactic=tactic, level=EvidenceLevel.CRITICAL),
+        )
 
 
 async def _verdict_events(session: AsyncSession, case_id: uuid.UUID) -> list[CaseEvent]:
@@ -522,9 +538,7 @@ async def test_recompute_persists_the_score_and_writes_the_verdict(
     hypothesis = await triage.create_hypothesis(
         case.id, _hypothesis(), source=HypothesisSource.AGENT
     )
-    await triage.add_observation(
-        hypothesis.id, _observation("$.process", is_smoking_gun=True)
-    )
+    await _prove_malicious(triage, hypothesis.id)
 
     read = await triage.recompute(case.id)
 
@@ -637,11 +651,13 @@ async def test_unlinked_row_stops_counting(
         _observation(
             str(link_id).upper(),
             citation_type=CitationType.LINKED_ROW,
-            is_smoking_gun=True,
+            level=EvidenceLevel.CRITICAL,
         ),
     )
     assert observation.citation.ref == str(link_id)
-    assert (await triage.recompute(case.id)).engine_verdict == CaseVerdict.TRUE_POSITIVE
+    scored = await triage.recompute(case.id)
+    assert scored.posterior_bps is not None and scored.prior_bps is not None
+    assert scored.posterior_bps > scored.prior_bps
 
     await session.execute(
         sa.text("DELETE FROM case_table_row WHERE id = :id"), {"id": link_id}
@@ -653,7 +669,6 @@ async def test_unlinked_row_stops_counting(
     assert stored.cited is False
     assert stored.counted is False
     assert read.posterior_bps == read.prior_bps
-    assert read.engine_verdict != CaseVerdict.TRUE_POSITIVE
 
 
 async def test_auto_close_when_a_rule_matches(
@@ -674,21 +689,21 @@ async def test_auto_close_when_a_rule_matches(
     )
     malicious = await _case(cases)
     benign = await _case(cases)
-    for case, observation in (
-        (malicious, _observation("$.a", is_smoking_gun=True)),
-        (
-            benign,
-            _observation(
-                "$.a",
-                direction=ObservationDirection.SUPPORTS_BENIGN,
-                is_exculpatory=True,
-            ),
+    hypothesis = await triage.create_hypothesis(
+        malicious.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    await _prove_malicious(triage, hypothesis.id)
+    hypothesis = await triage.create_hypothesis(
+        benign.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    await triage.add_observation(
+        hypothesis.id,
+        _observation(
+            "$.a",
+            direction=ObservationDirection.SUPPORTS_BENIGN,
+            level=EvidenceLevel.CRITICAL,
         ),
-    ):
-        hypothesis = await triage.create_hypothesis(
-            case.id, _hypothesis(), source=HypothesisSource.AGENT
-        )
-        await triage.add_observation(hypothesis.id, observation)
+    )
 
     # Confidence is below the rule's minimum, so the case stays open.
     read = await triage.recompute(malicious.id)
@@ -728,9 +743,7 @@ async def test_analyst_verdict_is_not_overwritten(
     hypothesis = await triage.create_hypothesis(
         case.id, _hypothesis(), source=HypothesisSource.AGENT
     )
-    await triage.add_observation(
-        hypothesis.id, _observation("$.a", is_smoking_gun=True)
-    )
+    await _prove_malicious(triage, hypothesis.id)
     await triage.recompute(case.id)
     await session.refresh(case)
 
@@ -740,7 +753,7 @@ async def test_analyst_verdict_is_not_overwritten(
         _observation(
             "$.b",
             direction=ObservationDirection.SUPPORTS_BENIGN,
-            is_exculpatory=True,
+            level=EvidenceLevel.CRITICAL,
             tactic=MitreTactic.DISCOVERY,
         ),
     )
@@ -880,16 +893,14 @@ async def _scored(
         case.id, _hypothesis(), source=HypothesisSource.AGENT
     )
     if malicious is True:
-        await triage.add_observation(
-            hypothesis.id, _observation("$.a", is_smoking_gun=True)
-        )
+        await _prove_malicious(triage, hypothesis.id)
     elif malicious is False:
         await triage.add_observation(
             hypothesis.id,
             _observation(
                 "$.a",
                 direction=ObservationDirection.SUPPORTS_BENIGN,
-                is_exculpatory=True,
+                level=EvidenceLevel.CRITICAL,
             ),
         )
     await triage.recompute(case.id)
@@ -988,7 +999,7 @@ async def test_funnel_and_eval_metrics(
         .select_from(CaseObservation)
         .where(CaseObservation.workspace_id == svc_role.workspace_id)
     )
-    assert observations == 4
+    assert observations == 8
 
 
 async def test_verdict_set_before_triage_is_not_an_override(
@@ -998,7 +1009,7 @@ async def test_verdict_set_before_triage_is_not_an_override(
     triage: CaseTriageService,
 ) -> None:
     case = await _case(cases)
-    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.BENIGN))
+    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.UNKNOWN))
     hypothesis = await triage.create_hypothesis(
         case.id, _hypothesis(), source=HypothesisSource.AGENT
     )
@@ -1009,9 +1020,7 @@ async def test_verdict_set_before_triage_is_not_an_override(
     metrics = TriageMetricsService(session=session, role=svc_role)
     assert (await metrics.get_funnel()).overridden == 0
 
-    await triage.add_observation(
-        hypothesis.id, _observation("$.a", is_smoking_gun=True)
-    )
+    await _prove_malicious(triage, hypothesis.id)
     await triage.recompute(case.id)
 
     await session.refresh(case)
@@ -1061,7 +1070,7 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
     assert pending.first_scored_at is None
 
     # After the triage row exists, before the engine has scored anything.
-    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.BENIGN))
+    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.UNKNOWN))
     metrics = TriageMetricsService(session=session, role=svc_role)
     assert (await metrics.get_funnel()).overridden == 0
 
@@ -1081,9 +1090,7 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
     assert hits[0].analyst_overrode_verdict is False
 
     # The pending verdict does not hold: new evidence still moves the verdict.
-    await triage.add_observation(
-        hypothesis.id, _observation("$.a", is_smoking_gun=True)
-    )
+    await _prove_malicious(triage, hypothesis.id)
     await triage.recompute(case.id)
     await session.refresh(case)
     assert case.verdict == CaseVerdict.TRUE_POSITIVE
@@ -1091,3 +1098,47 @@ async def test_verdict_set_while_triage_is_pending_is_not_an_override(
     await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.FALSE_POSITIVE))
     assert (await metrics.get_funnel()).overridden == 1
     assert (await metrics.get_eval_metrics()).overridden == 1
+
+
+# === Decisive evidence ===
+
+
+async def test_decisive_observation_needs_an_enabled_decisive_card(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    card_service = HypothesisCardService(session=session, role=svc_role)
+    card = await card_service.create_card(
+        HypothesisCardCreate(slug="known-implant", title="Known implant hash")
+    )
+    case = await _case(cases, severity=CaseSeverity.HIGH)
+    plain = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    carded = await triage.create_hypothesis(
+        case.id, _hypothesis("Implant", card_id=card.id), source=HypothesisSource.AGENT
+    )
+    decisive = _observation("$.hash", level=EvidenceLevel.DECISIVE)
+
+    # No card, then a card that is not decisive.
+    for hypothesis in (plain, carded):
+        with pytest.raises(TracecatValidationError, match="decisive"):
+            await triage.add_observation(hypothesis.id, decisive)
+
+    await card_service.update_card(
+        card.id, HypothesisCardUpdate(level=EvidenceLevel.DECISIVE, enabled=False)
+    )
+    with pytest.raises(TracecatValidationError, match="decisive"):
+        await triage.add_observation(carded.id, decisive)
+
+    await card_service.update_card(card.id, HypothesisCardUpdate(enabled=True))
+    with pytest.raises(TracecatValidationError, match="decisive"):
+        await triage.add_observation(plain.id, decisive)
+    await triage.add_observation(carded.id, decisive)
+
+    read = await triage.recompute(case.id)
+    assert read.prior_bps == 1_000
+    assert read.posterior_bps == 9_174
+    assert read.engine_verdict == CaseVerdict.TRUE_POSITIVE

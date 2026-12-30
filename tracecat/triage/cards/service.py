@@ -37,7 +37,11 @@ from tracecat.triage.schemas import (
 )
 
 BUILTIN_CARD_EDITABLE_FIELDS = frozenset({"enabled"})
-"""The only fields a caller may change on a built-in card."""
+"""The fields a caller may always change on a built-in card.
+
+``level`` may also change, but only to or from ``decisive``: a person decides
+which cards are decisive, and the content pack owns the other levels.
+"""
 
 
 class HypothesisCardService(BaseWorkspaceService):
@@ -180,7 +184,10 @@ class HypothesisCardService(BaseWorkspaceService):
     async def update_card(
         self, identifier: uuid.UUID | str, params: HypothesisCardUpdate
     ) -> HypothesisCard:
-        """Update a card. A built-in card can only be enabled or disabled.
+        """Update a card.
+
+        A built-in card can only be enabled or disabled, or have its level
+        moved to or from decisive.
 
         Raises:
             TracecatNotFoundError: No such card in this workspace.
@@ -192,11 +199,16 @@ class HypothesisCardService(BaseWorkspaceService):
         card = await self.get_card(identifier)
         await refresh_for_customer_write(self.session, self.workspace_id, card)
         updates = params.model_dump(exclude_unset=True, mode="json")
+        editable = set(BUILTIN_CARD_EDITABLE_FIELDS)
+        decisive = EvidenceLevel.DECISIVE.value
+        if decisive in (card.level, updates.get("level")):
+            editable.add("level")
         if card.source == HypothesisCardSource.BUILTIN.value and (
-            locked := sorted(updates.keys() - BUILTIN_CARD_EDITABLE_FIELDS)
+            locked := sorted(updates.keys() - editable)
         ):
             raise TracecatConflictError(
-                "Built-in hypothesis cards can only be enabled or disabled",
+                "Built-in hypothesis cards can only be enabled or disabled, or "
+                "have their level set to or from decisive",
                 detail={"code": "hypothesis_card_builtin", "fields": locked},
             )
         nullable = {"mitre_tactic", "mitre_technique", "log_source", "reference"}

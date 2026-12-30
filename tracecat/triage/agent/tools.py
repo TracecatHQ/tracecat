@@ -108,8 +108,6 @@ MAX_CASE_FIELDS = 64
 class StopReason(StrEnum):
     """Why the agent should stop expanding the hypothesis graph."""
 
-    SMOKING_GUN = "smoking_gun"
-    EXCULPATORY = "exculpatory"
     MALICIOUS_THRESHOLD = "malicious_threshold"
     BENIGN_THRESHOLD = "benign_threshold"
 
@@ -176,14 +174,12 @@ class _RecordObservationParams(_Params):
         description="Parent technique ID such as T1059. Sub-techniques are truncated.",
     )
     direction: ObservationDirection
-    level: EvidenceLevel = Field(description="How strong the evidence is.")
-    is_smoking_gun: bool = Field(
-        default=False,
-        description="Evidence that alone proves the case malicious. Rare.",
-    )
-    is_exculpatory: bool = Field(
-        default=False,
-        description="Evidence that alone proves the case benign. Rare.",
+    level: EvidenceLevel = Field(
+        description=(
+            "How strong the evidence is. decisive is only accepted when the "
+            "hypothesis is based on an enabled known hypothesis card whose "
+            "level is decisive."
+        )
     )
     citation: _CitationParams
 
@@ -343,8 +339,6 @@ def _score(
                     observation.citation.type, observation.citation.ref
                 ),
                 cited=observation.cited,
-                is_smoking_gun=observation.is_smoking_gun,
-                is_exculpatory=observation.is_exculpatory,
             )
             for observation in observations
         ],
@@ -355,11 +349,7 @@ def _score(
         for observation in observations
     )
     stop: StopReason | None = None
-    if result.smoking_gun and not result.exculpatory:
-        stop = StopReason.SMOKING_GUN
-    elif result.exculpatory and not result.smoking_gun:
-        stop = StopReason.EXCULPATORY
-    elif result.counted_ids and result.posterior_bps >= MALICIOUS_THRESHOLD_BPS:
+    if result.counted_ids and result.posterior_bps >= MALICIOUS_THRESHOLD_BPS:
         stop = StopReason.MALICIOUS_THRESHOLD
     # A low-severity prior starts under the benign threshold; evidence must agree.
     elif counted_benign and result.posterior_bps <= BENIGN_THRESHOLD_BPS:
@@ -419,8 +409,6 @@ def _hypothesis_summary(hypothesis: HypothesisRead) -> dict[str, Any]:
                 "mitre_tactic": observation.mitre_tactic.value,
                 "direction": observation.direction.value,
                 "level": observation.level.value,
-                "is_smoking_gun": observation.is_smoking_gun,
-                "is_exculpatory": observation.is_exculpatory,
                 "citation": {
                     "type": observation.citation.type.value,
                     "ref": observation.citation.ref,
@@ -542,22 +530,6 @@ async def record_observation(
     args: dict[str, Any], claims: MCPTokenClaims
 ) -> dict[str, Any]:
     params = _parse(_RecordObservationParams, args)
-    if params.is_smoking_gun and params.is_exculpatory:
-        raise InternalToolError(
-            "An observation cannot be both a smoking gun and exculpatory"
-        )
-    if (
-        params.is_smoking_gun
-        and params.direction is not ObservationDirection.SUPPORTS_MALICIOUS
-    ):
-        raise InternalToolError("A smoking gun must support the malicious direction")
-    if (
-        params.is_exculpatory
-        and params.direction is not ObservationDirection.SUPPORTS_BENIGN
-    ):
-        raise InternalToolError(
-            "Exculpatory evidence must support the benign direction"
-        )
     async with _triage_run(claims) as run:
         hypotheses = await run.service.list_hypotheses(run.case_id)
         if (gap := _breadth_gap(hypotheses)) is not None:
@@ -578,8 +550,6 @@ async def record_observation(
                 mitre_technique=technique,
                 direction=params.direction,
                 level=params.level,
-                is_smoking_gun=params.is_smoking_gun,
-                is_exculpatory=params.is_exculpatory,
                 citation=citation,
             ),
         )

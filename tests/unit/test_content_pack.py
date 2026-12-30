@@ -72,7 +72,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.feature_flags import FeatureFlag
-from tracecat.triage.enums import HypothesisKind, MitreTactic
+from tracecat.triage.enums import EvidenceLevel, HypothesisKind, MitreTactic
 from tracecat.triage.mitre import validate_mitre
 from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
@@ -3082,6 +3082,8 @@ def test_shipped_hypothesis_cards_cover_every_tactic(
     assert 40 <= len(malicious) <= 65
     assert len(benign) >= 5
     assert {spec.mitre_tactic for spec in malicious} == set(MitreTactic)
+    # Only a person makes a card decisive.
+    assert all(spec.level is not EvidenceLevel.DECISIVE for spec in specs)
     techniques = [spec.mitre_technique for spec in malicious]
     assert len(techniques) == len(set(techniques))
     for spec in malicious:

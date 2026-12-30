@@ -268,6 +268,22 @@ export function HypothesisCardsView() {
     }
   }
 
+  async function setDecisive(card: HypothesisCardRead, decisive: boolean) {
+    try {
+      await updateCard({
+        cardId: card.id,
+        // The built-in pack restores its own level the next time it applies.
+        requestBody: { level: decisive ? "decisive" : "critical" },
+      })
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Failed to update",
+        description: "Please try again.",
+      })
+    }
+  }
+
   async function confirmDelete() {
     if (!pendingDelete) {
       return
@@ -346,6 +362,7 @@ export function HypothesisCardsView() {
                     : undefined
                 }
                 onToggle={toggleEnabled}
+                onSetDecisive={setDecisive}
                 onEdit={setEditing}
                 onDelete={setPendingDelete}
               />
@@ -463,16 +480,19 @@ function HypothesisCardRow({
   card,
   techniqueName,
   onToggle,
+  onSetDecisive,
   onEdit,
   onDelete,
 }: {
   card: HypothesisCardRead
   techniqueName: string | undefined
   onToggle: (card: HypothesisCardRead, checked: boolean) => void
+  onSetDecisive: (card: HypothesisCardRead, decisive: boolean) => void
   onEdit: (card: HypothesisCardRead) => void
   onDelete: (card: HypothesisCardRead) => void
 }) {
   const isCustom = card.source === "custom"
+  const isDecisive = card.level === "decisive"
   const cellClass = cn("py-2 text-xs", PAGE_TABLE_CELL_GUTTER_CLASS)
   return (
     <RowMenuTarget>
@@ -517,20 +537,26 @@ function HypothesisCardRow({
           />
         </TableCell>
         <TableCell className={cn(cellClass, "w-10 text-right")}>
-          {isCustom ? (
-            <RowMenu>
-              <RowMenuButton label={`Open menu for ${card.title}`} />
-              <RowMenuContent>
-                <RowMenuItem onSelect={() => onEdit(card)}>Edit</RowMenuItem>
-                <RowMenuItem
-                  className="text-destructive focus:text-destructive"
-                  onSelect={() => onDelete(card)}
-                >
-                  Delete
+          <RowMenu>
+            <RowMenuButton label={`Open menu for ${card.title}`} />
+            <RowMenuContent>
+              {isCustom ? (
+                <>
+                  <RowMenuItem onSelect={() => onEdit(card)}>Edit</RowMenuItem>
+                  <RowMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onSelect={() => onDelete(card)}
+                  >
+                    Delete
+                  </RowMenuItem>
+                </>
+              ) : (
+                <RowMenuItem onSelect={() => onSetDecisive(card, !isDecisive)}>
+                  {isDecisive ? "Remove decisive level" : "Mark as decisive"}
                 </RowMenuItem>
-              </RowMenuContent>
-            </RowMenu>
-          ) : null}
+              )}
+            </RowMenuContent>
+          </RowMenu>
         </TableCell>
       </TableRow>
     </RowMenuTarget>

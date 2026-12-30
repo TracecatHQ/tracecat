@@ -46,7 +46,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 const NO_AGENT = "__NO_AGENT__"
 
 /** Confidence a new auto-close rule starts with. */
-const NEW_RULE_MIN_CONFIDENCE_BPS = 9_500
+const NEW_RULE_MIN_CONFIDENCE_BPS = 9_900
 
 /** Verdicts an auto-close rule can match, in menu order. */
 const AUTO_CLOSE_VERDICTS: readonly CaseVerdict[] = [

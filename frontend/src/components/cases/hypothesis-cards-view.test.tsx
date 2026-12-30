@@ -86,7 +86,7 @@ describe("HypothesisCardsView", () => {
     expect(cells.getByText("Built-in")).toBeInTheDocument()
   })
 
-  it("toggles a built-in card but offers it no edit or delete menu", async () => {
+  it("toggles a built-in card and only lets its menu mark it decisive", async () => {
     render(<HypothesisCardsView />)
     await userEvent.click(
       screen.getByRole("switch", { name: "Enable Encoded command line" })
@@ -95,11 +95,24 @@ describe("HypothesisCardsView", () => {
       cardId: "card-1",
       requestBody: { enabled: false },
     })
-    expect(
-      screen.queryByRole("button", {
+    await userEvent.click(
+      screen.getByRole("button", {
         name: "Open menu for Encoded command line",
       })
+    )
+    expect(
+      screen.queryByRole("menuitem", { name: "Edit" })
     ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("menuitem", { name: "Delete" })
+    ).not.toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Mark as decisive" })
+    )
+    expect(updateCard).toHaveBeenLastCalledWith({
+      cardId: "card-1",
+      requestBody: { level: "decisive" },
+    })
   })
 
   it("offers edit and delete on a custom card", async () => {

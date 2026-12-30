@@ -74,43 +74,52 @@ def test_duplicate_citation_counts_once_across_tactics() -> None:
 
 
 def test_uncited_observation_is_ignored() -> None:
-    result = score(1_000, [obs(cited=False, is_smoking_gun=True)])
+    result = score(1_000, [obs(cited=False, level=EvidenceLevel.DECISIVE)])
     assert result.posterior_bps == 1_000
-    assert not result.smoking_gun
+    assert result.counted_ids == frozenset()
 
 
 def test_opposing_observations_in_one_tactic_cancel() -> None:
     assert score(1_000, [obs(), obs(direction=BEN)]).posterior_bps == 1_000
 
 
-def test_smoking_gun_floors_posterior() -> None:
-    result = score(100, [obs(level=EvidenceLevel.LOW, is_smoking_gun=True)])
-    assert result.posterior_bps == 9_900
-    assert result.verdict is CaseVerdict.TRUE_POSITIVE
-    assert result.confidence_bps == 9_900
+@pytest.mark.parametrize(
+    ("prior_bps", "posterior_bps"),
+    # odds (1/9) * 100 -> p = 100/109; odds (1/19) * 100 -> p = 100/119
+    [(1_000, 9_174), (500, 8_403)],
+)
+def test_one_decisive_observation(prior_bps: int, posterior_bps: int) -> None:
+    result = score(prior_bps, [obs(level=EvidenceLevel.DECISIVE)])
+    assert result.posterior_bps == posterior_bps
+    assert result.confidence_bps == posterior_bps
 
 
-def test_exculpatory_caps_posterior() -> None:
-    result = score(
-        2_000, [obs(direction=BEN, level=EvidenceLevel.LOW, is_exculpatory=True)]
-    )
-    assert result.posterior_bps == 100
+def test_decisive_benign_observation_uses_the_reciprocal() -> None:
+    result = score(2_000, [obs(direction=BEN, level=EvidenceLevel.DECISIVE)])
+    # odds (1/4) / 100 -> p = 1/401
+    assert result.posterior_bps == 25
     assert result.verdict is CaseVerdict.BENIGN
-    assert result.confidence_bps == 9_900
+    assert result.confidence_bps == 9_975
 
 
-def test_smoking_gun_and_exculpatory_disable_both_gates() -> None:
-    gun = obs(is_smoking_gun=True)
-    alibi = obs(direction=BEN, is_exculpatory=True)
-    result = score(1_000, [gun, alibi])
-    assert result.smoking_gun and result.exculpatory
-    assert result.posterior_bps == 1_000
+def test_contrary_evidence_still_moves_a_decisive_observation() -> None:
+    decisive = obs(level=EvidenceLevel.DECISIVE)
+    alibi = obs(MitreTactic.PERSISTENCE, direction=BEN, level=EvidenceLevel.CRITICAL)
+    result = score(1_000, [decisive, alibi])
+    assert result.counted_ids == {decisive.id, alibi.id}
+    # odds (1/9) * 100 / 12 -> p = 100/208
+    assert result.posterior_bps == 4_808
+    assert result.verdict is CaseVerdict.UNKNOWN
 
 
-def test_gate_flag_on_wrong_direction_is_ignored() -> None:
-    result = score(1_000, [obs(direction=BEN, is_smoking_gun=True)])
-    assert not result.smoking_gun
-    assert result.posterior_bps < 1_000
+def test_posterior_is_clamped_not_gated() -> None:
+    tactics = list(MitreTactic)[:6]
+    for_it = [obs(tactic, level=EvidenceLevel.DECISIVE) for tactic in tactics]
+    against = [
+        obs(tactic, direction=BEN, level=EvidenceLevel.DECISIVE) for tactic in tactics
+    ]
+    assert score(1_000, for_it).posterior_bps == 9_999
+    assert score(1_000, against).posterior_bps == 1
 
 
 def test_posterior_is_clamped() -> None:
@@ -146,8 +155,8 @@ def test_result_is_order_independent() -> None:
         (8_999, CaseVerdict.SUSPICIOUS, 8_999),
         (5_000, CaseVerdict.SUSPICIOUS, 5_000),
         (4_999, CaseVerdict.UNKNOWN, 5_001),
-        (501, CaseVerdict.UNKNOWN, 9_499),
-        (500, CaseVerdict.BENIGN, 9_500),
+        (101, CaseVerdict.UNKNOWN, 9_899),
+        (100, CaseVerdict.BENIGN, 9_900),
     ],
 )
 def test_verdict_bands(bps: int, verdict: CaseVerdict, confidence: int) -> None:

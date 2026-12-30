@@ -4753,12 +4753,6 @@ class CaseObservation(WorkspaceModel):
     mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
     direction: Mapped[str] = mapped_column(String(32), nullable=False)
     level: Mapped[str] = mapped_column(String(32), nullable=False)
-    is_smoking_gun: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
-    )
-    is_exculpatory: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
-    )
     citation_type: Mapped[str] = mapped_column(String(32), nullable=False)
     citation_ref: Mapped[str] = mapped_column(Text, nullable=False)
     citation_key: Mapped[str] = mapped_column(String(512), nullable=False)

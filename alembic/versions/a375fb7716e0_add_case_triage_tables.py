@@ -361,18 +361,6 @@ def upgrade() -> None:
         sa.Column("mitre_technique", sa.String(length=16), nullable=True),
         sa.Column("direction", sa.String(length=32), nullable=False),
         sa.Column("level", sa.String(length=32), nullable=False),
-        sa.Column(
-            "is_smoking_gun",
-            sa.Boolean(),
-            server_default=sa.text("false"),
-            nullable=False,
-        ),
-        sa.Column(
-            "is_exculpatory",
-            sa.Boolean(),
-            server_default=sa.text("false"),
-            nullable=False,
-        ),
         sa.Column("citation_type", sa.String(length=32), nullable=False),
         sa.Column("citation_ref", sa.Text(), nullable=False),
         sa.Column("citation_key", sa.String(length=512), nullable=False),

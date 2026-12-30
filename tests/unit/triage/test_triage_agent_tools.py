@@ -382,7 +382,7 @@ async def test_failed_run_is_scored_from_what_it_recorded(
             roots["Admin maintenance script"],
             "$.user.name",
             direction="supports_benign",
-            is_exculpatory=True,
+            level="critical",
         ),
     )
 
@@ -478,22 +478,49 @@ async def test_hypothesis_graph_is_at_most_three_levels_deep(
         )
 
 
-async def test_smoking_gun_stops_the_run(session: AsyncSession, svc_role: Role) -> None:
+async def test_crossing_the_malicious_threshold_stops_the_run(
+    session: AsyncSession, svc_role: Role
+) -> None:
     case = await _case(session, svc_role, severity=CaseSeverity.LOW)
     call = _caller(await _running_triage(session, svc_role, case))
     roots = await _open_roots(call)
+    hypothesis = roots["Malware execution"]
 
-    recorded = await call(
-        RECORD_OBSERVATION_TOOL,
-        **_observation(
-            roots["Malware execution"], "$.process.name", is_smoking_gun=True
-        ),
-    )
+    recorded: dict[str, Any] = {}
+    for ref, tactic in (
+        ("$.process.name", "execution"),
+        ("$.user.name", "persistence"),
+        ("$.note", "exfiltration"),
+    ):
+        assert recorded.get("stop") is not True
+        recorded = await call(
+            RECORD_OBSERVATION_TOOL,
+            **_observation(hypothesis, ref, mitre_tactic=tactic, level="critical"),
+        )
 
-    assert recorded["stop"] is True and recorded["stop_reason"] == "smoking_gun"
+    assert recorded["stop"] is True
+    assert recorded["stop_reason"] == "malicious_threshold"
     score = await call(GET_TRIAGE_SCORE_TOOL)
     assert score["verdict"] == CaseVerdict.TRUE_POSITIVE.value
     assert score["stop"] is True
+
+
+async def test_decisive_level_needs_a_decisive_card(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    call = _caller(await _running_triage(session, svc_role, case))
+    roots = await _open_roots(call)
+
+    with pytest.raises(ToolError, match="decisive"):
+        await call(
+            RECORD_OBSERVATION_TOOL,
+            **_observation(
+                roots["Malware execution"], "$.process.name", level="decisive"
+            ),
+        )
+    score = await call(GET_TRIAGE_SCORE_TOOL)
+    assert score["counted_observations"] == 0
 
 
 # === Citation and argument validation ===
@@ -579,16 +606,6 @@ async def test_tool_arguments_are_validated(
     with pytest.raises(ToolError, match="not on this case"):
         await call(
             SET_HYPOTHESIS_STATUS_TOOL, hypothesis_id=str(foreign.id), status="refuted"
-        )
-    with pytest.raises(ToolError, match="must support the malicious direction"):
-        await call(
-            RECORD_OBSERVATION_TOOL,
-            **_observation(
-                hypothesis,
-                "$.user.name",
-                direction="supports_benign",
-                is_smoking_gun=True,
-            ),
         )
     with pytest.raises(ToolError, match="mitre_tactic"):
         await call(

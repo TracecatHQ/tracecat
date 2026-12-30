@@ -47,6 +47,7 @@ export const EVIDENCE_LEVELS: readonly EvidenceLevel[] = [
   "medium",
   "high",
   "critical",
+  "decisive",
 ]
 
 /** Display labels for evidence levels. */
@@ -56,6 +57,7 @@ export const EVIDENCE_LEVEL_LABELS: Record<EvidenceLevel, string> = {
   medium: "Medium",
   high: "High",
   critical: "Critical",
+  decisive: "Decisive",
 }
 
 /** Display labels for the side of the verdict a hypothesis argues for. */

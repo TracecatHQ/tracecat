@@ -74,8 +74,6 @@ class ObservationCreate(Schema):
     mitre_technique: MitreTechnique | None = Field(default=None)
     direction: ObservationDirection
     level: EvidenceLevel
-    is_smoking_gun: bool = Field(default=False)
-    is_exculpatory: bool = Field(default=False)
     citation: Citation
 
 
@@ -88,8 +86,6 @@ class ObservationRead(Schema):
     mitre_technique: str | None
     direction: ObservationDirection
     level: EvidenceLevel
-    is_smoking_gun: bool
-    is_exculpatory: bool
     citation: Citation
     cited: bool
     counted: bool = Field(default=True)

@@ -8445,9 +8445,13 @@ export type EventSourceUpdate = {
 /**
  * Strength of a card or observation.
  *
- * The five Sigma rule levels, which map one-to-one onto the OCSF severity
- * values ``CaseSeverity`` already uses. Unknown, fatal and other are not
- * valid evidence levels.
+ * The first five are the Sigma rule levels, which map one-to-one onto the
+ * OCSF severity values ``CaseSeverity`` already uses. Unknown, fatal and
+ * other are not valid evidence levels.
+ *
+ * ``DECISIVE`` is not a Sigma level or a severity. Only a person can give it
+ * to a hypothesis card, and an observation can only be decisive when its
+ * hypothesis is linked to an enabled decisive card.
  */
 export type EvidenceLevel =
   | "informational"
@@ -8455,6 +8459,7 @@ export type EvidenceLevel =
   | "medium"
   | "high"
   | "critical"
+  | "decisive"
 
 /**
  * Workflow execution context with typed fields.
@@ -11728,8 +11733,6 @@ export type ObservationRead = {
   mitre_technique: string | null
   direction: ObservationDirection
   level: EvidenceLevel
-  is_smoking_gun: boolean
-  is_exculpatory: boolean
   citation: Citation
   cited: boolean
   counted?: boolean

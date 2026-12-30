@@ -42,6 +42,7 @@ LEVEL_LIKELIHOOD_RATIOS: Final[dict[EvidenceLevel, float]] = {
     EvidenceLevel.MEDIUM: 2.5,
     EvidenceLevel.HIGH: 6.0,
     EvidenceLevel.CRITICAL: 12.0,
+    EvidenceLevel.DECISIVE: 100.0,
 }
 """Likelihood ratio of one observation at each level.
 
@@ -49,11 +50,8 @@ An observation that supports a benign explanation uses the reciprocal.
 """
 
 MALICIOUS_THRESHOLD_BPS: Final = 9_000
-BENIGN_THRESHOLD_BPS: Final = 500
+BENIGN_THRESHOLD_BPS: Final = 100
 SUSPICIOUS_THRESHOLD_BPS: Final = 5_000
-
-SMOKING_GUN_POSTERIOR_BPS: Final = 9_900
-EXCULPATORY_POSTERIOR_BPS: Final = 100
 
 VERDICT_MALICIOUS: Final = CaseVerdict.TRUE_POSITIVE
 VERDICT_BENIGN: Final = CaseVerdict.BENIGN
