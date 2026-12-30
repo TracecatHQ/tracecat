@@ -17,6 +17,9 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.cases.change_line_backfill.activities import (
         case_event_change_backfill_activity,
     )
+    from tracecat.cases.change_line_backfill.types import (
+        CaseEventChangeBackfillReport,
+    )
     from tracecat.cases.durations.move_activities import (
         case_duration_move_done_activity,
         move_case_duration_definitions_activity,
@@ -74,7 +77,10 @@ class CaseDurationMoveWorkflow:
     async def _backfill(self) -> set[CaseEventType]:
         """Run the backfill; returns the event types it couldn't parse
         some events of."""
-        report = await workflow.execute_activity(
+        # Annotating the result keeps ``CaseEventChangeBackfillReport``'s module
+        # passed through into the workflow sandbox so ``typing.get_type_hints``
+        # can decode the activity payload.
+        report: CaseEventChangeBackfillReport = await workflow.execute_activity(
             case_event_change_backfill_activity,
             start_to_close_timeout=timedelta(days=1),
             heartbeat_timeout=timedelta(minutes=5),
