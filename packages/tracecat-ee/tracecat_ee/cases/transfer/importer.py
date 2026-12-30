@@ -75,7 +75,7 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.storage import blob
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat_ee.cases.transfer import tables as t
-from tracecat_ee.cases.transfer.bundle import BundleReader
+from tracecat_ee.cases.transfer.bundle import _SHA256_NAME, BundleReader
 from tracecat_ee.cases.transfer.schemas import (
     CaseImportIssue,
     CaseImportJobCreate,
@@ -991,10 +991,10 @@ class CaseImporter(BaseWorkspaceService):
     async def _store_attachment(self, row: Row, directory: Path) -> bool:
         """Make sure the bytes of an attachment are in this instance's storage."""
         sha256: str = row["sha256"]
+        if _SHA256_NAME.fullmatch(sha256) is None:
+            return False
         bucket = config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS
         key = f"attachments/{sha256}"
-        if not sha256:
-            return False
         # Held until the import commits, so no delete removes the object first.
         await pg_advisory_xact_lock_shared(self.session, blob_import_lock_key(sha256))
         if not self._reader.has_attachment(sha256):
