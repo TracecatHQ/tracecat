@@ -1,0 +1,1018 @@
+"""Service tests for agentic case triage: settings, scoring, search and metrics."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_ee.cases.transfer.bundle import BundleReader
+from tracecat_ee.cases.transfer.importer import CaseImporter
+from tracecat_ee.cases.transfer.schemas import CaseImportJobCreate, CaseImportReport
+from tracecat_ee.cases.transfer.types import BundleError
+
+from tracecat.auth.types import Role
+from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases.enums import (
+    CaseEventType,
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
+    CaseVerdict,
+)
+from tracecat.cases.rows.schemas import CaseTableRowInsertCreate
+from tracecat.cases.rows.service import CaseTableRowsService
+from tracecat.cases.schemas import CaseCreate, CaseUpdate
+from tracecat.cases.service import CasesService
+from tracecat.change_sets.enums import ChangeActorType
+from tracecat.db.models import (
+    AgentPreset,
+    Case,
+    CaseEvent,
+    CaseHypothesis,
+    CaseObservation,
+    CaseTriage,
+    ChangeSet,
+    Workspace,
+)
+from tracecat.exceptions import (
+    ScopeDeniedError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
+from tracecat.pagination import PageParams
+from tracecat.tables.enums import SqlType
+from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableRowInsert
+from tracecat.tables.service import TablesService
+from tracecat.triage import dispatch
+from tracecat.triage.constants import DEFAULT_SEVERITY_PRIORS_BPS, ENGINE_VERSION
+from tracecat.triage.enums import (
+    CitationType,
+    EvidenceLevel,
+    HypothesisKind,
+    HypothesisSource,
+    HypothesisStatus,
+    MitreTactic,
+    ObservationDirection,
+    TriageStatus,
+    TriageTrigger,
+)
+from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
+from tracecat.triage.metrics import TriageMetricsService, ratio_bps
+from tracecat.triage.schemas import (
+    AutoCloseRule,
+    CaseTriageSettingsUpdate,
+    Citation,
+    HypothesisCreate,
+    ObservationCreate,
+)
+from tracecat.triage.service import (
+    CaseTriageService,
+    CaseTriageSettingsService,
+    citation_key,
+    extract_entities,
+    parent_technique,
+)
+
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
+
+
+@pytest.fixture
+async def engine_role(svc_role: Role) -> Role:
+    """The triage run's identity: not a person, so its writes are not analyst edits."""
+    return Role(
+        type="service_account",
+        workspace_id=svc_role.workspace_id,
+        organization_id=svc_role.organization_id,
+        service_account_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        scopes=ADMIN_SCOPES,
+    )
+
+
+@pytest.fixture
+async def cases(session: AsyncSession, svc_role: Role) -> CasesService:
+    return CasesService(session=session, role=svc_role)
+
+
+@pytest.fixture
+async def settings(session: AsyncSession, svc_role: Role) -> CaseTriageSettingsService:
+    return CaseTriageSettingsService(session=session, role=svc_role)
+
+
+@pytest.fixture
+async def triage(session: AsyncSession, engine_role: Role) -> CaseTriageService:
+    return CaseTriageService(session=session, role=engine_role)
+
+
+@pytest.fixture
+async def dispatched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[uuid.UUID, str]]:
+    calls: list[tuple[uuid.UUID, str]] = []
+
+    async def record(role: Role, case_id: uuid.UUID, trigger: TriageTrigger) -> None:
+        calls.append((case_id, trigger.value))
+
+    monkeypatch.setattr(dispatch, "dispatch_triage", record)
+    return calls
+
+
+async def _preset(session: AsyncSession, workspace_id: uuid.UUID) -> AgentPreset:
+    preset = AgentPreset(
+        workspace_id=workspace_id,
+        name="Triage",
+        slug=f"triage-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    session.add(preset)
+    await session.commit()
+    await session.refresh(preset)
+    return preset
+
+
+async def _case(
+    cases: CasesService,
+    *,
+    severity: CaseSeverity = CaseSeverity.MEDIUM,
+    payload: dict[str, Any] | None = None,
+    parent_id: uuid.UUID | None = None,
+) -> Case:
+    return await cases.create_case(
+        CaseCreate(
+            summary="Suspicious sign-in",
+            description="Sign-in from a new device",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=severity,
+            payload=payload,
+            parent_id=parent_id,
+        )
+    )
+
+
+def _hypothesis(title: str = "Credential theft", **kwargs: Any) -> HypothesisCreate:
+    return HypothesisCreate.model_validate(
+        {"title": title, "kind": HypothesisKind.MALICIOUS, **kwargs}
+    )
+
+
+def _observation(
+    ref: str,
+    *,
+    tactic: MitreTactic = MitreTactic.EXECUTION,
+    direction: ObservationDirection = ObservationDirection.SUPPORTS_MALICIOUS,
+    level: EvidenceLevel = EvidenceLevel.HIGH,
+    citation_type: CitationType = CitationType.PAYLOAD_PATH,
+    **kwargs: Any,
+) -> ObservationCreate:
+    return ObservationCreate(
+        tag="evidence",
+        mitre_tactic=tactic,
+        direction=direction,
+        level=level,
+        citation=Citation(type=citation_type, ref=ref),
+        **kwargs,
+    )
+
+
+async def _verdict_events(session: AsyncSession, case_id: uuid.UUID) -> list[CaseEvent]:
+    result = await session.scalars(
+        sa.select(CaseEvent)
+        .where(
+            CaseEvent.case_id == case_id,
+            CaseEvent.type == CaseEventType.VERDICT_CHANGED,
+        )
+        .order_by(CaseEvent.created_at)
+    )
+    return list(result.all())
+
+
+# === Pure helpers ===
+
+
+def test_extract_entities_finds_marked_and_typed_values() -> None:
+    text = (
+        "Login for User: Alice from 10.0.0.5 and 2001:db8::1 on host=WEB-01. "
+        "Mail from Bob@Example.com dropped "
+        "D41D8CD98F00B204E9800998ECF8427E. Version 1.2.3.4.5 is not an address."
+    )
+    assert extract_entities(text) == [
+        "10.0.0.5",
+        "2001:db8::1",
+        "d41d8cd98f00b204e9800998ecf8427e",
+        "bob@example.com",
+        "alice",
+        "web-01",
+    ]
+
+
+def test_parent_technique_drops_the_sub_technique() -> None:
+    assert parent_technique("T1059.001") == "T1059"
+    assert parent_technique("t1059") == "T1059"
+    assert parent_technique(None) is None
+
+
+def test_citation_key_is_normalized_and_bounded() -> None:
+    assert (
+        citation_key(CitationType.PAYLOAD_PATH, "  $.Alert.User  Name ")
+        == "payload_path:$.alert.user name"
+    )
+    long_key = citation_key(CitationType.QUERY_RESULT, "x" * 2000)
+    assert len(long_key) <= 512
+    assert long_key == citation_key(CitationType.QUERY_RESULT, "X" * 2000)
+
+
+@pytest.mark.parametrize(
+    ("numerator", "denominator", "expected"),
+    [(1, 3, 3333), (2, 3, 6667), (0, 5, 0), (5, 5, 10_000), (1, 0, None)],
+)
+def test_ratio_bps(numerator: int, denominator: int, expected: int | None) -> None:
+    assert ratio_bps(numerator, denominator) == expected
+
+
+# === Settings ===
+
+
+async def test_settings_default_when_nothing_is_saved(
+    settings: CaseTriageSettingsService,
+) -> None:
+    read = await settings.get_settings()
+
+    assert read.agent_preset_id is None
+    assert read.require_payload is False
+    assert read.retriage_on_payload_change is True
+    assert read.severity_priors_bps == DEFAULT_SEVERITY_PRIORS_BPS
+    assert read.auto_close_rules == []
+
+
+async def test_settings_update_upserts_and_merges_priors(
+    session: AsyncSession, svc_role: Role, settings: CaseTriageSettingsService
+) -> None:
+    assert svc_role.workspace_id is not None
+    preset = await _preset(session, svc_role.workspace_id)
+
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            agent_preset_id=preset.id,
+            severity_priors_bps={CaseSeverity.HIGH: 4000},
+        )
+    )
+    read = await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            require_payload=True,
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9500)
+            ],
+        )
+    )
+
+    assert read.agent_preset_id == preset.id
+    assert read.require_payload is True
+    assert read.severity_priors_bps == {
+        **DEFAULT_SEVERITY_PRIORS_BPS,
+        CaseSeverity.HIGH: 4000,
+    }
+    assert read.auto_close_rules == [
+        AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9500)
+    ]
+    assert await settings.get_settings() == read
+
+    cleared = await settings.update_settings(
+        CaseTriageSettingsUpdate(agent_preset_id=None)
+    )
+    assert cleared.agent_preset_id is None
+    assert cleared.require_payload is True
+
+
+async def test_settings_reject_a_preset_from_another_workspace(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    settings: CaseTriageSettingsService,
+) -> None:
+    other = Workspace(
+        name="other-workspace", organization_id=svc_workspace.organization_id
+    )
+    session.add(other)
+    await session.commit()
+    preset = await _preset(session, other.id)
+
+    with pytest.raises(TracecatValidationError, match="not found in this workspace"):
+        await settings.update_settings(
+            CaseTriageSettingsUpdate(agent_preset_id=preset.id)
+        )
+
+
+async def test_settings_update_needs_workspace_update_scope(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    reader = svc_role.model_copy(update={"scopes": frozenset({"workspace:read"})})
+    service = CaseTriageSettingsService(session=session, role=reader)
+
+    assert (await service.get_settings()).require_payload is False
+    with pytest.raises(ScopeDeniedError):
+        await service.update_settings(CaseTriageSettingsUpdate(require_payload=True))
+
+
+# === Require payload ===
+
+
+async def test_require_payload_is_off_by_default(cases: CasesService) -> None:
+    case = await _case(cases)
+    assert case.payload is None
+
+
+@pytest.mark.parametrize("payload", [None, {}])
+async def test_require_payload_rejects_a_case_without_one(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    payload: dict[str, Any] | None,
+) -> None:
+    await settings.update_settings(CaseTriageSettingsUpdate(require_payload=True))
+
+    with pytest.raises(TracecatValidationError, match="requires a payload"):
+        await _case(cases, payload=payload)
+
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Case)
+        .where(Case.workspace_id == svc_role.workspace_id)
+    )
+    assert count == 0
+
+
+async def test_require_payload_applies_to_sub_cases(
+    cases: CasesService, settings: CaseTriageSettingsService
+) -> None:
+    parent = await _case(cases, payload={"alert": 1})
+    parent_id = parent.id
+    await settings.update_settings(CaseTriageSettingsUpdate(require_payload=True))
+
+    with pytest.raises(TracecatValidationError, match="requires a payload"):
+        await _case(cases, parent_id=parent_id)
+
+    sub_case = await _case(cases, parent_id=parent_id, payload={"alert": 2})
+    assert sub_case.parent_id == parent_id
+
+
+def _importer(
+    session: AsyncSession, role: Role, rows: list[dict[str, Any]], *, dry_run: bool
+) -> CaseImporter:
+    async def progress(stage: str, cases: int) -> None:
+        return None
+
+    reader = SimpleNamespace(
+        manifest=SimpleNamespace(source_workspace_id=uuid.uuid4()),
+        read=lambda name, batch_size=0: iter([rows]),
+    )
+    return CaseImporter(
+        session,
+        role,
+        reader=cast(BundleReader, reader),
+        job_id=uuid.uuid4(),
+        params=CaseImportJobCreate.model_validate(
+            {"upload_id": uuid.uuid4(), "dry_run": dry_run}
+        ),
+        progress=progress,
+    )
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_require_payload_applies_to_case_import(
+    session: AsyncSession,
+    svc_role: Role,
+    settings: CaseTriageSettingsService,
+    dry_run: bool,
+) -> None:
+    await settings.update_settings(CaseTriageSettingsUpdate(require_payload=True))
+    report = CaseImportReport.model_validate(
+        {
+            "dry_run": dry_run,
+            "source_workspace_id": uuid.uuid4(),
+            "source_exported_at": datetime.now(UTC),
+            "cases_in_bundle": 1,
+            "rows": {},
+        }
+    )
+    importer = _importer(
+        session, svc_role, [{"id": uuid.uuid4(), "payload": None}], dry_run=dry_run
+    )
+
+    with pytest.raises(BundleError) as exc_info:
+        await importer._import_cases(report)
+    assert str(exc_info.value) == PAYLOAD_REQUIRED_MESSAGE
+
+
+# === Enqueue ===
+
+
+async def test_no_triage_is_queued_without_a_preset(
+    session: AsyncSession,
+    cases: CasesService,
+    triage: CaseTriageService,
+    dispatched: list[tuple[uuid.UUID, str]],
+) -> None:
+    case = await _case(cases)
+
+    assert await triage.enqueue(case.id, TriageTrigger.ANALYST_HYPOTHESIS) is False
+    assert dispatched == []
+    assert await triage.get_triage(case.id) is None
+
+
+async def test_case_create_and_payload_change_queue_triage(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+    dispatched: list[tuple[uuid.UUID, str]],
+) -> None:
+    assert svc_role.workspace_id is not None
+    preset = await _preset(session, svc_role.workspace_id)
+    await settings.update_settings(CaseTriageSettingsUpdate(agent_preset_id=preset.id))
+
+    case = await _case(cases, payload={"alert": 1})
+    read = await triage.get_triage(case.id)
+    assert read is not None
+    assert read.status == TriageStatus.PENDING
+    assert read.trigger == TriageTrigger.CASE_CREATED
+    assert read.agent_preset_id == preset.id
+
+    await cases.update_case(case, CaseUpdate(payload={"alert": 2}))
+    read = await triage.get_triage(case.id)
+    assert read is not None
+    assert read.trigger == TriageTrigger.PAYLOAD_CHANGED
+
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(retriage_on_payload_change=False)
+    )
+    await cases.update_case(case, CaseUpdate(payload={"alert": 3}))
+    await cases.update_case(case, CaseUpdate(summary="Renamed"))
+
+    rows = await session.scalars(
+        sa.select(CaseTriage).where(CaseTriage.case_id == case.id)
+    )
+    assert len(rows.all()) == 1
+    assert dispatched == [
+        (case.id, "case_created"),
+        (case.id, "payload_changed"),
+    ]
+
+
+# === Hypotheses and observations ===
+
+
+async def test_hypothesis_depth_parent_and_card_are_checked(
+    cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    other_case = await _case(cases)
+    root = await triage.create_hypothesis(
+        case.id,
+        _hypothesis("Root for user: alice", statement="Seen from 10.1.2.3"),
+        source=HypothesisSource.AGENT,
+    )
+    assert root.depth == 0
+    assert root.status == HypothesisStatus.OPEN
+    assert root.entities == ["10.1.2.3", "alice"]
+
+    parent_id = root.id
+    for depth in (1, 2):
+        child = await triage.create_hypothesis(
+            case.id, _hypothesis(parent_id=parent_id), source=HypothesisSource.AGENT
+        )
+        assert child.depth == depth
+        parent_id = child.id
+
+    with pytest.raises(TracecatValidationError, match="at most 3 levels"):
+        await triage.create_hypothesis(
+            case.id, _hypothesis(parent_id=parent_id), source=HypothesisSource.AGENT
+        )
+    with pytest.raises(TracecatValidationError, match="not found on this case"):
+        await triage.create_hypothesis(
+            other_case.id,
+            _hypothesis(parent_id=root.id),
+            source=HypothesisSource.AGENT,
+        )
+    with pytest.raises(TracecatValidationError, match="Hypothesis card"):
+        await triage.create_hypothesis(
+            case.id, _hypothesis(card_id=uuid.uuid4()), source=HypothesisSource.AGENT
+        )
+    with pytest.raises(TracecatNotFoundError):
+        await triage.create_hypothesis(
+            uuid.uuid4(), _hypothesis(), source=HypothesisSource.AGENT
+        )
+
+    updated = await triage.update_hypothesis_status(root.id, HypothesisStatus.SUPPORTED)
+    assert updated.status == HypothesisStatus.SUPPORTED
+    listed = await triage.list_hypotheses(case.id)
+    assert len(listed) == 3
+    assert [h.status for h in listed if h.id == root.id] == [HypothesisStatus.SUPPORTED]
+
+
+async def test_recompute_persists_the_score_and_writes_the_verdict(
+    session: AsyncSession,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    case = await _case(cases, severity=CaseSeverity.HIGH)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    await triage.add_observation(
+        hypothesis.id, _observation("$.process", is_smoking_gun=True)
+    )
+
+    read = await triage.recompute(case.id)
+
+    assert read.prior_bps == DEFAULT_SEVERITY_PRIORS_BPS[CaseSeverity.HIGH]
+    assert read.posterior_bps is not None and read.posterior_bps >= 9900
+    assert read.confidence_bps == read.posterior_bps
+    assert read.engine_verdict == CaseVerdict.TRUE_POSITIVE
+    assert read.engine_version == ENGINE_VERSION
+    assert read.auto_closed is False
+
+    await session.refresh(case)
+    assert case.verdict == CaseVerdict.TRUE_POSITIVE
+    events = await _verdict_events(session, case.id)
+    assert [event.data["new"] for event in events] == ["true_positive"]
+    actor = await session.scalar(
+        sa.select(ChangeSet.actor_type).where(ChangeSet.id == events[0].change_set_id)
+    )
+    assert actor == ChangeActorType.SERVICE_ACCOUNT
+
+    # Scoring again changes nothing, so no second event is recorded.
+    await triage.recompute(case.id)
+    assert len(await _verdict_events(session, case.id)) == 1
+
+
+async def test_recompute_uses_the_workspace_prior(
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(severity_priors_bps={CaseSeverity.MEDIUM: 4200})
+    )
+    case = await _case(cases)
+
+    read = await triage.recompute(case.id)
+
+    assert read.prior_bps == 4200
+    assert read.posterior_bps == 4200
+
+
+async def test_same_citation_and_same_tactic_count_once(
+    cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    strong = await triage.add_observation(
+        hypothesis.id, _observation("$.cmdline", level=EvidenceLevel.CRITICAL)
+    )
+    duplicate = await triage.add_observation(
+        hypothesis.id,
+        _observation(
+            "  $.CmdLine ", level=EvidenceLevel.LOW, tactic=MitreTactic.PERSISTENCE
+        ),
+    )
+    same_tactic = await triage.add_observation(
+        hypothesis.id, _observation("$.parent", level=EvidenceLevel.MEDIUM)
+    )
+    other_tactic = await triage.add_observation(
+        hypothesis.id,
+        _observation("$.registry", tactic=MitreTactic.DEFENSE_EVASION),
+    )
+
+    read = await triage.recompute(case.id)
+
+    counted = {
+        observation.id: observation.counted
+        for observation in read.hypotheses[0].observations
+    }
+    assert counted == {
+        strong.id: True,
+        duplicate.id: False,
+        same_tactic.id: False,
+        other_tactic.id: True,
+    }
+
+
+async def test_unlinked_row_stops_counting(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    case = await _case(cases)
+    tables = TablesService(session=session, role=svc_role)
+    table = await tables.create_table(TableCreate(name=f"t_{uuid.uuid4().hex[:8]}"))
+    await tables.create_column(
+        table, TableColumnCreate(name="value", type=SqlType.TEXT)
+    )
+    rows = CaseTableRowsService(session=session, role=svc_role)
+    link = await rows.insert_row_to_case(
+        case=case,
+        params=CaseTableRowInsertCreate(
+            table_id=table.id, row=TableRowInsert(data={"value": "x"})
+        ),
+    )
+    link_id = link.id
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+
+    with pytest.raises(TracecatValidationError, match="not linked"):
+        await triage.add_observation(
+            hypothesis.id,
+            _observation(str(uuid.uuid4()), citation_type=CitationType.LINKED_ROW),
+        )
+    observation = await triage.add_observation(
+        hypothesis.id,
+        _observation(
+            str(link_id).upper(),
+            citation_type=CitationType.LINKED_ROW,
+            is_smoking_gun=True,
+        ),
+    )
+    assert observation.citation.ref == str(link_id)
+    assert (await triage.recompute(case.id)).engine_verdict == CaseVerdict.TRUE_POSITIVE
+
+    await session.execute(
+        sa.text("DELETE FROM case_table_row WHERE id = :id"), {"id": link_id}
+    )
+    await session.commit()
+    read = await triage.recompute(case.id)
+
+    stored = read.hypotheses[0].observations[0]
+    assert stored.cited is False
+    assert stored.counted is False
+    assert read.posterior_bps == read.prior_bps
+    assert read.engine_verdict != CaseVerdict.TRUE_POSITIVE
+
+
+async def test_auto_close_when_a_rule_matches(
+    session: AsyncSession,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9000),
+                AutoCloseRule(
+                    verdict=CaseVerdict.TRUE_POSITIVE, min_confidence_bps=10_000
+                ),
+            ]
+        )
+    )
+    malicious = await _case(cases)
+    benign = await _case(cases)
+    for case, observation in (
+        (malicious, _observation("$.a", is_smoking_gun=True)),
+        (
+            benign,
+            _observation(
+                "$.a",
+                direction=ObservationDirection.SUPPORTS_BENIGN,
+                is_exculpatory=True,
+            ),
+        ),
+    ):
+        hypothesis = await triage.create_hypothesis(
+            case.id, _hypothesis(), source=HypothesisSource.AGENT
+        )
+        await triage.add_observation(hypothesis.id, observation)
+
+    # Confidence is below the rule's minimum, so the case stays open.
+    read = await triage.recompute(malicious.id)
+    assert read.engine_verdict == CaseVerdict.TRUE_POSITIVE
+    assert read.auto_closed is False
+    await session.refresh(malicious)
+    assert malicious.status == CaseStatus.NEW
+
+    read = await triage.recompute(benign.id)
+    assert read.engine_verdict == CaseVerdict.BENIGN
+    assert read.auto_closed is True
+    await session.refresh(benign)
+    assert benign.status == CaseStatus.CLOSED
+    assert benign.verdict == CaseVerdict.BENIGN
+    closed = await session.scalars(
+        sa.select(CaseEvent).where(
+            CaseEvent.case_id == benign.id, CaseEvent.type == CaseEventType.CASE_CLOSED
+        )
+    )
+    assert len(closed.all()) == 1
+
+
+async def test_analyst_verdict_is_not_overwritten(
+    session: AsyncSession,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=0)
+            ]
+        )
+    )
+    case = await _case(cases)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    await triage.add_observation(
+        hypothesis.id, _observation("$.a", is_smoking_gun=True)
+    )
+    await triage.recompute(case.id)
+    await session.refresh(case)
+
+    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.FALSE_POSITIVE))
+    await triage.add_observation(
+        hypothesis.id,
+        _observation(
+            "$.b",
+            direction=ObservationDirection.SUPPORTS_BENIGN,
+            is_exculpatory=True,
+            tactic=MitreTactic.DISCOVERY,
+        ),
+    )
+    read = await triage.recompute(case.id)
+
+    assert read.engine_verdict != CaseVerdict.TRUE_POSITIVE
+    assert read.auto_closed is False
+    await session.refresh(case)
+    assert case.verdict == CaseVerdict.FALSE_POSITIVE
+    assert case.status == CaseStatus.NEW
+    assert len(await _verdict_events(session, case.id)) == 2
+
+
+async def test_recompute_needs_case_update_scope(
+    session: AsyncSession, svc_role: Role, cases: CasesService
+) -> None:
+    case = await _case(cases)
+    reader = svc_role.model_copy(update={"scopes": frozenset({"case:read"})})
+    service = CaseTriageService(session=session, role=reader)
+
+    assert await service.list_hypotheses(case.id) == []
+    with pytest.raises(ScopeDeniedError):
+        await service.recompute(case.id)
+    with pytest.raises(ScopeDeniedError):
+        await service.create_hypothesis(
+            case.id, _hypothesis(), source=HypothesisSource.ANALYST
+        )
+
+
+# === Past hypotheses ===
+
+
+async def test_search_past_hypotheses_by_entity_text_and_time(
+    session: AsyncSession,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    current = await _case(cases)
+    old_case = await _case(cases)
+    recent_case = await _case(cases)
+    own = await triage.create_hypothesis(
+        current.id,
+        _hypothesis("Beaconing from 10.9.8.7"),
+        source=HypothesisSource.AGENT,
+    )
+    old = await triage.create_hypothesis(
+        old_case.id,
+        _hypothesis("Beaconing from 10.9.8.7", statement="host: db-01"),
+        source=HypothesisSource.AGENT,
+    )
+    recent = await triage.create_hypothesis(
+        recent_case.id,
+        _hypothesis("Password spraying against the VPN gateway"),
+        source=HypothesisSource.AGENT,
+    )
+    now = datetime.now(UTC)
+    await session.execute(
+        sa.update(CaseHypothesis)
+        .where(CaseHypothesis.id == old.id)
+        .values(created_at=now - timedelta(days=90))
+    )
+    await session.commit()
+
+    by_entity = await triage.search_past_hypotheses(
+        entities=[" 10.9.8.7 ", "DB-01", "unrelated"], exclude_case_id=current.id
+    )
+    assert [hit.hypothesis.id for hit in by_entity] == [old.id]
+    assert by_entity[0].matched_entities == ["10.9.8.7", "db-01"]
+    assert by_entity[0].case_id == old_case.id
+    assert by_entity[0].case_short_id == old_case.short_id
+    assert by_entity[0].analyst_overrode_verdict is False
+
+    included = await triage.search_past_hypotheses(entities=["10.9.8.7"])
+    assert {hit.hypothesis.id for hit in included} == {own.id, old.id}
+
+    by_text = await triage.search_past_hypotheses(query="password spraying")
+    assert [hit.hypothesis.id for hit in by_text] == [recent.id]
+
+    either = await triage.search_past_hypotheses(
+        entities=["10.9.8.7"], query="vpn", exclude_case_id=current.id
+    )
+    assert [hit.hypothesis.id for hit in either] == [recent.id, old.id]
+
+    since = await triage.search_past_hypotheses(
+        entities=["10.9.8.7"],
+        query="vpn",
+        since=now - timedelta(days=30),
+        exclude_case_id=current.id,
+    )
+    assert [hit.hypothesis.id for hit in since] == [recent.id]
+    until = await triage.search_past_hypotheses(
+        entities=["10.9.8.7"],
+        query="vpn",
+        until=now - timedelta(days=30),
+        exclude_case_id=current.id,
+    )
+    assert [hit.hypothesis.id for hit in until] == [old.id]
+
+    assert await triage.search_past_hypotheses() == []
+    assert (
+        len(await triage.search_past_hypotheses(query="vpn OR beaconing", limit=1)) == 1
+    )
+
+
+async def test_search_reports_an_analyst_override(
+    session: AsyncSession, cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    await triage.create_hypothesis(
+        case.id, _hypothesis("Exfiltration to 10.4.4.4"), source=HypothesisSource.AGENT
+    )
+    await triage.recompute(case.id)
+    await session.refresh(case)
+    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.TRUE_POSITIVE))
+
+    hits = await triage.search_past_hypotheses(entities=["10.4.4.4"])
+
+    assert hits[0].analyst_overrode_verdict is True
+    assert hits[0].case_verdict == CaseVerdict.TRUE_POSITIVE
+
+
+# === Funnel and evals ===
+
+
+async def _scored(
+    cases: CasesService,
+    triage: CaseTriageService,
+    *,
+    malicious: bool | None,
+    final: CaseVerdict | None = None,
+    close: bool = False,
+    severity: CaseSeverity = CaseSeverity.MEDIUM,
+) -> Case:
+    """A case the engine scored, then optionally overridden and closed by an analyst."""
+    case = await _case(cases, severity=severity)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    if malicious is True:
+        await triage.add_observation(
+            hypothesis.id, _observation("$.a", is_smoking_gun=True)
+        )
+    elif malicious is False:
+        await triage.add_observation(
+            hypothesis.id,
+            _observation(
+                "$.a",
+                direction=ObservationDirection.SUPPORTS_BENIGN,
+                is_exculpatory=True,
+            ),
+        )
+    await triage.recompute(case.id)
+    await cases.session.refresh(case)
+    if final is not None:
+        await cases.update_case(case, CaseUpdate(verdict=final))
+    if close:
+        await cases.update_case(case, CaseUpdate(status=CaseStatus.CLOSED))
+    return case
+
+
+async def test_funnel_and_eval_metrics(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    empty = await metrics.get_eval_metrics()
+    assert empty.triaged == 0
+    assert empty.accuracy_bps is None
+    assert empty.precision_bps is None
+    assert empty.recall_bps is None
+    assert empty.override_rate_bps is None
+    assert empty.auto_close_rate_bps is None
+    assert empty.mean_confidence_bps is None
+
+    untriaged = await _case(cases)
+    confirmed = await _scored(cases, triage, malicious=True, close=True)
+    false_alarm = await _scored(
+        cases, triage, malicious=True, final=CaseVerdict.FALSE_POSITIVE
+    )
+    missed = await _scored(
+        cases, triage, malicious=False, final=CaseVerdict.TRUE_POSITIVE
+    )
+    undecided = await _scored(cases, triage, malicious=None, severity=CaseSeverity.HIGH)
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9000)
+            ]
+        )
+    )
+    auto_closed = await _scored(cases, triage, malicious=False)
+
+    funnel = await metrics.get_funnel()
+    assert funnel.model_dump() == {
+        "cases": 6,
+        "verdict_by_agent": 3,
+        "auto_closed": 1,
+        "needs_review": 1,
+        "overridden": 2,
+    }
+
+    evals = await metrics.get_eval_metrics()
+    assert evals.triaged == 5
+    assert evals.reviewed == 3
+    assert evals.overridden == 2
+    assert evals.accuracy_bps == 3333
+    assert evals.precision_bps == 5000
+    assert evals.recall_bps == 5000
+    assert evals.override_rate_bps == 4000
+    assert evals.auto_close_rate_bps == 2000
+    assert evals.mean_confidence_bps is not None
+
+    page = await metrics.list_eval_rows(PageParams(limit=2))
+    assert [row.case_id for row in page.items] == [auto_closed.id, undecided.id]
+    assert page.next_cursor is not None
+    rest = await metrics.list_eval_rows(PageParams(limit=10, cursor=page.next_cursor))
+    assert [row.case_id for row in rest.items] == [
+        missed.id,
+        false_alarm.id,
+        confirmed.id,
+    ]
+    assert untriaged.id not in {row.case_id for row in (*page.items, *rest.items)}
+    row = rest.items[0]
+    assert row.engine_verdict == CaseVerdict.BENIGN
+    assert row.final_verdict == CaseVerdict.TRUE_POSITIVE
+    assert row.overridden is True
+    assert row.overridden_by == svc_role.user_id
+    assert row.overridden_at is not None
+    assert row.hypothesis_count == 1
+    assert row.observation_count == 1
+    assert rest.items[2].overridden is False
+    assert page.items[0].auto_closed is True
+
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    assert (await metrics.get_funnel(start=tomorrow)).cases == 0
+    assert (await metrics.get_eval_metrics(end=tomorrow)).triaged == 5
+    later = await metrics.list_eval_rows(PageParams(limit=10), start=tomorrow)
+    assert later.items == []
+
+    observations = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CaseObservation)
+        .where(CaseObservation.workspace_id == svc_role.workspace_id)
+    )
+    assert observations == 4
+
+
+async def test_verdict_set_before_triage_is_not_an_override(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    case = await _case(cases)
+    await cases.update_case(case, CaseUpdate(verdict=CaseVerdict.BENIGN))
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+
+    # The engine agrees, so it records no verdict change of its own.
+    await triage.recompute(case.id)
+    assert len(await _verdict_events(session, case.id)) == 1
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    assert (await metrics.get_funnel()).overridden == 0
+
+    await triage.add_observation(
+        hypothesis.id, _observation("$.a", is_smoking_gun=True)
+    )
+    await triage.recompute(case.id)
+
+    await session.refresh(case)
+    assert case.verdict == CaseVerdict.TRUE_POSITIVE

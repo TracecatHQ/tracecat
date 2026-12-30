@@ -1,0 +1,159 @@
+"""REST routes for agentic case triage."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, status
+
+from tracecat import config
+from tracecat.auth.dependencies import WorkspaceActorRouteRole
+from tracecat.authz.controls import require_scope
+from tracecat.db.dependencies import AsyncDBSession
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.pagination import Page, PageParams, PaginationError
+from tracecat.triage.enums import HypothesisSource, TriageTrigger
+from tracecat.triage.metrics import TriageMetricsService
+from tracecat.triage.schemas import (
+    CaseTriageRead,
+    CaseTriageSettingsRead,
+    CaseTriageSettingsUpdate,
+    HypothesisCreate,
+    HypothesisRead,
+    TriageEvalMetricsRead,
+    TriageEvalRowRead,
+    TriageFunnelRead,
+)
+from tracecat.triage.service import CaseTriageService, CaseTriageSettingsService
+
+router = APIRouter(tags=["case-triage"])
+
+StartQuery = Annotated[
+    datetime | None, Query(description="Only cases created at or after this time.")
+]
+EndQuery = Annotated[
+    datetime | None, Query(description="Only cases created before this time.")
+]
+
+
+@router.get("/case-triage/settings")
+@require_scope("workspace:read")
+async def get_case_triage_settings(
+    *, role: WorkspaceActorRouteRole, session: AsyncDBSession
+) -> CaseTriageSettingsRead:
+    """Get the workspace's case triage settings, or the defaults if none are saved."""
+    return await CaseTriageSettingsService(session, role=role).get_settings()
+
+
+@router.patch("/case-triage/settings")
+@require_scope("workspace:update")
+async def update_case_triage_settings(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    params: CaseTriageSettingsUpdate,
+) -> CaseTriageSettingsRead:
+    """Update the workspace's case triage settings."""
+    try:
+        return await CaseTriageSettingsService(session, role=role).update_settings(
+            params
+        )
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from e
+
+
+@router.get("/case-triage/funnel")
+@require_scope("case:read")
+async def get_case_triage_funnel(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    start: StartQuery = None,
+    end: EndQuery = None,
+) -> TriageFunnelRead:
+    """Count the cases created in a time range at each stage of triage."""
+    return await TriageMetricsService(session, role=role).get_funnel(
+        start=start, end=end
+    )
+
+
+@router.get("/case-triage/evals/metrics")
+@require_scope("case:read")
+async def get_case_triage_eval_metrics(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    start: StartQuery = None,
+    end: EndQuery = None,
+) -> TriageEvalMetricsRead:
+    """Score the engine's verdicts against the analysts' final verdicts."""
+    return await TriageMetricsService(session, role=role).get_eval_metrics(
+        start=start, end=end
+    )
+
+
+@router.get("/case-triage/evals")
+@require_scope("case:read")
+async def list_case_triage_evals(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    limit: Annotated[
+        int,
+        Query(ge=config.TRACECAT__LIMIT_MIN, le=config.TRACECAT__LIMIT_CURSOR_MAX),
+    ] = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: Annotated[str | None, Query()] = None,
+    start: StartQuery = None,
+    end: EndQuery = None,
+) -> Page[TriageEvalRowRead]:
+    """List scored cases, newest first, with the engine and final verdicts."""
+    try:
+        return await TriageMetricsService(session, role=role).list_eval_rows(
+            PageParams(limit=limit, cursor=cursor), start=start, end=end
+        )
+    except PaginationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=e.detail or str(e)
+        ) from e
+
+
+@router.get("/cases/{case_id}/triage")
+@require_scope("case:read")
+async def get_case_triage(
+    *, role: WorkspaceActorRouteRole, session: AsyncDBSession, case_id: uuid.UUID
+) -> CaseTriageRead | None:
+    """Get a case's triage state and hypotheses; null if it was never queued for triage."""
+    try:
+        return await CaseTriageService(session, role=role).get_triage(case_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+
+
+@router.post("/cases/{case_id}/hypotheses", status_code=status.HTTP_201_CREATED)
+@require_scope("case:update")
+async def create_case_hypothesis(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    case_id: uuid.UUID,
+    params: HypothesisCreate,
+) -> HypothesisRead:
+    """Add an analyst's hypothesis to a case and queue a new triage run."""
+    try:
+        return await CaseTriageService(session, role=role).create_hypothesis(
+            case_id,
+            params,
+            source=HypothesisSource.ANALYST,
+            created_by=role.user_id,
+            enqueue_trigger=TriageTrigger.ANALYST_HYPOTHESIS,
+        )
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from e

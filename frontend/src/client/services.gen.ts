@@ -630,6 +630,20 @@ import type {
   CaseTagsListCaseTagsResponse,
   CaseTagsUpdateCaseTagData,
   CaseTagsUpdateCaseTagResponse,
+  CaseTriageCreateCaseHypothesisData,
+  CaseTriageCreateCaseHypothesisResponse,
+  CaseTriageGetCaseTriageData,
+  CaseTriageGetCaseTriageEvalMetricsData,
+  CaseTriageGetCaseTriageEvalMetricsResponse,
+  CaseTriageGetCaseTriageFunnelData,
+  CaseTriageGetCaseTriageFunnelResponse,
+  CaseTriageGetCaseTriageResponse,
+  CaseTriageGetCaseTriageSettingsData,
+  CaseTriageGetCaseTriageSettingsResponse,
+  CaseTriageListCaseTriageEvalsData,
+  CaseTriageListCaseTriageEvalsResponse,
+  CaseTriageUpdateCaseTriageSettingsData,
+  CaseTriageUpdateCaseTriageSettingsResponse,
   CaseViewsCreateCaseViewData,
   CaseViewsCreateCaseViewResponse,
   CaseViewsDeleteCaseViewData,
@@ -8892,6 +8906,199 @@ export const caseTagsDeleteCaseTag = (
       tag_id: data.tagId,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage Settings
+ * Get the workspace's case triage settings, or the defaults if none are saved.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns CaseTriageSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageSettings = (
+  data: CaseTriageGetCaseTriageSettingsData
+): CancelablePromise<CaseTriageGetCaseTriageSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/settings",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case Triage Settings
+ * Update the workspace's case triage settings.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTriageSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageUpdateCaseTriageSettings = (
+  data: CaseTriageUpdateCaseTriageSettingsData
+): CancelablePromise<CaseTriageUpdateCaseTriageSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/case-triage/settings",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage Funnel
+ * Count the cases created in a time range at each stage of triage.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.start Only cases created at or after this time.
+ * @param data.end Only cases created before this time.
+ * @returns TriageFunnelRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageFunnel = (
+  data: CaseTriageGetCaseTriageFunnelData
+): CancelablePromise<CaseTriageGetCaseTriageFunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/funnel",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      start: data.start,
+      end: data.end,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage Eval Metrics
+ * Score the engine's verdicts against the analysts' final verdicts.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.start Only cases created at or after this time.
+ * @param data.end Only cases created before this time.
+ * @returns TriageEvalMetricsRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageEvalMetrics = (
+  data: CaseTriageGetCaseTriageEvalMetricsData
+): CancelablePromise<CaseTriageGetCaseTriageEvalMetricsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/evals/metrics",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      start: data.start,
+      end: data.end,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Case Triage Evals
+ * List scored cases, newest first, with the engine and final verdicts.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.start Only cases created at or after this time.
+ * @param data.end Only cases created before this time.
+ * @returns Page_TriageEvalRowRead_ Successful Response
+ * @throws ApiError
+ */
+export const caseTriageListCaseTriageEvals = (
+  data: CaseTriageListCaseTriageEvalsData
+): CancelablePromise<CaseTriageListCaseTriageEvalsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/evals",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      start: data.start,
+      end: data.end,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage
+ * Get a case's triage state and hypotheses; null if it was never queued for triage.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriage = (
+  data: CaseTriageGetCaseTriageData
+): CancelablePromise<CaseTriageGetCaseTriageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/triage",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Hypothesis
+ * Add an analyst's hypothesis to a case and queue a new triage run.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns HypothesisRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageCreateCaseHypothesis = (
+  data: CaseTriageCreateCaseHypothesisData
+): CancelablePromise<CaseTriageCreateCaseHypothesisResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/hypotheses",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

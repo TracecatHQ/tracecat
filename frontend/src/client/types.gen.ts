@@ -2547,6 +2547,14 @@ export type AuthDiscoverResponse = {
 export type AuthDiscoveryMethod = "basic" | "oidc" | "saml"
 
 /**
+ * Close the case when the engine verdict matches at this confidence or higher.
+ */
+export type AutoCloseRule = {
+  verdict: CaseVerdict
+  min_confidence_bps: Bps
+}
+
+/**
  * Workspace-scoped AWS AssumeRole details shown in the credentials UI.
  */
 export type AwsAssumeRoleAccessRead = {
@@ -2930,6 +2938,8 @@ export type BooleanApprovalDecision = {
     [key: string]: unknown
   }
 }
+
+export type Bps = number
 
 /**
  * Effective branding for an organization, safe to show before sign-in.
@@ -5140,6 +5150,45 @@ export type CaseTransferError = {
   detail: string
 }
 
+export type CaseTriageRead = {
+  case_id: string
+  status: TriageStatus
+  trigger: TriageTrigger
+  run_count: number
+  agent_preset_id: string | null
+  agent_session_id: string | null
+  prior_bps: Bps | null
+  posterior_bps: Bps | null
+  confidence_bps: Bps | null
+  engine_verdict: CaseVerdict | null
+  engine_version: string | null
+  auto_closed: boolean
+  error: string | null
+  started_at: string | null
+  completed_at: string | null
+  hypotheses?: Array<HypothesisRead>
+}
+
+export type CaseTriageSettingsRead = {
+  agent_preset_id?: string | null
+  require_payload?: boolean
+  retriage_on_payload_change?: boolean
+  severity_priors_bps: {
+    [key: string]: Bps
+  }
+  auto_close_rules?: Array<AutoCloseRule>
+}
+
+export type CaseTriageSettingsUpdate = {
+  agent_preset_id?: string | null
+  require_payload?: boolean | null
+  retriage_on_payload_change?: boolean | null
+  severity_priors_bps?: {
+    [key: string]: Bps
+  } | null
+  auto_close_rules?: Array<AutoCloseRule> | null
+}
+
 export type CaseTriggerConfig = {
   status?: "online" | "offline"
   event_types?: Array<CaseEventType>
@@ -6048,6 +6097,16 @@ export type ChatReadVercel = {
    */
   messages?: Array<UIMessage>
 }
+
+export type Citation = {
+  type: CitationType
+  ref: string
+}
+
+/**
+ * Where the evidence behind an observation lives.
+ */
+export type CitationType = "payload_path" | "linked_row" | "query_result"
 
 /**
  * Event for when a case is closed.
@@ -8384,6 +8443,20 @@ export type EventSourceUpdate = {
 }
 
 /**
+ * Strength of a card or observation.
+ *
+ * The five Sigma rule levels, which map one-to-one onto the OCSF severity
+ * values ``CaseSeverity`` already uses. Unknown, fatal and other are not
+ * valid evidence levels.
+ */
+export type EvidenceLevel =
+  | "informational"
+  | "low"
+  | "medium"
+  | "high"
+  | "critical"
+
+/**
  * Workflow execution context with typed fields.
  *
  * ACTIONS and TRIGGER are always present. Other fields are optional since
@@ -9673,6 +9746,51 @@ export type HeaderPatch = {
 export type HealthResponse = {
   status: string
 }
+
+/**
+ * Body for an analyst-written hypothesis. Creating one re-runs triage.
+ */
+export type HypothesisCreate = {
+  title: string
+  statement?: string
+  kind: HypothesisKind
+  parent_id?: string | null
+  card_id?: string | null
+  mitre_tactic?: MitreTactic | null
+  mitre_technique?: MitreTechnique | null
+}
+
+/**
+ * Which side of the verdict a hypothesis argues for.
+ */
+export type HypothesisKind = "malicious" | "benign"
+
+export type HypothesisRead = {
+  id: string
+  case_id: string
+  parent_id: string | null
+  card_id: string | null
+  depth: number
+  title: string
+  statement: string
+  kind: HypothesisKind
+  status: HypothesisStatus
+  source: HypothesisSource
+  mitre_tactic: MitreTactic | null
+  mitre_technique: string | null
+  entities: Array<string>
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  observations?: Array<ObservationRead>
+}
+
+/**
+ * Who authored a hypothesis.
+ */
+export type HypothesisSource = "agent" | "analyst"
+
+export type HypothesisStatus = "open" | "supported" | "refuted" | "inconclusive"
 
 /**
  * A named group of allowed IP addresses or CIDR ranges.
@@ -11139,6 +11257,27 @@ export type MfaStatusRead = {
   step_up_expires_at?: string | null
 }
 
+/**
+ * The 14 MITRE ATT&CK Enterprise tactics, by Sigma tag name.
+ */
+export type MitreTactic =
+  | "reconnaissance"
+  | "resource_development"
+  | "initial_access"
+  | "execution"
+  | "persistence"
+  | "privilege_escalation"
+  | "defense_evasion"
+  | "credential_access"
+  | "discovery"
+  | "lateral_movement"
+  | "collection"
+  | "command_and_control"
+  | "exfiltration"
+  | "impact"
+
+export type MitreTechnique = string
+
 export type ModelConfig = {
   /**
    * The name of the model. This is used to identify the model in the system.
@@ -11501,6 +11640,28 @@ export type ObjectStorageTriggerConfigRead = {
    * The event source's display name
    */
   source_name: string
+}
+
+/**
+ * Whether an observation raises or lowers the odds of a malicious verdict.
+ */
+export type ObservationDirection = "supports_malicious" | "supports_benign"
+
+export type ObservationRead = {
+  id: string
+  hypothesis_id: string
+  tag: string
+  summary: string
+  mitre_tactic: MitreTactic
+  mitre_technique: string | null
+  direction: ObservationDirection
+  level: EvidenceLevel
+  is_smoking_gun: boolean
+  is_exculpatory: boolean
+  citation: Citation
+  cited: boolean
+  counted?: boolean
+  created_at: string
 }
 
 /**
@@ -12094,6 +12255,18 @@ export type Page_SecretStoreRead_ = {
 
 export type Page_SyncOperationRead_ = {
   items: Array<SyncOperationRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_TriageEvalRowRead_ = {
+  items: Array<TriageEvalRowRead>
   /**
    * Next-page cursor
    */
@@ -17666,6 +17839,67 @@ export type TransferStatus =
   | "undone"
   | "expired"
 
+/**
+ * Agent verdict against the analyst's final verdict.
+ *
+ * Ratios are basis points and null when their denominator is zero. An
+ * engine verdict nobody overrode counts as analyst-confirmed only once the
+ * case is closed.
+ */
+export type TriageEvalMetricsRead = {
+  triaged: number
+  reviewed: number
+  overridden: number
+  accuracy_bps: Bps | null
+  precision_bps: Bps | null
+  recall_bps: Bps | null
+  override_rate_bps: Bps | null
+  auto_close_rate_bps: Bps | null
+  mean_confidence_bps: Bps | null
+}
+
+export type TriageEvalRowRead = {
+  case_id: string
+  case_short_id: string
+  case_summary: string
+  severity: CaseSeverity
+  case_status: CaseStatus
+  engine_verdict: CaseVerdict | null
+  confidence_bps: Bps | null
+  final_verdict: CaseVerdict | null
+  overridden: boolean
+  overridden_by: string | null
+  overridden_at: string | null
+  auto_closed: boolean
+  hypothesis_count: number
+  observation_count: number
+  completed_at: string | null
+}
+
+/**
+ * Counts for the triage funnel on the cases page, over one time range.
+ */
+export type TriageFunnelRead = {
+  cases: number
+  verdict_by_agent: number
+  auto_closed: number
+  needs_review: number
+  overridden: number
+}
+
+/**
+ * Lifecycle of the triage run for one case.
+ */
+export type TriageStatus = "pending" | "running" | "completed" | "failed"
+
+/**
+ * What started a triage run.
+ */
+export type TriageTrigger =
+  | "case_created"
+  | "payload_changed"
+  | "analyst_hypothesis"
+
 export type Trigger = {
   type: "schedule" | "webhook"
   ref: string
@@ -23084,6 +23318,78 @@ export type CaseTagsDeleteCaseTagData = {
 }
 
 export type CaseTagsDeleteCaseTagResponse = void
+
+export type CaseTriageGetCaseTriageSettingsData = {
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageSettingsResponse = CaseTriageSettingsRead
+
+export type CaseTriageUpdateCaseTriageSettingsData = {
+  requestBody: CaseTriageSettingsUpdate
+  workspaceId: string
+}
+
+export type CaseTriageUpdateCaseTriageSettingsResponse = CaseTriageSettingsRead
+
+export type CaseTriageGetCaseTriageFunnelData = {
+  /**
+   * Only cases created before this time.
+   */
+  end?: string | null
+  /**
+   * Only cases created at or after this time.
+   */
+  start?: string | null
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageFunnelResponse = TriageFunnelRead
+
+export type CaseTriageGetCaseTriageEvalMetricsData = {
+  /**
+   * Only cases created before this time.
+   */
+  end?: string | null
+  /**
+   * Only cases created at or after this time.
+   */
+  start?: string | null
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageEvalMetricsResponse = TriageEvalMetricsRead
+
+export type CaseTriageListCaseTriageEvalsData = {
+  cursor?: string | null
+  /**
+   * Only cases created before this time.
+   */
+  end?: string | null
+  limit?: number
+  /**
+   * Only cases created at or after this time.
+   */
+  start?: string | null
+  workspaceId: string
+}
+
+export type CaseTriageListCaseTriageEvalsResponse = Page_TriageEvalRowRead_
+
+export type CaseTriageGetCaseTriageData = {
+  caseId: string
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageResponse = CaseTriageRead | null
+
+export type CaseTriageCreateCaseHypothesisData = {
+  caseId: string
+  requestBody: HypothesisCreate
+  workspaceId: string
+}
+
+export type CaseTriageCreateCaseHypothesisResponse = HypothesisRead
 
 export type CaseViewsListCaseViewsData = {
   /**
@@ -31603,6 +31909,109 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/settings": {
+    get: {
+      req: CaseTriageGetCaseTriageSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriageSettingsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseTriageUpdateCaseTriageSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriageSettingsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/funnel": {
+    get: {
+      req: CaseTriageGetCaseTriageFunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriageFunnelRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/evals/metrics": {
+    get: {
+      req: CaseTriageGetCaseTriageEvalMetricsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriageEvalMetricsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/evals": {
+    get: {
+      req: CaseTriageListCaseTriageEvalsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_TriageEvalRowRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/{case_id}/triage": {
+    get: {
+      req: CaseTriageGetCaseTriageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriageRead | null
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/{case_id}/hypotheses": {
+    post: {
+      req: CaseTriageCreateCaseHypothesisData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: HypothesisRead
         /**
          * Validation Error
          */

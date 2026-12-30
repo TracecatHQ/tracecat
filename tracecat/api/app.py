@@ -309,6 +309,7 @@ from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.router import router as table_folders_router
 from tracecat.tables.router import router as tables_router
 from tracecat.tags.router import router as tags_router
+from tracecat.triage.router import router as case_triage_router
 from tracecat.triggers.exceptions import TriggerError, trigger_error_handler
 from tracecat.triggers.ingest.aws_sns.router import router as trigger_ingest_router
 from tracecat.triggers.router import event_sources_router, triggers_router
@@ -1257,6 +1258,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, cases_router)
     _include_workspace_scoped_router(app, case_versions_router)
     _include_workspace_scoped_router(app, case_rows_router)
+    _include_workspace_scoped_router(app, case_triage_router)
     _include_workspace_scoped_router(app, case_linked_cases_router)
     _include_workspace_scoped_router(app, case_fields_router)
     _include_workspace_scoped_router(app, case_tags_router)
