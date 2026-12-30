@@ -6,6 +6,8 @@ import asyncio
 import logging
 import sys
 import time
+import uuid
+from collections.abc import Sequence
 from typing import Any
 
 import mcp.types as mt
@@ -20,17 +22,30 @@ from fastmcp.server.middleware.rate_limiting import (
     RateLimitingMiddleware,
 )
 from fastmcp.tools import ToolResult
+from fastmcp.tools.base import Tool
 
+from tracecat import config
 from tracecat.contexts import ctx_request_audit
+from tracecat.db.engine import get_async_session_auth_context_manager
 from tracecat.logger import logger
 from tracecat.mcp.access.service import record_mcp_client_connection
-from tracecat.mcp.auth import get_email_claim, get_token_identity
+from tracecat.mcp.auth import (
+    get_email_claim,
+    get_token_identity,
+    list_workspaces_for_request,
+)
 from tracecat.mcp.config import (
     TRACECAT_MCP__MAX_INPUT_SIZE_BYTES,
     TRACECAT_MCP__TOOL_TIMEOUT_SECONDS,
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_CLIENT_ID_PREFIX
 from tracecat.middleware.request import build_request_audit_context
+from tracecat.tiers import defaults as tier_defaults
+from tracecat.tiers.access import get_org_enabled_entitlements
+from tracecat.tiers.enums import Entitlement
+from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
+
+MCP_TOOL_ENTITLEMENT_META_KEY = "entitlement"
 
 
 class MCPErrorHandlingMiddleware(ErrorHandlingMiddleware):
@@ -302,3 +317,131 @@ class MCPRateLimitingMiddleware(RateLimitingMiddleware):
             )
             raise RateLimitError(f"Rate limit exceeded for client: {client_id}")
         return await call_next(context)
+
+
+def _extract_tool_entitlement(tool: Tool) -> tuple[bool, Entitlement | None]:
+    """Return ``(declared, entitlement)`` from ``tool.meta``.
+
+    Tools without ``MCP_TOOL_ENTITLEMENT_META_KEY`` (or with ``None``) return
+    ``(False, None)`` and pass through untouched. Any non-null value that is
+    not a valid ``Entitlement`` returns ``(True, None)`` so the middleware
+    fails closed and hides the tool.
+    """
+    meta = tool.meta
+    if not meta or MCP_TOOL_ENTITLEMENT_META_KEY not in meta:
+        return False, None
+    raw = meta[MCP_TOOL_ENTITLEMENT_META_KEY]
+    if raw is None:
+        return False, None
+    if isinstance(raw, Entitlement):
+        return True, raw
+    if isinstance(raw, str):
+        try:
+            return True, Entitlement(raw)
+        except ValueError:
+            pass
+    logger.warning(
+        "Hiding MCP tool with unrecognized entitlement metadata",
+        tool=tool.name,
+        entitlement_type=type(raw).__name__,
+    )
+    return True, None
+
+
+async def _resolve_caller_entitlements(required: set[str]) -> frozenset[str]:
+    """Resolve the union of enabled entitlements across the caller's organizations.
+
+    Performs at most one entitlement lookup per unique accessible organization
+    and fails closed (returns an empty set) on missing caller context or any
+    lookup failure.
+    """
+    if not config.TRACECAT__EE_MULTI_TENANT:
+        return frozenset(
+            entitlement.value
+            for entitlement in Entitlement
+            if bool(
+                getattr(tier_defaults.DEFAULT_ENTITLEMENTS, entitlement.value, False)
+            )
+        )
+
+    try:
+        workspaces = await list_workspaces_for_request()
+    except Exception as exc:
+        logger.warning(
+            "Hiding entitlement-gated MCP tools: caller workspace lookup failed",
+            error_type=type(exc).__name__,
+        )
+        return frozenset()
+
+    org_ids: list[uuid.UUID] = []
+    seen_org_ids: set[uuid.UUID] = set()
+    for workspace in workspaces:
+        raw_org_id = workspace.get("org_id")
+        if not isinstance(raw_org_id, str):
+            continue
+        try:
+            parsed_org_id = uuid.UUID(raw_org_id)
+        except ValueError:
+            continue
+        if parsed_org_id not in seen_org_ids:
+            seen_org_ids.add(parsed_org_id)
+            org_ids.append(parsed_org_id)
+
+    if not org_ids:
+        return frozenset()
+
+    enabled: set[str] = set()
+    try:
+        async with get_async_session_auth_context_manager() as auth_session:
+            for org_id in org_ids:
+                try:
+                    org_entitlements = await get_org_enabled_entitlements(
+                        auth_session, org_id
+                    )
+                except DefaultTierNotConfiguredError:
+                    continue
+                enabled.update(org_entitlements)
+                if required.issubset(enabled):
+                    break
+    except Exception as exc:
+        logger.warning(
+            "Hiding entitlement-gated MCP tools: entitlement lookup failed",
+            error_type=type(exc).__name__,
+        )
+        return frozenset()
+
+    return frozenset(enabled)
+
+
+class MCPEntitlementListMiddleware(Middleware):
+    """Hide tools carrying entitlement metadata when no accessible org has it.
+
+    Only tools that declare ``meta[MCP_TOOL_ENTITLEMENT_META_KEY]`` are
+    filtered; undeclared tools remain unchanged in count and order. Direct
+    ``tools/call`` enforcement is unchanged.
+    """
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        tools = await call_next(context)
+        declared = [(tool, *_extract_tool_entitlement(tool)) for tool in tools]
+        if not any(has_decl for _, has_decl, _ in declared):
+            return tools
+
+        required = {
+            entitlement.value
+            for _, has_decl, entitlement in declared
+            if has_decl and entitlement is not None
+        }
+        caller_entitlements = (
+            await _resolve_caller_entitlements(required) if required else frozenset()
+        )
+        return [
+            tool
+            for tool, has_decl, entitlement in declared
+            if not has_decl
+            or (entitlement is not None and entitlement.value in caller_entitlements)
+        ]

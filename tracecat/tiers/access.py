@@ -101,6 +101,26 @@ async def _get_org_entitlements(org_id: OrganizationID) -> frozenset[str]:
         return await _resolve_org_entitlements(auth_session, org_id)
 
 
+async def get_org_enabled_entitlements(
+    session: SupportsExecute,
+    org_id: OrganizationID,
+) -> frozenset[str]:
+    """Return all enabled entitlement keys for an organization (live DB read).
+
+    In single-tenant mode, returns the static defaults enabled in
+    ``tier_defaults.DEFAULT_ENTITLEMENTS`` without querying the database.
+    """
+    if not config.TRACECAT__EE_MULTI_TENANT:
+        return frozenset(
+            entitlement.value
+            for entitlement in Entitlement
+            if bool(
+                getattr(tier_defaults.DEFAULT_ENTITLEMENTS, entitlement.value, False)
+            )
+        )
+    return await _resolve_org_entitlements(session, org_id)
+
+
 async def is_org_entitled(
     session: SupportsExecute,
     org_id: OrganizationID,

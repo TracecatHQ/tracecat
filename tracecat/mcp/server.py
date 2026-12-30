@@ -316,6 +316,7 @@ from tracecat.mcp.extensions import load_mcp_extensions
 from tracecat.mcp.json_patch import apply_json_patch_operations
 from tracecat.mcp.middleware import (
     MCPClientConnectionMiddleware,
+    MCPEntitlementListMiddleware,
     MCPErrorHandlingMiddleware,
     MCPInputSizeLimitMiddleware,
     MCPLoggingMiddleware,
@@ -2594,6 +2595,7 @@ mcp.add_middleware(MCPTimeoutMiddleware())
 mcp.add_middleware(
     MCPErrorHandlingMiddleware(include_traceback=False, transform_errors=True)
 )
+mcp.add_middleware(MCPEntitlementListMiddleware())
 mcp.add_middleware(
     MCPLoggingMiddleware(methods=["tools/call"], include_payload_length=True)
 )

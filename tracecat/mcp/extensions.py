@@ -25,7 +25,10 @@ Guarantees and trust boundary:
     tools) and enforce scopes via ``resolve_workspace_tool_role``,
     ``tracecat.authz.controls.check_scopes``, or ``BaseService``
     ``@require_scope(...)``, converting ``ValueError`` / ``ScopeDeniedError``
-    into ``fastmcp.exceptions.ToolError``.
+    into ``fastmcp.exceptions.ToolError``. Tools that require an organization
+    entitlement may declare ``meta={MCP_TOOL_ENTITLEMENT_META_KEY: <value>}``
+    so ``MCPEntitlementListMiddleware`` hides them from ``tools/list`` when no
+    accessible organization holds that entitlement.
 """
 
 from __future__ import annotations
@@ -44,9 +47,17 @@ from tracecat.authz.controls import check_scopes
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.logger import logger
 from tracecat.mcp.auth import resolve_role_for_request
+from tracecat.mcp.middleware import MCP_TOOL_ENTITLEMENT_META_KEY
 
 MCP_EXTENSION_ENTRY_POINT_GROUP = "tracecat.mcp_extensions"
 _EXTENSION_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,49}")
+
+__all__ = [
+    "MCP_EXTENSION_ENTRY_POINT_GROUP",
+    "MCP_TOOL_ENTITLEMENT_META_KEY",
+    "load_mcp_extensions",
+    "resolve_workspace_tool_role",
+]
 
 
 async def resolve_workspace_tool_role(
