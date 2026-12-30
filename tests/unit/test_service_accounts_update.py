@@ -14,7 +14,10 @@ from tracecat.auth.types import Role
 from tracecat.authz.enums import ScopeSource
 from tracecat.db.models import Scope
 from tracecat.exceptions import TracecatAuthorizationError
-from tracecat.service_accounts.service import OrganizationServiceAccountService
+from tracecat.service_accounts.service import (
+    OrganizationServiceAccountService,
+    WorkspaceServiceAccountService,
+)
 from tracecat.tiers import defaults as tier_defaults
 
 
@@ -91,6 +94,7 @@ async def test_issue_api_key_locks_service_account_before_rotation(
         id=service_account_id,
         disabled_at=None,
         api_keys=[active_key],
+        scopes=[],
     )
     refreshed_service_account = SimpleNamespace(
         id=service_account_id,
@@ -279,3 +283,121 @@ async def test_service_account_ceiling_needs_both_sync_replacements(
         await service_accounts_service._ensure_role_can_assign_scopes(
             role, [scope("workspace_sync:sync"), scope("workspace_sync:push")]
         )
+
+
+def _scope(name: str) -> Scope:
+    resource, action = name.rsplit(":", 1)
+    return Scope(
+        id=uuid.uuid4(),
+        name=name,
+        resource=resource,
+        action=action,
+        source=ScopeSource.PLATFORM,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("service_cls", "update_scope"),
+    [
+        (OrganizationServiceAccountService, "org:service_account:update"),
+        (WorkspaceServiceAccountService, "workspace:service_account:update"),
+    ],
+)
+async def test_issue_api_key_requires_caller_to_hold_service_account_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    service_cls: type[OrganizationServiceAccountService]
+    | type[WorkspaceServiceAccountService],
+    update_scope: str,
+) -> None:
+    active_key = SimpleNamespace(
+        id=uuid.uuid4(),
+        created_at=datetime(2024, 1, 1, tzinfo=UTC),
+        revoked_at=None,
+        revoked_by=None,
+    )
+    service_account = SimpleNamespace(
+        id=uuid.uuid4(),
+        disabled_at=None,
+        api_keys=[active_key],
+        scopes=[_scope("case:read"), _scope("secret:read")],
+    )
+    service = service_cls(
+        cast(AsyncSession, _NoopSession()),
+        role=Role(
+            type="user",
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+            organization_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            scopes=frozenset({update_scope}),
+        ),
+    )
+    monkeypatch.setattr(
+        service, "get_service_account", AsyncMock(return_value=service_account)
+    )
+    create_api_key = AsyncMock(side_effect=AssertionError("no key may be created"))
+    monkeypatch.setattr(service, "_create_api_key", create_api_key)
+    monkeypatch.setattr(
+        service_accounts_service,
+        "compute_effective_scopes",
+        AsyncMock(return_value=frozenset({update_scope, "case:read"})),
+    )
+
+    with pytest.raises(
+        TracecatAuthorizationError,
+        match="Cannot assign service account scopes not held by the caller: secret:read",
+    ):
+        await service.issue_api_key(service_account.id, name="Rotated")
+
+    assert active_key.revoked_at is None
+    create_api_key.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("service_cls", "disable_scope"),
+    [
+        (OrganizationServiceAccountService, "org:service_account:disable"),
+        (WorkspaceServiceAccountService, "workspace:service_account:disable"),
+    ],
+)
+async def test_enable_service_account_requires_caller_to_hold_its_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    service_cls: type[OrganizationServiceAccountService]
+    | type[WorkspaceServiceAccountService],
+    disable_scope: str,
+) -> None:
+    disabled_at = datetime(2024, 1, 1, tzinfo=UTC)
+    service_account = SimpleNamespace(
+        id=uuid.uuid4(),
+        disabled_at=disabled_at,
+        scopes=[_scope("secret:read")],
+    )
+    service = service_cls(
+        cast(AsyncSession, _NoopSession()),
+        role=Role(
+            type="user",
+            user_id=uuid.uuid4(),
+            service_id="tracecat-api",
+            organization_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            scopes=frozenset({disable_scope}),
+        ),
+    )
+    monkeypatch.setattr(
+        service, "get_service_account", AsyncMock(return_value=service_account)
+    )
+    monkeypatch.setattr(
+        service_accounts_service,
+        "compute_effective_scopes",
+        AsyncMock(return_value=frozenset({disable_scope})),
+    )
+
+    with pytest.raises(
+        TracecatAuthorizationError,
+        match="Cannot assign service account scopes not held by the caller: secret:read",
+    ):
+        await service.enable_service_account(service_account.id)
+
+    assert service_account.disabled_at == disabled_at
