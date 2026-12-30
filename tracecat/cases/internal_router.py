@@ -23,7 +23,7 @@ from tracecat import config
 from tracecat.auth.dependencies import ExecutorWorkspaceRole
 from tracecat.auth.schemas import UserRead
 from tracecat.authz.controls import require_scope
-from tracecat.authz.service import workspace_membership_exists
+from tracecat.authz.service import is_assignable_to_workspace
 from tracecat.cases.dependencies import (
     ExecutorCaseIDPath,
     PayloadPathsQuery,
@@ -1657,7 +1657,7 @@ async def assign_user_by_email_to_case(
 
     # Look up user by email
     user = await lookup_user_by_email(session=session, email=params.assignee_email)
-    if user is None or not await workspace_membership_exists(
+    if user is None or not await is_assignable_to_workspace(
         session, user_id=user.id, workspace_id=service.workspace_id
     ):
         raise HTTPException(

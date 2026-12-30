@@ -25,7 +25,7 @@ from tracecat.audit.types import AuditMetadata, AuditMetadataValue
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, require_scope
-from tracecat.authz.service import workspace_membership_exists
+from tracecat.authz.service import is_assignable_to_workspace
 from tracecat.cases.agent_invocations.queue import (
     invoke_comment_agent_turns_after_commit,
 )
@@ -255,16 +255,16 @@ async def _validate_case_assignee(
     *,
     workspace_id: uuid.UUID,
 ) -> None:
-    """Require an assignee to be a member of the workspace."""
+    """Require an assignee to be an active user assignable in the workspace."""
     if assignee_id is None:
         return
-    user_id_column = User.__table__.c.id
+    users = User.__table__.c
     user_id = await session.scalar(
-        select(user_id_column)
-        .where(user_id_column == assignee_id)
+        select(users.id)
+        .where(users.id == assignee_id, users.is_active.is_(True))
         .with_for_update(read=True, key_share=True)
     )
-    if user_id is None or not await workspace_membership_exists(
+    if user_id is None or not await is_assignable_to_workspace(
         session, user_id=assignee_id, workspace_id=workspace_id
     ):
         raise TracecatValidationError("Assignee not found")
