@@ -406,13 +406,18 @@ class CaseExporter(BaseWorkspaceService):
         state: ExportState,
     ) -> None:
         """Copy attachment bytes once per content hash, verifying each copy."""
-        file_ids = {
-            row["file_id"] for row in attachments if row["file_deleted_at"] is None
-        }
-        files = await self.session.scalars(
-            select(File).where(File.id.in_(file_ids), File.deleted_at.is_(None))
+        file_ids = list(
+            {row["file_id"] for row in attachments if row["file_deleted_at"] is None}
         )
-        keys = {file.id: attachment_storage_key(file) for file in files.all()}
+        keys: dict[uuid.UUID, str] = {}
+        for start in range(0, len(file_ids), _ID_CHUNK):
+            files = await self.session.scalars(
+                select(File).where(
+                    File.id.in_(file_ids[start : start + _ID_CHUNK]),
+                    File.deleted_at.is_(None),
+                )
+            )
+            keys.update((file.id, attachment_storage_key(file)) for file in files)
         for row in attachments:
             sha256 = row["sha256"]
             if not isinstance(sha256, str) or row["file_deleted_at"] is not None:
