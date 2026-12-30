@@ -1,0 +1,21 @@
+type: action
+definition:
+  title: List phishing and scam domains
+  description: >-
+    Get the live list of phishing and scam domains. Calls GET
+    /api2/netapi-compromised-domains-short.txt directly. Plain text, one domain per line,
+    updated daily. No API key needed.
+  display_group: NetAPI
+  doc_url: https://netapi.com/compromised-urls/
+  namespace: tools.netapi
+  name: list_malicious_domains
+  expects: {}
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://netapi.com/api2/netapi-compromised-domains-short.txt
+        method: GET
+        headers:
+          Accept: text/plain
+  returns: ${{ steps.request.result.data }}

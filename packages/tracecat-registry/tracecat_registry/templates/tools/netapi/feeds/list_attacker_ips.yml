@@ -1,0 +1,22 @@
+type: action
+definition:
+  title: List attacker IP addresses
+  description: >-
+    Get the IPv4 addresses that attacked the NetAPI honeypot sensors in the last 48 hours
+    (brute force, exploit attempts, scanning for exposed secrets). Calls GET
+    /api2/netapi-compromised-ips.txt directly. Plain text, one address per line, rebuilt hourly.
+    No API key needed.
+  display_group: NetAPI
+  doc_url: https://netapi.com/compromised-ips/
+  namespace: tools.netapi
+  name: list_attacker_ips
+  expects: {}
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://netapi.com/api2/netapi-compromised-ips.txt
+        method: GET
+        headers:
+          Accept: text/plain
+  returns: ${{ steps.request.result.data }}
