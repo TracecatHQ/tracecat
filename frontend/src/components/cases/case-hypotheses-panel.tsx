@@ -19,6 +19,10 @@ import type {
   ObservationRead,
 } from "@/client"
 import { AddHypothesisDialog } from "@/components/cases/add-hypothesis-dialog"
+import {
+  getCategoryTextClass,
+  STATUSES,
+} from "@/components/cases/case-categories"
 import { ObservationItem } from "@/components/cases/triage-observation-item"
 import { TriageQueryCell } from "@/components/cases/triage-query-cell"
 import { ListEmptyState } from "@/components/list-empty-state"
@@ -26,11 +30,13 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { useCaseTriage } from "@/hooks/use-case-triage"
 import { useHypothesisCards } from "@/hooks/use-hypothesis-cards"
 import {
   HYPOTHESIS_KIND_LABELS,
   HYPOTHESIS_STATUS_LABELS,
+  isTriageActive,
   MITRE_TACTIC_LABELS,
   orderHypothesisTree,
 } from "@/lib/triage"
@@ -50,6 +56,14 @@ const STATUS_ICONS: Record<HypothesisStatus, LucideIcon> = {
   supported: CircleCheckIcon,
   refuted: CircleXIcon,
   inconclusive: CircleHelpIcon,
+}
+
+// The case status colors: resolved for supported, on hold for inconclusive.
+const STATUS_ICON_CLASS: Record<HypothesisStatus, string> = {
+  open: "text-primary",
+  supported: getCategoryTextClass(STATUSES.resolved.color),
+  refuted: "text-muted-foreground",
+  inconclusive: getCategoryTextClass(STATUSES.on_hold.color),
 }
 
 const BADGE_CLASS = "h-5 px-1.5 text-[11px] font-normal text-muted-foreground"
@@ -117,6 +131,28 @@ export function CaseHypothesesPanel({
       Add hypothesis
     </Button>
   )
+  // The case details rail is hidden on this tab, so a run in progress or a
+  // failed run is said here.
+  let triageNote: ReactNode = null
+  if (caseTriage && isTriageActive(caseTriage.status)) {
+    triageNote = (
+      <p
+        role="status"
+        className="mb-1 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
+      >
+        <Spinner className="size-3.5" role="presentation" aria-hidden />
+        {caseTriage.run_count > 0
+          ? "Triage is re-running"
+          : "Triage is running"}
+      </p>
+    )
+  } else if (caseTriage?.status === "failed") {
+    triageNote = (
+      <p role="alert" className="mb-1 px-2 py-1 text-xs text-destructive">
+        Triage failed{caseTriage.error ? `: ${caseTriage.error}` : ""}
+      </p>
+    )
+  }
   const dialog = (
     <AddHypothesisDialog
       open={dialogOpen}
@@ -151,12 +187,9 @@ export function CaseHypothesesPanel({
     <div className="grid min-h-0 grid-cols-[260px_minmax(0,1fr)] items-start [@container(max-width:640px)]:grid-cols-1 [@container(max-width:640px)]:gap-4">
       <nav
         aria-label="Hypotheses"
-        className="sticky top-0 flex flex-col gap-0.5 pr-4"
+        className="group/hypotheses sticky top-0 flex flex-col gap-0.5 pr-4"
       >
-        <div className="mb-1 flex h-7 items-center justify-between">
-          <h3 className="text-xs text-muted-foreground">Hypotheses</h3>
-          {addButton}
-        </div>
+        {triageNote}
         {hypotheses.map((hypothesis) => (
           <HypothesisNavItem
             key={hypothesis.id}
@@ -180,6 +213,14 @@ export function CaseHypothesesPanel({
             }))}
           />
         ) : null}
+        <button
+          type="button"
+          onClick={() => setDialogOpen(true)}
+          className="flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-2 text-left text-xs text-muted-foreground opacity-0 hover:bg-muted/60 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-hover/hypotheses:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <PlusIcon className="size-3.5 shrink-0" />
+          Add hypothesis
+        </button>
       </nav>
       <div className="flex min-w-0 flex-col gap-6 pl-2 [@container(max-width:640px)]:pl-0">
         {shown ? (
@@ -314,8 +355,8 @@ function HypothesisNavItem({
       icon={
         <StatusIcon
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground",
-            hypothesis.status === "supported" && "text-foreground"
+            "size-3.5 shrink-0",
+            STATUS_ICON_CLASS[hypothesis.status]
           )}
           aria-label={HYPOTHESIS_STATUS_LABELS[hypothesis.status]}
         />

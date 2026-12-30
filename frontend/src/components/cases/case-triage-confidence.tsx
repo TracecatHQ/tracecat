@@ -6,8 +6,9 @@ import { formatBps } from "@/lib/triage"
 
 /**
  * The triage engine's confidence in a case's verdict, shown next to the
- * verdict. Renders nothing when the case has no scored triage run, or when an
- * analyst changed the verdict, because the confidence belongs to the agent's.
+ * verdict, or the chance the case is malicious when the verdict has no
+ * confidence. Renders nothing when the case has no scored triage run, or when
+ * an analyst changed the verdict, because the value belongs to the agent's.
  */
 export function CaseTriageConfidence({
   caseId,
@@ -22,11 +23,26 @@ export function CaseTriageConfidence({
   const { caseTriage } = useCaseTriage({ workspaceId, caseId })
   if (
     !caseTriage ||
-    caseTriage.confidence_bps === null ||
+    caseTriage.status === "failed" ||
     caseTriage.engine_verdict === null ||
     caseTriage.engine_verdict !== verdict
   ) {
     return null
+  }
+  // Unknown and suspicious verdicts have no confidence: the chance the case
+  // is malicious is shown in its place.
+  if (caseTriage.confidence_bps === null) {
+    if (caseTriage.posterior_bps === null) {
+      return null
+    }
+    return (
+      <span
+        className="shrink-0 text-xs tabular-nums text-muted-foreground"
+        title="Chance the case is malicious, from triage"
+      >
+        Chance malicious {formatBps(caseTriage.posterior_bps)}
+      </span>
+    )
   }
   return (
     <span

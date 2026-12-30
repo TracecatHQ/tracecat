@@ -63,6 +63,11 @@ describe("CaseTriageSidebarGroup", () => {
   it("shows the error of a failed run", () => {
     renderGroup({ ...TRIAGE, status: "failed", error: "Agent preset is gone" })
     expect(screen.getByRole("alert")).toHaveTextContent("Agent preset is gone")
+    expect(screen.queryByText("Agent verdict")).not.toBeInTheDocument()
+    expect(screen.queryByText("True positive")).not.toBeInTheDocument()
+    expect(screen.queryByText("Confidence")).not.toBeInTheDocument()
+    expect(screen.queryByText("Time to verdict")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Posterior")).not.toBeInTheDocument()
   })
 
   it("puts the same values on one line when compact", () => {

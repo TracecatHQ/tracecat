@@ -1,6 +1,11 @@
 "use client"
 
-import type { ObservationRead } from "@/client"
+import type { ObservationDirection, ObservationRead } from "@/client"
+import {
+  getCategoryTextClass,
+  SEVERITIES,
+  STATUSES,
+} from "@/components/cases/case-categories"
 import {
   CITATION_TYPE_LABELS,
   EVIDENCE_LEVEL_LABELS,
@@ -9,6 +14,12 @@ import {
   uncountedReason,
 } from "@/lib/triage"
 import { cn } from "@/lib/utils"
+
+// Malicious evidence takes the high severity color, benign the resolved one.
+const DIRECTION_CLASS: Record<ObservationDirection, string> = {
+  supports_malicious: getCategoryTextClass(SEVERITIES.high.color),
+  supports_benign: getCategoryTextClass(STATUSES.resolved.color),
+}
 
 /** Props for {@link ObservationItem}. */
 export interface ObservationItemProps {
@@ -43,7 +54,9 @@ export function ObservationItem({
         {observation.summary}
       </span>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-        <span>{OBSERVATION_DIRECTION_LABELS[observation.direction]}</span>
+        <span className={cn(!reason && DIRECTION_CLASS[observation.direction])}>
+          {OBSERVATION_DIRECTION_LABELS[observation.direction]}
+        </span>
         <span>{EVIDENCE_LEVEL_LABELS[observation.level]}</span>
         {observation.mitre_tactic ? (
           <span>

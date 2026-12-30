@@ -247,7 +247,10 @@ export function CasePanelView({
     !isPropertiesPanel &&
     activePanel !== "comments" &&
     panelShowsComments(activePanel, workspace?.settings?.case_comment_tabs)
-  const showDockedDetails = !embedded && canDock && !isSessionsPanel
+  // The hypotheses tab uses the full width: the details rail is hidden there.
+  const isHypothesesPanel = activePanel === "hypotheses"
+  const showDockedDetails =
+    !embedded && canDock && !isSessionsPanel && !isHypothesesPanel
   const showInlineDetails = !embedded && !canDock
   const showOutline =
     !embedded &&
@@ -471,10 +474,6 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
-  // Stacked details push a tab far down the page. The hypotheses view reads
-  // against the triage result, so there only the one-line Triage summary stays
-  // above the tab and the remaining details follow it.
-  const leadWithTriage = showInlineDetails && activePanel === "hypotheses"
   const triageGroup = (
     <CaseTriageSidebarGroup
       caseId={caseId}
@@ -517,7 +516,7 @@ export function CasePanelView({
           className="mb-4"
         />
       )}
-      {!leadWithTriage && triageGroup}
+      {triageGroup}
       <SidebarGroup>
         <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
           Properties
@@ -683,8 +682,8 @@ export function CasePanelView({
   )
 
   // The hypotheses tab lays out a list beside the evidence, so on the full
-  // page it takes the whole width left of the details rail.
-  const isWidePanel = activePanel === "hypotheses" && !embedded
+  // page it takes the whole width.
+  const isWidePanel = isHypothesesPanel && !embedded
   const columnClassName = cn(
     "mx-auto w-full min-w-0",
     isWidePanel ? "max-w-none" : "max-w-4xl",
@@ -826,11 +825,13 @@ export function CasePanelView({
                   primary metadata stays reachable rather than sitting below
                   the editor. Embedded/preview views put these details in their
                   own Properties (`0`) tab instead. */}
-                {showInlineDetails && !isSessionsPanel && (
-                  <div className="mb-4 border-b pt-12 pb-2 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
-                    {leadWithTriage ? triageGroup : caseDetailsContent}
-                  </div>
-                )}
+                {showInlineDetails &&
+                  !isSessionsPanel &&
+                  !isHypothesesPanel && (
+                    <div className="mb-4 border-b pt-12 pb-2 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
+                      {caseDetailsContent}
+                    </div>
+                  )}
 
                 {/* Exactly one panel at a time; inactive panels unmount. The
                   description supplies its own top whitespace: a 60px sticky
@@ -846,8 +847,10 @@ export function CasePanelView({
                     aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
                     className={cn(
                       !isPropertiesPanel &&
+                        !isHypothesesPanel &&
                         activePanel !== "description" &&
                         "mt-16",
+                      isHypothesesPanel && "mt-6",
                       isPropertiesPanel &&
                         "mt-6 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0"
                     )}
@@ -867,11 +870,6 @@ export function CasePanelView({
                             embedded ? undefined : setDescriptionEditor
                           }
                         />
-                        {leadWithTriage && (
-                          <div className="mt-12 border-t pt-8 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
-                            {caseDetailsContent}
-                          </div>
-                        )}
                         {showInlineComments && (
                           <section
                             aria-label="Comments"

@@ -25,7 +25,7 @@ import { BPS_SCALE, formatBps, formatDuration } from "@/lib/triage"
 const DAY_MS = 86_400_000
 
 const PRIMARY = "hsl(var(--primary))"
-const PRIMARY_LIGHT = "hsl(var(--primary) / 0.35)"
+const SUCCESS = "hsl(var(--success))"
 const NEUTRAL = "hsl(var(--muted-foreground) / 0.2)"
 
 /** The UTC window the evals page covers: whole days ending with today. */
@@ -217,9 +217,9 @@ function Widget({
   )
 }
 
+const LONE_DOT = { r: 2, strokeWidth: 0, fill: PRIMARY }
 const CHART_CLASS = "aspect-auto h-20 w-full"
 const CHART_MARGIN = { top: 4, right: 12, bottom: 0, left: 12 }
-const BAR_RADIUS: [number, number, number, number] = [1, 1, 0, 0]
 
 const ACCURACY_CONFIG = {
   accuracy: { label: "Accuracy", color: PRIMARY },
@@ -230,8 +230,8 @@ const RECALL_CONFIG = {
 } satisfies ChartConfig
 
 const VERDICT_CONFIG = {
-  upheld: { label: "Agent verdict upheld", color: PRIMARY },
-  overridden: { label: "Agent verdict overridden", color: PRIMARY_LIGHT },
+  upheld: { label: "Agent verdict upheld", color: SUCCESS },
+  overridden: { label: "Agent verdict overridden", color: PRIMARY },
   none: { label: "No agent verdict", color: NEUTRAL },
 } satisfies ChartConfig
 
@@ -270,13 +270,19 @@ function durationTooltip(value: unknown): string {
   return typeof value === "number" ? formatDuration(value) : ""
 }
 
-/** A day at 0% keeps a thin bar; a day without a value has none. */
-function zeroBarSize(value: unknown): number {
-  return typeof value === "number" ? 2 : 0
+/**
+ * A line needs two values to draw. A range with one value shows that value
+ * as a single point so the chart is not blank.
+ */
+function lonePoint(
+  points: DayPoint[],
+  dataKey: "accuracy" | "recall" | "seconds"
+): boolean {
+  return points.filter((point) => point[dataKey] !== null).length === 1
 }
 
-/** A daily rate as bars. A day without a value has no bar. */
-function RateBars({
+/** A daily rate as one line, joined across days without a value. */
+function RateLine({
   points,
   dataKey,
   config,
@@ -287,7 +293,7 @@ function RateBars({
 }) {
   return (
     <ChartContainer config={config} className={CHART_CLASS}>
-      <BarChart data={points} margin={CHART_MARGIN} barCategoryGap={1}>
+      <LineChart data={points} margin={CHART_MARGIN}>
         {dayAxis(points)}
         <ChartTooltip
           content={
@@ -297,14 +303,17 @@ function RateBars({
             />
           }
         />
-        <Bar
+        <Line
           dataKey={dataKey}
-          fill={`var(--color-${dataKey})`}
-          radius={BAR_RADIUS}
-          minPointSize={zeroBarSize}
+          type="monotone"
+          stroke={`var(--color-${dataKey})`}
+          strokeWidth={1.5}
+          dot={lonePoint(points, dataKey) ? LONE_DOT : false}
+          activeDot={false}
+          connectNulls
           isAnimationActive={false}
         />
-      </BarChart>
+      </LineChart>
     </ChartContainer>
   )
 }
@@ -344,7 +353,7 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
         }
         emptyHint={reviewedHint}
       >
-        <RateBars points={points} dataKey="accuracy" config={ACCURACY_CONFIG} />
+        <RateLine points={points} dataKey="accuracy" config={ACCURACY_CONFIG} />
       </Widget>
 
       <Widget
@@ -357,7 +366,7 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
         }
         emptyHint="Needs reviewed cases with a true positive final verdict."
       >
-        <RateBars points={points} dataKey="recall" config={RECALL_CONFIG} />
+        <RateLine points={points} dataKey="recall" config={RECALL_CONFIG} />
       </Widget>
 
       <Widget
@@ -434,8 +443,9 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
               type="monotone"
               stroke="var(--color-seconds)"
               strokeWidth={1.5}
-              dot={false}
+              dot={lonePoint(points, "seconds") ? LONE_DOT : false}
               activeDot={false}
+              connectNulls
               isAnimationActive={false}
             />
           </LineChart>

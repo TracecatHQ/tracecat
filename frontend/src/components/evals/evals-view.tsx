@@ -79,12 +79,11 @@ import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const DEFAULT_LIMIT = 50
+const FAILED_LOOKUP_LIMIT = 200
 
 const COLUMNS = [
   "Case",
-  "Severity",
   "Agent verdict",
-  "Confidence",
   "Time to verdict",
   "Final verdict",
   "Overridden",
@@ -197,6 +196,18 @@ export function EvalsView() {
       limit,
       cursor,
     })
+  // Rows carry no run status, so the failed runs of the range are read
+  // separately to keep their stale verdict out of the table.
+  const { evalsPage: failedPage } = useCaseTriageEvals({
+    workspaceId,
+    range,
+    filters: { ...NO_FILTERS, triageStatus: ["failed"] },
+    limit: FAILED_LOOKUP_LIMIT,
+    cursor: null,
+  })
+  const failedCaseIds = new Set(
+    failedPage?.items.map((item) => item.case_id) ?? []
+  )
   function changeFilters(next: Partial<TriageEvalFilters>) {
     setFilters((current) => ({ ...current, ...next }))
     setCursors([null])
@@ -326,6 +337,7 @@ export function EvalsView() {
                 key={row.case_id}
                 row={row}
                 workspaceId={workspaceId}
+                failed={failedCaseIds.has(row.case_id)}
                 overriddenBy={
                   row.overridden_by
                     ? (memberNames.get(row.overridden_by) ?? null)
@@ -462,10 +474,13 @@ export function EvalsView() {
 function EvalRow({
   row,
   workspaceId,
+  failed,
   overriddenBy,
 }: {
   row: TriageEvalRowRead
   workspaceId: string
+  /** The triage run failed, so it has no verdict, confidence or timing to show. */
+  failed: boolean
   /** Name of the analyst who changed the verdict, when it is known. */
   overriddenBy: string | null
 }) {
@@ -483,6 +498,12 @@ function EvalRow({
           href={`/workspaces/${workspaceId}/cases/${row.case_id}?tab=hypotheses`}
           className="flex items-center gap-2 hover:underline"
         >
+          <span title={`${severity.label} severity`} className="shrink-0">
+            <SeverityIcon
+              aria-label={`${severity.label} severity`}
+              className="size-3.5 text-muted-foreground"
+            />
+          </span>
           <span className="shrink-0 font-mono text-muted-foreground">
             {row.case_short_id}
           </span>
@@ -492,19 +513,24 @@ function EvalRow({
         </Link>
       </TableCell>
       <TableCell className={cellClass}>
-        <span className="flex items-center gap-1.5">
-          <SeverityIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          {severity.label}
-        </span>
-      </TableCell>
-      <TableCell className={cellClass}>
-        <VerdictLabel verdict={row.engine_verdict} />
+        {failed ? (
+          <span className="text-destructive">Triage failed</span>
+        ) : (
+          <span className="flex items-center gap-2">
+            <VerdictLabel verdict={row.engine_verdict} />
+            {row.confidence_bps !== null ? (
+              <span
+                className="tabular-nums text-muted-foreground"
+                title="Confidence in the agent's verdict"
+              >
+                {formatBps(row.confidence_bps)}
+              </span>
+            ) : null}
+          </span>
+        )}
       </TableCell>
       <TableCell className={cn(cellClass, "tabular-nums")}>
-        {formatBps(row.confidence_bps)}
-      </TableCell>
-      <TableCell className={cn(cellClass, "tabular-nums")}>
-        {row.time_to_verdict_seconds === null ? (
+        {failed || row.time_to_verdict_seconds === null ? (
           <span className="text-muted-foreground">{EMPTY_VALUE}</span>
         ) : (
           formatDuration(row.time_to_verdict_seconds)
@@ -521,7 +547,7 @@ function EvalRow({
       <TableCell className={cellClass}>
         {row.overridden ? (
           <span
-            className="flex max-w-[170px] flex-col"
+            className="flex max-w-[130px] flex-col"
             title={overriddenBy ? `Overridden by ${overriddenBy}` : undefined}
           >
             <span className="truncate font-medium text-orange-700 dark:text-orange-400">

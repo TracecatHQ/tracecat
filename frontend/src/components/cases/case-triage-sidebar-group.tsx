@@ -51,11 +51,19 @@ export function CaseTriageSidebarGroup({
     return null
   }
   const active = isTriageActive(caseTriage.status)
-  const verdict = caseTriage.engine_verdict
-    ? VERDICTS[caseTriage.engine_verdict]
-    : null
+  const verdict =
+    caseTriage.engine_verdict && caseTriage.status !== "failed"
+      ? VERDICTS[caseTriage.engine_verdict]
+      : null
   const VerdictIcon = verdict?.icon ?? CircleDashedIcon
-  const seconds = caseTriage.time_to_verdict_seconds
+  // A failed run has no result: whatever verdict, confidence or timing the
+  // row still carries is not shown, only the error.
+  const failed = caseTriage.status === "failed"
+  const seconds = failed ? null : caseTriage.time_to_verdict_seconds
+  const confidenceBps = failed ? null : caseTriage.confidence_bps
+  const hasOdds =
+    !failed &&
+    (caseTriage.prior_bps !== null || caseTriage.posterior_bps !== null)
   const statusLabel =
     active && caseTriage.run_count > 0
       ? "Triage is re-running"
@@ -74,21 +82,27 @@ export function CaseTriageSidebarGroup({
               ) : null}
               {statusLabel}
             </span>
-            <span className="flex items-center gap-1.5">
-              <VerdictIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              {verdict?.label ?? "No verdict"}
-              {caseTriage.confidence_bps !== null ? (
-                <span className="text-muted-foreground">
-                  {formatBps(caseTriage.confidence_bps)} confidence
-                </span>
-              ) : null}
-            </span>
-            {caseTriage.prior_bps !== null ||
-            caseTriage.posterior_bps !== null ? (
+            {failed ? null : (
+              <span className="flex items-center gap-1.5">
+                <VerdictIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                {verdict?.label ?? "No verdict"}
+                {confidenceBps !== null ? (
+                  <span className="text-muted-foreground">
+                    {formatBps(confidenceBps)} confidence
+                  </span>
+                ) : null}
+              </span>
+            )}
+            {hasOdds ? (
               <span
                 className="flex items-center gap-1.5"
                 title="Chance it is malicious"
               >
+                {confidenceBps === null ? (
+                  <span className="text-muted-foreground">
+                    Chance malicious
+                  </span>
+                ) : null}
                 <span aria-label="Prior" className="text-muted-foreground">
                   {formatBps(caseTriage.prior_bps)}
                 </span>
@@ -111,9 +125,9 @@ export function CaseTriageSidebarGroup({
               <span className="text-muted-foreground">Auto-closed</span>
             ) : null}
           </div>
-          {caseTriage.status === "failed" && caseTriage.error ? (
+          {failed ? (
             <p role="alert" className="py-1 text-xs text-destructive">
-              {caseTriage.error}
+              {caseTriage.error || "The triage run failed."}
             </p>
           ) : null}
         </SidebarGroupContent>
@@ -135,15 +149,16 @@ export function CaseTriageSidebarGroup({
               {statusLabel}
             </span>
           </Row>
-          <Row label="Agent verdict">
-            <VerdictIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">{verdict?.label ?? "No verdict"}</span>
-          </Row>
-          {caseTriage.confidence_bps !== null ? (
-            <Row label="Confidence">{formatBps(caseTriage.confidence_bps)}</Row>
+          {failed ? null : (
+            <Row label="Agent verdict">
+              <VerdictIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{verdict?.label ?? "No verdict"}</span>
+            </Row>
+          )}
+          {confidenceBps !== null ? (
+            <Row label="Confidence">{formatBps(confidenceBps)}</Row>
           ) : null}
-          {caseTriage.prior_bps !== null ||
-          caseTriage.posterior_bps !== null ? (
+          {hasOdds ? (
             <Row label="Chance it is malicious">
               <span aria-label="Prior" className="text-muted-foreground">
                 {formatBps(caseTriage.prior_bps)}
@@ -159,9 +174,9 @@ export function CaseTriageSidebarGroup({
             <Row label="Time to verdict">{formatDuration(seconds)}</Row>
           ) : null}
           {caseTriage.auto_closed ? <Row label="Auto-closed">Yes</Row> : null}
-          {caseTriage.status === "failed" && caseTriage.error ? (
+          {failed ? (
             <p role="alert" className="py-1 text-xs text-destructive">
-              {caseTriage.error}
+              {caseTriage.error || "The triage run failed."}
             </p>
           ) : null}
         </div>

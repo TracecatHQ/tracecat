@@ -131,13 +131,24 @@ beforeEach(() => {
     auto_closed: 6,
     verdict_upheld: 5,
   })
-  mockEvals.mockReturnValue({
-    evalsPage: { items: [ROW], next_cursor: null },
-    evalsIsLoading: false,
-    evalsIsFetching: false,
-    evalsError: null,
-  } as unknown as ReturnType<typeof useCaseTriageEvals>)
+  mockEvalRows([ROW], [])
 })
+
+/** The list of the table, and the separate lookup of failed runs. */
+function mockEvalRows(rows: unknown[], failed: unknown[]) {
+  mockEvals.mockImplementation(
+    ({ filters }) =>
+      ({
+        evalsPage: {
+          items: filters.triageStatus.includes("failed") ? failed : rows,
+          next_cursor: null,
+        },
+        evalsIsLoading: false,
+        evalsIsFetching: false,
+        evalsError: null,
+      }) as unknown as ReturnType<typeof useCaseTriageEvals>
+  )
+}
 
 describe("EvalsView", () => {
   it("shows exactly four widgets with values and deltas against the previous period", () => {
@@ -248,6 +259,27 @@ describe("EvalsView", () => {
     expect(screen.getByText("False positive")).toBeInTheDocument()
     expect(screen.getByText("True positive")).toBeInTheDocument()
     expect(screen.getByText("Yes, by Test Analyst")).toBeInTheDocument()
+  })
+
+  it("shows a failed run without its verdict, confidence or timing", () => {
+    mockEvalRows([ROW], [ROW])
+    render(<EvalsView />)
+    const table = within(screen.getByRole("table"))
+    expect(table.getByText("Triage failed")).toBeInTheDocument()
+    expect(table.queryByText("94.8%")).not.toBeInTheDocument()
+    expect(table.queryByText("1m 42s")).not.toBeInTheDocument()
+  })
+
+  it("shows the severity as an icon in the case cell", () => {
+    render(<EvalsView />)
+    expect(
+      within(screen.getByRole("link", { name: /CASE-0001/ })).getByLabelText(
+        /severity$/
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("columnheader", { name: "Severity" })
+    ).not.toBeInTheDocument()
   })
 
   it("shows an empty state without triaged cases", () => {

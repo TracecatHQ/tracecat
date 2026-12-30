@@ -25,6 +25,38 @@ describe("CaseTriageConfidence", () => {
     expect(screen.getByText("94.8% confidence")).toBeInTheDocument()
   })
 
+  it("shows the chance it is malicious when the verdict has no confidence", () => {
+    setTriage({
+      confidence_bps: null,
+      posterior_bps: 4200,
+      engine_verdict: "suspicious",
+    })
+    render(
+      <CaseTriageConfidence
+        caseId="case-1"
+        workspaceId="ws-1"
+        verdict="suspicious"
+      />
+    )
+    expect(screen.getByText("Chance malicious 42%")).toBeInTheDocument()
+  })
+
+  it("renders nothing for a failed run", () => {
+    setTriage({
+      status: "failed",
+      confidence_bps: 9000,
+      engine_verdict: "unknown",
+    })
+    const { container } = render(
+      <CaseTriageConfidence
+        caseId="case-1"
+        workspaceId="ws-1"
+        verdict="unknown"
+      />
+    )
+    expect(container).toBeEmptyDOMElement()
+  })
+
   it("renders nothing once an analyst changed the verdict", () => {
     setTriage({ confidence_bps: 9480, engine_verdict: "true_positive" })
     const { container } = render(

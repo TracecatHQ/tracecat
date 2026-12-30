@@ -1,8 +1,14 @@
 "use client"
 
+import { useState } from "react"
 import type { ObservationRead, TriageQueryRead } from "@/client"
 import { ObservationItem } from "@/components/cases/triage-observation-item"
-import { resultRows, resultSummary } from "@/lib/triage-queries"
+import {
+  emptyColumnIndexes,
+  formatSqlForDisplay,
+  resultRows,
+  resultSummary,
+} from "@/lib/triage-queries"
 import { cn } from "@/lib/utils"
 
 /** Props for {@link TriageQueryCell}. */
@@ -24,13 +30,23 @@ export function TriageQueryCell({
   observations,
   caseObservations,
 }: TriageQueryCellProps) {
-  const columns = query.columns
-  const rows = resultRows(query)
+  const [showEmpty, setShowEmpty] = useState(false)
+  const allRows = resultRows(query)
+  const emptyIndexes = emptyColumnIndexes(query.columns, allRows)
+  // A result with only empty columns keeps them: an all-blank table still
+  // shows what the query returned.
+  const canHide =
+    emptyIndexes.length > 0 && emptyIndexes.length < query.columns.length
+  const hidden = new Set(canHide && !showEmpty ? emptyIndexes : [])
+  const columns = query.columns.filter((_, index) => !hidden.has(index))
+  const rows = allRows.map((row) =>
+    row.filter((_, index) => !hidden.has(index))
+  )
   const linked = observations.filter(
     (observation) => observation.query_id === query.id
   )
   const cited = new Set(query.cited_row_indexes ?? [])
-  const lines = query.sql.replace(/\n+$/, "").split("\n")
+  const lines = formatSqlForDisplay(query.sql).split("\n")
   const title = query.title || "Query"
 
   return (
@@ -39,7 +55,7 @@ export function TriageQueryCell({
       <div className="overflow-hidden rounded-lg border">
         <pre
           aria-label="Query"
-          className="overflow-x-auto bg-muted/40 px-3 py-2.5 font-mono text-[11px] leading-[1.6]"
+          className="bg-muted/40 px-3 py-2.5 font-mono text-[11px] leading-[1.6]"
         >
           {lines.map((line, index) => (
             <div key={index} className="flex gap-4">
@@ -49,7 +65,9 @@ export function TriageQueryCell({
               >
                 {index + 1}
               </span>
-              <code className="whitespace-pre">{line}</code>
+              <code className="min-w-0 whitespace-pre-wrap break-all">
+                {line}
+              </code>
             </div>
           ))}
         </pre>
@@ -69,6 +87,18 @@ export function TriageQueryCell({
                 <span className="text-muted-foreground">
                   {cited.size} cited
                 </span>
+              ) : null}
+              {canHide ? (
+                <button
+                  type="button"
+                  aria-pressed={showEmpty}
+                  onClick={() => setShowEmpty((value) => !value)}
+                  className="ml-auto text-muted-foreground hover:text-foreground"
+                >
+                  {showEmpty
+                    ? "Hide empty columns"
+                    : `${emptyIndexes.length} empty ${emptyIndexes.length === 1 ? "column" : "columns"} hidden`}
+                </button>
               ) : null}
             </>
           )}

@@ -261,4 +261,54 @@ describe("CaseHypothesesPanel", () => {
       screen.getByRole("button", { name: "Add hypothesis" })
     ).toBeInTheDocument()
   })
+
+  it("hides result columns that are empty in every row until asked", () => {
+    setTriage({
+      ...TRIAGE,
+      hypotheses: [
+        {
+          ...TRIAGE.hypotheses[0],
+          queries: [
+            {
+              id: "query-1",
+              hypothesis_id: "hyp-1",
+              title: "Wide query",
+              sql: "SELECT * FROM process_events",
+              columns: ["host", "parent", "signer"],
+              rows: [
+                ["ws-0142", null, ""],
+                ["ws-0007", null, null],
+              ],
+              row_count: 2,
+              truncated: false,
+              error: null,
+              duration_ms: 3,
+              created_at: "2026-01-01T00:00:00Z",
+              cited_row_indexes: [],
+            },
+          ],
+        },
+      ],
+    })
+    renderPanel()
+    const cell = within(screen.getByRole("region", { name: "Wide query" }))
+    expect(cell.getAllByRole("columnheader")).toHaveLength(1)
+    fireEvent.click(
+      cell.getByRole("button", { name: "2 empty columns hidden" })
+    )
+    expect(cell.getAllByRole("columnheader")).toHaveLength(3)
+  })
+
+  it("says a failed run and keeps the add action after the list", () => {
+    setTriage({ ...TRIAGE, status: "failed", error: "Agent preset is gone" })
+    renderPanel()
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Triage failed: Agent preset is gone"
+    )
+    expect(
+      screen.queryByRole("heading", { name: "Hypotheses" })
+    ).not.toBeInTheDocument()
+    const nav = screen.getByRole("navigation", { name: "Hypotheses" })
+    expect(nav.lastElementChild).toHaveTextContent("Add hypothesis")
+  })
 })
