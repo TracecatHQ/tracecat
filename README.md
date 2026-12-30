@@ -4,11 +4,10 @@
     <source media="(prefers-color-scheme: light)" srcset="img/banner-light.svg">
     <img src="img/banner-light.svg" alt="The AI-native security automation platform." width="85%">
   </picture>
-  <p align="center">
-    The agentic security automation platform.
-  </p>
-
+  <h1 align="center"><sub>The open-source agentic security automation platform.</sub>
   <br>
+  <br>
+
 </div>
 
 <div align="center">
