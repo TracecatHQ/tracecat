@@ -34,6 +34,7 @@ import {
 import { CasesHeader, type CasesViewBar } from "@/components/cases/cases-header"
 import { CasesTable } from "@/components/cases/cases-table"
 import { DeleteCaseAlertDialog } from "@/components/cases/delete-case-dialog"
+import { TriageFunnel } from "@/components/cases/triage-funnel"
 import type {
   FilterMode,
   SortDirection,
@@ -604,6 +605,10 @@ export function CasesLayout({
     >
       <div className="flex size-full flex-col">
         <CasesHeader {...headerProps} />
+        <TriageFunnel
+          workspaceId={workspaceId}
+          createdFilter={filters.createdAfter}
+        />
         {isLoading ? (
           <div className="flex flex-1 items-center justify-center">
             <CenteredSpinner />

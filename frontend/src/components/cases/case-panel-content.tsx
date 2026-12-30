@@ -5,6 +5,7 @@ import type { CaseRead, CaseUpdate } from "@/client"
 import { CaseAgentSessionsPanel } from "@/components/cases/case-agent-sessions-panel"
 import { CaseAttachmentsSection } from "@/components/cases/case-attachments-section"
 import { CommentSection } from "@/components/cases/case-comments-section"
+import { CaseHypothesesPanel } from "@/components/cases/case-hypotheses-panel"
 import { CaseLinkedRowsSection } from "@/components/cases/case-linked-rows-section"
 import { CasePanelDescription } from "@/components/cases/case-panel-description"
 import type { CasePanelKey } from "@/components/cases/case-panels"
@@ -84,6 +85,8 @@ export function CasePanelContent({
           caseFields={caseData.fields}
         />
       )
+    case "hypotheses":
+      return <CaseHypothesesPanel caseId={caseId} workspaceId={workspaceId} />
     case "agent-sessions":
       return (
         <CaseAgentSessionsPanel

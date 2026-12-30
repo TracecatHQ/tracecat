@@ -1,0 +1,219 @@
+"use client"
+
+import {
+  type CaseTriageRead,
+  type CaseTriageSettingsRead,
+  type CaseTriageSettingsUpdate,
+  caseTriageCreateCaseHypothesis,
+  caseTriageGetCaseTriage,
+  caseTriageGetCaseTriageEvalMetrics,
+  caseTriageGetCaseTriageFunnel,
+  caseTriageGetCaseTriageSettings,
+  caseTriageListCaseTriageEvals,
+  caseTriageUpdateCaseTriageSettings,
+  type HypothesisCreate,
+  type HypothesisRead,
+  type Page_TriageEvalRowRead_,
+  type TriageEvalMetricsRead,
+  type TriageFunnelRead,
+} from "@/client"
+import type { TracecatApiError } from "@/lib/errors"
+import { useMutation, useQuery, useQueryClient } from "@/lib/query"
+import { isTriageActive } from "@/lib/triage"
+
+/** How often an active triage run is re-read. */
+export const TRIAGE_POLL_INTERVAL_MS = 3_000
+
+/** A created-at window shared by the funnel and the evals queries. */
+export interface TriageDateRange {
+  start?: string | null
+  end?: string | null
+}
+
+/** Query key of the workspace triage settings. */
+export function caseTriageSettingsQueryKey(workspaceId: string) {
+  return ["case-triage-settings", workspaceId] as const
+}
+
+/** Query key of one case's triage run. */
+export function caseTriageQueryKey(workspaceId: string, caseId: string) {
+  return ["case-triage", workspaceId, caseId] as const
+}
+
+/** The workspace's triage settings. */
+export function useCaseTriageSettings(workspaceId: string, enabled = true) {
+  const {
+    data: triageSettings,
+    isLoading: triageSettingsIsLoading,
+    error: triageSettingsError,
+  } = useQuery<CaseTriageSettingsRead, TracecatApiError>({
+    queryKey: caseTriageSettingsQueryKey(workspaceId),
+    queryFn: () => caseTriageGetCaseTriageSettings({ workspaceId }),
+    enabled: enabled && Boolean(workspaceId),
+    meta: { suppressErrorToast: true },
+  })
+  return { triageSettings, triageSettingsIsLoading, triageSettingsError }
+}
+
+/** Saves a partial change to the workspace's triage settings. */
+export function useUpdateCaseTriageSettings(workspaceId: string) {
+  const queryClient = useQueryClient()
+  const { mutateAsync: updateTriageSettings, isPending: isUpdating } =
+    useMutation<
+      CaseTriageSettingsRead,
+      TracecatApiError,
+      CaseTriageSettingsUpdate
+    >({
+      mutationFn: (requestBody) =>
+        caseTriageUpdateCaseTriageSettings({ workspaceId, requestBody }),
+      onSuccess: (updated) => {
+        queryClient.setQueryData(
+          caseTriageSettingsQueryKey(workspaceId),
+          updated
+        )
+        void queryClient.invalidateQueries({
+          queryKey: ["case-triage-funnel", workspaceId],
+        })
+      },
+    })
+  return { updateTriageSettings, isUpdating }
+}
+
+/**
+ * One case's triage run with its hypotheses. Polls while the run is queued or
+ * working. `caseTriage` is `null` when the case was never triaged.
+ */
+export function useCaseTriage({
+  workspaceId,
+  caseId,
+  enabled = true,
+}: {
+  workspaceId: string
+  caseId: string
+  enabled?: boolean
+}) {
+  const {
+    data: caseTriage,
+    isLoading: caseTriageIsLoading,
+    error: caseTriageError,
+  } = useQuery<CaseTriageRead | null, TracecatApiError>({
+    queryKey: caseTriageQueryKey(workspaceId, caseId),
+    queryFn: () => caseTriageGetCaseTriage({ workspaceId, caseId }),
+    enabled: enabled && Boolean(workspaceId) && Boolean(caseId),
+    refetchInterval: (query) =>
+      isTriageActive(query.state.data?.status)
+        ? TRIAGE_POLL_INTERVAL_MS
+        : false,
+    meta: { suppressErrorToast: true },
+  })
+  return { caseTriage, caseTriageIsLoading, caseTriageError }
+}
+
+/** Adds an analyst hypothesis to a case, which re-runs triage. */
+export function useCreateCaseHypothesis({
+  workspaceId,
+  caseId,
+}: {
+  workspaceId: string
+  caseId: string
+}) {
+  const queryClient = useQueryClient()
+  const { mutateAsync: createHypothesis, isPending: isCreating } = useMutation<
+    HypothesisRead,
+    TracecatApiError,
+    HypothesisCreate
+  >({
+    mutationFn: (requestBody) =>
+      caseTriageCreateCaseHypothesis({ workspaceId, caseId, requestBody }),
+    onSuccess: async () => {
+      // The run is queued server-side; mark it so polling starts at once.
+      queryClient.setQueryData<CaseTriageRead | null>(
+        caseTriageQueryKey(workspaceId, caseId),
+        (current) => (current ? { ...current, status: "pending" } : current)
+      )
+      await queryClient.invalidateQueries({
+        queryKey: caseTriageQueryKey(workspaceId, caseId),
+      })
+    },
+  })
+  return { createHypothesis, isCreating }
+}
+
+/** Counts for the triage funnel over a created-at window. */
+export function useCaseTriageFunnel({
+  workspaceId,
+  range,
+  enabled = true,
+}: {
+  workspaceId: string
+  range?: TriageDateRange
+  enabled?: boolean
+}) {
+  const start = range?.start ?? null
+  const end = range?.end ?? null
+  const {
+    data: funnel,
+    isLoading: funnelIsLoading,
+    error: funnelError,
+  } = useQuery<TriageFunnelRead, TracecatApiError>({
+    queryKey: ["case-triage-funnel", workspaceId, start, end],
+    queryFn: () => caseTriageGetCaseTriageFunnel({ workspaceId, start, end }),
+    enabled: enabled && Boolean(workspaceId),
+    meta: { suppressErrorToast: true },
+  })
+  return { funnel, funnelIsLoading, funnelError }
+}
+
+/** Agent verdict against the analyst's final verdict, over a window. */
+export function useCaseTriageEvalMetrics({
+  workspaceId,
+  range,
+}: {
+  workspaceId: string
+  range?: TriageDateRange
+}) {
+  const start = range?.start ?? null
+  const end = range?.end ?? null
+  const {
+    data: metrics,
+    isLoading: metricsIsLoading,
+    error: metricsError,
+  } = useQuery<TriageEvalMetricsRead, TracecatApiError>({
+    queryKey: ["case-triage-eval-metrics", workspaceId, start, end],
+    queryFn: () =>
+      caseTriageGetCaseTriageEvalMetrics({ workspaceId, start, end }),
+    enabled: Boolean(workspaceId),
+    meta: { suppressErrorToast: true },
+  })
+  return { metrics, metricsIsLoading, metricsError }
+}
+
+/** One page of triaged cases for the evals table. */
+export function useCaseTriageEvals({
+  workspaceId,
+  range,
+  limit,
+  cursor,
+}: {
+  workspaceId: string
+  range?: TriageDateRange
+  limit: number
+  cursor: string | null
+}) {
+  const start = range?.start ?? null
+  const end = range?.end ?? null
+  const {
+    data: evalsPage,
+    isLoading: evalsIsLoading,
+    isFetching: evalsIsFetching,
+    error: evalsError,
+  } = useQuery<Page_TriageEvalRowRead_, TracecatApiError>({
+    queryKey: ["case-triage-evals", workspaceId, start, end, limit, cursor],
+    queryFn: () =>
+      caseTriageListCaseTriageEvals({ workspaceId, start, end, limit, cursor }),
+    enabled: Boolean(workspaceId),
+    placeholderData: (previous) => previous,
+    meta: { suppressErrorToast: true },
+  })
+  return { evalsPage, evalsIsLoading, evalsIsFetching, evalsError }
+}
