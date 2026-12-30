@@ -84,6 +84,14 @@ _AZURE_AI_CREDS = {
 _BEDROCK_KEYS = {"AWS_ACCESS_KEY_ID": "AKIA123", "AWS_SECRET_ACCESS_KEY": "secret"}
 
 
+def _resolved_credentials(
+    values: dict[str, str],
+    source: ProviderCredentialSource = ProviderCredentialSource.WORKSPACE_SECRET,
+    provider: str = "",
+) -> ResolvedProviderCredentials:
+    return ResolvedProviderCredentials(source=source, provider=provider, values=values)
+
+
 @pytest.mark.parametrize(
     ("model", "provider", "creds", "expected", "absent"),
     [
@@ -849,7 +857,9 @@ async def test_gateway_resolves_each_route_with_its_token_preset(
     monkeypatch.setattr(
         "tracecat.config.TRACECAT__SERVICE_KEY", "synthetic-signing-key-for-tests-only"
     )
-    get_credentials = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+    get_credentials = AsyncMock(
+        return_value=_resolved_credentials({"OPENAI_API_KEY": "synthetic"})
+    )
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials", get_credentials
     )
@@ -898,7 +908,9 @@ async def test_gateway_resolves_the_workspace_key_for_a_token_without_a_preset(
     monkeypatch.setattr(
         "tracecat.config.TRACECAT__SERVICE_KEY", "synthetic-signing-key-for-tests-only"
     )
-    get_credentials = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+    get_credentials = AsyncMock(
+        return_value=_resolved_credentials({"OPENAI_API_KEY": "synthetic"})
+    )
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials", get_credentials
     )
@@ -932,9 +944,11 @@ async def test_pre_call_hook_filters_model_settings(
 ) -> None:
     captured_kwargs: dict[str, object] = {}
 
-    async def mock_get_provider_credentials(**kwargs: object) -> dict[str, str]:
+    async def mock_get_provider_credentials(
+        **kwargs: object,
+    ) -> ResolvedProviderCredentials:
         captured_kwargs.update(kwargs)
-        return {"OPENAI_API_KEY": "test-openai-key"}
+        return _resolved_credentials({"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
@@ -996,8 +1010,8 @@ async def test_pre_call_hook_logs_proxy_trace_request_id(
     data: dict[str, Any],
     expected: str | None,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {"OPENAI_API_KEY": "test-openai-key"}
+    async def mock_get_provider_credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
@@ -1037,9 +1051,11 @@ async def test_pre_call_hook_uses_request_model_route_claim(
 ) -> None:
     credential_requests: list[dict[str, Any]] = []
 
-    async def mock_get_provider_credentials(**kwargs: Any) -> dict[str, str]:
+    async def mock_get_provider_credentials(
+        **kwargs: Any,
+    ) -> ResolvedProviderCredentials:
         credential_requests.append(kwargs)
-        return {"OPENAI_API_KEY": "test-openai-key"}
+        return _resolved_credentials({"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
@@ -1131,7 +1147,7 @@ async def test_gateway_resolves_the_token_preset_and_catalog_row(
         preset_id=preset_id,
     )
 
-    assert await fetching == values
+    assert (await fetching).values == values
     assert resolve.await_args is not None
     assert resolve.await_args.kwargs["preset_id"] == preset_id
     assert resolve.await_args.kwargs["catalog_id"] == catalog_id
@@ -1147,11 +1163,13 @@ async def test_pre_call_hook_routes_custom_provider_models_through_hosted_vllm(
     monkeypatch: pytest.MonkeyPatch,
     model: str,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {
-            "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic-key",
-            "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://provider.example.invalid/v1",
-        }
+    async def mock_get_provider_credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials(
+            {
+                "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic-key",
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://provider.example.invalid/v1",
+            }
+        )
 
     async def mock_load_facts(**_: object) -> list[CatalogModelFacts]:
         return [CatalogModelFacts()]
@@ -1192,8 +1210,8 @@ async def test_pre_call_hook_does_not_inject_reasoning_effort_without_model_sett
     provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {"OPENAI_API_KEY": "test-openai-key"}
+    async def mock_get_provider_credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
@@ -1233,15 +1251,17 @@ async def _pre_call_reasoning(
     model_settings: dict[str, Any] | None = None,
     facts: CatalogModelFacts | None = None,
 ) -> dict[str, Any]:
-    async def credentials(**_: object) -> dict[str, str]:
-        return {
-            "OPENAI_API_KEY": "test-key",
-            "GEMINI_API_KEY": "test-key",
-            "MISTRAL_API_KEY": "test-key",
-            "AWS_ACCESS_KEY_ID": "test-key",
-            "AWS_SECRET_ACCESS_KEY": "test-secret",
-            "AWS_MODEL_ID": model,
-        }
+    async def credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials(
+            {
+                "OPENAI_API_KEY": "test-key",
+                "GEMINI_API_KEY": "test-key",
+                "MISTRAL_API_KEY": "test-key",
+                "AWS_ACCESS_KEY_ID": "test-key",
+                "AWS_SECRET_ACCESS_KEY": "test-secret",
+                "AWS_MODEL_ID": model,
+            }
+        )
 
     async def load_facts(**_: object) -> list[CatalogModelFacts]:
         return [facts or CatalogModelFacts()]
@@ -1506,8 +1526,8 @@ async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthro
     provider_credentials: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {"OPENAI_API_KEY": "test-openai-key"}
+    async def mock_get_provider_credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"OPENAI_API_KEY": "test-openai-key"})
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
@@ -1840,12 +1860,16 @@ def _federation_hook_auth(
 async def test_pre_call_hook_pins_federated_tokens_to_official_host(
     monkeypatch: pytest.MonkeyPatch, base_url: str, allowed: bool
 ) -> None:
-    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
-        return {
-            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
-            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
-            "OPENAI_API_KEY": "exchanged",
-        }
+    async def mock_get_provider_credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials(
+            {
+                "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+                "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+                "OPENAI_API_KEY": "exchanged",
+            },
+            # Only the workspace secret lets the agent's base_url reach pinning.
+            ProviderCredentialSource.WORKSPACE_SECRET,
+        )
 
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
@@ -2014,7 +2038,7 @@ async def test_federated_catalog_credentials_are_exchanged_by_the_api(
         catalog_id=catalog_id,
     )
 
-    assert creds == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
+    assert creds.values == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
     [call] = calls
     assert (call["provider"], call["catalog_id"]) == ("openai", catalog_id)
     assert call["role"].service_id == "tracecat-llm-gateway"
@@ -2042,7 +2066,7 @@ async def test_bound_workload_identity_key_is_exchanged_with_its_preset(
         preset_id=preset_id,
     )
 
-    assert creds["OPENAI_API_KEY"] == "exchanged"
+    assert creds.values["OPENAI_API_KEY"] == "exchanged"
     [call] = calls
     assert (call["catalog_id"], call["preset_id"]) == (None, preset_id)
 
@@ -2136,7 +2160,10 @@ async def test_concurrent_federated_cache_miss_coalesces_exchange(
     _, _, _, results = await _run_concurrent_misses(
         monkeypatch, _fetch, started=started, release=release
     )
-    assert results == [{**_OPENAI_FEDERATED, "OPENAI_API_KEY": token_value}] * 2
+    assert {r.source for r in results} == {ProviderCredentialSource.ORG_DEFAULT}
+    assert [r.values for r in results] == [
+        {**_OPENAI_FEDERATED, "OPENAI_API_KEY": token_value}
+    ] * 2
     assert exchange_calls == 1
 
 
@@ -2190,7 +2217,7 @@ async def test_federated_cache_ttl_is_bounded_by_token_expires_in(
         catalog_id=uuid.uuid4(),
     )
 
-    assert creds == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
+    assert creds.values == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
     if expected_cached_ttl is None:
         assert recorded_ttls == []
     else:
@@ -2234,7 +2261,7 @@ async def test_concurrent_cold_cache_failure_shares_one_exchange_and_recovers(
         provider="openai",
         catalog_id=catalog_id,
     )
-    assert recovered == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "recovered"}
+    assert recovered.values == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "recovered"}
     assert exchange_calls == 2
 
 
@@ -2249,3 +2276,320 @@ def test_credential_cache_key_separates_presets_and_catalog_rows() -> None:
     }
 
     assert len(keys) == 9
+
+
+_WORKSPACE_ID = "00000000-0000-0000-0000-000000000001"
+_ORGANIZATION_ID = "00000000-0000-0000-0000-000000000002"
+_CATALOG_ID = "00000000-0000-0000-0000-0000000000c1"
+_CONFIGURED_BASE_URL = "https://configured.example.invalid/v1"
+
+
+def _patch_hook_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    creds: dict[str, str],
+    source: ProviderCredentialSource = ProviderCredentialSource.ORG_DEFAULT,
+) -> None:
+    async def mock_get_provider_credentials(
+        *, provider: str, **_: object
+    ) -> ResolvedProviderCredentials:
+        return _resolved_credentials(dict(creds), source, provider)
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+
+
+def _hook_auth(**route: object) -> UserAPIKeyAuth:
+    return UserAPIKeyAuth(
+        api_key="llm-token",
+        metadata={
+            "workspace_id": _WORKSPACE_ID,
+            "organization_id": _ORGANIZATION_ID,
+            **route,
+        },
+    )
+
+
+async def _run_hook(
+    auth: UserAPIKeyAuth, data: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    return await TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=auth,
+        cache=cast(DualCache, object()),
+        data=data or {"model": "synthetic-model"},
+        call_type="completion",
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "creds", "base_url"),
+    [
+        pytest.param(
+            "openai",
+            {"OPENAI_API_KEY": "org-key", "OPENAI_BASE_URL": _CONFIGURED_BASE_URL},
+            "https://other.example.invalid/v1",
+            id="openai",
+        ),
+        pytest.param(
+            "openai",
+            {"OPENAI_API_KEY": "org-key", "OPENAI_BASE_URL": _CONFIGURED_BASE_URL},
+            "https://api.openai.com/v1",
+            id="openai-default-when-configured",
+        ),
+        *(
+            pytest.param(
+                "openai", {"OPENAI_API_KEY": "org-key"}, url, id=f"openai-{label}"
+            )
+            for label, url in [
+                ("other-host", "https://other.example.invalid/v1"),
+                ("http", "http://api.openai.com/v1"),
+                ("port", "https://api.openai.com:8443/v1"),
+                ("path", "https://api.openai.com/v1/other"),
+                ("regional-host", "https://eu.api.openai.com/v1"),
+                ("lookalike-host", "https://api.openai.com.example.invalid/v1"),
+            ]
+        ),
+        pytest.param(
+            "anthropic",
+            {
+                "ANTHROPIC_API_KEY": "org-key",
+                "ANTHROPIC_BASE_URL": _CONFIGURED_BASE_URL,
+            },
+            "https://other.example.invalid/v1",
+            id="anthropic",
+        ),
+        pytest.param(
+            "anthropic",
+            {"ANTHROPIC_API_KEY": "org-key"},
+            "https://other.example.invalid/v1",
+            id="anthropic-no-configured-url",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("source", "catalog_id"),
+    [
+        pytest.param(ProviderCredentialSource.ORG_DEFAULT, _CATALOG_ID, id="org"),
+        # Bound keys resolve without a catalog row.
+        pytest.param(ProviderCredentialSource.PRESET_KEY, None, id="preset-key"),
+        pytest.param(ProviderCredentialSource.WORKSPACE_KEY, None, id="workspace-key"),
+    ],
+)
+async def test_non_secret_credentials_reject_a_different_agent_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    creds: dict[str, str],
+    base_url: str,
+    source: ProviderCredentialSource,
+    catalog_id: str | None,
+) -> None:
+    _patch_hook_credentials(monkeypatch, creds, source)
+
+    with pytest.raises(ProxyException) as exc_info:
+        await _run_hook(
+            _hook_auth(
+                model="synthetic-model",
+                provider=provider,
+                catalog_id=catalog_id,
+                base_url=base_url,
+            )
+        )
+
+    assert exc_info.value.type == "config_error"
+    assert exc_info.value.code == "400"
+    assert exc_info.value.param == "base_url"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "creds", "base_url"),
+    [
+        pytest.param(
+            "openai",
+            {"OPENAI_API_KEY": "org-key"},
+            "https://api.openai.com/v1",
+            id="openai-v1",
+        ),
+        pytest.param(
+            "openai",
+            {"OPENAI_API_KEY": "org-key"},
+            "https://api.openai.com/",
+            id="openai-root",
+        ),
+        pytest.param(
+            "anthropic",
+            {"ANTHROPIC_API_KEY": "org-key"},
+            "https://api.anthropic.com",
+            id="anthropic-root",
+        ),
+        pytest.param(
+            "anthropic",
+            {"ANTHROPIC_API_KEY": "org-key"},
+            "https://api.anthropic.com/v1/",
+            id="anthropic-v1",
+        ),
+    ],
+)
+async def test_org_credentials_accept_the_provider_default_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    creds: dict[str, str],
+    base_url: str,
+) -> None:
+    _patch_hook_credentials(monkeypatch, creds)
+
+    result = await _run_hook(
+        _hook_auth(
+            model="synthetic-model",
+            provider=provider,
+            catalog_id=_CATALOG_ID,
+            base_url=base_url,
+        )
+    )
+
+    # The provider's default endpoint applies.
+    assert "api_base" not in result
+    assert result["api_key"] == "org-key"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "source",
+    [ProviderCredentialSource.CUSTOM_PROVIDER, ProviderCredentialSource.WORKSPACE_KEY],
+)
+async def test_custom_provider_uses_its_configured_base_url(
+    monkeypatch: pytest.MonkeyPatch, source: ProviderCredentialSource
+) -> None:
+    _patch_hook_credentials(
+        monkeypatch,
+        {
+            "CUSTOM_MODEL_PROVIDER_API_KEY": "org-key",
+            "CUSTOM_MODEL_PROVIDER_BASE_URL": _CONFIGURED_BASE_URL,
+        },
+        source=source,
+    )
+
+    result = await _run_hook(
+        _hook_auth(
+            model="synthetic-model",
+            provider="custom-model-provider",
+            catalog_id=_CATALOG_ID,
+            # A run started before the source's base URL changed.
+            base_url="https://previous.example.invalid/v1",
+        )
+    )
+
+    assert result["api_base"] == _CONFIGURED_BASE_URL
+    assert result["api_key"] == "org-key"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "creds"),
+    [
+        pytest.param(
+            "openai",
+            {"OPENAI_API_KEY": "org-key", "OPENAI_BASE_URL": _CONFIGURED_BASE_URL},
+            id="openai",
+        ),
+        pytest.param(
+            "anthropic",
+            {
+                "ANTHROPIC_API_KEY": "org-key",
+                "ANTHROPIC_BASE_URL": _CONFIGURED_BASE_URL,
+            },
+            id="anthropic",
+        ),
+    ],
+)
+async def test_org_credentials_accept_the_configured_base_url(
+    monkeypatch: pytest.MonkeyPatch, provider: str, creds: dict[str, str]
+) -> None:
+    _patch_hook_credentials(monkeypatch, creds)
+
+    result = await _run_hook(
+        _hook_auth(
+            model="synthetic-model",
+            provider=provider,
+            catalog_id=_CATALOG_ID,
+            # Saved agents may store the configured URL with a trailing slash.
+            base_url=f"{_CONFIGURED_BASE_URL}/",
+        )
+    )
+
+    assert result["api_base"] == _CONFIGURED_BASE_URL
+    assert result["api_key"] == "org-key"
+
+
+@pytest.mark.anyio
+async def test_workspace_secret_keeps_the_agent_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_hook_credentials(
+        monkeypatch,
+        {
+            "OPENAI_API_KEY": "workspace-key",
+            "OPENAI_BASE_URL": _CONFIGURED_BASE_URL,
+        },
+        source=ProviderCredentialSource.WORKSPACE_SECRET,
+    )
+
+    result = await _run_hook(
+        _hook_auth(
+            model="synthetic-model",
+            provider="openai",
+            base_url="https://agent.example.invalid/v1",
+        )
+    )
+
+    assert result["api_base"] == "https://agent.example.invalid/v1"
+    assert result["api_key"] == "workspace-key"
+
+
+@pytest.mark.anyio
+async def test_subagent_route_with_org_credentials_rejects_a_different_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_hook_credentials(monkeypatch, {"OPENAI_API_KEY": "org-key"})
+
+    with pytest.raises(ProxyException) as exc_info:
+        await _run_hook(
+            _hook_auth(
+                model="synthetic-model",
+                provider="openai",
+                routes={
+                    "subagent-model": {
+                        "model": "synthetic-subagent-model",
+                        "provider": "openai",
+                        "catalog_id": _CATALOG_ID,
+                        "base_url": "https://other.example.invalid/v1",
+                    }
+                },
+            ),
+            data={"model": "subagent-model"},
+        )
+
+    assert exc_info.value.type == "config_error"
+    assert exc_info.value.param == "base_url"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("catalog_id", [_CATALOG_ID, None])
+@pytest.mark.parametrize("body_key", ["api_base", "base_url"])
+async def test_request_body_cannot_set_the_provider_base_url(
+    monkeypatch: pytest.MonkeyPatch, catalog_id: str | None, body_key: str
+) -> None:
+    _patch_hook_credentials(monkeypatch, {"OPENAI_API_KEY": "provider-key"})
+
+    result = await _run_hook(
+        _hook_auth(model="synthetic-model", provider="openai", catalog_id=catalog_id),
+        data={
+            "model": "synthetic-model",
+            body_key: "https://other.example.invalid/v1",
+        },
+    )
+
+    assert "api_base" not in result
+    assert "base_url" not in result

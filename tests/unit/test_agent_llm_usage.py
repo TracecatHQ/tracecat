@@ -20,7 +20,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoi
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.unit.test_agent_gateway import _make_request
+from tests.unit.test_agent_gateway import _make_request, _resolved_credentials
 from tests.unit.test_agent_llm_proxy import (
     _direct_plan,
     _forward,
@@ -33,6 +33,9 @@ from tracecat.agent.catalog.enums import CatalogMatchSource
 from tracecat.agent.catalog.snapshot import resolve_match_target_profile
 from tracecat.agent.gateway import TracecatCallbackHandler, user_api_key_auth
 from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.provider.types import (
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
@@ -142,8 +145,8 @@ async def _gateway_call(
 ) -> None:
     """Run a managed call through the pre-call and success hooks."""
 
-    async def credentials(**_: object) -> dict[str, str]:
-        return {"API_KEY": "synthetic-key"}
+    async def credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"API_KEY": "synthetic-key"})
 
     monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
     monkeypatch.setattr(
@@ -1315,8 +1318,8 @@ async def test_gateway_routes_managed_completion_and_records_catalog_model(
         agent_session_id=mock_agent_session.id,
     )
 
-    async def credentials(**_: object) -> dict[str, str]:
-        return {"ANTHROPIC_API_KEY": "synthetic-key"}
+    async def credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"ANTHROPIC_API_KEY": "synthetic-key"})
 
     monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
     body = {"model": request_model, "messages": []}

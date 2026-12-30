@@ -43,6 +43,10 @@ from tracecat.agent.provider.service import (
     AgentCustomProviderService,
     fetch_openai_compatible_models,
 )
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.auth.types import Role
 from tracecat.integrations.schemas import MCPHttpIntegrationTestConnectionRequest
 from tracecat.integrations.service import IntegrationService
@@ -436,11 +440,15 @@ async def test_gateway_hook_installs_guard_for_custom_provider(
     monkeypatch.setattr(
         "tracecat.agent.gateway.get_provider_credentials",
         AsyncMock(
-            return_value={
-                "CUSTOM_MODEL_PROVIDER_BASE_URL": "http://127.0.0.1/v1",
-                "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic",
-                "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "vendor/synthetic-model",
-            }
+            return_value=ResolvedProviderCredentials(
+                source=ProviderCredentialSource.CUSTOM_PROVIDER,
+                provider="custom-model-provider",
+                values={
+                    "CUSTOM_MODEL_PROVIDER_BASE_URL": "http://127.0.0.1/v1",
+                    "CUSTOM_MODEL_PROVIDER_API_KEY": "synthetic",
+                    "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "vendor/synthetic-model",
+                },
+            )
         ),
     )
     handler = TracecatCallbackHandler()
@@ -591,7 +599,14 @@ async def test_gateway_credential_urls_use_guarded_transport(
         "AZURE_AI_MODEL_NAME": "synthetic-model",
     }
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_provider_credentials", AsyncMock(return_value=creds)
+        "tracecat.agent.gateway.get_provider_credentials",
+        AsyncMock(
+            return_value=ResolvedProviderCredentials(
+                source=ProviderCredentialSource.WORKSPACE_SECRET,
+                provider=provider,
+                values=creds,
+            )
+        ),
     )
     handler = TracecatCallbackHandler()
     data = await handler.async_pre_call_hook(

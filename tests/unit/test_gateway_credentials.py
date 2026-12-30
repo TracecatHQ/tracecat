@@ -481,7 +481,8 @@ async def test_gateway_get_provider_credentials_binds_ctx_role_and_dispatches_le
         catalog_id=None,
     )
 
-    assert creds == {"OPENAI_API_KEY": "sk-ws-legacy"}
+    assert creds.values == {"OPENAI_API_KEY": "sk-ws-legacy"}
+    assert creds.source is ProviderCredentialSource.WORKSPACE_SECRET
     assert captured["session"] == "fake-session"
     assert captured["provider"] == "openai"
     role = captured["role"]

@@ -123,6 +123,15 @@ On-prem and in-cluster gateways such as `http://litellm:4000/v1`, `http://vllm:8
 
 The allowlist applies to every workspace and also covers remote MCP servers, so list only endpoints you operate. Container hostnames such as `litellm` or `vllm` resolve to addresses on the Docker Compose `core` network; run `docker compose exec api getent hosts <hostname>` to find the address to allow, or allow that network's subnet from `docker network inspect`.
 
+## Agent base URLs
+
+An agent preset or a workflow agent can set its own `base_url` for OpenAI and Anthropic models. Custom sources and other providers always use the base URL on their credentials. Subagents use their own preset's `base_url`. Which base URL applies depends on where the run's credentials come from:
+
+- Legacy workspace secret: The agent's `base_url` overrides the base URL on the secret.
+- Organization credentials, or a key bound to the agent preset or workspace: Tracecat sends the credentials only to the base URL configured with them, or to the provider's default endpoint when none is set. An agent `base_url` equal to the configured one works. When none is configured, a `base_url` that spells out the provider's default endpoint (`https://api.openai.com` or `https://api.anthropic.com`, with or without `/v1`) also works, and Tracecat uses the default. Any other `base_url` fails the run with a `config_error` on `base_url`. Leave the agent's `base_url` empty, or set it to the configured base URL.
+
+The managed gateway rejects request bodies that set `api_base` or `base_url`.
+
 ## Passthrough
 
 Ollama, vLLM, LiteLLM, and OpenRouter expose a Passthrough toggle that controls how agent requests reach the provider.
