@@ -8384,6 +8384,20 @@ export type EventSourceUpdate = {
 }
 
 /**
+ * Strength of a card or observation.
+ *
+ * The five Sigma rule levels, which map one-to-one onto the OCSF severity
+ * values ``CaseSeverity`` already uses. Unknown, fatal and other are not
+ * valid evidence levels.
+ */
+export type EvidenceLevel =
+  | "informational"
+  | "low"
+  | "medium"
+  | "high"
+  | "critical"
+
+/**
  * Workflow execution context with typed fields.
  *
  * ACTIONS and TRIGGER are always present. Other fields are optional since
@@ -9674,6 +9688,58 @@ export type HealthResponse = {
   status: string
 }
 
+export type HypothesisCardCreate = {
+  slug: string
+  title: string
+  description?: string
+  kind?: HypothesisKind
+  mitre_tactic?: MitreTactic | null
+  mitre_technique?: MitreTechnique | null
+  log_source?: string | null
+  false_positives?: Array<string>
+  level?: EvidenceLevel
+  enabled?: boolean
+  reference?: string | null
+}
+
+export type HypothesisCardRead = {
+  slug: string
+  title: string
+  description?: string
+  kind?: HypothesisKind
+  mitre_tactic?: MitreTactic | null
+  mitre_technique?: MitreTechnique | null
+  log_source?: string | null
+  false_positives?: Array<string>
+  level?: EvidenceLevel
+  enabled?: boolean
+  reference?: string | null
+  id: string
+  source: HypothesisCardSource
+  created_at: string
+  updated_at: string
+}
+
+export type HypothesisCardSource = "builtin" | "custom"
+
+export type HypothesisCardUpdate = {
+  title?: string | null
+  description?: string | null
+  kind?: HypothesisKind | null
+  mitre_tactic?: MitreTactic | null
+  mitre_technique?: MitreTechnique | null
+  log_source?: string | null
+  false_positives?: Array<string> | null
+  level?: EvidenceLevel | null
+  enabled?: boolean | null
+  reference?: string | null
+}
+
+/**
+ * Which side of the verdict a hypothesis argues for.
+ */
+export type HypothesisKind = "malicious" | "benign"
+
 /**
  * A named group of allowed IP addresses or CIDR ranges.
  */
@@ -9751,6 +9817,9 @@ export type InstallStatusRead = {
     [key: string]: string
   }
   response_action_ids?: {
+    [key: string]: string
+  }
+  hypothesis_card_ids?: {
     [key: string]: string
   }
   table_ids?: {
@@ -11139,6 +11208,48 @@ export type MfaStatusRead = {
   step_up_expires_at?: string | null
 }
 
+/**
+ * The bundled MITRE ATT&CK Enterprise tactics and parent techniques.
+ */
+export type MitreCatalogRead = {
+  version: string
+  tactics: Array<MitreTacticRead>
+  techniques: Array<MitreTechniqueRead>
+}
+
+/**
+ * The 14 MITRE ATT&CK Enterprise tactics, by Sigma tag name.
+ */
+export type MitreTactic =
+  | "reconnaissance"
+  | "resource_development"
+  | "initial_access"
+  | "execution"
+  | "persistence"
+  | "privilege_escalation"
+  | "defense_evasion"
+  | "credential_access"
+  | "discovery"
+  | "lateral_movement"
+  | "collection"
+  | "command_and_control"
+  | "exfiltration"
+  | "impact"
+
+export type MitreTacticRead = {
+  key: MitreTactic
+  id: string
+  name: string
+}
+
+export type MitreTechnique = string
+
+export type MitreTechniqueRead = {
+  id: string
+  name: string
+  tactics: Array<MitreTactic>
+}
+
 export type ModelConfig = {
   /**
    * The name of the model. This is used to identify the model in the system.
@@ -11998,6 +12109,18 @@ export type Page_ExternalGroupRead_ = {
 
 export type Page_GitTagInfo_ = {
   items: Array<GitTagInfo>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+export type Page_HypothesisCardRead_ = {
+  items: Array<HypothesisCardRead>
   /**
    * Next-page cursor
    */
@@ -24154,6 +24277,67 @@ export type GraphPreviewAutoLayoutData = {
 
 export type GraphPreviewAutoLayoutResponse = GraphResponse
 
+export type HypothesisCardsListHypothesisCardsData = {
+  cursor?: string | null
+  enabled?: boolean | null
+  level?: EvidenceLevel | null
+  limit?: number
+  mitreTactic?: MitreTactic | null
+  /**
+   * Parent technique ID.
+   */
+  mitreTechnique?: string | null
+  /**
+   * Words to find in the title or description.
+   */
+  search?: string | null
+  source?: HypothesisCardSource | null
+  workspaceId: string
+}
+
+export type HypothesisCardsListHypothesisCardsResponse =
+  Page_HypothesisCardRead_
+
+export type HypothesisCardsCreateHypothesisCardData = {
+  requestBody: HypothesisCardCreate
+  workspaceId: string
+}
+
+export type HypothesisCardsCreateHypothesisCardResponse = HypothesisCardRead
+
+export type HypothesisCardsListMitreAttackData = {
+  /**
+   * Part of a technique ID or name.
+   */
+  search?: string | null
+  tactic?: MitreTactic | null
+  workspaceId: string
+}
+
+export type HypothesisCardsListMitreAttackResponse = MitreCatalogRead
+
+export type HypothesisCardsGetHypothesisCardData = {
+  cardId: string
+  workspaceId: string
+}
+
+export type HypothesisCardsGetHypothesisCardResponse = HypothesisCardRead
+
+export type HypothesisCardsUpdateHypothesisCardData = {
+  cardId: string
+  requestBody: HypothesisCardUpdate
+  workspaceId: string
+}
+
+export type HypothesisCardsUpdateHypothesisCardResponse = HypothesisCardRead
+
+export type HypothesisCardsDeleteHypothesisCardData = {
+  cardId: string
+  workspaceId: string
+}
+
+export type HypothesisCardsDeleteHypothesisCardResponse = void
+
 export type InfoGetAppVersionResponse = AppVersionRead
 
 export type IntegrationsOauthCallbackData = {
@@ -33196,6 +33380,90 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: GraphResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/hypothesis-cards": {
+    get: {
+      req: HypothesisCardsListHypothesisCardsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_HypothesisCardRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: HypothesisCardsCreateHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: HypothesisCardRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/hypothesis-cards/mitre": {
+    get: {
+      req: HypothesisCardsListMitreAttackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MitreCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/hypothesis-cards/{card_id}": {
+    get: {
+      req: HypothesisCardsGetHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: HypothesisCardRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: HypothesisCardsUpdateHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: HypothesisCardRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: HypothesisCardsDeleteHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
         /**
          * Validation Error
          */

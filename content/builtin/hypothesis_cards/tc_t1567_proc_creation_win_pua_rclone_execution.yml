@@ -1,0 +1,11 @@
+slug: tc_t1567_proc_creation_win_pua_rclone_execution
+title: PUA - Rclone Execution
+description: Detects execution of RClone utility for exfiltration as used by various ransomwares
+  strains like REvil, Conti, FiveHands, etc
+kind: malicious
+mitre_tactic: exfiltration
+mitre_technique: T1567
+log_source: windows / process_creation
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_pua_rclone_execution.yml

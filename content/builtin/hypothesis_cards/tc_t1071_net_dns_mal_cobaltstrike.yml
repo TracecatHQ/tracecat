@@ -1,0 +1,10 @@
+slug: tc_t1071_net_dns_mal_cobaltstrike
+title: Cobalt Strike DNS Beaconing
+description: Detects suspicious DNS queries known from Cobalt Strike beacons
+kind: malicious
+mitre_tactic: command_and_control
+mitre_technique: T1071
+log_source: dns
+false_positives: []
+level: critical
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/network/dns/net_dns_mal_cobaltstrike.yml

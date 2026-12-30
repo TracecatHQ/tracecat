@@ -1,0 +1,11 @@
+slug: tc_benign_scheduled_admin_maintenance
+title: Scheduled administrative maintenance
+description: The activity is planned maintenance by system administrators, such as patching, a configuration change, a backup job or a service restart, carried out in an approved change window from administrative accounts and hosts.
+kind: benign
+mitre_tactic: null
+mitre_technique: null
+log_source: null
+false_positives:
+- An attacker acting inside a real change window, or from a compromised administrator account.
+level: medium
+reference: null

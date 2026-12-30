@@ -92,6 +92,9 @@ gen-mcp-docs:
 gen-defend-catalog:
 	uv run python scripts/generate_defend_catalog.py
 
+gen-mitre-attack-catalog:
+	uv run python scripts/generate_mitre_attack_catalog.py
+
 gen-platform-catalog *args:
 	uv run python -m scripts.generate_platform_catalog {{args}}
 

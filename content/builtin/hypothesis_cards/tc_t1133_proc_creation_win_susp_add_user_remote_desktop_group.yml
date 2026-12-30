@@ -1,0 +1,12 @@
+slug: tc_t1133_proc_creation_win_susp_add_user_remote_desktop_group
+title: User Added to Remote Desktop Users Group
+description: Detects addition of users to the local Remote Desktop Users group via "Net" or
+  "Add-LocalGroupMember".
+kind: malicious
+mitre_tactic: initial_access
+mitre_technique: T1133
+log_source: windows / process_creation
+false_positives:
+- Administrative activity
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_susp_add_user_remote_desktop_group.yml

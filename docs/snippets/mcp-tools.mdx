@@ -642,6 +642,26 @@
   Fails when the case was created after `at`, or when its history cannot be rebuilt: it predates change recording, or its snapshot was too large to store.
 </ResponseField>
 
+<ResponseField name="list_hypothesis_cards" type="tool">
+  List known-hypothesis cards, ordered by slug.
+
+  A card is a reusable hypothesis for case triage: what may have happened (`kind` is `malicious` or `benign`), its MITRE ATT&CK tactic and parent technique, the log source, known false positives and an evidence `level`. Requires `case:read`.
+</ResponseField>
+
+<ResponseField name="get_hypothesis_card" type="tool">
+  Get one known-hypothesis card by slug or ID. Requires `case:read`.
+</ResponseField>
+
+<ResponseField name="create_hypothesis_card" type="tool">
+  Create a custom known-hypothesis card. Requires `case:create`.
+</ResponseField>
+
+<ResponseField name="update_hypothesis_card" type="tool">
+  Update a known-hypothesis card. Omitted fields keep their value.
+
+  A built-in card (`source` is `builtin`) can only be enabled or disabled; any other change is refused. Requires `case:update`.
+</ResponseField>
+
 <ResponseField name="list_response_actions" type="tool">
   List response actions, in full: the workflows, registry actions and agents that case tasks and comment slash commands may run.
 

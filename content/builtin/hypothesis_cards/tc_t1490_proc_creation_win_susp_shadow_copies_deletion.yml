@@ -1,0 +1,13 @@
+slug: tc_t1490_proc_creation_win_susp_shadow_copies_deletion
+title: Shadow Copies Deletion Using Operating Systems Utilities
+description: Shadow Copies deletion using operating systems utilities
+kind: malicious
+mitre_tactic: impact
+mitre_technique: T1490
+log_source: windows / process_creation
+false_positives:
+- Legitimate Administrator deletes Shadow Copies using operating systems utilities for legitimate
+  reason
+- LANDesk LDClient Ivanti-PSModule (PS EncodedCommand)
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_susp_shadow_copies_deletion.yml

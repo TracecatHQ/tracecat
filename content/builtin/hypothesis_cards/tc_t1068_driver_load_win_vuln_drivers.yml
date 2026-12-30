@@ -1,0 +1,10 @@
+slug: tc_t1068_driver_load_win_vuln_drivers
+title: Vulnerable Driver Load
+description: Detects loading of known vulnerable drivers via their hash.
+kind: malicious
+mitre_tactic: privilege_escalation
+mitre_technique: T1068
+log_source: windows / driver_load
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/driver_load/driver_load_win_vuln_drivers.yml

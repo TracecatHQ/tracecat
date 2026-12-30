@@ -1,0 +1,12 @@
+slug: tc_t1588_win_av_relevant_match
+title: Relevant Anti-Virus Signature Keywords In Application Log
+description: Detects potentially highly relevant antivirus events in the application log based
+  on known virus signature names and malware keywords.
+kind: malicious
+mitre_tactic: resource_development
+mitre_technique: T1588
+log_source: windows / application
+false_positives:
+- Some software piracy tools (key generators, cracks) are classified as hack tools
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/builtin/application/Other/win_av_relevant_match.yml

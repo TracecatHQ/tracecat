@@ -1,0 +1,11 @@
+slug: tc_t1482_proc_creation_win_nltest_recon
+title: Potential Recon Activity Via Nltest.EXE
+description: Detects nltest commands that can be used for information discovery
+kind: malicious
+mitre_tactic: discovery
+mitre_technique: T1482
+log_source: windows / process_creation
+false_positives:
+- Legitimate administration use but user and host must be investigated
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_nltest_recon.yml

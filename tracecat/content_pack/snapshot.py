@@ -10,6 +10,7 @@ from tracecat.content_pack.manifest import (
     SKILL_FILENAME,
     load_response_action_spec,
     load_workflow_spec,
+    read_hypothesis_card_yaml,
     read_response_action_yaml,
     read_skill_markdown,
     read_workflow_yaml,
@@ -62,6 +63,12 @@ def compute_content_pack_sha(manifest: ContentPackManifest) -> str:
         raw_yaml = read_response_action_yaml(response_action).encode("utf-8")
         hasher.update(b"\0response_action\0")
         hasher.update(response_action.ref.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(raw_yaml)
+    for card in sorted(manifest.hypothesis_cards, key=lambda item: item.slug):
+        raw_yaml = read_hypothesis_card_yaml(card).encode("utf-8")
+        hasher.update(b"\0hypothesis_card\0")
+        hasher.update(card.slug.encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(raw_yaml)
     return hasher.hexdigest()

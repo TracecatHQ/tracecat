@@ -1,0 +1,10 @@
+slug: tc_t1036_proc_creation_win_susp_execution_path
+title: Process Execution From A Potentially Suspicious Folder
+description: Detects a potentially suspicious execution from an uncommon folder.
+kind: malicious
+mitre_tactic: defense_evasion
+mitre_technique: T1036
+log_source: windows / process_creation
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_susp_execution_path.yml

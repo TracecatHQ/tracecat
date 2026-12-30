@@ -1,0 +1,12 @@
+slug: tc_t1505_lnx_auditd_web_rce
+title: Webshell Remote Command Execution
+description: Detects possible command execution by web application/web shell
+kind: malicious
+mitre_tactic: persistence
+mitre_technique: T1505
+log_source: linux / auditd
+false_positives:
+- Admin activity
+- Crazy web applications
+level: critical
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/linux/auditd/syscall/lnx_auditd_web_rce.yml

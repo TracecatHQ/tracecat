@@ -14,6 +14,7 @@ from tracecat.content_pack.types import (
     BUILTIN_NAME_PREFIX,
     BUILTIN_SLUG_PREFIX,
     Connection,
+    ContentPackHypothesisCard,
     ContentPackManifest,
     ContentPackResponseAction,
     ContentPackSkill,
@@ -21,7 +22,10 @@ from tracecat.content_pack.types import (
     content_pack_source_id,
     parse_pack_version,
 )
+from tracecat.exceptions import TracecatValidationError
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.triage.mitre import validate_mitre
+from tracecat.triage.schemas import HypothesisCardCreate
 from tracecat.workspace_sync.schemas import (
     ResponseActionCallSpec,
     ResponseActionResourceSpec,
@@ -118,6 +122,31 @@ def load_workflow_spec(workflow: ContentPackWorkflow) -> WorkflowResourceSpec:
         "id": raw.get("id") or content_pack_source_id(workflow.alias),
     }
     return WorkflowResourceSpec.model_validate(payload)
+
+
+def hypothesis_card_yaml_path(card: ContentPackHypothesisCard) -> Path:
+    """Return the YAML path for a builtin hypothesis card."""
+    return pack_dir() / "hypothesis_cards" / f"{card.slug}.yml"
+
+
+def read_hypothesis_card_yaml(card: ContentPackHypothesisCard) -> str:
+    """Read a builtin hypothesis card's YAML file."""
+    path = hypothesis_card_yaml_path(card)
+    if not path.is_file():
+        raise ContentPackManifestError(
+            f"hypothesis card {card.slug!r}: missing {path.name}"
+        )
+    return path.read_text(encoding="utf-8")
+
+
+def load_hypothesis_card_spec(card: ContentPackHypothesisCard) -> HypothesisCardCreate:
+    """Parse a builtin hypothesis card's YAML."""
+    raw = yaml.safe_load(read_hypothesis_card_yaml(card))
+    if not isinstance(raw, dict):
+        raise ContentPackManifestError(
+            f"hypothesis card {card.slug!r}: YAML root must be a mapping"
+        )
+    return HypothesisCardCreate.model_validate(raw)
 
 
 def response_action_yaml_path(response_action: ContentPackResponseAction) -> Path:
@@ -378,6 +407,34 @@ def validate_manifest(
             problems.append(
                 f"response action {ref!r}: check must target a workflow_alias "
                 "or an action"
+            )
+
+    seen_cards: set[str] = set()
+    for card in manifest.hypothesis_cards:
+        if card.slug in seen_cards:
+            problems.append(f"hypothesis card {card.slug!r}: duplicate slug")
+        seen_cards.add(card.slug)
+        if not card.slug.startswith(BUILTIN_NAME_PREFIX):
+            problems.append(
+                f"hypothesis card {card.slug!r}: slug needs {BUILTIN_NAME_PREFIX!r}"
+            )
+        if not hypothesis_card_yaml_path(card).is_file():
+            problems.append(f"hypothesis card {card.slug!r}: missing {card.slug}.yml")
+            continue
+        try:
+            card_spec = load_hypothesis_card_spec(card)
+            validate_mitre(card_spec.mitre_tactic, card_spec.mitre_technique)
+        except (
+            ContentPackManifestError,
+            yaml.YAMLError,
+            ValidationError,
+            TracecatValidationError,
+        ) as exc:
+            problems.append(f"hypothesis card {card.slug!r}: invalid YAML: {exc}")
+            continue
+        if card_spec.slug != card.slug:
+            problems.append(
+                f"hypothesis card {card.slug!r}: YAML slug is {card_spec.slug!r}"
             )
 
     for table in manifest.tables:

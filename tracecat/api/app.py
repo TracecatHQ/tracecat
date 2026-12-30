@@ -309,6 +309,7 @@ from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.router import router as table_folders_router
 from tracecat.tables.router import router as tables_router
 from tracecat.tags.router import router as tags_router
+from tracecat.triage.cards.router import router as hypothesis_cards_router
 from tracecat.triggers.exceptions import TriggerError, trigger_error_handler
 from tracecat.triggers.ingest.aws_sns.router import router as trigger_ingest_router
 from tracecat.triggers.router import event_sources_router, triggers_router
@@ -1197,6 +1198,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, managed_resources_router)
     _include_workspace_scoped_router(app, response_actions_router)
     _include_workspace_scoped_router(app, defend_router)
+    _include_workspace_scoped_router(app, hypothesis_cards_router)
     _include_workspace_scoped_router(app, sync_operations_router)
     # EE references register first so POST /secrets/aws wins over /secrets/{secret_id}.
     _include_workspace_scoped_router(app, external_secrets_router)

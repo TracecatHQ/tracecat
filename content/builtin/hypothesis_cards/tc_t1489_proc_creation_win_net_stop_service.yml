@@ -1,0 +1,12 @@
+slug: tc_t1489_proc_creation_win_net_stop_service
+title: Stop Windows Service Via Net.EXE
+description: Detects the stopping of a Windows service via the "net" utility.
+kind: malicious
+mitre_tactic: impact
+mitre_technique: T1489
+log_source: windows / process_creation
+false_positives:
+- There are many legitimate reasons to stop a service. This rule isn't looking for any suspicious
+  behaviour in particular. Filter legitimate activity accordingly
+level: low
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_net_stop_service.yml

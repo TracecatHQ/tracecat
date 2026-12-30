@@ -1,0 +1,14 @@
+slug: tc_t1562_win_defender_real_time_protection_disabled
+title: Windows Defender Real-time Protection Disabled
+description: Detects disabling of Windows Defender Real-time Protection. As this event doesn't
+  contain a lot of information on who initiated this action you might want to reduce it to
+  a "medium" level if this occurs too many times in your environment
+kind: malicious
+mitre_tactic: defense_evasion
+mitre_technique: T1562
+log_source: windows / windefend
+false_positives:
+- Administrator actions (should be investigated)
+- Seen being triggered occasionally during Windows 8 Defender Updates
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/builtin/windefend/win_defender_real_time_protection_disabled.yml

@@ -1,0 +1,15 @@
+slug: tc_t1190_web_sql_injection_in_access_logs
+title: SQL Injection Strings In URI
+description: Detects potential SQL injection attempts via GET requests in access logs.
+kind: malicious
+mitre_tactic: initial_access
+mitre_technique: T1190
+log_source: webserver
+false_positives:
+- Java scripts and CSS Files
+- User searches in search boxes of the respective website
+- Internal vulnerability scanners can cause some serious FPs when used, if you experience
+  a lot of FPs due to this think of adding more filters such as "User Agent" strings and more
+  response codes
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/web/webserver_generic/web_sql_injection_in_access_logs.yml

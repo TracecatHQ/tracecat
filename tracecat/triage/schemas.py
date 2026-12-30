@@ -198,6 +198,28 @@ class HypothesisCardRead(HypothesisCardCreate):
     updated_at: datetime
 
 
+class MitreTacticRead(Schema):
+    key: MitreTactic
+    id: str
+    """ATT&CK tactic ID, such as ``TA0002``."""
+    name: str
+
+
+class MitreTechniqueRead(Schema):
+    id: str
+    """Parent technique ID, such as ``T1059``."""
+    name: str
+    tactics: list[MitreTactic]
+
+
+class MitreCatalogRead(Schema):
+    """The bundled MITRE ATT&CK Enterprise tactics and parent techniques."""
+
+    version: str
+    tactics: list[MitreTacticRead]
+    techniques: list[MitreTechniqueRead]
+
+
 # === Funnel and evals ===
 
 

@@ -1,0 +1,13 @@
+slug: tc_t1134_proc_creation_win_hktl_meterpreter_getsystem
+title: Potential Meterpreter/CobaltStrike Activity
+description: Detects the use of getsystem Meterpreter/Cobalt Strike command by detecting a
+  specific service starting
+kind: malicious
+mitre_tactic: privilege_escalation
+mitre_technique: T1134
+log_source: windows / process_creation
+false_positives:
+- Commandlines containing components like cmd accidentally
+- Jobs and services started with cmd
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_hktl_meterpreter_getsystem.yml

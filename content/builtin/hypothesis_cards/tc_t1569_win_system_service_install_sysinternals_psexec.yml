@@ -1,0 +1,10 @@
+slug: tc_t1569_win_system_service_install_sysinternals_psexec
+title: PsExec Service Installation
+description: Detects PsExec service installation and execution events
+kind: malicious
+mitre_tactic: execution
+mitre_technique: T1569
+log_source: windows / system
+false_positives: []
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/builtin/system/service_control_manager/win_system_service_install_sysinternals_psexec.yml

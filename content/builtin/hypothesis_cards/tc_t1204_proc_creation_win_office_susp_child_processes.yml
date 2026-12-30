@@ -1,0 +1,11 @@
+slug: tc_t1204_proc_creation_win_office_susp_child_processes
+title: Suspicious Microsoft Office Child Process
+description: Detects a suspicious process spawning from one of the Microsoft Office suite
+  products (Word, Excel, PowerPoint, Publisher, Visio, etc.)
+kind: malicious
+mitre_tactic: execution
+mitre_technique: T1204
+log_source: windows / process_creation
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-04-01/rules/windows/process_creation/proc_creation_win_office_susp_child_processes.yml
