@@ -517,9 +517,9 @@ class CaseAttachmentService(BaseWorkspaceService):
     async def delete_attachment(self, case: Case, attachment_id: uuid.UUID) -> None:
         """Soft delete an attachment.
 
-        Implements soft deletion where the database record is preserved with a
-        deletion timestamp. The stored object is removed once no other file
-        uses it.
+        Removes this case's link if other cases still use the file. Otherwise
+        the file is soft deleted, keeping the link so a re-upload restores it,
+        and the stored object is removed once nothing else uses it.
 
         Args:
             case: The case the attachment belongs to
@@ -545,10 +545,26 @@ class CaseAttachmentService(BaseWorkspaceService):
                 "You don't have permission to delete this attachment"
             )
 
-        delete_blob = await self._may_delete_blob(attachment.file)
-
-        # Soft delete the file
-        attachment.file.deleted_at = datetime.now(UTC)
+        file = attachment.file
+        # Serializes deletes of this file from its different cases.
+        await self.session.execute(
+            select(File.id).where(File.id == file.id).with_for_update(key_share=True)
+        )
+        other_cases = await self.session.scalar(
+            select(
+                exists().where(
+                    CaseAttachment.file_id == file.id,
+                    CaseAttachment.id != attachment.id,
+                )
+            )
+        )
+        delete_blob = False
+        if other_cases or not await self._lock_blob_for_delete(file.sha256):
+            # The file stays for the other cases or the in-flight write.
+            await self.session.delete(attachment)
+        else:
+            delete_blob = not await self._blob_used_by_other_workspaces(file)
+            file.deleted_at = datetime.now(UTC)
 
         # Delete from blob storage
         storage_key = attachment.storage_path
@@ -580,15 +596,15 @@ class CaseAttachmentService(BaseWorkspaceService):
 
         await self.session.commit()
 
-    async def _may_delete_blob(self, file: File) -> bool:
-        """True if nothing else uses the object and no write of it is in flight.
-
-        Takes the delete locks, held until the transaction ends.
-        """
-        sha256 = file.sha256
+    async def _lock_blob_for_delete(self, sha256: str) -> bool:
+        """Take the delete locks until commit; False if a write holds one."""
         for key in (blob_lock_key(sha256), blob_import_lock_key(sha256)):
             if not await try_pg_advisory_xact_lock(self.session, key):
                 return False
+        return True
+
+    async def _blob_used_by_other_workspaces(self, file: File) -> bool:
+        """Whether another live file, in any workspace, shares this object."""
         # Other workspaces' rows are hidden by RLS; the bypass is rolled back
         # with the savepoint.
         savepoint = await self.session.begin_nested()
@@ -599,7 +615,7 @@ class CaseAttachmentService(BaseWorkspaceService):
             in_use = await self.session.scalar(
                 select(
                     exists().where(
-                        File.sha256 == sha256,
+                        File.sha256 == file.sha256,
                         File.id != file.id,
                         File.deleted_at.is_(None),
                     )
@@ -607,7 +623,7 @@ class CaseAttachmentService(BaseWorkspaceService):
             )
         finally:
             await savepoint.rollback()
-        return not in_use
+        return bool(in_use)
 
     async def get_total_storage_used(self, case: Case) -> int:
         """Get total storage used by a case's attachments.

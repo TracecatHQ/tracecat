@@ -745,3 +745,40 @@ async def test_upload_stores_bytes_when_existence_check_fails(
         await attachments_service.create_attachment(case, attachment_params)
 
     assert await file_exists(created.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_delete_from_one_case_keeps_the_file_on_another_case(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+):
+    case_a, cases_service = test_case
+    case_b = await cases_service.create_case(
+        CaseCreate(
+            summary="Second case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    on_a = await attachments_service.create_attachment(case_a, attachment_params)
+    on_b = await attachments_service.create_attachment(case_b, attachment_params)
+
+    await attachments_service.delete_attachment(case_a, on_a.id)
+
+    assert await attachments_service.list_attachments(case_a) == []
+    assert [a.id for a in await attachments_service.list_attachments(case_b)] == [
+        on_b.id
+    ]
+    content, _, _ = await attachments_service.download_attachment(case_b, on_b.id)
+    assert content == attachment_params.content
+    assert await attachments_service.get_total_storage_used(case_a) == 0
+
+    # The last case's delete removes the stored file.
+    await attachments_service.delete_attachment(case_b, on_b.id)
+    assert await attachments_service.list_attachments(case_b) == []
+    assert not await file_exists(on_b.storage_path, minio_bucket)
