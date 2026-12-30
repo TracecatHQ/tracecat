@@ -301,3 +301,48 @@ def test_client_finds_seeded_cases_across_pages() -> None:
     assert all(r.url.params["workspace_id"] == "ws-1" for r in seen)
     assert seen[0].url.params["payload_paths"] == '[["finding_info","uid"]]'
     assert seen[0].headers["Authorization"] == "Bearer key"
+
+
+def test_client_reads_triage_or_none() -> None:
+    case_id = "11111111-1111-4111-8111-111111111111"
+    triage = {
+        "case_id": case_id,
+        "status": "completed",
+        "trigger": "case_created",
+        "run_count": 1,
+        "agent_preset_id": None,
+        "agent_session_id": None,
+        "prior_bps": 500,
+        "posterior_bps": 9000,
+        "confidence_bps": 8000,
+        "engine_verdict": "true_positive",
+        "engine_version": "1",
+        "auto_closed": False,
+        "error": None,
+        "started_at": None,
+        "completed_at": None,
+    }
+    responses = {
+        "/api/cases/never-queued/triage": httpx.Response(200, content=b"null"),
+        "/api/cases/missing/triage": httpx.Response(404, json={"detail": "x"}),
+        f"/api/cases/{case_id}/triage": httpx.Response(200, json=triage),
+    }
+    settings = ApiSettings(
+        api_url="http://test/api",
+        workspace_id="ws-1",
+        api_key="key",
+        email="",
+        password="",
+    )
+    http = httpx.Client(
+        base_url=settings.api_url,
+        transport=httpx.MockTransport(lambda request: responses[request.url.path]),
+    )
+    with TracecatClient(settings, http) as client:
+        assert client.get_triage("never-queued") is None
+        assert client.get_triage("missing") is None
+        read = client.get_triage(case_id)
+
+    assert read is not None
+    assert read.status == TriageStatus.COMPLETED
+    assert read.confidence_bps == 8000

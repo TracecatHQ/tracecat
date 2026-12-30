@@ -9,7 +9,7 @@ from typing import Any, Self
 
 import httpx
 import orjson
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 from tracecat.cases.enums import CaseVerdict
 from tracecat.triage.schemas import CaseTriageRead
@@ -17,6 +17,7 @@ from tracecat.triage.schemas import CaseTriageRead
 DEFAULT_API_URL = "http://localhost/api"
 SEED_UID_PATH = ("finding_info", "uid")
 PAGE_SIZE = 200
+_TRIAGE_ADAPTER: TypeAdapter[CaseTriageRead | None] = TypeAdapter(CaseTriageRead | None)
 
 
 class SeedEnvironmentError(RuntimeError):
@@ -143,4 +144,5 @@ class TracecatClient:
         if response.status_code == httpx.codes.NOT_FOUND:
             return None
         response.raise_for_status()
-        return CaseTriageRead.model_validate_json(response.content)
+        # The endpoint answers 200 with null for a case that was never queued.
+        return _TRIAGE_ADAPTER.validate_json(response.content)
