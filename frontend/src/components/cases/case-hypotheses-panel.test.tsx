@@ -469,6 +469,24 @@ describe("CaseHypothesesPanel", () => {
     ).toHaveAttribute("aria-current", "true")
   })
 
+  it("says a queued run and holds the untested note until it finishes", () => {
+    setTriage({
+      ...TRIAGE,
+      status: "pending",
+      untested_malicious: [
+        {
+          hypothesis_id: "hyp-1",
+          title: "Malicious script execution",
+          reason: "open",
+        },
+      ],
+    })
+    renderPanel()
+    expect(screen.getByRole("status")).toHaveTextContent("Triage is queued")
+    expect(screen.queryByText("No benign verdict yet")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Untested")).not.toBeInTheDocument()
+  })
+
   it("says a zero-row step was not found instead of an empty result", () => {
     setTriage({
       ...TRIAGE,

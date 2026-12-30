@@ -172,7 +172,10 @@ export function CaseHypothesesPanel({
     caseQueries,
     caseFacts,
   })
-  const untested = caseTriage?.untested_malicious ?? []
+  // A run in progress has not finished testing, so nothing is held back yet.
+  const untested = isTriageActive(caseTriage?.status)
+    ? []
+    : (caseTriage?.untested_malicious ?? [])
   const untestedIds = new Set(untested.map((gap) => gap.hypothesis_id))
   const cards = cardsPage?.items ?? []
   const cardTitles = new Map(cards.map((card) => [card.id, card.title]))
@@ -197,15 +200,19 @@ export function CaseHypothesesPanel({
   // failed run is said here.
   let triageNote: ReactNode = null
   if (caseTriage && isTriageActive(caseTriage.status)) {
+    let activeLabel = "Triage is running"
+    if (caseTriage.status === "pending") {
+      activeLabel = "Triage is queued"
+    } else if (isTriageRerun(caseTriage.status, caseTriage.run_count)) {
+      activeLabel = "Triage is re-running"
+    }
     triageNote = (
       <p
         role="status"
         className="mb-1 flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"
       >
-        <TriageStatusIcon status="running" />
-        {isTriageRerun(caseTriage.status, caseTriage.run_count)
-          ? "Triage is re-running"
-          : "Triage is running"}
+        <TriageStatusIcon status={caseTriage.status} />
+        {activeLabel}
       </p>
     )
   } else if (caseTriage?.status === "failed") {
