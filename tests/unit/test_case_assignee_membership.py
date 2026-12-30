@@ -252,8 +252,8 @@ async def test_non_member_cannot_be_assigned(
     outsider_id = outsider.id
     with pytest.raises(TracecatValidationError, match="Assignee not found"):
         await cases.update_case(case, CaseUpdate(assignee_id=outsider_id))
-    with pytest.raises(TracecatValidationError, match="Assignee not found"):
-        await cases.create_case(_case_params(outsider_id))
+    created = await cases.create_case(_case_params(outsider_id))
+    assert created.assignee_id is None
     with pytest.raises(TracecatValidationError, match="Assignee not found"):
         await tasks.create_task(
             case_id, CaseTaskCreate(title="Other", assignee_id=outsider_id)
@@ -516,8 +516,8 @@ async def _assert_refused_everywhere(
     task_id = (await tasks.create_task(case_id, CaseTaskCreate(title="Task"))).id
     with pytest.raises(TracecatValidationError, match="Assignee not found"):
         await cases.update_case(case, CaseUpdate(assignee_id=candidate_id))
-    with pytest.raises(TracecatValidationError, match="Assignee not found"):
-        await cases.create_case(_case_params(candidate_id))
+    created = await cases.create_case(_case_params(candidate_id))
+    assert created.assignee_id is None
     batch = await cases.batch_update_cases(
         [case_id], CaseUpdate(assignee_id=candidate_id)
     )

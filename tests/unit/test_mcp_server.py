@@ -4866,7 +4866,7 @@ async def test_create_case_passes_tags_into_the_create(monkeypatch):
         captured["summary"] = params.summary
         captured["tags"] = tags
         captured["create_missing_tags"] = create_missing_tags
-        return SimpleNamespace(id=case_id, short_id="CASE-0001")
+        return SimpleNamespace(id=case_id, short_id="CASE-0001", assignee_id=None)
 
     case_service = SimpleNamespace(create_case=_create_case)
     monkeypatch.setattr(
@@ -4895,6 +4895,49 @@ async def test_create_case_passes_tags_into_the_create(monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_create_case_reports_unassignable_assignee(monkeypatch):
+    """MCP create_case signals when an unassignable assignee was dropped."""
+    assigned_id = uuid.uuid4()
+    requested_invalid_id = uuid.uuid4()
+
+    async def _create_case(params, *, tags, create_missing_tags):
+        kept = assigned_id if params.assignee_id == assigned_id else None
+        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0002", assignee_id=kept)
+
+    case_service = SimpleNamespace(create_case=_create_case)
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(case_service)),
+    )
+
+    assigned = await _tool(mcp_server.create_case)(
+        workspace_id=str(uuid.uuid4()),
+        summary="Assigned",
+        description="Assigned case",
+        status="new",
+        priority="medium",
+        severity="low",
+        assignee_id=str(assigned_id),
+    )
+    assert _payload(assigned)["message"] == "Case created successfully"
+    assert _payload(assigned)["assignee_id"] == str(assigned_id)
+
+    dropped = await _tool(mcp_server.create_case)(
+        workspace_id=str(uuid.uuid4()),
+        summary="Unassigned fallback",
+        description="Assignee could not be assigned",
+        status="new",
+        priority="medium",
+        severity="low",
+        assignee_id=str(requested_invalid_id),
+    )
+    assert _payload(dropped)["message"] == "Case created, but couldn't be assigned"
+    assert _payload(dropped)["assignee_id"] is None
+
+
+@pytest.mark.anyio
 async def test_create_case_rejects_retired_case_type() -> None:
     with pytest.raises(MCPError, match="Unexpected keyword argument"):
         await mcp_server.mcp.call_tool(
@@ -4918,7 +4961,7 @@ async def test_create_case_passes_verdict(monkeypatch):
 
     async def _create_case(params, *, tags, create_missing_tags):
         captured["verdict"] = params.verdict
-        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001")
+        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001", assignee_id=None)
 
     case_service = SimpleNamespace(create_case=_create_case)
     monkeypatch.setattr(
@@ -7255,7 +7298,7 @@ async def test_create_case_forwards_dropdown_selections(monkeypatch):
 
     async def _create_case(params, *, tags, create_missing_tags):
         captured["dropdown_values"] = params.dropdown_values
-        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001")
+        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001", assignee_id=None)
 
     monkeypatch.setattr(
         mcp_server,

@@ -4199,7 +4199,7 @@ export function useCreateCase(workspaceId: string) {
   } = useMutation({
     mutationFn: async (params: CaseCreate) =>
       await casesCreateCase({ workspaceId, requestBody: params }),
-    onSuccess: () => {
+    onSuccess: (createdCase, params) => {
       queryClient.invalidateQueries({ queryKey: ["cases"] })
       queryClient.invalidateQueries({ queryKey: ["cases", workspaceId] })
       // Use partial matching to invalidate all paginated queries regardless of filters
@@ -4207,10 +4207,19 @@ export function useCreateCase(workspaceId: string) {
         queryKey: ["cases", "paginated"],
         exact: false,
       })
-      toast({
-        title: "Case created",
-        description: "New case created successfully",
-      })
+      const assigneeDropped =
+        Boolean(params.assignee_id) && createdCase.assignee == null
+      toast(
+        assigneeDropped
+          ? {
+              title: "Case created, but couldn't be assigned",
+              description: "The case was created without an assignee.",
+            }
+          : {
+              title: "Case created",
+              description: "New case created successfully",
+            }
+      )
     },
     onError: (error: TracecatApiError) => {
       toast({

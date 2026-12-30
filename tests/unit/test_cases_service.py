@@ -307,10 +307,10 @@ class TestCasesService:
         self, cases_service: CasesService, case_create_params: CaseCreate
     ) -> None:
         missing = uuid.uuid4()
-        with pytest.raises(TracecatValidationError, match="Assignee not found"):
-            await cases_service.create_case(
-                case_create_params.model_copy(update={"assignee_id": missing})
-            )
+        created = await cases_service.create_case(
+            case_create_params.model_copy(update={"assignee_id": missing})
+        )
+        assert created.assignee_id is None
         case = await cases_service.create_case(case_create_params)
         with pytest.raises(TracecatValidationError, match="Assignee not found"):
             await cases_service.update_case(case, CaseUpdate(assignee_id=missing))

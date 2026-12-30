@@ -1379,6 +1379,7 @@ class CaseCreatedResponse(BaseModel):
     message: str
     id: uuid.UUID
     short_id: str
+    assignee_id: uuid.UUID | None = Field(default=None)
 
 
 class AgentPresetListItem(BaseModel):
@@ -10445,10 +10446,11 @@ async def create_case(
         Field(description="Top-level case to create this one under as a sub-case."),
     ] = None,
 ) -> CaseCreatedResponse:
-    """Create a case. Returns its `id` (used by every other case tool) and
-    `short_id`.
+    """Create a case. Returns its `id` (used by every other case tool),
+    `short_id`, and `assignee_id`.
 
-    Needs `case:create`.
+    If `assignee_id` cannot be assigned in this workspace, the case is still
+    created unassigned (`assignee_id` is null). Needs `case:create`.
     """
 
     try:
@@ -10477,10 +10479,16 @@ async def create_case(
                 params, tags=tags or (), create_missing_tags=create_missing_tags
             )
 
+            message = (
+                "Case created, but couldn't be assigned"
+                if assignee_id is not None and case.assignee_id is None
+                else "Case created successfully"
+            )
             return CaseCreatedResponse(
-                message="Case created successfully",
+                message=message,
                 id=case.id,
                 short_id=case.short_id,
+                assignee_id=case.assignee_id,
             )
     except Exception as e:
         raise _case_tool_error(e, "create case") from e

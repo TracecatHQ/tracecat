@@ -573,9 +573,9 @@
 </ResponseField>
 
 <ResponseField name="create_case" type="tool">
-  Create a case. Returns its `id` (used by every other case tool) and `short_id`.
+  Create a case. Returns its `id` (used by every other case tool), `short_id`, and `assignee_id`.
 
-  Needs `case:create`.
+  If `assignee_id` cannot be assigned in this workspace, the case is still created unassigned (`assignee_id` is null). Needs `case:create`.
 </ResponseField>
 
 <ResponseField name="update_case" type="tool">
