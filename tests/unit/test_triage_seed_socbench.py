@@ -36,7 +36,7 @@ from scripts.triage_seed.socbench import (
 )
 from tracecat.cases.enums import CaseVerdict
 from tracecat.triage.constants import BENIGN_THRESHOLD_BPS
-from tracecat.triage.engine import verdict_for
+from tracecat.triage.engine import confidence_for, verdict_for
 from tracecat.triage.enums import TriageStatus
 
 BASE_URL = "http://minio:9000/tracecat-triage-seed/socbench"
@@ -548,5 +548,22 @@ def test_benign_threshold_is_re_derived_from_posteriors(
     assert at_100.precision_bps == at_500.precision_bps == 10_000
     assert at_100.recall_bps == at_500.recall_bps == 4_000
     assert at_100.rows[3].verdict == CaseVerdict.UNKNOWN
+    # Confidence follows the re-derived verdict, not the stored value.
+    for report, threshold_bps in ((at_500, 500), (at_100, 100)):
+        for row in report.rows:
+            posterior_bps = row.result.posterior_bps
+            assert row.confidence_bps == (
+                None
+                if posterior_bps is None
+                else confidence_for(posterior_bps, benign_threshold_bps=threshold_bps)
+            )
+            assert (row.confidence_bps is None) == (
+                row.verdict not in (CaseVerdict.BENIGN, CaseVerdict.TRUE_POSITIVE)
+            )
+    assert at_100.rows[3].confidence_bps is None
+    assert at_500.rows[3].confidence_bps == 9_700
+    assert [row.confidence_bps for row in stored.rows] == [
+        row.result.confidence_bps for row in stored.rows
+    ]
     text = format_thresholds({500: at_500, 100: at_100})
     assert text.index("100 bps") < text.index("500 bps")

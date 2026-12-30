@@ -93,11 +93,13 @@ def verdict_for(posterior_bps: int) -> CaseVerdict:
     return VERDICT_UNDECIDED
 
 
-def confidence_for(posterior_bps: int) -> int | None:
+def confidence_for(
+    posterior_bps: int, *, benign_threshold_bps: int = BENIGN_THRESHOLD_BPS
+) -> int | None:
     """Probability of the verdict this posterior gives, or None if undecided."""
     if posterior_bps >= MALICIOUS_THRESHOLD_BPS:
         return posterior_bps
-    if posterior_bps <= BENIGN_THRESHOLD_BPS:
+    if posterior_bps <= benign_threshold_bps:
         return BPS_SCALE - posterior_bps
     return None
 

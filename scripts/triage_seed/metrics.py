@@ -14,6 +14,7 @@ from tracecat.triage.constants import (
     VERDICT_SUSPICIOUS,
     VERDICT_UNDECIDED,
 )
+from tracecat.triage.engine import confidence_for
 from tracecat.triage.enums import TriageStatus
 
 from .scenarios import GroundTruth
@@ -57,6 +58,8 @@ class ScenarioRow:
     correct: bool
     verdict: CaseVerdict | None = None
     """The scored verdict: the case's, or one re-derived from the posterior."""
+    confidence_bps: int | None = None
+    """Confidence in ``verdict``: stored, or re-derived along with it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +110,21 @@ def _scored_verdict(
     return verdict_at(result.posterior_bps, benign_threshold_bps)
 
 
+def _scored_confidence(
+    result: CaseResult, benign_threshold_bps: int | None
+) -> int | None:
+    """Confidence in the scored verdict; none when undecided or not triaged."""
+    if not result.triaged:
+        return None
+    if benign_threshold_bps is None:
+        return result.confidence_bps
+    if result.posterior_bps is None:
+        return None
+    return confidence_for(
+        result.posterior_bps, benign_threshold_bps=benign_threshold_bps
+    )
+
+
 def evaluate(
     truths: list[GroundTruth],
     results: dict[str, CaseResult],
@@ -135,10 +153,17 @@ def evaluate(
         fn += actually_malicious and not predicted_malicious
         benign_calls += verdict == VERDICT_BENIGN
         benign_misses += verdict == VERDICT_BENIGN and actually_malicious
-        if result.triaged and result.confidence_bps is not None:
-            confidences.append(result.confidence_bps)
+        confidence = _scored_confidence(result, benign_threshold_bps)
+        if confidence is not None:
+            confidences.append(confidence)
         rows.append(
-            ScenarioRow(truth=truth, result=result, correct=correct, verdict=verdict)
+            ScenarioRow(
+                truth=truth,
+                result=result,
+                correct=correct,
+                verdict=verdict,
+                confidence_bps=confidence,
+            )
         )
     correct_count = sum(row.correct for row in rows)
     return EvalReport(
@@ -257,6 +282,7 @@ def format_thresholds(reports: dict[int, EvalReport]) -> str:
             "recall",
             "called benign",
             "of which malicious",
+            "mean confidence",
         )
     ]
     for threshold_bps, report in sorted(reports.items()):
@@ -268,6 +294,7 @@ def format_thresholds(reports: dict[int, EvalReport]) -> str:
                 _pct(report.recall_bps),
                 str(report.benign_calls),
                 str(report.benign_misses),
+                _pct(report.mean_confidence_bps),
             )
         )
     return "\n".join(["verdicts re-derived from posteriors:", *_table(table)])
@@ -291,15 +318,16 @@ def format_report(report: EvalReport) -> str:
     ]
     for row in report.rows:
         result = row.result
+        verdict = row.verdict or result.verdict
         table.append(
             (
                 row.truth.scenario_id,
                 row.truth.archetype,
                 result.short_id or "-",
                 row.truth.expected_verdict.value,
-                result.verdict.value if result.verdict else "-",
+                verdict.value if verdict else "-",
                 _pct(result.posterior_bps),
-                _pct(result.confidence_bps),
+                _pct(row.confidence_bps),
                 "yes" if row.correct else "no",
             )
         )
