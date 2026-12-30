@@ -311,4 +311,18 @@ describe("CaseHypothesesPanel", () => {
     const nav = screen.getByRole("navigation", { name: "Hypotheses" })
     expect(nav.lastElementChild).toHaveTextContent("Add hypothesis")
   })
+
+  it("says a failed run that left no hypotheses", () => {
+    setTriage({
+      ...TRIAGE,
+      status: "failed",
+      error: "Agent preset is gone",
+      hypotheses: [],
+      queries: [],
+    })
+    renderPanel()
+    expect(
+      screen.getByText("Triage failed: Agent preset is gone")
+    ).toBeInTheDocument()
+  })
 })

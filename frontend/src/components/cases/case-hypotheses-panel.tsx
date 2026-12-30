@@ -153,6 +153,15 @@ export function CaseHypothesesPanel({
       </p>
     )
   }
+  let emptyDescription = "This case has not been triaged."
+  if (caseTriage?.status === "failed") {
+    emptyDescription = caseTriage.error
+      ? `Triage failed: ${caseTriage.error}`
+      : "Triage failed before the agent recorded a hypothesis."
+  } else if (caseTriage) {
+    emptyDescription =
+      "The triage agent has not recorded a hypothesis for this case."
+  }
   const dialog = (
     <AddHypothesisDialog
       open={dialogOpen}
@@ -170,11 +179,7 @@ export function CaseHypothesesPanel({
         <ListEmptyState
           icon={LightbulbIcon}
           title="No hypotheses yet"
-          description={
-            caseTriage
-              ? "The triage agent has not recorded a hypothesis for this case."
-              : "This case has not been triaged."
-          }
+          description={emptyDescription}
         >
           {addButton}
         </ListEmptyState>
