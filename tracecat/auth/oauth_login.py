@@ -284,8 +284,8 @@ def _email_verified_claim(profile: dict[str, Any]) -> bool | None:
     match profile.get("email_verified"):
         case bool(verified):
             return verified
-        case str(value) if value.lower() in ("true", "false"):
-            return value.lower() == "true"
+        case str(value):
+            return {"true": True, "false": False}.get(value.lower())
         case _:
             return None
 
