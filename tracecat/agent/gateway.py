@@ -6,6 +6,7 @@ import asyncio
 import math
 import time
 import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -45,6 +46,7 @@ from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.model_lookup import load_selected_model_facts
 from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
+from tracecat.agent.config import PROVIDER_KEY_CHECKS
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.exceptions import (
     FederatedCredentialRouteError,
@@ -80,6 +82,10 @@ from tracecat.agent.llm_routing import (
     strip_provider_model_prefix,
 )
 from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.provider_key import resolution
 from tracecat.agent.provider_key.resolution import provider_credentials_role
 from tracecat.agent.provider_key.types import CredentialChecks
@@ -219,7 +225,7 @@ _credential_cache: Any = Cache(
     ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
 )
 _FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS = 10
-_inflight_credential_fetches: KeyedSingleFlight[str, dict[str, str]] = (
+_inflight_credential_fetches: KeyedSingleFlight[str, ResolvedProviderCredentials] = (
     KeyedSingleFlight()
 )
 
@@ -490,7 +496,7 @@ async def _load_and_cache_provider_credentials(
     provider: str,
     catalog_id: uuid.UUID | None,
     preset_id: uuid.UUID | None,
-) -> dict[str, str]:
+) -> ResolvedProviderCredentials:
     role = provider_credentials_role(
         workspace_id=workspace_id, organization_id=organization_id
     )
@@ -559,9 +565,10 @@ async def _load_and_cache_provider_credentials(
     if provider == "bedrock":
         creds = await _resolve_bedrock_runtime_credentials(creds)
 
+    resolved = replace(resolved, values=creds)
     if cache_ttl is not None and cache_ttl > 0:
-        await _credential_cache.set(key=cache_key, value=creds, ttl=cache_ttl)
-    return creds
+        await _credential_cache.set(key=cache_key, value=resolved, ttl=cache_ttl)
+    return resolved
 
 
 async def get_provider_credentials(
@@ -571,7 +578,7 @@ async def get_provider_credentials(
     catalog_id: uuid.UUID | None = None,
     use_workspace_credentials: bool = False,
     preset_id: uuid.UUID | None = None,
-) -> dict[str, str]:
+) -> ResolvedProviderCredentials:
     """Fetch provider credentials, with a process-local TTL cache and single-flight coalescing.
 
     Credentials resolve as ``provider_key.resolution.resolve_provider_credentials``
@@ -968,7 +975,7 @@ class TracecatCallbackHandler(CustomLogger):
             )
         data["model"] = model
 
-        creds = await get_provider_credentials(
+        resolved = await get_provider_credentials(
             workspace_id=workspace_id,
             organization_id=organization_id,
             provider=provider,
@@ -976,6 +983,10 @@ class TracecatCallbackHandler(CustomLogger):
             use_workspace_credentials=use_workspace_credentials,
             preset_id=preset_id,
         )
+        creds = resolved.values
+        # The upstream endpoint comes only from the credentials or signed token.
+        data.pop("api_base", None)
+        data.pop("base_url", None)
         _inject_provider_credentials(data, provider, creds)
 
         # Built-in gateway providers resolve api_base from their own
@@ -985,7 +996,23 @@ class TracecatCallbackHandler(CustomLogger):
             "anthropic",
             CUSTOM_MODEL_PROVIDER_SLUG,
         }:
-            data["api_base"] = base_url
+            # Only workspace secrets take the agent's base_url. Custom sources
+            # skip it: run setup copies their URL, and the copy may be stale.
+            if resolved.source is ProviderCredentialSource.WORKSPACE_SECRET:
+                data["api_base"] = base_url
+            elif provider != CUSTOM_MODEL_PROVIDER_SLUG and not _matches_org_base_url(
+                provider, base_url, data.get("api_base")
+            ):
+                raise ProxyException(
+                    message=(
+                        "This model's credentials only connect to the base URL "
+                        "configured with them. Clear the agent's base URL or set "
+                        "it to the configured one."
+                    ),
+                    type="config_error",
+                    param="base_url",
+                    code=400,
+                )
 
         # Enforce official-host pinning once on the final outbound api_base
         # (covers both stored org base URLs and runtime preset overrides).
@@ -1232,6 +1259,17 @@ def _filter_allowed_model_settings(
     }
     _clamp_max_tokens(filtered)
     return filtered
+
+
+def _matches_org_base_url(
+    provider: str, requested: str, configured: str | None
+) -> bool:
+    """Return whether an agent base URL names the credentials' own endpoint."""
+    if configured:
+        return requested.rstrip("/") == configured.rstrip("/")
+    # Spelling out the provider default is harmless; the default still applies.
+    default = PROVIDER_KEY_CHECKS[provider].models_base_url.rstrip("/")
+    return requested.rstrip("/") in {default, strip_openai_version_suffix(default)}
 
 
 def _strip_bedrock_unsupported_params(data: dict) -> None:

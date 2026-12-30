@@ -33,6 +33,10 @@ from tracecat.agent.catalog.enums import CatalogMatchSource
 from tracecat.agent.catalog.snapshot import resolve_match_target_profile
 from tracecat.agent.gateway import TracecatCallbackHandler, user_api_key_auth
 from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
@@ -68,6 +72,12 @@ from tracecat.db.models import (
 pytestmark = pytest.mark.usefixtures("db")
 
 _LIST = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+
+
+def _resolved_credentials(values: dict[str, str]) -> ResolvedProviderCredentials:
+    return ResolvedProviderCredentials(
+        source=ProviderCredentialSource.WORKSPACE_SECRET, provider="", values=values
+    )
 
 
 @pytest.fixture
@@ -142,8 +152,8 @@ async def _gateway_call(
 ) -> None:
     """Run a managed call through the pre-call and success hooks."""
 
-    async def credentials(**_: object) -> dict[str, str]:
-        return {"API_KEY": "synthetic-key"}
+    async def credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"API_KEY": "synthetic-key"})
 
     monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
     monkeypatch.setattr(
@@ -1315,8 +1325,8 @@ async def test_gateway_routes_managed_completion_and_records_catalog_model(
         agent_session_id=mock_agent_session.id,
     )
 
-    async def credentials(**_: object) -> dict[str, str]:
-        return {"ANTHROPIC_API_KEY": "synthetic-key"}
+    async def credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"ANTHROPIC_API_KEY": "synthetic-key"})
 
     monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
     body = {"model": request_model, "messages": []}
