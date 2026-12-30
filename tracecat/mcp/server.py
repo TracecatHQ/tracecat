@@ -10459,6 +10459,7 @@ async def create_case(
         if parent_id is not None:
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:create")
 
         params = CaseCreate(
             summary=summary,

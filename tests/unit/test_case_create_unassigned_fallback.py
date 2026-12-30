@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.shared import add_workspace_member
 from tracecat.auth.types import Role
+from tracecat.cases import internal_router
+from tracecat.cases import router as cases_router
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import (
     CaseCreate,
@@ -20,6 +22,7 @@ from tracecat.cases.schemas import (
     CaseUpdate,
 )
 from tracecat.cases.service import CasesService, CaseTasksService
+from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     Case,
     CaseEvent,
@@ -170,3 +173,36 @@ async def test_update_case_batch_and_tasks_still_refuse_unassignable_assignee(
 
     with pytest.raises(TracecatValidationError, match="Assignee not found"):
         await tasks.update_task(task_id, CaseTaskUpdate(assignee_id=outsider_id))
+
+
+async def test_public_and_internal_create_routes_return_empty_assignee(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    outsider = await _user(session)
+    await session.commit()
+    outsider_id = outsider.id
+
+    token = ctx_role.set(svc_role)
+    try:
+        public_created = await cases_router.create_case(
+            role=svc_role,
+            session=session,
+            params=_case_params(outsider_id),
+        )
+        assert public_created.assignee is None
+
+        internal_created = await internal_router.create_case_simple(
+            role=svc_role,
+            session=session,
+            params=internal_router.CaseCreateSimple(
+                summary="Internal fallback",
+                description="Internal fallback description",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+                assignee_id=outsider_id,
+            ),
+        )
+        assert internal_created.assignee_id is None
+    finally:
+        ctx_role.reset(token)
