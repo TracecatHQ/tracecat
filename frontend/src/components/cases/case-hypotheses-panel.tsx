@@ -10,16 +10,25 @@ import {
   type LucideIcon,
   MousePointerClickIcon,
   PlusIcon,
+  TriangleAlertIcon,
   UserIcon,
 } from "lucide-react"
 import { type ReactNode, useState } from "react"
-import type { HypothesisRead, HypothesisStatus } from "@/client"
+import type {
+  EvidenceRead,
+  FactRead,
+  HypothesisRead,
+  HypothesisStatus,
+  IntentStatus,
+  TriageQueryRead,
+} from "@/client"
 import { AddHypothesisDialog } from "@/components/cases/add-hypothesis-dialog"
 import {
   getCategoryTextClass,
+  SEVERITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
-import { ObservationItem } from "@/components/cases/triage-observation-item"
+import { FactItem } from "@/components/cases/triage-fact-item"
 import { TriageQueryCell } from "@/components/cases/triage-query-cell"
 import { TriageStatusIcon } from "@/components/cases/triage-status-icon"
 import { ListEmptyState } from "@/components/list-empty-state"
@@ -30,22 +39,30 @@ import { Button } from "@/components/ui/button"
 import { useCaseTriage } from "@/hooks/use-case-triage"
 import { useHypothesisCards } from "@/hooks/use-hypothesis-cards"
 import {
+  COVERAGE_GAP_LABELS,
+  type FactReading,
+  factReadings,
   HYPOTHESIS_KIND_LABELS,
   HYPOTHESIS_STATUS_LABELS,
-  hypothesisObservations,
+  type InvestigationStep,
+  investigationSteps,
   isTriageActive,
   isTriageRerun,
   MITRE_TACTIC_LABELS,
-  type ObservationRead,
+  NO_SCORE_EFFECT_LABEL,
+  NOT_FOUND_LABEL,
   orderHypothesisTree,
+  stepTitle,
 } from "@/lib/triage"
 import { cn } from "@/lib/utils"
 
 /** Left padding added per level of the hypothesis tree, in pixels. */
 const DEPTH_INDENT_PX = 12
 
-/** Selects the queries the agent ran without attaching them to a hypothesis. */
-const UNATTACHED_KEY = "unattached"
+/** Selects the checks the agent ran without attaching them to a hypothesis. */
+const EXPLORATORY_KEY = "exploratory"
+
+const EXPLORATORY_TITLE = "Exploratory checks"
 
 /** How many known hypotheses the panel loads to name linked cards. */
 const CARD_LOOKUP_LIMIT = 200
@@ -65,6 +82,20 @@ const STATUS_ICON_CLASS: Record<HypothesisStatus, string> = {
   inconclusive: getCategoryTextClass(STATUSES.on_hold.color),
 }
 
+const OTHER_FACTS_TITLE = "Other facts"
+
+const INTENT_STATUS_LABELS: Record<IntentStatus, string> = {
+  pending: "Not run yet",
+  completed: "Completed",
+  failed: "Failed",
+}
+
+const INTENT_EMPTY_NOTES: Record<IntentStatus, string> = {
+  pending: "No query has run for this step yet.",
+  completed: "No query or fact is recorded for this step.",
+  failed: "This step failed before a query result was stored.",
+}
+
 const BADGE_CLASS = "h-5 px-1.5 text-[11px] font-normal text-muted-foreground"
 
 /** Props for {@link CaseHypothesesPanel}. */
@@ -75,8 +106,9 @@ export interface CaseHypothesesPanelProps {
 
 /**
  * The Hypotheses tab of a case: the hypotheses on the left, and for the
- * selected one each query the agent ran with its result and the observations
- * that cite it. Analysts can add a hypothesis, which re-runs triage. The
+ * selected one its investigation steps in order: what the agent set out to
+ * check, the query it ran, and the facts recorded from the result with how
+ * each weighs on the hypothesis. Analysts can add a hypothesis, which re-runs triage. The
  * triage status and verdict are in the case sidebar.
  */
 export function CaseHypothesesPanel({
@@ -107,16 +139,49 @@ export function CaseHypothesesPanel({
   }
 
   const hypotheses = orderHypothesisTree(caseTriage?.hypotheses ?? [])
-  const unattached = caseTriage?.queries ?? []
-  const caseObservations = hypotheses.flatMap(hypothesisObservations)
+  const caseFacts = [...(caseTriage?.facts ?? [])]
+  for (const hypothesis of hypotheses) {
+    for (const { fact } of hypothesis.evidence ?? []) {
+      if (!caseFacts.some((known) => known.id === fact.id)) {
+        caseFacts.push(fact)
+      }
+    }
+  }
+  const caseQueries = [
+    ...hypotheses.flatMap((hypothesis) => hypothesis.queries ?? []),
+    ...(caseTriage?.queries ?? []),
+  ]
+  const intents = caseTriage?.intents ?? []
+  const readings = factReadings(hypotheses)
+  const stepsByHypothesis = new Map(
+    hypotheses.map((hypothesis) => [
+      hypothesis.id,
+      investigationSteps({
+        intents: intents.filter(
+          (intent) => intent.hypothesis_id === hypothesis.id
+        ),
+        queries: hypothesis.queries ?? [],
+        caseQueries,
+        caseFacts,
+      }),
+    ])
+  )
+  const exploratory = investigationSteps({
+    intents: intents.filter((intent) => intent.hypothesis_id === null),
+    queries: caseTriage?.queries ?? [],
+    caseQueries,
+    caseFacts,
+  })
+  const untested = caseTriage?.untested_malicious ?? []
+  const untestedIds = new Set(untested.map((gap) => gap.hypothesis_id))
   const cards = cardsPage?.items ?? []
   const cardTitles = new Map(cards.map((card) => [card.id, card.title]))
   const selected =
     hypotheses.find((hypothesis) => hypothesis.id === selectedKey) ?? null
-  const showUnattached =
-    unattached.length > 0 &&
-    (selectedKey === UNATTACHED_KEY || hypotheses.length === 0)
-  const shown = showUnattached ? null : (selected ?? hypotheses[0] ?? null)
+  const showExploratory =
+    exploratory.length > 0 &&
+    (selectedKey === EXPLORATORY_KEY || hypotheses.length === 0)
+  const shown = showExploratory ? null : (selected ?? hypotheses[0] ?? null)
   const addButton = (
     <Button
       variant="outline"
@@ -176,7 +241,7 @@ export function CaseHypothesesPanel({
     />
   )
 
-  if (hypotheses.length === 0 && unattached.length === 0) {
+  if (hypotheses.length === 0 && exploratory.length === 0) {
     return (
       <>
         <ListEmptyState
@@ -214,23 +279,21 @@ export function CaseHypothesesPanel({
           <HypothesisNavItem
             key={hypothesis.id}
             hypothesis={hypothesis}
+            steps={stepsByHypothesis.get(hypothesis.id) ?? []}
             selected={shown?.id === hypothesis.id}
+            untested={untestedIds.has(hypothesis.id)}
             onSelect={() => setSelectedKey(hypothesis.id)}
           />
         ))}
-        {unattached.length > 0 ? (
+        {exploratory.length > 0 ? (
           <NavButton
-            selected={showUnattached}
-            onSelect={() => setSelectedKey(UNATTACHED_KEY)}
+            selected={showExploratory}
+            onSelect={() => setSelectedKey(EXPLORATORY_KEY)}
             icon={
               <DatabaseIcon className="size-3.5 shrink-0 text-muted-foreground" />
             }
-            title="Other queries"
-            steps={unattached.map((query) => ({
-              key: query.id,
-              title: query.title || "Query",
-              href: `#triage-query-${query.id}`,
-            }))}
+            title={EXPLORATORY_TITLE}
+            steps={exploratory.map(navStep)}
           />
         ) : null}
         <button
@@ -243,10 +306,44 @@ export function CaseHypothesesPanel({
         </button>
       </nav>
       <div className="flex min-w-0 flex-col gap-6 pl-2 [@container(max-width:640px)]:pl-0">
+        {untested.length > 0 ? (
+          <section
+            aria-label="Untested malicious hypotheses"
+            className="flex flex-col gap-1.5 border-b pb-5 text-xs"
+          >
+            <h3 className="flex items-center gap-2 font-medium">
+              <UntestedIcon />
+              No benign verdict yet
+            </h3>
+            <p className="text-muted-foreground">
+              {untested.length === 1
+                ? "A malicious hypothesis is untested, so the case cannot be called benign."
+                : `${untested.length} malicious hypotheses are untested, so the case cannot be called benign.`}
+            </p>
+            <ul className="flex flex-col">
+              {untested.map((gap) => (
+                <li key={gap.hypothesis_id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedKey(gap.hypothesis_id)}
+                    className="-mx-2 flex max-w-full items-baseline gap-2 rounded-md px-2 py-1 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <span className="min-w-0 truncate">{gap.title}</span>
+                    <span className="shrink-0 text-muted-foreground">
+                      {COVERAGE_GAP_LABELS[gap.reason]}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {shown ? (
           <HypothesisDetail
             hypothesis={shown}
-            caseObservations={caseObservations}
+            steps={stepsByHypothesis.get(shown.id) ?? []}
+            readings={readings}
+            caseQueries={caseQueries}
             cardTitle={
               shown.card_id ? cardTitles.get(shown.card_id) : undefined
             }
@@ -254,17 +351,17 @@ export function CaseHypothesesPanel({
         ) : (
           <>
             <header className="flex flex-col gap-1">
-              <h3 className="text-sm font-medium">Other queries</h3>
+              <h3 className="text-sm font-medium">{EXPLORATORY_TITLE}</h3>
               <p className="text-xs text-muted-foreground">
-                Queries the agent ran without attaching them to a hypothesis.
+                Checks the agent ran without attaching them to a hypothesis.
               </p>
             </header>
-            {unattached.map((query) => (
-              <TriageQueryCell
-                key={query.id}
-                query={query}
-                observations={caseObservations}
-                caseObservations={caseObservations}
+            {exploratory.map((step, index) => (
+              <StepSection
+                key={step.key}
+                step={step}
+                number={index + 1}
+                readings={readings}
               />
             ))}
           </>
@@ -272,6 +369,20 @@ export function CaseHypothesesPanel({
       </div>
       {dialog}
     </div>
+  )
+}
+
+/** Marks a malicious hypothesis that still blocks a benign verdict. */
+function UntestedIcon({ className }: { className?: string }) {
+  return (
+    <TriangleAlertIcon
+      aria-label="Untested"
+      className={cn(
+        "size-3.5 shrink-0",
+        getCategoryTextClass(SEVERITIES.medium.color),
+        className
+      )}
+    />
   )
 }
 
@@ -286,6 +397,7 @@ function NavButton({
   onSelect,
   icon,
   title,
+  trailing,
   steps,
   depth = 0,
 }: {
@@ -293,6 +405,8 @@ function NavButton({
   onSelect: () => void
   icon: ReactNode
   title: string
+  /** A mark at the trailing edge of the entry. */
+  trailing?: ReactNode
   /** The step titles listed under the entry while it is selected. */
   steps: NavStep[]
   depth?: number
@@ -313,6 +427,9 @@ function NavButton({
         <span className="line-clamp-2 min-w-0" title={title}>
           {title}
         </span>
+        {trailing ? (
+          <span className="ml-auto pl-1 pt-px">{trailing}</span>
+        ) : null}
       </button>
       {selected && steps.length > 0 ? (
         <ol
@@ -336,35 +453,62 @@ function NavButton({
   )
 }
 
-/** Observations of a hypothesis that do not cite one of its queries. */
-function unlinkedObservations(hypothesis: HypothesisRead): ObservationRead[] {
-  const queryIds = new Set((hypothesis.queries ?? []).map((query) => query.id))
-  return hypothesisObservations(hypothesis).filter(
-    (observation) =>
-      !observation.query_id || !queryIds.has(observation.query_id)
+/** The entry for a step in the list under the selected hypothesis. */
+function navStep(step: InvestigationStep): NavStep {
+  return {
+    key: step.key,
+    title: stepTitle(step),
+    href: `#triage-step-${step.key}`,
+  }
+}
+
+/** Evidence of a hypothesis whose fact is not under one of its steps. */
+function otherEvidence(
+  hypothesis: HypothesisRead,
+  steps: readonly InvestigationStep[]
+): EvidenceRead[] {
+  const stepFactIds = new Set(
+    steps.flatMap((step) => step.facts.map((fact) => fact.id))
   )
+  return (hypothesis.evidence ?? []).filter(
+    (evidence) => !stepFactIds.has(evidence.fact_id)
+  )
+}
+
+/** Where a fact was cited from, when a query result says it better than the raw citation. */
+function factSourceLabel(
+  fact: FactRead,
+  caseQueries: readonly TriageQueryRead[]
+): string | undefined {
+  if (typeof fact.query_row_index !== "number") {
+    return undefined
+  }
+  const row = `Row ${fact.query_row_index + 1}`
+  const query = caseQueries.find((candidate) => candidate.id === fact.query_id)
+  return query ? `${query.title || "Query"}, ${row.toLowerCase()}` : row
 }
 
 function HypothesisNavItem({
   hypothesis,
+  steps,
   selected,
+  untested,
   onSelect,
 }: {
   hypothesis: HypothesisRead
+  steps: readonly InvestigationStep[]
   selected: boolean
+  /** Whether the hypothesis still blocks a benign verdict. */
+  untested: boolean
   onSelect: () => void
 }) {
   const StatusIcon = STATUS_ICONS[hypothesis.status]
-  const steps: NavStep[] = (hypothesis.queries ?? []).map((query) => ({
-    key: query.id,
-    title: query.title || "Query",
-    href: `#triage-query-${query.id}`,
-  }))
-  if (unlinkedObservations(hypothesis).length > 0) {
-    steps.push({
-      key: "observations",
-      title: "Observations",
-      href: `#triage-observations-${hypothesis.id}`,
+  const navSteps = steps.map(navStep)
+  if (otherEvidence(hypothesis, steps).length > 0) {
+    navSteps.push({
+      key: "facts",
+      title: OTHER_FACTS_TITLE,
+      href: `#triage-facts-${hypothesis.id}`,
     })
   }
   return (
@@ -382,26 +526,29 @@ function HypothesisNavItem({
         />
       }
       title={hypothesis.title}
-      steps={steps}
+      trailing={untested ? <UntestedIcon /> : undefined}
+      steps={navSteps}
     />
   )
 }
 
 function HypothesisDetail({
   hypothesis,
-  caseObservations,
+  steps,
+  readings,
+  caseQueries,
   cardTitle,
 }: {
   hypothesis: HypothesisRead
-  /** Every observation on the case: the engine dedupes across hypotheses. */
-  caseObservations: readonly ObservationRead[]
+  steps: readonly InvestigationStep[]
+  /** Every reading on the case by fact, to say which facts are shared. */
+  readings: ReadonlyMap<string, FactReading[]>
+  caseQueries: readonly TriageQueryRead[]
   cardTitle: string | undefined
 }) {
   const SourceIcon =
     hypothesis.source === "agent" ? MousePointerClickIcon : UserIcon
-  const observations = hypothesisObservations(hypothesis)
-  const queries = hypothesis.queries ?? []
-  const unlinked = unlinkedObservations(hypothesis)
+  const others = otherEvidence(hypothesis, steps)
   return (
     <>
       <header className="flex flex-col gap-1.5">
@@ -440,36 +587,151 @@ function HypothesisDetail({
           ) : null}
         </div>
       </header>
-      {queries.map((query) => (
-        <TriageQueryCell
-          key={query.id}
-          query={query}
-          observations={observations}
-          caseObservations={caseObservations}
+      {steps.map((step, index) => (
+        <StepSection
+          key={step.key}
+          step={step}
+          number={index + 1}
+          hypothesisId={hypothesis.id}
+          readings={readings}
         />
       ))}
-      {unlinked.length > 0 ? (
+      {others.length > 0 ? (
         <section
-          aria-label="Observations"
-          id={`triage-observations-${hypothesis.id}`}
+          aria-label={OTHER_FACTS_TITLE}
+          id={`triage-facts-${hypothesis.id}`}
+          className="flex scroll-mt-4 flex-col gap-1 border-t pt-5"
         >
-          <h4 className="mb-2 text-xs text-muted-foreground">Observations</h4>
-          <ul className="flex flex-col gap-1.5">
-            {unlinked.map((observation) => (
-              <ObservationItem
-                key={observation.id}
-                observation={observation}
-                siblings={caseObservations}
+          <h4 className="text-xs font-medium">{OTHER_FACTS_TITLE}</h4>
+          <p className="text-xs text-muted-foreground">
+            Facts cited from the case payload, linked rows or another step.
+          </p>
+          <ul className="flex flex-col divide-y">
+            {others.map((evidence) => (
+              <FactItem
+                key={evidence.id}
+                fact={evidence.fact}
+                hypothesisId={hypothesis.id}
+                readings={readings.get(evidence.fact_id) ?? []}
+                sourceLabel={factSourceLabel(evidence.fact, caseQueries)}
               />
             ))}
           </ul>
         </section>
       ) : null}
-      {queries.length === 0 && observations.length === 0 ? (
+      {steps.length === 0 && others.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No queries or observations are recorded for this hypothesis yet.
+          No steps or facts are recorded for this hypothesis yet.
         </p>
       ) : null}
     </>
+  )
+}
+
+/**
+ * One investigation step: the question and what would support or refute the
+ * hypothesis, as stated before the query ran, then each query with its result
+ * and the facts recorded from it.
+ */
+function StepSection({
+  step,
+  number,
+  hypothesisId,
+  readings,
+}: {
+  step: InvestigationStep
+  number: number
+  /** The hypothesis the step is shown under; none for an exploratory check. */
+  hypothesisId?: string
+  readings: ReadonlyMap<string, FactReading[]>
+}) {
+  const { intent, queries } = step
+  const queryIds = new Set(queries.map((query) => query.id))
+  // Facts recorded from the step that do not point at one of its stored queries.
+  const loose = step.facts.filter(
+    (fact) => !fact.query_id || !queryIds.has(fact.query_id)
+  )
+  const title = stepTitle(step)
+  const notFound = intent?.outcome === "not_found"
+  const renderFacts = (facts: readonly FactRead[], rowLabels: boolean) => (
+    <ul aria-label="Facts" className="flex flex-col divide-y">
+      {facts.map((fact) => (
+        <FactItem
+          key={fact.id}
+          fact={fact}
+          hypothesisId={hypothesisId}
+          readings={readings.get(fact.id) ?? []}
+          sourceLabel={
+            rowLabels && typeof fact.query_row_index === "number"
+              ? `Row ${fact.query_row_index + 1}`
+              : undefined
+          }
+        />
+      ))}
+    </ul>
+  )
+  return (
+    <section
+      aria-label={intent ? title : `Step ${number}`}
+      id={`triage-step-${step.key}`}
+      className="flex scroll-mt-4 flex-col gap-3 border-t pt-5"
+    >
+      <header className="flex flex-col gap-2">
+        <h4 className="flex items-start gap-2 text-xs font-medium">
+          {intent ? (
+            <TriageStatusIcon
+              status={intent.status}
+              className="mt-px"
+              label={INTENT_STATUS_LABELS[intent.status]}
+            />
+          ) : null}
+          <span>
+            <span className="font-normal text-muted-foreground">
+              Step {number}
+            </span>
+            {intent ? ` ${title}` : null}
+          </span>
+        </h4>
+        {intent && (intent.supports_if || intent.refutes_if) ? (
+          <dl
+            className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs"
+            title="Stated before the query ran"
+          >
+            {intent.supports_if ? (
+              <>
+                <dt className="text-muted-foreground">Supports if</dt>
+                <dd>{intent.supports_if}</dd>
+              </>
+            ) : null}
+            {intent.refutes_if ? (
+              <>
+                <dt className="text-muted-foreground">Refutes if</dt>
+                <dd>{intent.refutes_if}</dd>
+              </>
+            ) : null}
+          </dl>
+        ) : null}
+      </header>
+      {queries.map((query) => {
+        const facts = step.facts.filter((fact) => fact.query_id === query.id)
+        return (
+          <TriageQueryCell key={query.id} query={query} notFound={notFound}>
+            {facts.length > 0 ? renderFacts(facts, true) : null}
+          </TriageQueryCell>
+        )
+      })}
+      {loose.length > 0 ? renderFacts(loose, false) : null}
+      {queries.length === 0 && notFound ? (
+        <p className="flex flex-wrap gap-x-2 text-xs">
+          <span className="font-medium">{NOT_FOUND_LABEL}</span>
+          <span className="text-muted-foreground">{NO_SCORE_EFFECT_LABEL}</span>
+        </p>
+      ) : null}
+      {queries.length === 0 && loose.length === 0 && intent && !notFound ? (
+        <p className="text-xs text-muted-foreground">
+          {INTENT_EMPTY_NOTES[intent.status]}
+        </p>
+      ) : null}
+    </section>
   )
 }

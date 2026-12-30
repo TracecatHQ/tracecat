@@ -1,23 +1,45 @@
+import type {
+  EvidenceRead,
+  FactRead,
+  HypothesisRead,
+  IntentRead,
+  TriageQueryRead,
+} from "@/client"
 import {
   bpsToPercent,
+  evidenceScoreEffect,
+  type FactReading,
+  factReadings,
   formatBps,
+  investigationSteps,
   isTriageActive,
   isTriageRerun,
-  type ObservationRead,
   orderHypothesisTree,
   percentToBps,
-  uncountedReason,
 } from "@/lib/triage"
 
-function observation(overrides: Partial<ObservationRead>): ObservationRead {
+function reading(
+  hypothesis: Partial<HypothesisRead>,
+  evidence: Partial<EvidenceRead>,
+  fact: Partial<FactRead> = {}
+): FactReading {
   return {
-    id: "obs-1",
-    cited: true,
-    counted: true,
-    direction: "supports_malicious",
-    citation: { type: "payload_path", ref: "$.process.name" },
-    ...overrides,
-  } as ObservationRead
+    hypothesis: {
+      id: "hyp-1",
+      title: "Malware",
+      kind: "malicious",
+      ...hypothesis,
+    } as HypothesisRead,
+    evidence: {
+      id: "ev-1",
+      fact_id: "fact-1",
+      stance: "supports",
+      counted: false,
+      counted_direction: null,
+      fact: { id: "fact-1", cited: true, ...fact },
+      ...evidence,
+    } as EvidenceRead,
+  }
 }
 
 describe("formatBps", () => {
@@ -59,36 +81,106 @@ describe("isTriageActive", () => {
   })
 })
 
-describe("uncountedReason", () => {
-  it("returns null for a counted observation", () => {
-    const counted = observation({})
-    expect(uncountedReason(counted, [counted])).toBeNull()
+describe("evidenceScoreEffect", () => {
+  it("names the side a counted evidence moved", () => {
+    const counted = reading({}, { counted: true, counted_direction: "benign" })
+    expect(evidenceScoreEffect(counted, [counted])).toEqual({
+      counted: true,
+      label: "Counted toward benign",
+    })
   })
 
-  it("explains uncited evidence", () => {
-    const uncited = observation({ cited: false, counted: false })
-    expect(uncountedReason(uncited, [uncited])).toMatch(/no cited evidence/)
+  it("says refuting and neutral evidence do not affect the score", () => {
+    for (const stance of ["refutes", "neutral"] as const) {
+      const informs = reading({}, { stance })
+      expect(evidenceScoreEffect(informs, [informs]).label).toBe(
+        "Does not affect case score"
+      )
+    }
   })
 
-  it("explains a repeated citation", () => {
-    const counted = observation({ id: "obs-1" })
-    const repeat = observation({ id: "obs-2", counted: false })
-    expect(uncountedReason(repeat, [counted, repeat])).toMatch(/same citation/)
+  it("explains evidence that is gone", () => {
+    const uncited = reading({}, {}, { cited: false })
+    expect(evidenceScoreEffect(uncited, [uncited]).label).toMatch(/gone/)
   })
 
-  it("explains that a refutation does not move the score", () => {
-    const refuted = observation({ direction: "refutes", counted: false })
-    expect(uncountedReason(refuted, [refuted])).toMatch(/only support/)
+  it("names the hypothesis a shared fact was counted under", () => {
+    const counted = reading({}, { counted: true })
+    const repeat = reading(
+      { id: "hyp-2", title: "Lateral movement" },
+      { id: "ev-2" }
+    )
+    expect(evidenceScoreEffect(repeat, [counted, repeat]).label).toBe(
+      "Not counted: counted under Malware"
+    )
+  })
+
+  it("explains a fact that supports both sides", () => {
+    const malicious = reading({}, {})
+    const benign = reading({ id: "hyp-2", kind: "benign" }, { id: "ev-2" })
+    expect(evidenceScoreEffect(malicious, [malicious, benign]).label).toMatch(
+      /other side/
+    )
   })
 
   it("falls back to the per-tactic limit", () => {
-    const counted = observation({ id: "obs-1" })
-    const weaker = observation({
-      id: "obs-2",
-      counted: false,
-      citation: { type: "payload_path", ref: "$.other" },
+    const weaker = reading({}, {})
+    expect(evidenceScoreEffect(weaker, [weaker]).label).toMatch(/stronger/)
+  })
+})
+
+describe("factReadings", () => {
+  it("groups evidence from every hypothesis by fact", () => {
+    const first = reading({}, {})
+    const second = reading({ id: "hyp-2" }, { id: "ev-2" })
+    const readings = factReadings([
+      { ...first.hypothesis, evidence: [first.evidence] },
+      { ...second.hypothesis, evidence: [second.evidence] },
+    ])
+    expect(readings.get("fact-1")?.map((item) => item.hypothesis.id)).toEqual([
+      "hyp-1",
+      "hyp-2",
+    ])
+  })
+})
+
+describe("investigationSteps", () => {
+  it("orders intents and intent-less queries by time and attaches facts", () => {
+    const intent = {
+      id: "intent-1",
+      hypothesis_id: "hyp-1",
+      question: "Was it run?",
+      created_at: "2026-01-01T00:02:00Z",
+    } as IntentRead
+    const ran = {
+      id: "query-1",
+      intent_id: "intent-1",
+      created_at: "2026-01-01T00:03:00Z",
+    } as TriageQueryRead
+    const bare = {
+      id: "query-2",
+      intent_id: null,
+      created_at: "2026-01-01T00:01:00Z",
+    } as TriageQueryRead
+    const facts = [
+      { id: "fact-1", intent_id: "intent-1", query_id: "query-1" },
+      { id: "fact-2", intent_id: null, query_id: "query-2" },
+      { id: "fact-3", intent_id: "intent-1", query_id: null },
+      { id: "fact-4", intent_id: null, query_id: null },
+    ] as FactRead[]
+    const steps = investigationSteps({
+      intents: [intent],
+      queries: [ran, bare],
+      caseQueries: [ran, bare],
+      caseFacts: facts,
     })
-    expect(uncountedReason(weaker, [counted, weaker])).toMatch(/stronger/)
+    expect(steps.map((step) => step.key)).toEqual([
+      "query-query-2",
+      "intent-intent-1",
+    ])
+    expect(steps[0].facts.map((fact) => fact.id)).toEqual(["fact-2"])
+    expect(steps[1].queries).toEqual([ran])
+    expect(steps[1].facts.map((fact) => fact.id)).toEqual(["fact-1", "fact-3"])
   })
 })
 

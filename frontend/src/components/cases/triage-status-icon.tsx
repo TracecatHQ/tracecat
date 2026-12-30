@@ -47,9 +47,12 @@ const VERDICT_ICON_CLASS: Record<CaseVerdict, string> = {
 export function TriageStatusIcon({
   status,
   className,
+  label,
 }: {
   status: TriageStatus
   className?: string
+  /** Names the status for assistive tech when no text beside the icon does. */
+  label?: string
 }) {
   if (status === "running") {
     return (
@@ -63,7 +66,8 @@ export function TriageStatusIcon({
   const Icon = STATUS_ICONS[status]
   return (
     <Icon
-      aria-hidden
+      aria-hidden={label ? undefined : true}
+      aria-label={label}
       className={cn("size-3.5 shrink-0", STATUS_ICON_CLASS[status], className)}
     />
   )

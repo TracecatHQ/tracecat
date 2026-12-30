@@ -103,7 +103,7 @@ export function HypothesisCardDrawer({
                 {EVIDENCE_LEVEL_LABELS[card.level ?? "medium"]}
                 {isDecisive ? (
                   <span className="block text-muted-foreground">
-                    One observation settles the verdict.
+                    One counted fact settles the verdict.
                   </span>
                 ) : null}
               </Field>

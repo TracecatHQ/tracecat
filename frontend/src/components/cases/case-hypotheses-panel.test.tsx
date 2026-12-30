@@ -46,7 +46,7 @@ const TRIAGE = {
       mitre_technique: "T1059",
       evidence: [
         {
-          id: "obs-1",
+          id: "ev-a",
           fact_id: "fact-1",
           hypothesis_id: "hyp-1",
           stance: "supports",
@@ -61,7 +61,7 @@ const TRIAGE = {
           },
         },
         {
-          id: "obs-2",
+          id: "ev-b",
           fact_id: "fact-2",
           hypothesis_id: "hyp-1",
           stance: "supports",
@@ -136,7 +136,7 @@ describe("CaseHypothesesPanel", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
   })
 
-  it("shows each query with its result, cited rows and their observations", () => {
+  it("shows each query with its result, cited rows and the facts cited from it", () => {
     const query = {
       id: "query-1",
       hypothesis_id: "hyp-1",
@@ -192,8 +192,8 @@ describe("CaseHypothesesPanel", () => {
     const nav = within(screen.getByRole("navigation", { name: "Hypotheses" }))
     expect(
       nav.getByRole("link", { name: "Find encoded PowerShell" })
-    ).toHaveAttribute("href", "#triage-query-query-1")
-    expect(nav.getByRole("link", { name: "Observations" })).toBeInTheDocument()
+    ).toHaveAttribute("href", "#triage-step-query-query-1")
+    expect(nav.getByRole("link", { name: "Other facts" })).toBeInTheDocument()
 
     const cell = within(
       screen.getByRole("region", { name: "Find encoded PowerShell" })
@@ -223,7 +223,7 @@ describe("CaseHypothesesPanel", () => {
     )
     expect(failedCell.queryByRole("table")).not.toBeInTheDocument()
 
-    const rest = within(screen.getByRole("region", { name: "Observations" }))
+    const rest = within(screen.getByRole("region", { name: "Other facts" }))
     expect(rest.getByText("Same command line again")).toBeInTheDocument()
   })
 
@@ -248,21 +248,282 @@ describe("CaseHypothesesPanel", () => {
       ],
     })
     renderPanel()
-    fireEvent.click(screen.getByRole("button", { name: /Other queries/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Exploratory checks/ }))
     const cell = within(screen.getByRole("region", { name: "Count logins" }))
     expect(cell.getByText("1 result")).toBeInTheDocument()
   })
 
-  it("mutes an observation that did not count and says why", () => {
+  it("shows a step as the intent, its query, and the facts with how each weighs on the hypothesis", () => {
+    const [first, second] = TRIAGE.hypotheses
+    const fact = {
+      id: "fact-3",
+      intent_id: "intent-1",
+      statement: "ws-0142 ran powershell with an encoded command",
+      citation: { type: "query_result", ref: "query-1#0" },
+      cited: true,
+      query_id: "query-1",
+      query_row_index: 0,
+    }
+    setTriage({
+      ...TRIAGE,
+      intents: [
+        {
+          id: "intent-2",
+          hypothesis_id: "hyp-1",
+          question: "Did the script reach the network?",
+          supports_if: "Outbound connections follow the script",
+          refutes_if: "No connections from the host",
+          status: "pending",
+          created_at: "2026-01-01T00:02:00Z",
+        },
+        {
+          id: "intent-1",
+          hypothesis_id: "hyp-1",
+          question: "Was an encoded command run?",
+          supports_if: "A process ran with -enc",
+          refutes_if: "No encoded command lines",
+          status: "completed",
+          created_at: "2026-01-01T00:01:00Z",
+        },
+      ],
+      facts: [fact],
+      hypotheses: [
+        {
+          ...first,
+          queries: [
+            {
+              id: "query-1",
+              hypothesis_id: "hyp-1",
+              intent_id: "intent-1",
+              title: "Find encoded PowerShell",
+              sql: "SELECT host FROM process_events",
+              columns: ["host"],
+              rows: [["ws-0142"]],
+              row_count: 1,
+              truncated: false,
+              error: null,
+              duration_ms: 3,
+              created_at: "2026-01-01T00:01:30Z",
+              cited_row_indexes: [0],
+            },
+          ],
+          evidence: [
+            {
+              id: "ev-3",
+              fact_id: "fact-3",
+              hypothesis_id: "hyp-1",
+              stance: "supports",
+              level: "high",
+              reasoning: "Encoded commands hide the payload.",
+              counted: true,
+              counted_direction: "malicious",
+              fact,
+            },
+          ],
+        },
+        {
+          ...second,
+          evidence: [
+            {
+              id: "ev-4",
+              fact_id: "fact-3",
+              hypothesis_id: "hyp-2",
+              stance: "refutes",
+              level: "medium",
+              reasoning: "Admin tasks here are not encoded.",
+              counted: false,
+              counted_direction: null,
+              fact,
+            },
+          ],
+        },
+      ],
+    })
+    renderPanel()
+
+    const steps = screen
+      .getAllByRole("region")
+      .map((region) => region.getAttribute("aria-label"))
+    expect(steps).toEqual([
+      "Was an encoded command run?",
+      "Find encoded PowerShell",
+      "Did the script reach the network?",
+    ])
+    const step = within(
+      screen.getByRole("region", { name: "Was an encoded command run?" })
+    )
+    expect(step.getByText("A process ran with -enc")).toBeInTheDocument()
+    expect(step.getByText("No encoded command lines")).toBeInTheDocument()
+    expect(step.getByLabelText("Completed")).toBeInTheDocument()
+    const item = step
+      .getByText("ws-0142 ran powershell with an encoded command")
+      .closest("li")
+    expect(item).toHaveAttribute("data-shared", "true")
+    expect(item).toHaveAttribute("data-counted", "true")
+    const reading = within(item as HTMLElement)
+    expect(reading.getByText("Supports")).toBeInTheDocument()
+    expect(reading.getByText("High")).toBeInTheDocument()
+    expect(reading.getByText("Counted toward malicious")).toBeInTheDocument()
+    expect(
+      reading.getByText("Encoded commands hide the payload.")
+    ).toBeInTheDocument()
+    expect(
+      reading.getByText("Shared with 1 other hypothesis")
+    ).toBeInTheDocument()
+    expect(reading.getByText("Scheduled admin task")).toBeInTheDocument()
+    expect(reading.getByText("Does not affect case score")).toBeInTheDocument()
+    expect(
+      within(
+        screen.getByRole("region", {
+          name: "Did the script reach the network?",
+        })
+      ).getByText("No query has run for this step yet.")
+    ).toBeInTheDocument()
+
+    // The other hypothesis has no step of its own: the shared fact is listed
+    // with where it came from and which reading was counted.
+    fireEvent.click(screen.getByRole("button", { name: /Scheduled admin/ }))
+    const other = within(screen.getByRole("region", { name: "Other facts" }))
+    expect(
+      other.getByText("Find encoded PowerShell, row 1")
+    ).toBeInTheDocument()
+    expect(other.getByText("Refutes")).toBeInTheDocument()
+    expect(other.getByText("Does not affect case score")).toBeInTheDocument()
+    expect(other.getByText("Malicious script execution")).toBeInTheDocument()
+    expect(other.getByText("Counted toward malicious")).toBeInTheDocument()
+  })
+
+  it("puts intents with no hypothesis under exploratory checks", () => {
+    setTriage({
+      ...TRIAGE,
+      intents: [
+        {
+          id: "intent-9",
+          hypothesis_id: null,
+          question: "What else ran on the host?",
+          supports_if: "",
+          refutes_if: "",
+          status: "failed",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+      facts: [
+        {
+          id: "fact-9",
+          intent_id: "intent-9",
+          statement: "The host ran 40 processes in the hour",
+          citation: { type: "payload_path", ref: "$.host" },
+          cited: true,
+        },
+      ],
+    })
+    renderPanel()
+    fireEvent.click(screen.getByRole("button", { name: /Exploratory checks/ }))
+    const step = within(
+      screen.getByRole("region", { name: "What else ran on the host?" })
+    )
+    expect(step.getByLabelText("Failed")).toBeInTheDocument()
+    expect(
+      step.getByText("The host ran 40 processes in the hour")
+    ).toBeInTheDocument()
+    expect(
+      step.getByText("Not weighed against a hypothesis")
+    ).toBeInTheDocument()
+  })
+
+  it("says which untested malicious hypotheses hold back a benign verdict", () => {
+    setTriage({
+      ...TRIAGE,
+      untested_malicious: [
+        {
+          hypothesis_id: "hyp-1",
+          title: "Malicious script execution",
+          reason: "not_checked",
+        },
+      ],
+    })
+    renderPanel()
+    const note = within(
+      screen.getByRole("region", { name: "Untested malicious hypotheses" })
+    )
+    expect(note.getByText("No benign verdict yet")).toBeInTheDocument()
+    expect(note.getByText("No completed check")).toBeInTheDocument()
+    const nav = within(screen.getByRole("navigation", { name: "Hypotheses" }))
+    expect(
+      within(
+        nav.getByRole("button", { name: /Malicious script execution/ })
+      ).getByLabelText("Untested")
+    ).toBeInTheDocument()
+    expect(
+      within(
+        nav.getByRole("button", { name: /Scheduled admin task/ })
+      ).queryByLabelText("Untested")
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(nav.getByRole("button", { name: /Scheduled admin task/ }))
+    fireEvent.click(
+      note.getByRole("button", { name: /Malicious script execution/ })
+    )
+    expect(
+      nav.getByRole("button", { name: /Malicious script execution/ })
+    ).toHaveAttribute("aria-current", "true")
+  })
+
+  it("says a zero-row step was not found instead of an empty result", () => {
+    setTriage({
+      ...TRIAGE,
+      intents: [
+        {
+          id: "intent-7",
+          hypothesis_id: "hyp-1",
+          question: "Did the script reach out to the internet?",
+          supports_if: "Outbound connections from the script.",
+          refutes_if: "",
+          status: "completed",
+          row_count: 0,
+          outcome: "not_found",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+      queries: [
+        {
+          sql: "SELECT time FROM network_activity",
+          truncated: false,
+          error: null,
+          duration_ms: 3,
+          created_at: "2026-01-01T00:00:01Z",
+          id: "query-7",
+          hypothesis_id: "hyp-1",
+          intent_id: "intent-7",
+          title: "Outbound connections",
+          columns: ["time"],
+          rows: [],
+          row_count: 0,
+          cited_row_indexes: [],
+        },
+      ],
+    })
+    renderPanel()
+    const step = within(
+      screen.getByRole("region", {
+        name: "Did the script reach out to the internet?",
+      })
+    )
+    expect(step.getByText("Not found in this query")).toBeInTheDocument()
+    expect(step.getByText("Does not affect case score")).toBeInTheDocument()
+    expect(step.queryByText(/0 results/)).not.toBeInTheDocument()
+    expect(step.queryByRole("table")).not.toBeInTheDocument()
+  })
+
+  it("says why supporting evidence did not count", () => {
     setTriage(TRIAGE)
     renderPanel()
     const counted = screen.getByText("Encoded command line seen").closest("li")
     const uncounted = screen.getByText("Same command line again").closest("li")
     expect(counted).toHaveAttribute("data-counted", "true")
     expect(uncounted).toHaveAttribute("data-counted", "false")
-    expect(uncounted).toHaveClass("opacity-60")
     expect(
-      screen.getByText("Not counted: same citation already counted")
+      screen.getByText("Not counted: a stronger fact covers this tactic")
     ).toBeInTheDocument()
   })
 

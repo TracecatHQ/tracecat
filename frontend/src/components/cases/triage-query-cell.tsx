@@ -1,10 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import type { TriageQueryRead } from "@/client"
-import { ObservationItem } from "@/components/cases/triage-observation-item"
 import { TriageStatusIcon } from "@/components/cases/triage-status-icon"
-import type { ObservationRead } from "@/lib/triage"
+import { NO_SCORE_EFFECT_LABEL, NOT_FOUND_LABEL } from "@/lib/triage"
 import {
   emptyColumnIndexes,
   formatSqlForDisplay,
@@ -16,21 +15,21 @@ import { cn } from "@/lib/utils"
 /** Props for {@link TriageQueryCell}. */
 export interface TriageQueryCellProps {
   query: TriageQueryRead
-  /** Observations of the hypothesis; the ones citing this query are shown under it. */
-  observations: readonly ObservationRead[]
-  /** Every observation on the case, to explain why one did not count. */
-  caseObservations: readonly ObservationRead[]
+  /** Whether the step's check came back empty: said in place of the result. */
+  notFound?: boolean
+  /** The facts recorded from the query, listed under the result. */
+  children?: ReactNode
 }
 
 /**
- * One step of a hypothesis: the query the agent ran, read-only, with its
- * stored result. Cited rows are highlighted and the observations that cite
- * them are listed under the table.
+ * One query of a step: the query the agent ran, read-only, with its
+ * stored result. Cited rows are highlighted and the facts that cite them are
+ * listed under the table.
  */
 export function TriageQueryCell({
   query,
-  observations,
-  caseObservations,
+  notFound = false,
+  children,
 }: TriageQueryCellProps) {
   const [showEmpty, setShowEmpty] = useState(false)
   const allRows = resultRows(query)
@@ -44,15 +43,58 @@ export function TriageQueryCell({
   const rows = allRows.map((row) =>
     row.filter((_, index) => !hidden.has(index))
   )
-  const linked = observations.filter(
-    (observation) => observation.query_id === query.id
-  )
   const cited = new Set(query.cited_row_indexes ?? [])
   const lines = formatSqlForDisplay(query.sql).split("\n")
   const title = query.title || "Query"
 
+  let status: ReactNode
+  if (query.error) {
+    status = (
+      <span
+        role="alert"
+        className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
+        title={query.error}
+      >
+        <TriageStatusIcon status="failed" />
+        <span className="truncate">Query failed: {query.error}</span>
+      </span>
+    )
+  } else if (notFound) {
+    status = (
+      <>
+        <span className="font-medium">{NOT_FOUND_LABEL}</span>
+        <span className="text-muted-foreground">{NO_SCORE_EFFECT_LABEL}</span>
+      </>
+    )
+  } else {
+    status = (
+      <>
+        <span className="font-medium">{resultSummary(query)}</span>
+        {cited.size > 0 ? (
+          <span className="text-muted-foreground">{cited.size} cited</span>
+        ) : null}
+        {canHide ? (
+          <button
+            type="button"
+            aria-pressed={showEmpty}
+            onClick={() => setShowEmpty((value) => !value)}
+            className="ml-auto text-muted-foreground hover:text-foreground"
+          >
+            {showEmpty
+              ? "Hide empty columns"
+              : `${emptyIndexes.length} empty ${emptyIndexes.length === 1 ? "column" : "columns"} hidden`}
+          </button>
+        ) : null}
+      </>
+    )
+  }
+
   return (
-    <section aria-label={title} id={`triage-query-${query.id}`}>
+    <section
+      aria-label={title}
+      id={`triage-query-${query.id}`}
+      className="scroll-mt-4"
+    >
       <h4 className="mb-2 text-xs text-muted-foreground">{title}</h4>
       <div className="overflow-hidden rounded-lg border">
         <pre
@@ -74,39 +116,9 @@ export function TriageQueryCell({
           ))}
         </pre>
         <div className="flex h-8 items-center gap-2 border-t px-3 text-xs">
-          {query.error ? (
-            <span
-              role="alert"
-              className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
-              title={query.error}
-            >
-              <TriageStatusIcon status="failed" />
-              <span className="truncate">Query failed: {query.error}</span>
-            </span>
-          ) : (
-            <>
-              <span className="font-medium">{resultSummary(query)}</span>
-              {cited.size > 0 ? (
-                <span className="text-muted-foreground">
-                  {cited.size} cited
-                </span>
-              ) : null}
-              {canHide ? (
-                <button
-                  type="button"
-                  aria-pressed={showEmpty}
-                  onClick={() => setShowEmpty((value) => !value)}
-                  className="ml-auto text-muted-foreground hover:text-foreground"
-                >
-                  {showEmpty
-                    ? "Hide empty columns"
-                    : `${emptyIndexes.length} empty ${emptyIndexes.length === 1 ? "column" : "columns"} hidden`}
-                </button>
-              ) : null}
-            </>
-          )}
+          {status}
         </div>
-        {!query.error && columns.length > 0 && rows.length > 0 ? (
+        {!query.error && !notFound && columns.length > 0 && rows.length > 0 ? (
           <div className="overflow-x-auto border-t">
             <table className="w-full border-collapse font-mono text-[11px]">
               <thead>
@@ -154,22 +166,7 @@ export function TriageQueryCell({
           </div>
         ) : null}
       </div>
-      {linked.length > 0 ? (
-        <ul className="mt-2 flex flex-col gap-1.5">
-          {linked.map((observation) => (
-            <ObservationItem
-              key={observation.id}
-              observation={observation}
-              siblings={caseObservations}
-              rowLabel={
-                typeof observation.query_row_index === "number"
-                  ? `Row ${observation.query_row_index + 1}`
-                  : undefined
-              }
-            />
-          ))}
-        </ul>
-      ) : null}
+      {children}
     </section>
   )
 }

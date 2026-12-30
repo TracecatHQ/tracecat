@@ -1,73 +1,20 @@
 import type {
   CaseSeverity,
-  Citation,
   CitationType,
+  CoverageGap,
+  EvidenceDirection,
   EvidenceLevel,
   EvidenceRead,
+  EvidenceStance,
+  FactRead,
   HypothesisKind,
   HypothesisRead,
   HypothesisStatus,
+  IntentRead,
   MitreTactic,
+  TriageQueryRead,
   TriageStatus,
 } from "@/client"
-
-/** How an weighed fact bears on the case: its stance and the hypothesis kind. */
-export type ObservationDirection =
-  | "supports_malicious"
-  | "supports_benign"
-  | "refutes"
-  | "neutral"
-
-/**
- * One fact as weighed against one hypothesis, flattened for display. The
- * MITRE tactic and technique are the hypothesis's.
- */
-export interface ObservationRead {
-  /** The evidence row's ID. */
-  id: string
-  hypothesis_id: string
-  /** The fact's neutral statement. */
-  summary: string
-  direction: ObservationDirection
-  level: EvidenceLevel
-  mitre_tactic: MitreTactic | null
-  mitre_technique: string | null
-  citation: Citation
-  cited: boolean
-  counted: boolean
-  query_id: string | null
-  query_row_index: number | null
-}
-
-function observationDirection(
-  row: EvidenceRead,
-  kind: HypothesisKind
-): ObservationDirection {
-  if (row.stance !== "supports") {
-    return row.stance
-  }
-  return kind === "benign" ? "supports_benign" : "supports_malicious"
-}
-
-/** The facts weighed against a hypothesis, flattened for display. */
-export function hypothesisObservations(
-  hypothesis: HypothesisRead
-): ObservationRead[] {
-  return (hypothesis.evidence ?? []).map((row) => ({
-    id: row.id,
-    hypothesis_id: row.hypothesis_id,
-    summary: row.fact.statement,
-    direction: observationDirection(row, hypothesis.kind),
-    level: row.level,
-    mitre_tactic: hypothesis.mitre_tactic,
-    mitre_technique: hypothesis.mitre_technique,
-    citation: row.fact.citation,
-    cited: row.fact.cited,
-    counted: row.counted ?? false,
-    query_id: row.fact.query_id ?? null,
-    query_row_index: row.fact.query_row_index ?? null,
-  }))
-}
 
 /** Basis points in 100%. Triage probabilities are integers from 0 to this. */
 export const BPS_SCALE = 10_000
@@ -99,7 +46,7 @@ export const TRIAGE_SEVERITY_ORDER: readonly CaseSeverity[] = [
   "other",
 ]
 
-/** Levels a known hypothesis or an observation can have, weakest first. */
+/** Levels a known hypothesis or evidence can have, weakest first. */
 export const EVIDENCE_LEVELS: readonly EvidenceLevel[] = [
   "informational",
   "low",
@@ -141,18 +88,32 @@ export const TRIAGE_STATUS_LABELS: Record<TriageStatus, string> = {
   failed: "Failed",
 }
 
-/** Display labels for the direction of an observation. */
-export const OBSERVATION_DIRECTION_LABELS: Record<
-  ObservationDirection,
-  string
-> = {
-  supports_malicious: "Supports malicious",
-  supports_benign: "Supports benign",
-  refutes: "Refutes hypothesis",
+/** Display labels for how a fact bears on a hypothesis. */
+export const EVIDENCE_STANCE_LABELS: Record<EvidenceStance, string> = {
+  supports: "Supports",
+  refutes: "Refutes",
   neutral: "Neutral",
 }
 
-/** Display labels for where an observation's evidence lives. */
+/** Display labels for the side of the case score a counted evidence moved. */
+export const EVIDENCE_DIRECTION_LABELS: Record<EvidenceDirection, string> = {
+  malicious: "Counted toward malicious",
+  benign: "Counted toward benign",
+}
+
+/** Said of refuting and neutral evidence: they inform the hypothesis only. */
+export const NO_SCORE_EFFECT_LABEL = "Does not affect case score"
+
+/** Said of a step whose completed query returned no rows. */
+export const NOT_FOUND_LABEL = "Not found in this query"
+
+/** Why a malicious hypothesis still blocks a benign verdict. */
+export const COVERAGE_GAP_LABELS: Record<CoverageGap, string> = {
+  open: "Still open",
+  not_checked: "No completed check",
+}
+
+/** Display labels for where a fact's evidence lives. */
 export const CITATION_TYPE_LABELS: Record<CitationType, string> = {
   payload_path: "Payload",
   linked_row: "Linked row",
@@ -221,38 +182,151 @@ export function isTriageActive(
   return status === "pending" || status === "running"
 }
 
+/** One fact as read against one hypothesis. */
+export interface FactReading {
+  evidence: EvidenceRead
+  hypothesis: HypothesisRead
+}
+
 /**
- * Why the engine left an observation out of the score, or `null` when it
- * counted. The engine drops uncited evidence, repeated citations, and all but
- * the strongest observation per tactic and direction.
+ * Every evidence on a case, grouped by the fact it reads. A fact with more
+ * than one reading is shared between hypotheses.
  */
-export function uncountedReason(
-  observation: ObservationRead,
-  siblings: readonly ObservationRead[]
-): string | null {
-  if (observation.counted) {
-    return null
+export function factReadings(
+  hypotheses: readonly HypothesisRead[]
+): Map<string, FactReading[]> {
+  const readings = new Map<string, FactReading[]>()
+  for (const hypothesis of hypotheses) {
+    for (const evidence of hypothesis.evidence ?? []) {
+      const existing = readings.get(evidence.fact_id) ?? []
+      readings.set(evidence.fact_id, [...existing, { evidence, hypothesis }])
+    }
   }
-  if (!observation.cited) {
-    return "Not counted: no cited evidence"
+  return readings
+}
+
+/** What evidence did to the case score. */
+export interface EvidenceScoreEffect {
+  counted: boolean
+  label: string
+}
+
+/**
+ * What evidence did to the case score, in words. Only support for a
+ * cited fact moves the score, a fact counts once, and each tactic counts once
+ * per side.
+ *
+ * @param reading The evidence and its hypothesis.
+ * @param readings Every reading of the same fact on the case.
+ */
+export function evidenceScoreEffect(
+  reading: FactReading,
+  readings: readonly FactReading[]
+): EvidenceScoreEffect {
+  const { evidence, hypothesis } = reading
+  if (evidence.counted) {
+    const direction = evidence.counted_direction ?? hypothesis.kind
+    return { counted: true, label: EVIDENCE_DIRECTION_LABELS[direction] }
   }
-  if (
-    observation.direction === "refutes" ||
-    observation.direction === "neutral"
-  ) {
-    return "Not counted: only support moves the score"
+  if (evidence.stance !== "supports") {
+    return { counted: false, label: NO_SCORE_EFFECT_LABEL }
   }
-  const duplicate = siblings.some(
+  if (!evidence.fact.cited) {
+    return { counted: false, label: "Not counted: cited evidence is gone" }
+  }
+  const others = readings.filter((other) => other.evidence.id !== evidence.id)
+  const countedElsewhere = others.find((other) => other.evidence.counted)
+  if (countedElsewhere) {
+    return {
+      counted: false,
+      label: `Not counted: counted under ${countedElsewhere.hypothesis.title}`,
+    }
+  }
+  const supportsOtherSide = others.some(
     (other) =>
-      other.id !== observation.id &&
-      other.counted &&
-      other.citation.type === observation.citation.type &&
-      other.citation.ref === observation.citation.ref
+      other.evidence.stance === "supports" &&
+      other.hypothesis.kind !== hypothesis.kind
   )
-  if (duplicate) {
-    return "Not counted: same citation already counted"
+  if (supportsOtherSide) {
+    return {
+      counted: false,
+      label: "Not counted: the fact also supports the other side",
+    }
   }
-  return "Not counted: a stronger observation covers this tactic"
+  return {
+    counted: false,
+    label: "Not counted: a stronger fact covers this tactic",
+  }
+}
+
+/**
+ * One step of an investigation: the intent stated before a check, the queries
+ * run for it, and the facts recorded from them. A query run without an intent
+ * is a step of its own.
+ */
+export interface InvestigationStep {
+  key: string
+  intent: IntentRead | null
+  queries: TriageQueryRead[]
+  /** Facts recorded from the step, in the order they were recorded. */
+  facts: FactRead[]
+  createdAt: string
+}
+
+/** The title of a step: the intent's question, or the query's title. */
+export function stepTitle(step: InvestigationStep): string {
+  return step.intent?.question || step.queries[0]?.title || "Query"
+}
+
+/**
+ * Builds the steps of one hypothesis, or of the exploratory checks, oldest
+ * first.
+ *
+ * @param intents The intents of the hypothesis (or the exploratory ones).
+ * @param queries The queries attached to the hypothesis (or to none).
+ * @param caseQueries Every query on the case, to find the ones an intent ran.
+ * @param caseFacts Every fact on the case.
+ */
+export function investigationSteps({
+  intents,
+  queries,
+  caseQueries,
+  caseFacts,
+}: {
+  intents: readonly IntentRead[]
+  queries: readonly TriageQueryRead[]
+  caseQueries: readonly TriageQueryRead[]
+  caseFacts: readonly FactRead[]
+}): InvestigationStep[] {
+  const intentIds = new Set(intents.map((intent) => intent.id))
+  const steps: InvestigationStep[] = intents.map((intent) => ({
+    key: `intent-${intent.id}`,
+    intent,
+    queries: caseQueries.filter((query) => query.intent_id === intent.id),
+    facts: [],
+    createdAt: intent.created_at,
+  }))
+  for (const query of queries) {
+    if (query.intent_id && intentIds.has(query.intent_id)) {
+      continue
+    }
+    steps.push({
+      key: `query-${query.id}`,
+      intent: null,
+      queries: [query],
+      facts: [],
+      createdAt: query.created_at,
+    })
+  }
+  for (const step of steps) {
+    const queryIds = new Set(step.queries.map((query) => query.id))
+    step.facts = caseFacts.filter(
+      (fact) =>
+        (step.intent !== null && fact.intent_id === step.intent.id) ||
+        (fact.query_id ? queryIds.has(fact.query_id) : false)
+    )
+  }
+  return steps.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 /** Narrows a string to a key of `record`, for values read back from a select. */
