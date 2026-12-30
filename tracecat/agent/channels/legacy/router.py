@@ -21,7 +21,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
-from tracecat.agent.channels.legacy.dependencies import validate_channel_token
+from tracecat.agent.channels.legacy.dependencies import (
+    has_legacy_channels_access,
+    validate_channel_token,
+)
 from tracecat.agent.channels.legacy.handlers import build_channel_handler
 from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenUpdate,
@@ -39,10 +42,12 @@ from tracecat.db.engine import (
     get_async_session_tenant_context_manager,
 )
 from tracecat.db.models import Workspace
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.logger import logger
-from tracecat.tiers.access import is_org_entitled
-from tracecat.tiers.enums import Entitlement
 
 _SLACK_CHANNEL_CONFIG_INACTIVE_MESSAGE = "Channel configuration is no longer active"
 
@@ -118,12 +123,7 @@ async def _is_workspace_on_legacy_channels(
     organization_id = result.scalar_one_or_none()
     if organization_id is None:
         return False
-    # The channel bots preview takes over: its organizations leave the legacy path.
-    if await is_org_entitled(
-        session, organization_id, Entitlement.AGENT_CHANNELS_PREVIEW
-    ):
-        return False
-    return await is_org_entitled(session, organization_id, Entitlement.AGENT_CHANNELS)
+    return await has_legacy_channels_access(session, organization_id)
 
 
 async def _process_channel_event_async(
@@ -180,7 +180,7 @@ async def handle_channel_event(
         session, workspace_id=validated_token.workspace_id
     ):
         logger.warning(
-            "Ignoring legacy channel event: no agent_channels, or the preview took over",
+            "Ignoring legacy channel event: organization lacks agent_channels and agent_channels_preview entitlements",
             workspace_id=str(validated_token.workspace_id),
             channel_type=channel_type.value,
         )
@@ -327,7 +327,11 @@ async def handle_slack_oauth_callback(
                 )
         finally:
             ctx_role.reset(role_token)
-    except (TracecatNotFoundError, TracecatValidationError) as exc:
+    except (
+        TracecatConflictError,
+        TracecatNotFoundError,
+        TracecatValidationError,
+    ) as exc:
         message = (
             _SLACK_CHANNEL_CONFIG_INACTIVE_MESSAGE
             if isinstance(exc, TracecatNotFoundError)

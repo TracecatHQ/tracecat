@@ -24,6 +24,7 @@ import {
   routeChannelLabel,
   slackUpdateNeeded,
 } from "@/components/agents/external-channels/channel-bot-utils"
+import { LegacySlackTokenCard } from "@/components/agents/external-channels/legacy-slack-token-card"
 import { SlackBotCard } from "@/components/agents/external-channels/slack-bot-card"
 import { SlackChannelPanel } from "@/components/agents/external-channels/slack-channel-panel"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -41,13 +42,14 @@ import {
   usePlatformChannelBots,
   useSlackPlatformAppAvailable,
 } from "@/hooks/use-agent-channel-bots"
+import { useAgentChannelTokens } from "@/hooks/use-agent-channels"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { getApiErrorDetail, isEntitlementRequiredError } from "@/lib/errors"
 
 /**
- * The Channels tab: the channel bot API for organizations with the preview
- * entitlement, legacy channel tokens otherwise. Mounted only once
- * entitlements have loaded.
+ * The Channels tab: switches per preset when the preview entitlement is on,
+ * keeping legacy management for presets with an active legacy token alongside
+ * an upgrade path to channel bots. Mounted only once entitlements have loaded.
  */
 export function AgentChannelsPanel({
   workspaceId,
@@ -57,6 +59,16 @@ export function AgentChannelsPanel({
   preset: AgentPresetRead | null
 }) {
   const { hasEntitlement } = useEntitlements()
+  const previewEnabled = hasEntitlement("agent_channels_preview")
+  const { tokens, tokensIsLoading, tokensError } = useAgentChannelTokens(
+    workspaceId,
+    {
+      enabled: previewEnabled && Boolean(preset?.id),
+      agentPresetId: preset?.id,
+      channelType: "slack",
+    }
+  )
+
   if (!preset) {
     return (
       <div className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
@@ -64,10 +76,40 @@ export function AgentChannelsPanel({
       </div>
     )
   }
-  if (!hasEntitlement("agent_channels_preview")) {
+  if (!previewEnabled) {
     return <SlackChannelPanel workspaceId={workspaceId} preset={preset} />
   }
-  return <ChannelBotsPanel workspaceId={workspaceId} preset={preset} />
+  // Wait for the legacy check so the legacy card doesn't pop in above bots.
+  if (tokensIsLoading) {
+    return <CenteredSpinner />
+  }
+
+  const activeLegacyToken =
+    (tokens ?? []).find((token) => token.is_active) ?? null
+
+  return (
+    <ScrollArea className="h-full">
+      <div className="flex flex-col gap-3 px-4 pt-4 pb-16">
+        {tokensError && !tokens ? (
+          <Alert variant="warning">
+            <AlertTitle>
+              Couldn&apos;t check for a legacy Slack connection
+            </AlertTitle>
+            <AlertDescription>
+              {getApiErrorDetail(tokensError) ?? tokensError.message}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {activeLegacyToken ? (
+          <LegacySlackTokenCard
+            workspaceId={workspaceId}
+            token={activeLegacyToken}
+          />
+        ) : null}
+        <ChannelBotsPanel workspaceId={workspaceId} preset={preset} />
+      </div>
+    </ScrollArea>
+  )
 }
 
 /** Tracecat for Slack as it answers for this agent, then the agent's own Slack app. */
@@ -97,14 +139,12 @@ function ChannelBotsPanel({
       )
     }
     return (
-      <div className="p-4">
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load channel settings</AlertTitle>
-          <AlertDescription>
-            {getApiErrorDetail(botsError) ?? botsError.message}
-          </AlertDescription>
-        </Alert>
-      </div>
+      <Alert variant="destructive">
+        <AlertTitle>Unable to load channel settings</AlertTitle>
+        <AlertDescription>
+          {getApiErrorDetail(botsError) ?? botsError.message}
+        </AlertDescription>
+      </Alert>
     )
   }
 
@@ -115,21 +155,16 @@ function ChannelBotsPanel({
   }
 
   return (
-    <ScrollArea className="h-full">
-      <div className="flex flex-col gap-3 px-4 pt-4 pb-16">
-        <PlatformSlackCard
+    <div className="flex flex-col gap-3">
+      <PlatformSlackCard workspaceId={workspaceId} agentPresetId={preset.id} />
+      <div className="rounded-md border">
+        <SlackBotCard
           workspaceId={workspaceId}
-          agentPresetId={preset.id}
+          preset={preset}
+          bot={botFor("slack")}
         />
-        <div className="rounded-md border">
-          <SlackBotCard
-            workspaceId={workspaceId}
-            preset={preset}
-            bot={botFor("slack")}
-          />
-        </div>
       </div>
-    </ScrollArea>
+    </div>
   )
 }
 

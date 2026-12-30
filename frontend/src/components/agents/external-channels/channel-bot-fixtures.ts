@@ -1,6 +1,7 @@
 import {
   type AgentChannelBotRead,
   type AgentChannelRouteRead,
+  type AgentChannelTokenRead,
   type AgentChannelWorkspaceRouteRead,
   type AgentPresetRead,
   type AgentPresetReadMinimal,
@@ -19,6 +20,9 @@ import {
   agentChannelBotsListWorkspaceRoutes,
   agentChannelBotsSetBotRoute,
   agentChannelBotsUpdateBot,
+  agentChannelsListChannelTokens,
+  agentChannelsRotateChannelToken,
+  agentChannelsUpdateChannelToken,
   agentPresetsListAgentPresets,
   type ChannelBotAppManifest,
   type ChannelBotChannel,
@@ -48,6 +52,9 @@ export const api = {
   setRoute: jest.mocked(agentChannelBotsSetBotRoute),
   deleteRoute: jest.mocked(agentChannelBotsDeleteBotRoute),
   listPresets: jest.mocked(agentPresetsListAgentPresets),
+  listLegacyTokens: jest.mocked(agentChannelsListChannelTokens),
+  updateLegacyToken: jest.mocked(agentChannelsUpdateChannelToken),
+  rotateLegacyToken: jest.mocked(agentChannelsRotateChannelToken),
 }
 
 export const WORKSPACE_ID = "workspace-1"
@@ -169,6 +176,35 @@ export function serveBots(bots: AgentChannelBotRead[]): void {
   api.listChannels.mockResolvedValue(channelPage([]))
   api.listRoutableChannels.mockResolvedValue(channelPage([]))
   api.listPresets.mockResolvedValue(AGENTS)
+}
+
+/** A legacy Slack channel token for `PRESET`, active by default. */
+export function legacySlackToken(
+  overrides: Partial<AgentChannelTokenRead> = {}
+): AgentChannelTokenRead {
+  return {
+    id: "legacy-token-1",
+    workspace_id: WORKSPACE_ID,
+    agent_preset_id: PRESET.id,
+    channel_type: "slack",
+    config: {
+      slack_bot_token: "********",
+      slack_client_id: "123.456",
+      slack_client_secret: null,
+      slack_signing_secret: "__tracecat_pending_signing_secret__redacted",
+    },
+    is_active: true,
+    public_token: "legacy-public-token",
+    endpoint_url: SLACK_ENDPOINT,
+    created_at: "2026-11-12T00:00:00Z",
+    updated_at: "2026-11-12T00:00:00Z",
+    ...overrides,
+  }
+}
+
+/** Serves legacy channel tokens from the list call. */
+export function serveLegacyTokens(tokens: AgentChannelTokenRead[]): void {
+  api.listLegacyTokens.mockResolvedValue(tokens)
 }
 
 /** Serves `routes` as one page, filtered by install and agent as the API does. */

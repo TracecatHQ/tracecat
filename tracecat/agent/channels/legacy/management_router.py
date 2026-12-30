@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from tracecat.agent.channels.legacy.dependencies import has_legacy_channels_access
 from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     AgentChannelTokenRead,
@@ -22,8 +23,12 @@ from tracecat.agent.channels.legacy.service import (
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
-from tracecat.tiers.entitlements import check_entitlement
+from tracecat.exceptions import (
+    EntitlementRequired,
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.tiers.enums import Entitlement
 
 
@@ -31,7 +36,10 @@ async def _require_agent_channels_entitlement(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
 ) -> None:
-    await check_entitlement(session, role, Entitlement.AGENT_CHANNELS)
+    if role.organization_id is None or not await has_legacy_channels_access(
+        session, role.organization_id
+    ):
+        raise EntitlementRequired(Entitlement.AGENT_CHANNELS.value)
 
 
 router = APIRouter(
@@ -57,6 +65,11 @@ async def create_channel_token(
     except TracecatNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except TracecatConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
     except TracecatValidationError as exc:
@@ -109,6 +122,11 @@ async def update_channel_token(
     except TracecatNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except TracecatConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
     except TracecatValidationError as exc:
@@ -224,6 +242,11 @@ async def start_slack_oauth(
     except TracecatNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except TracecatConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
     except TracecatValidationError as exc:

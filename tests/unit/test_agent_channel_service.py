@@ -28,8 +28,13 @@ from tracecat.agent.channels.legacy.service import (
     AgentChannelService,
 )
 from tracecat.auth.types import Role
-from tracecat.db.models import AgentPreset, Workspace
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.db.models import AgentPreset, OrganizationTier, Tier, Workspace
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
+from tracecat.tiers.enums import Entitlement
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -455,6 +460,101 @@ async def test_update_token_rejects_pending_bot_token_when_token_remains_active(
                 )
             ),
         )
+
+
+def _slack_create_params(preset_id: uuid.UUID) -> AgentChannelTokenCreate:
+    return AgentChannelTokenCreate(
+        agent_preset_id=preset_id,
+        channel_type=ChannelType.SLACK,
+        config=SlackChannelTokenConfig(
+            slack_bot_token="xoxb-real-secret",
+            slack_signing_secret="signing-secret",
+        ),
+        is_active=True,
+    )
+
+
+async def _enable_agent_channels_preview(
+    service: AgentChannelService, monkeypatch: pytest.MonkeyPatch
+) -> AgentChannelService:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    tier = Tier(
+        display_name=f"Preview {uuid.uuid4().hex[:8]}",
+        entitlements={Entitlement.AGENT_CHANNELS_PREVIEW.value: True},
+        is_default=False,
+        sort_order=0,
+        is_active=True,
+    )
+    service.session.add(tier)
+    await service.session.flush()
+    service.session.add(
+        OrganizationTier(organization_id=service.organization_id, tier_id=tier.id)
+    )
+    await service.session.commit()
+    return AgentChannelService(session=service.session, role=service.role)
+
+
+@pytest.mark.anyio
+async def test_create_token_refused_when_agent_channels_preview_enabled(
+    agent_channel_service: AgentChannelService,
+    agent_preset: AgentPreset,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    preview_service = await _enable_agent_channels_preview(
+        agent_channel_service, monkeypatch
+    )
+
+    with pytest.raises(TracecatConflictError):
+        await preview_service.create_token(_slack_create_params(agent_preset.id))
+
+
+@pytest.mark.anyio
+async def test_update_token_refuses_config_when_agent_channels_preview_enabled(
+    agent_channel_service: AgentChannelService,
+    agent_preset: AgentPreset,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = await agent_channel_service.create_token(
+        _slack_create_params(agent_preset.id)
+    )
+    preview_service = await _enable_agent_channels_preview(
+        agent_channel_service, monkeypatch
+    )
+
+    with pytest.raises(TracecatConflictError):
+        await preview_service.update_token(
+            token,
+            AgentChannelTokenUpdate(
+                config=SlackChannelTokenConfig(
+                    slack_bot_token="xoxb-updated-secret",
+                    slack_signing_secret="updated-signing-secret",
+                )
+            ),
+        )
+
+
+@pytest.mark.anyio
+async def test_update_token_allows_is_active_only_when_agent_channels_preview_enabled(
+    agent_channel_service: AgentChannelService,
+    agent_preset: AgentPreset,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = await agent_channel_service.create_token(
+        _slack_create_params(agent_preset.id)
+    )
+    preview_service = await _enable_agent_channels_preview(
+        agent_channel_service, monkeypatch
+    )
+
+    deactivated = await preview_service.update_token(
+        token, AgentChannelTokenUpdate(is_active=False)
+    )
+    assert deactivated.is_active is False
+
+    reactivated = await preview_service.update_token(
+        deactivated, AgentChannelTokenUpdate(is_active=True)
+    )
+    assert reactivated.is_active is True
 
 
 def _set_signing_secret(monkeypatch: pytest.MonkeyPatch) -> None:

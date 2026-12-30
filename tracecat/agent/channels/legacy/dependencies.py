@@ -16,8 +16,12 @@ from tracecat.agent.channels.legacy.service import (
     AgentChannelService,
 )
 from tracecat.db.dependencies import AsyncDBSession
+from tracecat.db.engine import SupportsExecute
 from tracecat.exceptions import TracecatValidationError
+from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
+from tracecat.tiers.access import is_org_entitled
+from tracecat.tiers.enums import Entitlement
 
 SLACK_REQUEST_MAX_AGE_SECONDS = 300
 
@@ -71,6 +75,16 @@ def _is_slack_url_verification(body: bytes) -> bool:
     if not isinstance(payload, dict):
         return False
     return payload.get("type") == "url_verification"
+
+
+async def has_legacy_channels_access(
+    session: SupportsExecute,
+    organization_id: OrganizationID,
+) -> bool:
+    """Return whether an organization has live access to legacy channels."""
+    return await is_org_entitled(
+        session, organization_id, Entitlement.AGENT_CHANNELS_PREVIEW
+    ) or await is_org_entitled(session, organization_id, Entitlement.AGENT_CHANNELS)
 
 
 async def validate_channel_token(

@@ -11,6 +11,7 @@ import {
   serveAppManifest,
   serveBots,
   serveEntitlements,
+  serveLegacyTokens,
   slackAppManifest,
   slackBot,
 } from "@/components/agents/external-channels/channel-bot-fixtures"
@@ -49,6 +50,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   serveEntitlements()
   serveBots([])
+  serveLegacyTokens([])
   serveAppManifest()
 })
 
