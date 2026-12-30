@@ -172,12 +172,6 @@ def workflow_bucket() -> Iterator[None]:
     yield
 
 
-@pytest.fixture(scope="session", autouse=True)
-def default_org() -> Iterator[None]:
-    """Storage is stubbed throughout this activity unit-test module."""
-    yield
-
-
 @pytest.fixture(autouse=True)
 def clean_redis_db() -> Iterator[None]:
     """These activity unit tests do not use Redis."""
