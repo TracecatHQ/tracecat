@@ -1158,10 +1158,10 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
         },
       })
 
-      const badge = await screen.findByText("Read only")
-      expect(badge.parentElement).toHaveTextContent(
-        AGENT_EXECUTE_REQUIRED_MESSAGE
-      )
+      expect(
+        await screen.findByText(AGENT_EXECUTE_REQUIRED_MESSAGE)
+      ).toBeInTheDocument()
+      expect(screen.queryByText("Read only")).not.toBeInTheDocument()
       expect(
         screen.getByPlaceholderText(AGENT_EXECUTE_REQUIRED_MESSAGE)
       ).toBeDisabled()

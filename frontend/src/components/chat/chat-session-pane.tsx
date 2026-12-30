@@ -1578,10 +1578,7 @@ export function ChatSessionPane({
     <div ref={promptInputContainerRef} className={promptCenterClass}>
       {runningComposer?.panel}
       {isReadonly ? (
-        <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-          <Badge variant="outline" className="px-1.5 py-0 font-normal">
-            Read only
-          </Badge>
+        <div className="mb-2 text-xs text-muted-foreground">
           {readonlyDescription}
         </div>
       ) : null}
