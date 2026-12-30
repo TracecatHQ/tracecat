@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 from tracecat import config
 from tracecat.db.engine import (
+    AuthSession,
     SupportsExecute,
     get_async_session_auth_context_manager,
 )
@@ -101,23 +102,29 @@ async def _get_org_entitlements(org_id: OrganizationID) -> frozenset[str]:
         return await _resolve_org_entitlements(auth_session, org_id)
 
 
+def get_default_enabled_entitlements() -> frozenset[str]:
+    """Return the static entitlement keys enabled in single-tenant defaults."""
+    defaults = tier_defaults.DEFAULT_ENTITLEMENTS.model_dump()
+    return frozenset(
+        entitlement.value
+        for entitlement in Entitlement
+        if bool(defaults.get(entitlement.value, False))
+    )
+
+
 async def get_org_enabled_entitlements(
-    session: SupportsExecute,
+    session: AuthSession,
     org_id: OrganizationID,
 ) -> frozenset[str]:
     """Return all enabled entitlement keys for an organization (live DB read).
 
-    In single-tenant mode, returns the static defaults enabled in
-    ``tier_defaults.DEFAULT_ENTITLEMENTS`` without querying the database.
+    Requires an RLS-bypassed ``AuthSession`` so an invisible
+    ``organization_tier`` row can never silently fall back to the default tier.
+    In single-tenant mode, returns ``get_default_enabled_entitlements()``
+    without querying the database.
     """
     if not config.TRACECAT__EE_MULTI_TENANT:
-        return frozenset(
-            entitlement.value
-            for entitlement in Entitlement
-            if bool(
-                getattr(tier_defaults.DEFAULT_ENTITLEMENTS, entitlement.value, False)
-            )
-        )
+        return get_default_enabled_entitlements()
     return await _resolve_org_entitlements(session, org_id)
 
 

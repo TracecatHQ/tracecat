@@ -1504,6 +1504,92 @@ async def list_workspaces_for_request() -> list[WorkspaceListItem]:
     ]
 
 
+async def list_organization_ids_for_request() -> list[OrganizationID]:
+    """List active organization IDs accessible to the current MCP caller.
+
+    Includes organizations the caller accesses through either an active
+    organization membership or a direct workspace membership, narrowed by the
+    token's ``organization_ids`` / ``workspace_ids`` scopes and each
+    organization's IP allowlist (unless the caller is a platform superuser).
+    """
+    identity = get_token_identity()
+    user_id = identity.user_id
+    if user_id is None:
+        raise ValueError("Token does not contain a user subject")
+
+    user = await resolve_user_by_id(user_id)
+    org_ids: set[OrganizationID] = set()
+
+    async with get_async_session_bypass_rls_context_manager() as session:
+        if identity.workspace_ids:
+            ws_org_stmt = (
+                select(Workspace.organization_id)
+                .join(Organization, Organization.id == Workspace.organization_id)
+                .outerjoin(
+                    Membership,
+                    (Membership.workspace_id == Workspace.id)
+                    & (Membership.user_id == user.id),
+                )
+                .outerjoin(
+                    OrganizationMembership,
+                    (
+                        OrganizationMembership.organization_id
+                        == Workspace.organization_id
+                    )
+                    & (OrganizationMembership.user_id == user.id),
+                )
+                .where(
+                    Workspace.id.in_(identity.workspace_ids),
+                    Organization.is_active.is_(True),
+                    (Membership.user_id.is_not(None))
+                    | (OrganizationMembership.user_id.is_not(None)),
+                )
+                .distinct()
+            )
+            org_ids.update((await session.execute(ws_org_stmt)).scalars().all())
+        else:
+            org_stmt = (
+                select(OrganizationMembership.organization_id)
+                .join(
+                    Organization,
+                    Organization.id == OrganizationMembership.organization_id,
+                )
+                .where(
+                    OrganizationMembership.user_id == user.id,
+                    Organization.is_active.is_(True),
+                )
+            )
+            org_ids.update((await session.execute(org_stmt)).scalars().all())
+
+            member_org_stmt = (
+                select(Workspace.organization_id)
+                .join(Membership, Membership.workspace_id == Workspace.id)
+                .join(Organization, Organization.id == Workspace.organization_id)
+                .where(
+                    Membership.user_id == user.id,
+                    Organization.is_active.is_(True),
+                )
+                .distinct()
+            )
+            org_ids.update((await session.execute(member_org_stmt)).scalars().all())
+
+    if identity.organization_ids:
+        org_ids &= identity.organization_ids
+    if not org_ids:
+        return []
+
+    ordered_org_ids = sorted(org_ids, key=str)
+    if user.is_superuser:
+        return ordered_org_ids
+
+    client_ip = current_client_ip()
+    allowed: list[OrganizationID] = []
+    for org_id in ordered_org_ids:
+        if await is_ip_allowed_for_org(org_id, client_ip):
+            allowed.append(org_id)
+    return allowed
+
+
 def get_email_from_token() -> str:
     """Extract user email from the current MCP access token."""
     identity = get_token_identity()

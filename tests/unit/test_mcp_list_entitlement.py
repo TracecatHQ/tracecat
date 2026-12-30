@@ -11,17 +11,20 @@ from unittest.mock import Mock
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from starlette.requests import Request
 
 from tracecat import config
+from tracecat.contexts import ctx_request_audit
 from tracecat.identifiers import OrganizationID
 from tracecat.mcp import extensions
 from tracecat.mcp import middleware as mcp_middleware
+from tracecat.mcp.auth import MCPTokenIdentity
 from tracecat.mcp.middleware import (
     MCP_TOOL_ENTITLEMENT_META_KEY,
     MCPEntitlementListMiddleware,
     MCPErrorHandlingMiddleware,
+    MCPRequestAuditMiddleware,
 )
-from tracecat.tiers import defaults as tier_defaults
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 
@@ -31,8 +34,10 @@ async def _dummy_auth_session() -> AsyncIterator[object]:
     yield object()
 
 
-def _make_server() -> FastMCP:
+def _make_server(*, entitled_state: dict[str, bool] | None = None) -> FastMCP:
+    state = entitled_state if entitled_state is not None else {"enabled": False}
     server = FastMCP("entitlement-list-test", on_duplicate="error")
+    server.add_middleware(MCPRequestAuditMiddleware())
     server.add_middleware(
         MCPErrorHandlingMiddleware(include_traceback=False, transform_errors=True)
     )
@@ -46,7 +51,9 @@ def _make_server() -> FastMCP:
         meta={MCP_TOOL_ENTITLEMENT_META_KEY: Entitlement.TRIGGER_TARGETS.value}
     )
     async def gated_alpha() -> str:
-        raise ToolError("Entitlement required: trigger_targets")
+        if not state["enabled"]:
+            raise ToolError("Entitlement required: trigger_targets")
+        return "alpha"
 
     @server.tool()
     async def public_middle() -> str:
@@ -86,21 +93,8 @@ async def test_entitled_caller_sees_gated_tools_with_one_lookup_per_org(
     org_id = uuid.uuid4()
     lookups: list[OrganizationID] = []
 
-    async def _workspaces() -> list[dict[str, str]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-1",
-                "org_id": str(org_id),
-                "org_slug": "org-a",
-            },
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-2",
-                "org_id": str(org_id),
-                "org_slug": "org-a",
-            },
-        ]
+    async def _orgs() -> list[OrganizationID]:
+        return [org_id, org_id]
 
     async def _org_entitlements(
         _session: object, checked_org_id: OrganizationID
@@ -108,7 +102,7 @@ async def test_entitled_caller_sees_gated_tools_with_one_lookup_per_org(
         lookups.append(checked_org_id)
         return frozenset({Entitlement.TRIGGER_TARGETS.value})
 
-    monkeypatch.setattr(mcp_middleware, "list_workspaces_for_request", _workspaces)
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", _orgs)
     monkeypatch.setattr(
         mcp_middleware, "get_async_session_auth_context_manager", _dummy_auth_session
     )
@@ -116,9 +110,10 @@ async def test_entitled_caller_sees_gated_tools_with_one_lookup_per_org(
         mcp_middleware, "get_org_enabled_entitlements", _org_entitlements
     )
 
-    server = _make_server()
+    server = _make_server(entitled_state={"enabled": True})
     async with Client(server) as client:
         names = [tool.name for tool in await client.list_tools()]
+        call_result = await client.call_tool("gated_alpha", {})
 
     assert names == [
         "public_first",
@@ -128,6 +123,7 @@ async def test_entitled_caller_sees_gated_tools_with_one_lookup_per_org(
         "public_last",
     ]
     assert lookups == [org_id]
+    assert call_result.data == "alpha"
 
 
 @pytest.mark.anyio
@@ -137,24 +133,22 @@ async def test_unentitled_caller_hides_gated_tools_preserves_order_and_call_fail
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
     org_id = uuid.uuid4()
     lookups: list[OrganizationID] = []
+    entitled_state = {"enabled": False}
 
-    async def _workspaces() -> list[dict[str, str]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-1",
-                "org_id": str(org_id),
-                "org_slug": "org-a",
-            }
-        ]
+    async def _orgs() -> list[OrganizationID]:
+        return [org_id]
 
     async def _org_entitlements(
         _session: object, checked_org_id: OrganizationID
     ) -> frozenset[str]:
         lookups.append(checked_org_id)
-        return frozenset()
+        return (
+            frozenset({Entitlement.TRIGGER_TARGETS.value})
+            if entitled_state["enabled"]
+            else frozenset()
+        )
 
-    monkeypatch.setattr(mcp_middleware, "list_workspaces_for_request", _workspaces)
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", _orgs)
     monkeypatch.setattr(
         mcp_middleware, "get_async_session_auth_context_manager", _dummy_auth_session
     )
@@ -162,7 +156,7 @@ async def test_unentitled_caller_hides_gated_tools_preserves_order_and_call_fail
         mcp_middleware, "get_org_enabled_entitlements", _org_entitlements
     )
 
-    server = _make_server()
+    server = _make_server(entitled_state=entitled_state)
     async with Client(server) as client:
         names = [tool.name for tool in await client.list_tools()]
         assert names == ["public_first", "public_middle", "public_last"]
@@ -170,6 +164,9 @@ async def test_unentitled_caller_hides_gated_tools_preserves_order_and_call_fail
 
         with pytest.raises(ToolError, match="trigger_targets"):
             await client.call_tool("gated_alpha", {})
+
+        entitled_state["enabled"] = True
+        assert (await client.call_tool("gated_alpha", {})).data == "alpha"
 
 
 @pytest.mark.anyio
@@ -181,27 +178,8 @@ async def test_multi_org_caller_with_one_entitled_org_sees_gated_tools(
     org_with = uuid.uuid4()
     lookups: list[OrganizationID] = []
 
-    async def _workspaces() -> list[dict[str, str]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-a",
-                "org_id": str(org_without),
-                "org_slug": "org-a",
-            },
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-b1",
-                "org_id": str(org_with),
-                "org_slug": "org-b",
-            },
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-b2",
-                "org_id": str(org_with),
-                "org_slug": "org-b",
-            },
-        ]
+    async def _orgs() -> list[OrganizationID]:
+        return [org_without, org_with, org_with]
 
     async def _org_entitlements(
         _session: object, checked_org_id: OrganizationID
@@ -211,7 +189,7 @@ async def test_multi_org_caller_with_one_entitled_org_sees_gated_tools(
             return frozenset({Entitlement.TRIGGER_TARGETS.value})
         return frozenset()
 
-    monkeypatch.setattr(mcp_middleware, "list_workspaces_for_request", _workspaces)
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", _orgs)
     monkeypatch.setattr(
         mcp_middleware, "get_async_session_auth_context_manager", _dummy_auth_session
     )
@@ -236,37 +214,41 @@ async def test_multi_org_caller_with_one_entitled_org_sees_gated_tools(
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "failure_mode",
-    ["workspace_error", "db_error", "missing_default_tier", "no_workspaces"],
+    [
+        "org_lookup_error",
+        "db_error",
+        "missing_default_tier",
+        "missing_default_tier_multi_org",
+        "no_orgs",
+    ],
 )
 async def test_lookup_error_or_unclear_caller_hides_gated_tools(
     monkeypatch: pytest.MonkeyPatch,
     failure_mode: str,
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
-    org_id = uuid.uuid4()
+    org_first = uuid.uuid4()
+    org_second = uuid.uuid4()
 
-    async def _workspaces() -> list[dict[str, str]]:
-        if failure_mode == "workspace_error":
+    async def _orgs() -> list[OrganizationID]:
+        if failure_mode == "org_lookup_error":
             raise ValueError("Authentication required")
-        if failure_mode == "no_workspaces":
+        if failure_mode == "no_orgs":
             return []
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-1",
-                "org_id": str(org_id),
-                "org_slug": "org-a",
-            }
-        ]
+        if failure_mode == "missing_default_tier_multi_org":
+            return [org_first, org_second]
+        return [org_first]
 
     async def _org_entitlements(
-        _session: object, _checked_org_id: OrganizationID
+        _session: object, checked_org_id: OrganizationID
     ) -> frozenset[str]:
-        if failure_mode == "missing_default_tier":
-            raise DefaultTierNotConfiguredError
+        if failure_mode in ("missing_default_tier", "missing_default_tier_multi_org"):
+            if checked_org_id == org_first:
+                raise DefaultTierNotConfiguredError
+            return frozenset({Entitlement.TRIGGER_TARGETS.value})
         raise RuntimeError("database unavailable")
 
-    monkeypatch.setattr(mcp_middleware, "list_workspaces_for_request", _workspaces)
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", _orgs)
     monkeypatch.setattr(
         mcp_middleware, "get_async_session_auth_context_manager", _dummy_auth_session
     )
@@ -282,34 +264,29 @@ async def test_lookup_error_or_unclear_caller_hides_gated_tools(
 
 
 @pytest.mark.anyio
-async def test_unknown_entitlement_metadata_fails_closed_even_for_entitled_caller(
+@pytest.mark.parametrize("bad_meta_value", ["not_a_real_entitlement", None, 123])
+async def test_invalid_or_null_entitlement_metadata_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
+    bad_meta_value: object,
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
     server = _make_server()
 
-    @server.tool(meta={MCP_TOOL_ENTITLEMENT_META_KEY: "not_a_real_entitlement"})
+    @server.tool(meta={MCP_TOOL_ENTITLEMENT_META_KEY: bad_meta_value})
     async def bogus_entitlement_tool() -> str:
         return "hidden"
 
     org_id = uuid.uuid4()
 
-    async def _workspaces() -> list[dict[str, str]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-1",
-                "org_id": str(org_id),
-                "org_slug": "org-a",
-            }
-        ]
+    async def _orgs() -> list[OrganizationID]:
+        return [org_id]
 
     async def _org_entitlements(
         _session: object, _checked_org_id: OrganizationID
     ) -> frozenset[str]:
         return frozenset({Entitlement.TRIGGER_TARGETS.value})
 
-    monkeypatch.setattr(mcp_middleware, "list_workspaces_for_request", _workspaces)
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", _orgs)
     monkeypatch.setattr(
         mcp_middleware, "get_async_session_auth_context_manager", _dummy_auth_session
     )
@@ -328,6 +305,52 @@ async def test_unknown_entitlement_metadata_fails_closed_even_for_entitled_calle
         "gated_beta",
         "public_last",
     ]
+
+
+@pytest.mark.anyio
+async def test_list_tools_populates_request_audit_context_for_ip_allowlists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    org_id = uuid.uuid4()
+    observed_ips: list[str | None] = []
+
+    http_request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/mcp",
+            "headers": [],
+            "client": ("203.0.113.42", 54321),
+        }
+    )
+
+    async def _orgs() -> list[OrganizationID]:
+        audit = ctx_request_audit.get()
+        observed_ips.append(audit.client_ip if audit is not None else None)
+        return [org_id] if observed_ips[-1] == "203.0.113.42" else []
+
+    async def _org_entitlements(
+        _session: object, _checked_org_id: OrganizationID
+    ) -> frozenset[str]:
+        return frozenset({Entitlement.TRIGGER_TARGETS.value})
+
+    monkeypatch.setattr(mcp_middleware, "get_http_request", lambda: http_request)
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", _orgs)
+    monkeypatch.setattr(
+        mcp_middleware, "get_async_session_auth_context_manager", _dummy_auth_session
+    )
+    monkeypatch.setattr(
+        mcp_middleware, "get_org_enabled_entitlements", _org_entitlements
+    )
+
+    server = _make_server()
+    async with Client(server) as client:
+        names = [tool.name for tool in await client.list_tools()]
+
+    assert observed_ips == ["203.0.113.42"]
+    assert "gated_alpha" in names
+    assert "gated_beta" in names
 
 
 @pytest.mark.anyio
@@ -362,18 +385,10 @@ async def test_extension_tool_meta_survives_load_mcp_extensions_and_is_filtered(
     assert extensions.load_mcp_extensions(server) == ("sample_ext",)
 
     org_id = uuid.uuid4()
-
-    async def _workspaces() -> list[dict[str, str]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "ws-1",
-                "org_id": str(org_id),
-                "org_slug": "org-a",
-            }
-        ]
-
     entitled = False
+
+    async def _orgs() -> list[OrganizationID]:
+        return [org_id]
 
     async def _org_entitlements(
         _session: object, _checked_org_id: OrganizationID
@@ -382,7 +397,7 @@ async def test_extension_tool_meta_survives_load_mcp_extensions_and_is_filtered(
             frozenset({Entitlement.TRIGGER_TARGETS.value}) if entitled else frozenset()
         )
 
-    monkeypatch.setattr(mcp_middleware, "list_workspaces_for_request", _workspaces)
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", _orgs)
     monkeypatch.setattr(
         mcp_middleware, "get_async_session_auth_context_manager", _dummy_auth_session
     )
@@ -400,23 +415,45 @@ async def test_extension_tool_meta_survives_load_mcp_extensions_and_is_filtered(
 
 
 @pytest.mark.anyio
-async def test_single_tenant_uses_default_entitlements_without_db_lookup(
+async def test_single_tenant_validates_caller_identity_before_returning_defaults(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    workspace_mock = Mock(side_effect=AssertionError("should not be called"))
-    monkeypatch.setattr(mcp_middleware, "list_workspaces_for_request", workspace_mock)
+    org_mock = Mock(
+        side_effect=AssertionError("should not query orgs in single-tenant")
+    )
+    monkeypatch.setattr(mcp_middleware, "list_organization_ids_for_request", org_mock)
 
     server = _make_server()
+
+    @server.tool(
+        meta={MCP_TOOL_ENTITLEMENT_META_KEY: Entitlement.CUSTOM_REGISTRY.value}
+    )
+    async def default_enabled_tool() -> str:
+        return "custom-registry"
+
+    # Unclear caller (no user_id) fails closed even for default-enabled entitlements.
+    monkeypatch.setattr(
+        mcp_middleware,
+        "get_token_identity",
+        lambda: MCPTokenIdentity(client_id="client", user_id=None),
+    )
     async with Client(server) as client:
         names = [tool.name for tool in await client.list_tools()]
+    assert names == ["public_first", "public_middle", "public_last"]
 
-    expected_gated = bool(tier_defaults.DEFAULT_ENTITLEMENTS.trigger_targets)
-    assert ("gated_alpha" in names) is expected_gated
-    assert ("gated_beta" in names) is expected_gated
-    assert [n for n in names if n.startswith("public_")] == [
+    # Authenticated caller sees default-enabled (custom_registry) and hides default-disabled (trigger_targets).
+    monkeypatch.setattr(
+        mcp_middleware,
+        "get_token_identity",
+        lambda: MCPTokenIdentity(client_id="client", user_id=uuid.uuid4()),
+    )
+    async with Client(server) as client:
+        names = [tool.name for tool in await client.list_tools()]
+    assert names == [
         "public_first",
         "public_middle",
         "public_last",
+        "default_enabled_tool",
     ]
-    workspace_mock.assert_not_called()
+    org_mock.assert_not_called()

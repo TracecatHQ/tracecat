@@ -6,7 +6,6 @@ import asyncio
 import logging
 import sys
 import time
-import uuid
 from collections.abc import Sequence
 from typing import Any
 
@@ -32,7 +31,7 @@ from tracecat.mcp.access.service import record_mcp_client_connection
 from tracecat.mcp.auth import (
     get_email_claim,
     get_token_identity,
-    list_workspaces_for_request,
+    list_organization_ids_for_request,
 )
 from tracecat.mcp.config import (
     TRACECAT_MCP__MAX_INPUT_SIZE_BYTES,
@@ -40,10 +39,11 @@ from tracecat.mcp.config import (
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_CLIENT_ID_PREFIX
 from tracecat.middleware.request import build_request_audit_context
-from tracecat.tiers import defaults as tier_defaults
-from tracecat.tiers.access import get_org_enabled_entitlements
+from tracecat.tiers.access import (
+    get_default_enabled_entitlements,
+    get_org_enabled_entitlements,
+)
 from tracecat.tiers.enums import Entitlement
-from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 
 MCP_TOOL_ENTITLEMENT_META_KEY = "entitlement"
 
@@ -164,13 +164,13 @@ class MCPInputSizeLimitMiddleware(Middleware):
 
 
 class MCPRequestAuditMiddleware(Middleware):
-    """Attribute audit events from tool calls with the client's IP and user agent."""
+    """Attribute MCP requests with the client's IP and user agent."""
 
-    async def on_call_tool(
+    async def _run_with_audit_context[TParams, TResult](
         self,
-        context: MiddlewareContext[mt.CallToolRequestParams],
-        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
-    ) -> ToolResult:
+        context: MiddlewareContext[TParams],
+        call_next: CallNext[TParams, TResult],
+    ) -> TResult:
         try:
             audit_context = build_request_audit_context(get_http_request())
         except Exception:
@@ -181,6 +181,20 @@ class MCPRequestAuditMiddleware(Middleware):
             return await call_next(context)
         finally:
             ctx_request_audit.reset(token)
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        return await self._run_with_audit_context(context, call_next)
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        return await self._run_with_audit_context(context, call_next)
 
 
 class MCPTimeoutMiddleware(Middleware):
@@ -322,8 +336,8 @@ class MCPRateLimitingMiddleware(RateLimitingMiddleware):
 def _extract_tool_entitlement(tool: Tool) -> tuple[bool, Entitlement | None]:
     """Return ``(declared, entitlement)`` from ``tool.meta``.
 
-    Tools without ``MCP_TOOL_ENTITLEMENT_META_KEY`` (or with ``None``) return
-    ``(False, None)`` and pass through untouched. Any non-null value that is
+    Tools without ``MCP_TOOL_ENTITLEMENT_META_KEY`` return ``(False, None)``
+    and pass through untouched. Any declared value (including ``None``) that is
     not a valid ``Entitlement`` returns ``(True, None)`` so the middleware
     fails closed and hides the tool.
     """
@@ -331,8 +345,6 @@ def _extract_tool_entitlement(tool: Tool) -> tuple[bool, Entitlement | None]:
     if not meta or MCP_TOOL_ENTITLEMENT_META_KEY not in meta:
         return False, None
     raw = meta[MCP_TOOL_ENTITLEMENT_META_KEY]
-    if raw is None:
-        return False, None
     if isinstance(raw, Entitlement):
         return True, raw
     if isinstance(raw, str):
@@ -356,50 +368,38 @@ async def _resolve_caller_entitlements(required: set[str]) -> frozenset[str]:
     lookup failure.
     """
     if not config.TRACECAT__EE_MULTI_TENANT:
-        return frozenset(
-            entitlement.value
-            for entitlement in Entitlement
-            if bool(
-                getattr(tier_defaults.DEFAULT_ENTITLEMENTS, entitlement.value, False)
+        try:
+            identity = get_token_identity()
+        except Exception as exc:
+            logger.warning(
+                "Hiding entitlement-gated MCP tools: caller identity lookup failed",
+                error_type=type(exc).__name__,
             )
-        )
+            return frozenset()
+        if identity.user_id is None:
+            return frozenset()
+        return get_default_enabled_entitlements()
 
     try:
-        workspaces = await list_workspaces_for_request()
+        org_ids = await list_organization_ids_for_request()
     except Exception as exc:
         logger.warning(
-            "Hiding entitlement-gated MCP tools: caller workspace lookup failed",
+            "Hiding entitlement-gated MCP tools: caller organization lookup failed",
             error_type=type(exc).__name__,
         )
         return frozenset()
 
-    org_ids: list[uuid.UUID] = []
-    seen_org_ids: set[uuid.UUID] = set()
-    for workspace in workspaces:
-        raw_org_id = workspace.get("org_id")
-        if not isinstance(raw_org_id, str):
-            continue
-        try:
-            parsed_org_id = uuid.UUID(raw_org_id)
-        except ValueError:
-            continue
-        if parsed_org_id not in seen_org_ids:
-            seen_org_ids.add(parsed_org_id)
-            org_ids.append(parsed_org_id)
-
-    if not org_ids:
+    unique_org_ids = list(dict.fromkeys(org_ids))
+    if not unique_org_ids:
         return frozenset()
 
     enabled: set[str] = set()
     try:
         async with get_async_session_auth_context_manager() as auth_session:
-            for org_id in org_ids:
-                try:
-                    org_entitlements = await get_org_enabled_entitlements(
-                        auth_session, org_id
-                    )
-                except DefaultTierNotConfiguredError:
-                    continue
+            for org_id in unique_org_ids:
+                org_entitlements = await get_org_enabled_entitlements(
+                    auth_session, org_id
+                )
                 enabled.update(org_entitlements)
                 if required.issubset(enabled):
                     break
