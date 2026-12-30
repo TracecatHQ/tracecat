@@ -446,6 +446,18 @@ function toastMutationError(activity: string) {
   }
 }
 
+/**
+ * Invalidate cached workspace member and assignable-user lists across every
+ * workspace after organization membership, group, or role changes.
+ */
+function invalidateWorkspacePeopleCaches(queryClient: QueryClient) {
+  return queryClient.invalidateQueries({
+    queryKey: ["workspace"],
+    predicate: (query) =>
+      query.queryKey[2] === "members" || query.queryKey[2] === "assignees",
+  })
+}
+
 interface AppInfo {
   version: string
   public_app_url: string
@@ -2503,6 +2515,7 @@ export function useOrgMembers() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["org-members"] })
       queryClient.invalidateQueries({ queryKey: ["sessions"] })
+      invalidateWorkspacePeopleCaches(queryClient)
       toast({
         title: "Removed organization member",
         description: "Organization access removed and sessions revoked.",
@@ -7129,6 +7142,7 @@ export function useRbacGroups() {
       queryClient.invalidateQueries({ queryKey: ["rbac-groups", "org"] })
       queryClient.invalidateQueries({ queryKey: ["rbac-assignments"] })
       queryClient.invalidateQueries({ queryKey: ["org-members"] })
+      invalidateWorkspacePeopleCaches(queryClient)
       toast({
         title: "Group deleted",
         description: "Group deleted successfully.",
@@ -7196,6 +7210,7 @@ export function useRbacGroups() {
     onSuccess: ({ failedUserIds, failures }, { userIds }) => {
       queryClient.invalidateQueries({ queryKey: ["rbac-groups", "org"] })
       queryClient.invalidateQueries({ queryKey: ["org-members"] })
+      invalidateWorkspacePeopleCaches(queryClient)
       const total = userIds.length
       const noun = total === 1 ? "member" : "members"
       if (failedUserIds.length > 0) {
@@ -7228,6 +7243,7 @@ export function useRbacGroups() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["rbac-groups", "org"] })
       queryClient.invalidateQueries({ queryKey: ["org-members"] })
+      invalidateWorkspacePeopleCaches(queryClient)
       toast({
         title: "Member removed",
         description: "Member removed from the group successfully.",
@@ -7334,6 +7350,7 @@ export function useRbacAssignments(options?: {
       queryClient.invalidateQueries({ queryKey: ["rbac-assignments"] })
       queryClient.invalidateQueries({ queryKey: ["user-scopes"] })
       queryClient.invalidateQueries({ queryKey: ["org-members"] })
+      invalidateWorkspacePeopleCaches(queryClient)
       toast({
         title: "Assignment created",
         description: "Role assigned to group successfully.",
@@ -7394,6 +7411,7 @@ export function useRbacAssignments(options?: {
       queryClient.invalidateQueries({ queryKey: ["rbac-assignments"] })
       queryClient.invalidateQueries({ queryKey: ["user-scopes"] })
       queryClient.invalidateQueries({ queryKey: ["org-members"] })
+      invalidateWorkspacePeopleCaches(queryClient)
       toast({
         title: "Assignment updated",
         description: "Assignment updated successfully.",
@@ -7437,6 +7455,7 @@ export function useRbacAssignments(options?: {
       queryClient.invalidateQueries({ queryKey: ["rbac-assignments"] })
       queryClient.invalidateQueries({ queryKey: ["user-scopes"] })
       queryClient.invalidateQueries({ queryKey: ["org-members"] })
+      invalidateWorkspacePeopleCaches(queryClient)
       toast({
         title: "Assignment deleted",
         description: "Assignment removed successfully.",
@@ -7500,6 +7519,7 @@ export function useRbacUserAssignments(options?: {
       queryClient.invalidateQueries({ queryKey: ["rbac-user-assignments"] }),
       queryClient.invalidateQueries({ queryKey: ["user-scopes"] }),
       queryClient.invalidateQueries({ queryKey: ["org-members"] }),
+      invalidateWorkspacePeopleCaches(queryClient),
     ])
   }
 
