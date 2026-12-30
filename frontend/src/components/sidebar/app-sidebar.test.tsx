@@ -9,14 +9,6 @@ let pathname = "/workspaces/workspace-1/workflows"
 let isSuperuser = false
 const openSettingsModal = jest.fn()
 
-// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
-jest.mock("@/hooks/use-feature-flags", () => ({
-  useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
-    isLoading: false,
-    hasFeatureData: true,
-  }),
-}))
 jest.mock("next/navigation", () => ({
   usePathname: () => pathname,
   useSearchParams: () => new URLSearchParams(),
@@ -48,12 +40,6 @@ jest.mock("@/hooks/use-case-views", () => ({
 }))
 jest.mock("@/hooks/use-content-pack", () => ({
   useContentPack: () => ({ contentPack: undefined }),
-}))
-jest.mock("@/lib/hooks", () => ({
-  useAppInfo: () => ({
-    appInfo: { ee_multi_tenant: false },
-    appInfoIsLoading: false,
-  }),
 }))
 jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
   SetupTracecatDialog: () => null,

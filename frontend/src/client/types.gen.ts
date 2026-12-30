@@ -8655,7 +8655,6 @@ export type FeatureFlag =
   | "workflow-concurrency-limits"
   | "agent-fs-persistence"
   | "workspace-sync-github-archive"
-  | "builtin-content-pack"
 
 /**
  * Response model for feature flags.

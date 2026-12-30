@@ -32,6 +32,7 @@ from tracecat.agent.channels.legacy.service import (
     PENDING_SLACK_BOT_TOKEN,
     AgentChannelService,
 )
+from tracecat.agent.preset import service as agent_preset_service_module
 from tracecat.agent.preset.resolver import resolve_agents_config
 from tracecat.agent.preset.resources import BEDROCK_MAX_RESOURCE_BINDINGS
 from tracecat.agent.preset.schemas import (
@@ -69,6 +70,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate
 from tracecat.cases.service import CasesService
+from tracecat.content_pack import gate as content_pack_gate_module
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import (
     AgentCatalog,
@@ -101,7 +103,6 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.feature_flags import FeatureFlag
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
 from tracecat.pagination import BaseCursorPaginator, CursorPaginationParams
@@ -2175,7 +2176,7 @@ class TestAgentPresetService:
         assert resolved_skill.skill_version_id == skill_version_two.id
         assert resolved_skill.skill_name == "latest-skill-v2"
 
-    async def test_resolve_config_with_skills_never_reads_pack_when_flag_off(
+    async def test_resolve_config_with_skills_skips_pack_when_manifest_is_missing(
         self,
         configure_minio_for_skills,
         monkeypatch: pytest.MonkeyPatch,
@@ -2184,12 +2185,14 @@ class TestAgentPresetService:
         svc_role: Role,
         agent_preset_service: AgentPresetService,
     ) -> None:
-        """Package installs may not ship the pack; flag-off runs must not need it."""
-        monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+        """Package installs may not ship the pack; skill resolution must still work."""
         monkeypatch.setattr(
             config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing")
         )
         load_manifest.cache_clear()
+        monkeypatch.setattr(
+            content_pack_gate_module, "content_pack_enabled", lambda: False
+        )
         skill_service = SkillService(session=session, role=svc_role)
         created_skill = await skill_service.create_skill(
             SkillCreate(name="flag-off-skill")
@@ -5844,23 +5847,23 @@ async def test_tool_policy_preview_counts_and_reports_over_limit(
 
 @pytest.fixture
 def builtin_content_pack_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Turn on the flag that default-model inheritance ships behind."""
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    """Treat the built-in content pack as available in inheritance tests."""
     monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+        agent_preset_service_module, "content_pack_enabled", lambda: True
     )
 
 
 @pytest.mark.anyio
-async def test_preset_model_inheritance_refused_when_flag_off(
+async def test_preset_model_inheritance_refused_when_pack_unavailable(
     session: AsyncSession,
     svc_workspace: Workspace,
     svc_admin_role: Role,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Without builtin-content-pack, nothing starts inheriting the default model."""
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    """Unavailable packs prevent new default-model inheritance."""
+    monkeypatch.setattr(
+        agent_preset_service_module, "content_pack_enabled", lambda: False
+    )
     service = AgentPresetService(session=session, role=svc_admin_role)
 
     with pytest.raises(TracecatValidationError) as create_exc:
@@ -5890,15 +5893,16 @@ async def test_preset_model_inheritance_refused_when_flag_off(
 
 
 @pytest.mark.anyio
-async def test_sync_import_refuses_inheriting_presets_when_flag_off(
+async def test_sync_import_refuses_inheriting_presets_when_pack_unavailable(
     session: AsyncSession,
     svc_workspace: Workspace,
     svc_admin_role: Role,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Sync import of inherit_default_model: true is gated like the API."""
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(
+        agent_preset_service_module, "content_pack_enabled", lambda: False
+    )
     workspace_service = WorkspaceSyncService(
         session,
         role=svc_admin_role,
@@ -5930,7 +5934,7 @@ async def test_sync_import_refuses_inheriting_presets_when_flag_off(
 
 
 @pytest.mark.anyio
-async def test_sync_import_accepts_existing_inheriting_preset_export_when_flag_off(
+async def test_sync_import_accepts_existing_inheriting_preset_export_when_pack_unavailable(
     session: AsyncSession,
     svc_workspace: Workspace,
     svc_admin_role: Role,
@@ -5956,8 +5960,9 @@ async def test_sync_import_accepts_existing_inheriting_preset_export_when_flag_o
         agent_presets=cast(dict[str, AgentPresetResourceSpec], projection.specs)
     )
 
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(
+        agent_preset_service_module, "content_pack_enabled", lambda: False
+    )
 
     imported = await adapter.import_specs(workspace_service, spec)
 
@@ -5973,7 +5978,7 @@ async def test_sync_import_accepts_existing_inheriting_preset_export_when_flag_o
 
 
 @pytest.mark.anyio
-async def test_sync_import_cannot_change_pinned_preset_to_inheriting_when_flag_off(
+async def test_sync_import_cannot_change_pinned_preset_to_inheriting_when_pack_unavailable(
     session: AsyncSession,
     svc_workspace: Workspace,
     svc_admin_role: Role,
@@ -6012,8 +6017,9 @@ async def test_sync_import_cannot_change_pinned_preset_to_inheriting_when_flag_o
     )
     incoming = WorkspaceSpec(agent_presets={source_id: inheriting_spec})
 
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(
+        agent_preset_service_module, "content_pack_enabled", lambda: False
+    )
 
     with pytest.raises(TracecatValidationError) as exc:
         await adapter.import_specs(workspace_service, incoming)
@@ -6029,14 +6035,14 @@ async def test_sync_import_cannot_change_pinned_preset_to_inheriting_when_flag_o
 
 
 @pytest.mark.anyio
-async def test_inheriting_preset_stays_editable_when_flag_off(
+async def test_inheriting_preset_stays_editable_when_pack_unavailable(
     session: AsyncSession,
     svc_workspace: Workspace,
     svc_admin_role: Role,
     monkeypatch: pytest.MonkeyPatch,
     builtin_content_pack_on: None,
 ) -> None:
-    """A preset that already inherits can still be saved after the flag is off."""
+    """A preset that already inherits can still be saved without the pack."""
     service = AgentPresetService(session=session, role=svc_admin_role)
     preset = await service.create_preset(
         AgentPresetCreate(
@@ -6045,7 +6051,9 @@ async def test_inheriting_preset_stays_editable_when_flag_off(
             inherit_default_model=True,
         )
     )
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(
+        agent_preset_service_module, "content_pack_enabled", lambda: False
+    )
 
     updated = await service.update_preset(
         preset,

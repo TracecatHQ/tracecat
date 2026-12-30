@@ -30,21 +30,7 @@ const mockSetQueryData = jest.fn()
 
 let mockPathname = "/workspaces/ws-1/agents"
 let mockSearchParams = new URLSearchParams()
-let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
-  ee_multi_tenant: false,
-}
-let mockBuiltinFlagOn = true
 let mockBundle: ContentPackRead
-
-// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
-jest.mock("@/hooks/use-feature-flags", () => ({
-  useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) =>
-      mockBuiltinFlagOn && flag === "builtin-content-pack",
-    isLoading: false,
-    hasFeatureData: true,
-  }),
-}))
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockRouterReplace }),
@@ -242,7 +228,6 @@ let mockOrgScopes: string[] = [
 ]
 
 jest.mock("@/lib/hooks", () => ({
-  useAppInfo: () => ({ appInfo: mockAppInfo, appInfoIsLoading: false }),
   useUserScopes: () => ({
     userScopes: { scopes: mockOrgScopes },
     isLoading: false,
@@ -304,7 +289,6 @@ function baseBundle(modelReady: boolean): ContentPackRead {
 describe("SetupTracecatDialog", () => {
   beforeEach(() => {
     window.localStorage.clear()
-    mockBuiltinFlagOn = true
     mockProviderCredentialConfigLoading = false
     mockWorkspaceModels = []
     mockDefaultCatalogId = null
@@ -330,7 +314,6 @@ describe("SetupTracecatDialog", () => {
     mockUpdateDefaultModel.mockReset().mockResolvedValue({})
     mockInvalidateQueries.mockReset().mockResolvedValue(undefined)
     mockSetQueryData.mockReset()
-    mockAppInfo = { ee_multi_tenant: false }
     mockOrgScopes = [
       "agent:update",
       "agent:read",
@@ -358,16 +341,6 @@ describe("SetupTracecatDialog", () => {
       message: "Connected to Okta (HTTP 200).",
       tested_at: "2026-12-06T12:00:00Z",
     })
-  })
-
-  it("does not render or auto-open when the built-in pack flag is off", () => {
-    mockBuiltinFlagOn = false
-    mockSearchParams = new URLSearchParams()
-
-    render(<SetupTracecatDialog workspaceId="ws-1" />)
-
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-    expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 
   it("saves provider credentials inline, sets the default model, and continues without putting credentials in the URL", async () => {
@@ -542,14 +515,6 @@ describe("SetupTracecatDialog", () => {
     mockRouterReplace.mockReset()
     mockSearchParams = new URLSearchParams()
     rerender(<SetupTracecatDialog workspaceId="ws-1" />)
-    expect(mockRouterReplace).not.toHaveBeenCalled()
-  })
-
-  it("does not auto-open on multi-tenant deployments", () => {
-    mockAppInfo = { ee_multi_tenant: true }
-    mockSearchParams = new URLSearchParams()
-    render(<SetupTracecatDialog workspaceId="ws-1" />)
-
     expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 

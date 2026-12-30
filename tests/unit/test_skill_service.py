@@ -69,7 +69,6 @@ from tracecat.db.models import (
     SkillUpload as SkillUploadModel,
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
-from tracecat.feature_flags import FeatureFlag
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
 from tracecat.pagination import CursorPaginationParams
@@ -619,10 +618,7 @@ class TestSkillService:
         skill_service: SkillService,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-        monkeypatch.setattr(
-            config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-        )
+        monkeypatch.setattr(skill_service_module, "content_pack_enabled", lambda: True)
 
         async def _has_entitlement(_entitlement):
             return True

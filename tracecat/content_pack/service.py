@@ -9,10 +9,11 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from temporalio.service import RPCError, RPCStatusCode
 
+from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.preset.types import SkillBindingSpec
@@ -119,7 +120,7 @@ type _ApplyTrigger = Literal["startup", "install"]
 
 
 class ContentPackDisabledError(TracecatAuthorizationError):
-    """The content pack is disabled: multi-tenant, or the feature flag is off."""
+    """The content pack is unavailable because it is not shipped in this deployment."""
 
 
 class ContentPackService(BaseWorkspaceService):
@@ -137,13 +138,11 @@ class ContentPackService(BaseWorkspaceService):
         """Compute every status in the content pack for this workspace.
 
         Raises:
-            ContentPackDisabledError: When the content pack is disabled.
+            ContentPackDisabledError: When the pack is unavailable on this deployment.
         """
         if not content_pack_enabled():
             raise ContentPackDisabledError(
-                "The built-in content pack is only available on single-tenant "
-                "(OSS) deployments with the builtin-content-pack feature flag "
-                "enabled.",
+                "The built-in content pack is not available on this deployment.",
                 detail={"code": ContentPackErrorCode.DISABLED.value},
             )
         facts = await ContentPackFactsService(
@@ -185,9 +184,8 @@ class ContentPackService(BaseWorkspaceService):
         """Run one advisory read probe for ``connection_id`` and optionally record it."""
         if not content_pack_enabled():
             raise ContentPackDisabledError(
-                "Built-in content pack connection testing is only available on "
-                "single-tenant (OSS) deployments with the builtin-content-pack feature "
-                "flag enabled."
+                "Built-in content pack connection testing is not available on "
+                "this deployment."
             )
         connection = next(
             (c for c in self.manifest.connections if c.id == connection_id),
@@ -577,16 +575,15 @@ class ContentPackService(BaseWorkspaceService):
             True when it wrote the pack, False when it was already current.
 
         Raises:
-            ContentPackDisabledError: On multi-tenant deployments.
+            ContentPackDisabledError: When the pack is unavailable on this deployment.
             TracecatConflictError: When managed rollouts own the workspace
                 (spec 13a) or non-pack resources use the pack's reserved names.
             TracecatValidationError: When the pack's import fails.
         """
         if not content_pack_enabled():
             raise ContentPackDisabledError(
-                "Built-in content pack installation is only available on "
-                "single-tenant (OSS) deployments with the builtin-content-pack feature "
-                "flag enabled.",
+                "Built-in content pack installation is not available on "
+                "this deployment.",
                 detail={"code": ContentPackErrorCode.DISABLED.value},
             )
         await hold_ownership_lock(self.session, self.workspace_id, shared=False)
@@ -1302,17 +1299,27 @@ def _find_collisions(
 async def apply_content_pack_on_startup() -> None:
     """Apply the content pack to every eligible workspace after registry sync.
 
-    Single-tenant with the builtin-content-pack flag only. Each workspace applies in its own session; a failure
-    is logged and leaves the Install button as the fallback.
+    Single-tenant deployments apply it to every workspace. Multi-tenant
+    deployments only upgrade workspaces that already contain pack resources.
+    Each workspace applies in its own session; a failure is logged and leaves
+    the Install button as the fallback.
     """
     if not content_pack_enabled():
         return
     async with get_async_session_bypass_rls_context_manager() as session:
-        workspaces = (
-            (await session.execute(select(Workspace.id, Workspace.organization_id)))
-            .tuples()
-            .all()
-        )
+        workspace_stmt = select(Workspace.id, Workspace.organization_id)
+        if config.TRACECAT__EE_MULTI_TENANT:
+            workspace_stmt = workspace_stmt.where(
+                exists(
+                    select(1)
+                    .select_from(ManagedResource)
+                    .where(
+                        ManagedResource.workspace_id == Workspace.id,
+                        _IS_PACK_ROW,
+                    )
+                )
+            )
+        workspaces = (await session.execute(workspace_stmt)).tuples().all()
     for workspace_id, organization_id in workspaces:
         role = Role(
             type="service",

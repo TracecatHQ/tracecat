@@ -15223,8 +15223,8 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> MCPContentPackStat
     advisory `last_test`), ready agents/workflows/response actions, installed
     IDs (`install.*_ids`, keyed by slug, alias, or name), lowest deployed
     version (`install.installed_version`), and managed-rollout status
-    (`has_managed_target`). Requires `agent:read` and the single-tenant
-    `builtin-content-pack` flag.
+    (`has_managed_target`). Available when the built-in content pack ships with
+    this deployment. Requires `agent:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15253,9 +15253,10 @@ async def install_content_pack(
     customer-added skill bindings and user-enabled schedules. A name collision
     with a non-pack resource fails with nothing written. Built-in agents use
     the workspace or organization default model at run time. Single-tenant
-    deployments with the `builtin-content-pack` feature flag only (they also
-    apply the pack on API startup); refuses workspaces owned by managed
-    rollouts. Call `get_content_pack_status` afterwards for what is ready.
+    deployments apply the pack on API startup to untouched workspaces;
+    multi-tenant deployments only upgrade workspaces that already have pack
+    resources. Refuses workspaces owned by managed rollouts. Call
+    `get_content_pack_status` afterwards for what is ready.
     Requires `agent:create`, `agent:update`, `table:create`,
     `table:update`, `workflow:create`, `workflow:update`, `schedule:create`
     and `schedule:update`.
@@ -15329,7 +15330,8 @@ async def test_content_pack_connection(
     `not_configured` means nothing usable is saved yet;
     `definitive_auth_failure` means the vendor rejected the credentials
     rather than failing for another reason. Requires `secret:update` and
-    `variable:update`; refused unless the built-in content pack is enabled.
+    `variable:update`; refused when the built-in content pack is unavailable on
+    this deployment.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -16070,7 +16072,8 @@ async def create_agent_preset(
             description=(
                 "Resolve the workspace/organization default model at run time "
                 "instead of storing one. Excludes model_name, model_provider, "
-                "and base_url. Needs the builtin-content-pack feature flag."
+                "and base_url. Requires the built-in content pack to be "
+                "available on this deployment."
             )
         ),
     ] = None,
@@ -16242,7 +16245,8 @@ async def update_agent_preset(
             description=(
                 "True drops the stored model and resolves the "
                 "workspace/organization default at run time (needs the "
-                "builtin-content-pack feature flag; excludes model_name, "
+                "built-in content pack to be available on this deployment; "
+                "excludes model_name, "
                 "model_provider, and base_url). False keeps or sets a stored "
                 "model."
             )

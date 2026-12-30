@@ -69,7 +69,6 @@ from tracecat.exceptions import (
     TracecatConflictError,
     TracecatValidationError,
 )
-from tracecat.feature_flags import FeatureFlag
 from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
 pytestmark = pytest.mark.usefixtures("fixture_content_pack_dir")
@@ -455,11 +454,8 @@ def workspace_role() -> Role:
 
 
 @pytest.fixture
-def content_pack_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
+def content_pack_on() -> None:
+    content_pack_enabled.cache_clear()
 
 
 @pytest.fixture
@@ -610,10 +606,10 @@ async def test_gate_refuses_unavailable_builtin_agent(
 async def test_gate_never_reads_the_pack_when_disabled(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workspace_role: Role
 ) -> None:
-    """Package installs may not ship the pack, so flag-off runs never load it."""
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    """Package installs may not ship the pack, so skill resolution skips it."""
     monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing"))
     load_manifest.cache_clear()
+    content_pack_enabled.cache_clear()
     refs = [_ref("tc-edr-crowdstrike"), _ref("mine")]
     try:
         result = await gate_resolved_skills(
@@ -624,6 +620,7 @@ async def test_gate_never_reads_the_pack_when_disabled(
         )
     finally:
         load_manifest.cache_clear()
+        content_pack_enabled.cache_clear()
     assert result == refs
 
 
@@ -631,8 +628,8 @@ async def test_gate_never_reads_the_pack_when_disabled(
 async def test_status_refused_when_disabled(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workspace_role: Role
 ) -> None:
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
     monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing"))
+    content_pack_enabled.cache_clear()
     svc = ContentPackService(cast(Any, None), role=workspace_role)
     with pytest.raises(ContentPackDisabledError):
         await svc.get_status()
@@ -923,6 +920,7 @@ async def test_has_any_workspace_resources_uses_with_deleted(
 async def test_reserved_tc_prefix_rejected_on_customer_writes_and_allowed_under_bypass(
     monkeypatch: pytest.MonkeyPatch,
     workspace_role: Role,
+    tmp_path: Path,
 ) -> None:
     from tracecat.agent.preset.service import AgentPresetService
     from tracecat.agent.skill.service import SkillService
@@ -930,11 +928,6 @@ async def test_reserved_tc_prefix_rejected_on_customer_writes_and_allowed_under_
     from tracecat.tables.enums import SqlType
     from tracecat.tables.schemas import TableColumnCreate, TableCreate
     from tracecat.tables.service import BaseTablesService
-
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
 
     skill_svc = SkillService(cast(Any, None), role=workspace_role)
     with pytest.raises(TracecatValidationError, match="reserved 'tc-' prefix"):
@@ -993,8 +986,9 @@ async def test_reserved_tc_prefix_rejected_on_customer_writes_and_allowed_under_
         )
         assert slug == "tc-identity-agent"
 
-    # On multi-tenant (Cloud), no built-in content pack exists so tc-/tc_ names are not blocked.
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    # A deployment without the pack does not reserve its name prefixes.
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing"))
+    content_pack_enabled.cache_clear()
     await bypass_skill_svc._validate_skill_slug_available("tc-cloud-skill")
     cloud_slug = await bypass_preset_svc._normalize_and_validate_slug(
         proposed_slug=None,
@@ -1748,10 +1742,6 @@ def test_dynamic_child_override_belongs_to_the_child_workflow() -> None:
 async def test_connection_test_requires_integration_update_for_oauth_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
     jira = _connection(load_manifest(), "jira")
     oauth_auth = next(auth for auth in jira.auth if isinstance(auth, OAuthAuth))
     secret_auth = next(auth for auth in jira.auth if isinstance(auth, SecretAuth))
@@ -1792,10 +1782,6 @@ async def test_connection_test_requires_integration_update_for_oauth_only(
 async def test_connection_test_saves_fingerprint_computed_before_probe(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
     role = Role(
         type="service",
         service_id="tracecat-service",
@@ -2075,10 +2061,6 @@ async def test_run_connection_test_classifies_ok_auth_failed_errors_and_ssrf(
     assert "timed out" in timeout_res.message.lower()
 
     # 6. Unknown connection returns 404 on router
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
     test_role = workspace_role.model_copy(
         update={"scopes": frozenset({"secret:update", "variable:update"})}
     )
@@ -2112,10 +2094,6 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     jira_conn = _connection(manifest, "jira")
 
     monkeypatch.setattr(config, "TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS", "")
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
 
     dispatched: list[str] = []
 
@@ -2250,8 +2228,11 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     assert jira_oauth_res.outcome == ConnectionTestOutcome.NOT_CONFIGURED
     assert "externally stored" not in jira_oauth_res.message.lower()
 
-    # 5. Multi-tenant deployments disable test_content_pack_connection with 403.
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    # 5. Deployments without the pack refuse connection tests with 403.
+    monkeypatch.setattr(
+        config, "TRACECAT__CONTENT_PACK_DIR", "/nonexistent-content-pack"
+    )
+    content_pack_enabled.cache_clear()
     test_role = workspace_role.model_copy(
         update={"scopes": frozenset({"secret:update", "variable:update"})}
     )
@@ -2265,33 +2246,29 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     assert mt_exc.value.status_code == 403
 
 
-@pytest.mark.parametrize(
-    ("multi_tenant", "flag_on", "expected"),
-    [
-        (False, True, True),
-        (False, False, False),
-        (True, True, False),
-        (True, False, False),
-    ],
-)
-def test_content_pack_enabled_needs_single_tenant_and_flag(
+def test_content_pack_enabled_with_manifest_in_multi_tenant_without_flags(
     monkeypatch: pytest.MonkeyPatch,
-    multi_tenant: bool,
-    flag_on: bool,
-    expected: bool,
 ) -> None:
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", multi_tenant)
-    flags = {FeatureFlag.BUILTIN_CONTENT_PACK} if flag_on else set()
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", flags)
-    assert content_pack_enabled() is expected
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    content_pack_enabled.cache_clear()
+    assert content_pack_enabled() is True
+
+
+def test_content_pack_disabled_when_manifest_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path))
+    content_pack_enabled.cache_clear()
+    assert content_pack_enabled() is False
 
 
 @pytest.mark.anyio
-async def test_install_endpoint_refused_when_flag_off(
-    monkeypatch: pytest.MonkeyPatch, workspace_role: Role
+async def test_install_endpoint_refused_when_pack_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, workspace_role: Role, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path))
+    content_pack_enabled.cache_clear()
     install_role = workspace_role.model_copy(
         update={
             "scopes": frozenset(
@@ -2319,16 +2296,16 @@ async def test_install_endpoint_refused_when_flag_off(
 
 
 @pytest.mark.anyio
-async def test_startup_apply_skipped_when_flag_off(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_startup_apply_skipped_when_pack_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from tracecat.content_pack import service as pack_service
 
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path))
+    content_pack_enabled.cache_clear()
 
     def _no_session() -> Any:
-        raise AssertionError("startup apply opened a session with the flag off")
+        raise AssertionError("startup apply opened a session without a pack")
 
     monkeypatch.setattr(
         pack_service, "get_async_session_bypass_rls_context_manager", _no_session

@@ -16,26 +16,12 @@ let mockScopes: Record<string, boolean | undefined> = {}
 let mockEntitlements: Record<string, boolean> = {}
 let mockEntitlementsIsLoading = false
 let mockHasEntitlementData = true
-let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
-  ee_multi_tenant: false,
-}
-let mockAppInfoIsLoading = false
 let mockSearchParams = new URLSearchParams()
 type MockCaseView = { id: string; name: string }
 let mockCaseViews: { builtins: MockCaseView[]; pinned: MockCaseView[] } = {
   builtins: [],
   pinned: [],
 }
-
-let mockBuiltinFlagOn = true
-jest.mock("@/hooks/use-feature-flags", () => ({
-  useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) =>
-      mockBuiltinFlagOn && flag === "builtin-content-pack",
-    isLoading: false,
-    hasFeatureData: true,
-  }),
-}))
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({}),
@@ -130,13 +116,6 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 
-jest.mock("@/lib/hooks", () => ({
-  useAppInfo: () => ({
-    appInfo: mockAppInfo,
-    appInfoIsLoading: mockAppInfoIsLoading,
-  }),
-}))
-
 jest.mock("@/hooks/use-content-pack", () => ({
   useContentPack: () => ({
     contentPack: {
@@ -181,7 +160,6 @@ describe("AppSidebar", () => {
   })
 
   beforeEach(() => {
-    mockBuiltinFlagOn = true
     mockUseScopeCheck.mockReset()
     mockSearchParams = new URLSearchParams()
     mockCaseViews = { builtins: [], pinned: [] }
@@ -194,8 +172,6 @@ describe("AppSidebar", () => {
     }
     mockEntitlementsIsLoading = false
     mockHasEntitlementData = true
-    mockAppInfo = { ee_multi_tenant: false }
-    mockAppInfoIsLoading = false
     mockUseScopeCheck.mockImplementation((scope, anyOf) =>
       scope
         ? (mockScopes[scope] ?? false)
@@ -493,8 +469,6 @@ describe("AppSidebar", () => {
   it("shows Getting started and Library on OSS deployments for users with write scopes", () => {
     mockPathname = "/workspaces/workspace-1/agents"
     mockScopes = { "agent:read": true, "secret:create": true }
-    mockAppInfo = { ee_multi_tenant: false }
-    mockAppInfoIsLoading = false
 
     renderSidebar()
 
@@ -510,8 +484,6 @@ describe("AppSidebar", () => {
   it("hides the Getting started button for read-only viewers while keeping Resources visible", () => {
     mockPathname = "/workspaces/workspace-1/agents"
     mockScopes = { "agent:read": true }
-    mockAppInfo = { ee_multi_tenant: false }
-    mockAppInfoIsLoading = false
 
     renderSidebar()
 
@@ -519,48 +491,5 @@ describe("AppSidebar", () => {
       screen.queryByRole("button", { name: /Getting started/ })
     ).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Library/i })).toBeInTheDocument()
-  })
-
-  it("hides Getting started and Library on multi-tenant deployments", () => {
-    mockScopes = { "agent:read": true, "secret:create": true }
-    mockAppInfo = { ee_multi_tenant: true }
-    mockAppInfoIsLoading = false
-
-    renderSidebar()
-
-    expect(
-      screen.queryByRole("button", { name: /Getting started/ })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("link", { name: /Library/i })
-    ).not.toBeInTheDocument()
-  })
-
-  it("hides Getting started and Library on OSS with the builtin-content-pack flag off", () => {
-    mockScopes = { "agent:read": true, "secret:create": true }
-    mockAppInfo = { ee_multi_tenant: false }
-    mockAppInfoIsLoading = false
-    mockBuiltinFlagOn = false
-
-    renderSidebar()
-
-    expect(
-      screen.queryByRole("button", { name: /Getting started/ })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("link", { name: /Library/i })
-    ).not.toBeInTheDocument()
-  })
-
-  it("does not mount setup entries while app info is still loading", () => {
-    mockScopes = { "agent:read": true, "secret:create": true }
-    mockAppInfo = undefined
-    mockAppInfoIsLoading = true
-
-    renderSidebar()
-
-    expect(
-      screen.queryByRole("button", { name: /Getting started/ })
-    ).not.toBeInTheDocument()
   })
 })

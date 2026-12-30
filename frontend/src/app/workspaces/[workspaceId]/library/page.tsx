@@ -10,7 +10,7 @@ export default function WorkspaceResourcesPage() {
   const workspaceId = useWorkspaceId()
   const { enabled, isLoading } = useBuiltinContentPackStatus()
   if (isLoading) return <CenteredSpinner />
-  // Built-in resources only exist with the builtin-content-pack flag on.
+  // The backend reports when the built-in content pack is unavailable.
   if (!enabled) notFound()
   return <BuiltinResourcesPage workspaceId={workspaceId} />
 }

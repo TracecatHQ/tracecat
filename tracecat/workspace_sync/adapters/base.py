@@ -48,7 +48,7 @@ never be read or adopted by the workspace's own Git sync.
 """
 
 CONTENT_PACK_MAPPING_NAMESPACE = "content-pack"
-"""Sync mapping namespace of the single-tenant built-in content pack.
+"""Sync mapping namespace of the built-in content pack.
 
 Kept distinct from both customer VCS providers and :data:`MANAGED_MAPPING_NAMESPACE`
 so content-pack upgrades update only their own rows.
