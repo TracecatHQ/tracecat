@@ -71,6 +71,7 @@ from tracecat.db.models import (
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
+from tracecat.managed_resources.guard import managed_write_bypass
 from tracecat.pagination import CursorPaginationParams
 from tracecat.registry.actions.schemas import RegistryActionType
 from tracecat.registry.versions.schemas import (
@@ -657,6 +658,55 @@ class TestSkillService:
         )
         with pytest.raises(TracecatValidationError) as publish_error:
             await skill_service.publish_skill(published.id)
+        assert publish_error.value.detail == {
+            "code": "reserved_builtin_prefix",
+            "prefix": "tc-",
+        }
+
+    async def test_published_reserved_name_can_stay_but_not_be_added(
+        self,
+        skill_service: SkillService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(skill_service_module, "content_pack_enabled", lambda: True)
+
+        async def _has_entitlement(_entitlement):
+            return True
+
+        monkeypatch.setattr(skill_service, "has_entitlement", _has_entitlement)
+
+        def _upload(name: str) -> SkillUpload:
+            content = f"---\nname: {name}\n---\n\n# Skill\n".encode()
+            return SkillUpload(
+                name=name,
+                files=[
+                    SkillUploadFile(
+                        path="SKILL.md",
+                        content_base64=base64.b64encode(content).decode(),
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                ],
+            )
+
+        with managed_write_bypass():
+            existing = await skill_service.upload_skill(_upload("tc-custom"))
+            first_version = await skill_service.publish_skill(existing.id)
+
+        await skill_service.replace_skill_draft(
+            skill_id=existing.id,
+            params=_upload("tc-custom"),
+        )
+        second_version = await skill_service.publish_skill(existing.id)
+        assert second_version.id != first_version.id
+
+        other = await skill_service.upload_skill(_upload("safe-skill"))
+        await skill_service.publish_skill(other.id)
+        await skill_service.replace_skill_draft(
+            skill_id=other.id,
+            params=_upload("tc-x"),
+        )
+        with pytest.raises(TracecatValidationError) as publish_error:
+            await skill_service.publish_skill(other.id)
         assert publish_error.value.detail == {
             "code": "reserved_builtin_prefix",
             "prefix": "tc-",
