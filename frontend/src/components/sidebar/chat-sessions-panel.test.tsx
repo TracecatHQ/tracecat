@@ -146,7 +146,7 @@ describe("ChatSessionsPanel", () => {
     expect(onNewChat).not.toHaveBeenCalled()
   })
 
-  it("lists only the viewer's workspace chats by default", () => {
+  it("lists the chats the viewer started or joined by default", () => {
     useSessions.mockReturnValue(sessionsResult([]))
 
     renderPanel()
@@ -154,9 +154,10 @@ describe("ChatSessionsPanel", () => {
     expect(useSessions).toHaveBeenCalledWith(
       expect.objectContaining({
         filters: expect.objectContaining({
-          entityType: "copilot",
-          createdBy: "me",
+          entityType: "all",
+          createdBy: null,
         }),
+        participating: true,
         orderBy: "updated_at",
         sort: "desc",
       })
@@ -171,7 +172,8 @@ describe("ChatSessionsPanel", () => {
 
     expect(useSessions).toHaveBeenCalledWith(
       expect.objectContaining({
-        filters: expect.objectContaining({ createdBy: null }),
+        filters: expect.objectContaining({ entityType: "copilot" }),
+        participating: false,
       })
     )
   })

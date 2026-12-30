@@ -312,9 +312,11 @@ export function ChatSessionsPanel({
     useSessions({
       filters: {
         ...filters,
-        entityType: "copilot",
-        createdBy: scope === "mine" ? "me" : null,
+        // "Mine" also lists channel sessions the viewer sent a message in.
+        entityType: scope === "mine" ? "all" : "copilot",
+        createdBy: null,
       },
+      participating: scope === "mine",
       orderBy,
       sort: "desc",
     })

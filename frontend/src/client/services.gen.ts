@@ -6544,6 +6544,7 @@ export const agentSessionsGetPendingSessionCount = (
  * @param data.status Only sessions in one of these statuses
  * @param data.entityType Only sessions of this entity type
  * @param data.createdBy Only sessions created by this user
+ * @param data.participating Only your chats: copilot sessions you created, and copilot or channel sessions you sent a message in.
  * @param data.agentPresetId Only sessions that run this agent preset
  * @param data.createdAfter Only sessions created at or after this time (ISO 8601)
  * @param data.updatedAfter Only sessions updated at or after this time (ISO 8601)
@@ -6572,6 +6573,7 @@ export const agentSessionsSearchSessions = (
       status: data.status,
       entity_type: data.entityType,
       created_by: data.createdBy,
+      participating: data.participating,
       agent_preset_id: data.agentPresetId,
       created_after: data.createdAfter,
       updated_after: data.updatedAfter,

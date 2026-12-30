@@ -16,7 +16,6 @@ from claude_agent_sdk.types import Message as ClaudeSDKMessage
 from claude_agent_sdk.types import TextBlock, UserMessage
 from pydantic import ValidationError
 from sqlalchemy import (
-    Select,
     and_,
     case,
     column,
@@ -125,6 +124,10 @@ from tracecat.agent.session.history import (
     SessionHistoryContent,
     decode_raw_session_line,
     prepare_session_history,
+)
+from tracecat.agent.session.participation import (
+    authored_session_ids,
+    participating_clause,
 )
 from tracecat.agent.session.prompt_origin import resolve_prompt_origin
 from tracecat.agent.session.results import (
@@ -951,7 +954,7 @@ class AgentSessionService(BaseWorkspaceService):
         rest = [s.id for s in sessions if s.id not in acting]
         if execute and self.role.user_id is not None and rest:
             result = await self.session.scalars(
-                self._authored_session_ids(self.role.user_id)
+                authored_session_ids(self.role.user_id)
                 .where(AgentSessionHistory.session_id.in_(rest))
                 .distinct()
             )
@@ -960,13 +963,6 @@ class AgentSessionService(BaseWorkspaceService):
             s.id: SessionAccess(act=s.id in acting, decide=s.id in acting and execute)
             for s in sessions
         }
-
-    @staticmethod
-    def _authored_session_ids(user_id: UserID) -> Select[tuple[uuid.UUID]]:
-        """Sessions this user sent a message in: what participation means."""
-        return select(AgentSessionHistory.session_id).where(
-            AgentSessionHistory.author_id == user_id
-        )
 
     async def channel_linked_session_ids(
         self, session_ids: Sequence[uuid.UUID]
@@ -1318,25 +1314,7 @@ class AgentSessionService(BaseWorkspaceService):
             )
         if participating:
             assert viewer_id is not None
-            authored = self._authored_session_ids(viewer_id)
-            session_stmt = session_stmt.where(
-                or_(
-                    and_(
-                        AgentSession.entity_type
-                        == AgentSessionEntity.WORKSPACE_CHAT.value,
-                        AgentSession.created_by == viewer_id,
-                    ),
-                    and_(
-                        AgentSession.entity_type.in_(
-                            [
-                                AgentSessionEntity.WORKSPACE_CHAT.value,
-                                AgentSessionEntity.EXTERNAL_CHANNEL.value,
-                            ]
-                        ),
-                        AgentSession.id.in_(authored),
-                    ),
-                )
-            )
+            session_stmt = session_stmt.where(participating_clause(viewer_id))
         # Bound query cost at the database layer; we still merge+sort below.
         session_stmt = session_stmt.order_by(AgentSession.created_at.desc()).limit(
             limit

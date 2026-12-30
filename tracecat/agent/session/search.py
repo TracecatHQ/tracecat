@@ -10,7 +10,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import String, and_, cast, distinct, func, or_, select
+from sqlalchemy import String, and_, cast, distinct, false, func, or_, select
 from sqlalchemy.orm import load_only
 from sqlalchemy.sql import Select
 from temporalio.client import WorkflowExecutionStatus
@@ -19,6 +19,7 @@ from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.backends.registry import DEFAULT_AGENT_BACKEND, find_agent_backend
 from tracecat.agent.channels.threads import channel_threads_by_session
 from tracecat.agent.common.stream_types import HarnessType
+from tracecat.agent.session.participation import participating_clause
 from tracecat.agent.session.search_schemas import (
     AgentSessionSearchItem,
     TriggerSummary,
@@ -219,6 +220,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
         case_id: uuid.UUID | None = None,
         entity_type: AgentSessionEntity | None = None,
         created_by: uuid.UUID | None = None,
+        participating: bool = False,
         agent_preset_id: uuid.UUID | None = None,
         created_after: datetime | None = None,
         updated_after: datetime | None = None,
@@ -268,6 +270,11 @@ class AgentSessionSearchService(BaseCursorPaginator):
             base_stmt = base_stmt.where(AgentSession.entity_type == entity_type)
         if created_by is not None:
             base_stmt = base_stmt.where(AgentSession.created_by == created_by)
+        if participating:
+            viewer_id = self.role.user_id
+            base_stmt = base_stmt.where(
+                participating_clause(viewer_id) if viewer_id is not None else false()
+            )
         if agent_preset_id is not None:
             base_stmt = base_stmt.where(AgentSession.agent_preset_id == agent_preset_id)
         if created_after is not None:
@@ -354,6 +361,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
         statuses: Collection[AgentSessionStatusGroup] | None = None,
         entity_type: AgentSessionEntity | None = None,
         created_by: uuid.UUID | None = None,
+        participating: bool = False,
         agent_preset_id: uuid.UUID | None = None,
         created_after: datetime | None = None,
         updated_after: datetime | None = None,
@@ -378,6 +386,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
                 statuses=wanted,
                 entity_type=entity_type,
                 created_by=created_by,
+                participating=participating,
                 agent_preset_id=agent_preset_id,
                 created_after=created_after,
                 updated_after=updated_after,
@@ -392,6 +401,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
             case_id=case_id,
             entity_type=entity_type,
             created_by=created_by,
+            participating=participating,
             agent_preset_id=agent_preset_id,
             created_after=created_after,
             updated_after=updated_after,
@@ -693,6 +703,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
         case_id: uuid.UUID | None = None,
         entity_type: AgentSessionEntity | None = None,
         created_by: uuid.UUID | None = None,
+        participating: bool = False,
         agent_preset_id: uuid.UUID | None = None,
         created_after: datetime | None = None,
         updated_after: datetime | None = None,
@@ -726,6 +737,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
             case_id=case_id,
             entity_type=entity_type,
             created_by=created_by,
+            participating=participating,
             agent_preset_id=agent_preset_id,
             created_after=created_after,
             updated_after=updated_after,

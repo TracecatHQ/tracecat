@@ -17367,6 +17367,7 @@ async def test_search_agent_sessions_forwards_filters(
         workspace_id=workspace_id,
         status=["approval_required", "error"],
         search="  triage ",
+        participating=True,
         order_by="updated_at",
     )
 
@@ -17381,6 +17382,7 @@ async def test_search_agent_sessions_forwards_filters(
     kwargs = list_items.await_args_list[0].kwargs
     assert kwargs["statuses"] == {"approval_required", "error"}
     assert kwargs["search"] == "triage"
+    assert kwargs["participating"] is True
     assert kwargs["order_by"] == "updated_at"
     assert kwargs["case_id"] is None
 
