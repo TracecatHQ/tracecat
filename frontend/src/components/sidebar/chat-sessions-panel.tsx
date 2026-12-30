@@ -411,7 +411,7 @@ export function ChatSessionsPanel({
                     </Link>
                   </SidebarMenuButton>
                   <RowMenu>
-                    <RowMenuButton className="absolute right-0.5 top-0 opacity-0 hover:bg-transparent group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" />
+                    <RowMenuButton className="absolute right-0.5 top-0 opacity-0 hover:bg-transparent group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:hidden" />
                     <RowMenuContent>
                       <RowMenuItem asChild>
                         <Link href={`${chatPath}/${session.id}`}>
