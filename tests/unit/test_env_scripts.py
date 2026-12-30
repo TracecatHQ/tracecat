@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from dotenv import dotenv_values
+from dotenv import dotenv_values, set_key, unset_key
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENV_SH_ANSWERS = "y\nlocalhost\nn\nadmin@example.com\n"
@@ -53,36 +53,27 @@ def test_env_sh_generates_a_unique_minio_root_password(install_dir: Path) -> Non
 
 
 @pytest.mark.parametrize(
-    ("old_line", "kept"),
-    [
-        ("MINIO_ROOT_PASSWORD=password", True),
-        ("MINIO_ROOT_PASSWORD=custom-password", True),
-        ("MINIO_ROOT_PASSWORD=", False),
-        (None, False),
-    ],
+    "old_value",
+    ["password", "custom-password", "", None],
     ids=["previous-default", "custom", "empty", "missing"],
 )
 def test_env_migration_keeps_an_existing_minio_root_password(
-    install_dir: Path, old_line: str | None, kept: bool
+    install_dir: Path, old_value: str | None
 ) -> None:
     run_script(install_dir, "env.sh", ENV_SH_ANSWERS)
     env_file = install_dir / ".env"
-    lines = [
-        line
-        for line in env_file.read_text().splitlines()
-        if not line.startswith("MINIO_ROOT_PASSWORD=")
-    ]
-    if old_line is not None:
-        lines.append(old_line)
-    env_file.write_text("\n".join(lines) + "\n")
+    if old_value is None:
+        unset_key(env_file, "MINIO_ROOT_PASSWORD")
+    else:
+        set_key(env_file, "MINIO_ROOT_PASSWORD", old_value, quote_mode="never")
     before = dotenv_values(env_file)
 
     run_script(install_dir, "env-migration.sh", MIGRATION_ANSWERS)
     after = dotenv_values(env_file)
 
     password = after["MINIO_ROOT_PASSWORD"]
-    if kept:
-        assert password == before["MINIO_ROOT_PASSWORD"]
+    if old_value:
+        assert password == old_value
     else:
         assert password and GENERATED_PASSWORD.fullmatch(password)
     for key in OTHER_GENERATED_SECRETS:
