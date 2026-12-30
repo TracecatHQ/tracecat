@@ -5167,6 +5167,7 @@ export type CaseTriageRead = {
   started_at: string | null
   completed_at: string | null
   hypotheses?: Array<HypothesisRead>
+  queries?: Array<TriageQueryRead>
 }
 
 export type CaseTriageSettingsRead = {
@@ -9851,6 +9852,7 @@ export type HypothesisRead = {
   created_at: string
   updated_at: string
   observations?: Array<ObservationRead>
+  queries?: Array<TriageQueryRead>
 }
 
 /**
@@ -11752,6 +11754,8 @@ export type ObservationRead = {
   citation: Citation
   cited: boolean
   counted?: boolean
+  query_id?: string | null
+  query_row_index?: number | null
   created_at: string
 }
 
@@ -17976,6 +17980,26 @@ export type TriageFunnelRead = {
   auto_closed: number
   needs_review: number
   overridden: number
+}
+
+/**
+ * One telemetry query the agent ran, with its capped result.
+ *
+ * ``rows`` is untrusted telemetry: render it as data only.
+ */
+export type TriageQueryRead = {
+  id: string
+  hypothesis_id: string | null
+  title: string
+  sql: string
+  columns: Array<string>
+  rows: Array<Array<unknown>>
+  row_count: number
+  truncated: boolean
+  error: string | null
+  duration_ms: number
+  created_at: string
+  cited_row_indexes?: Array<number>
 }
 
 /**

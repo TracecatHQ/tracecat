@@ -4761,9 +4761,63 @@ class CaseObservation(WorkspaceModel):
         Boolean, nullable=False, default=True, server_default=text("true")
     )
     """False once the cited evidence is gone (for example an unlinked row)."""
+    query_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("case_triage_query.id", ondelete="SET NULL"), nullable=True
+    )
+    """The stored query a ``query_result`` citation points into."""
+    query_row_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """Index of the cited row in that query's stored ``rows``."""
 
     hypothesis: Mapped[CaseHypothesis] = relationship(
         "CaseHypothesis", back_populates="observations"
+    )
+
+
+class CaseTriageQuery(WorkspaceModel):
+    """One telemetry query the triage agent ran, with its capped result.
+
+    ``rows`` is untrusted telemetry: it is shown to analysts as data and is
+    never put back into a model prompt.
+    """
+
+    __tablename__ = "case_triage_query"
+    __table_args__ = (
+        Index("ix_case_triage_query_case", "workspace_id", "case_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
+    )
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("case_hypothesis.id", ondelete="SET NULL"), nullable=True
+    )
+    """The hypothesis the query tests; null for exploratory queries."""
+    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    sql: Mapped[str] = mapped_column(Text, nullable=False)
+    columns: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    rows: Mapped[list[list[Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Capped result rows, each a list of cells in ``columns`` order."""
+    row_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    """Rows the query returned, which can exceed the stored ``rows``."""
+    truncated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """Whether rows, columns or cell values were cut to fit the caps."""
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
     )
 
 

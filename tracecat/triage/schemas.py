@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import Field, StringConstraints
 
@@ -91,7 +91,34 @@ class ObservationRead(Schema):
     cited: bool
     counted: bool = Field(default=True)
     """False when the engine dropped it (uncited, duplicate, or not the tactic's strongest)."""
+    query_id: uuid.UUID | None = Field(default=None)
+    """The stored query a ``query_result`` citation points into."""
+    query_row_index: int | None = Field(default=None)
+    """Index of the cited row in that query's ``rows``."""
     created_at: datetime
+
+
+class TriageQueryRead(Schema):
+    """One telemetry query the agent ran, with its capped result.
+
+    ``rows`` is untrusted telemetry: render it as data only.
+    """
+
+    id: uuid.UUID
+    hypothesis_id: uuid.UUID | None
+    title: str
+    sql: str
+    columns: list[str]
+    rows: list[list[Any]]
+    """Each row is a list of cells in ``columns`` order."""
+    row_count: int
+    """Rows the query returned, which can exceed ``len(rows)``."""
+    truncated: bool
+    error: str | None
+    duration_ms: int
+    created_at: datetime
+    cited_row_indexes: list[int] = Field(default_factory=list)
+    """Indexes into ``rows`` that an observation cites, ascending."""
 
 
 class HypothesisCreate(Schema):
@@ -124,6 +151,8 @@ class HypothesisRead(Schema):
     created_at: datetime
     updated_at: datetime
     observations: list[ObservationRead] = Field(default_factory=list)
+    queries: list[TriageQueryRead] = Field(default_factory=list)
+    """Queries the agent ran to test this hypothesis, oldest first."""
 
 
 class CaseTriageRead(Schema):
@@ -143,6 +172,8 @@ class CaseTriageRead(Schema):
     started_at: datetime | None
     completed_at: datetime | None
     hypotheses: list[HypothesisRead] = Field(default_factory=list)
+    queries: list[TriageQueryRead] = Field(default_factory=list)
+    """Queries the agent ran that are not attached to a hypothesis, oldest first."""
 
 
 class PastHypothesisRead(Schema):

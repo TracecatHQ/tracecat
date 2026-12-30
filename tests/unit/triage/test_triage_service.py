@@ -5,8 +5,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
+import orjson
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.cases.transfer.bundle import BundleReader
 from tracecat_ee.cases.transfer.importer import CaseImporter
@@ -48,7 +50,13 @@ from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableRowInse
 from tracecat.tables.service import TablesService
 from tracecat.triage import dispatch
 from tracecat.triage.cards.service import HypothesisCardService
-from tracecat.triage.constants import DEFAULT_SEVERITY_PRIORS_BPS, ENGINE_VERSION
+from tracecat.triage.constants import (
+    DEFAULT_SEVERITY_PRIORS_BPS,
+    ENGINE_VERSION,
+    MAX_QUERY_CELL_CHARS,
+    MAX_QUERY_ROWS,
+    MAX_QUERY_ROWS_BYTES,
+)
 from tracecat.triage.enums import (
     CitationType,
     EvidenceLevel,
@@ -62,6 +70,7 @@ from tracecat.triage.enums import (
 )
 from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.metrics import TriageMetricsService, ratio_bps
+from tracecat.triage.queries import cap_query_result
 from tracecat.triage.schemas import (
     AutoCloseRule,
     CaseTriageSettingsUpdate,
@@ -1143,3 +1152,184 @@ async def test_decisive_observation_needs_an_enabled_decisive_card(
     assert read.prior_bps == 1_000
     assert read.posterior_bps == 9_174
     assert read.engine_verdict == CaseVerdict.TRUE_POSITIVE
+
+
+# === Stored queries ===
+
+
+async def _queued(session: AsyncSession, case: Case) -> None:
+    session.add(
+        CaseTriage(
+            workspace_id=case.workspace_id,
+            case_id=case.id,
+            status=TriageStatus.PENDING.value,
+            trigger=TriageTrigger.CASE_CREATED.value,
+        )
+    )
+    await session.commit()
+
+
+def test_query_result_is_cut_to_the_row_cell_and_size_caps() -> None:
+    wide = cap_query_result(
+        [
+            {"host": "ws-01", "cmd": "x" * (MAX_QUERY_CELL_CHARS + 500)},
+            {"host": "ws-02", "extra": {"pid": 4}},
+            "bare",
+        ]
+    )
+    assert wide.columns == ["host", "cmd", "extra", "value"]
+    assert wide.row_count == 3 and wide.truncated is True
+    assert len(wide.rows[0][1]) == MAX_QUERY_CELL_CHARS
+    assert wide.rows[1] == ["ws-02", None, {"pid": 4}, None]
+    assert wide.rows[2] == [None, None, None, "bare"]
+
+    many = cap_query_result([{"n": index} for index in range(MAX_QUERY_ROWS + 1)])
+    assert (len(many.rows), many.row_count) == (MAX_QUERY_ROWS, MAX_QUERY_ROWS + 1)
+    assert many.truncated is True
+
+    cell = "y" * (MAX_QUERY_CELL_CHARS - 10)
+    heavy = cap_query_result(
+        [{"a": cell, "b": cell, "c": cell} for _ in range(MAX_QUERY_ROWS)]
+    )
+    assert 0 < len(heavy.rows) < MAX_QUERY_ROWS
+    assert len(orjson.dumps(heavy.rows)) <= MAX_QUERY_ROWS_BYTES + len(heavy.rows) + 1
+    assert heavy.row_count == MAX_QUERY_ROWS and heavy.truncated is True
+
+    small = cap_query_result([{"n": 1}, {"n": 2}])
+    assert small.truncated is False and small.rows == [[1], [2]]
+    assert cap_query_result([]).columns == []
+
+
+async def test_queries_are_read_under_their_hypothesis_without_n_plus_one(
+    session: AsyncSession, cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    await _queued(session, case)
+    first = await triage.create_hypothesis(
+        case.id, _hypothesis("Credential theft"), source=HypothesisSource.AGENT
+    )
+    second = await triage.create_hypothesis(
+        case.id, _hypothesis("Malware"), source=HypothesisSource.AGENT
+    )
+    records = [{"host": "ws-01"}, {"host": "ws-02"}, {"host": "ws-03"}]
+    older = await triage.record_query(
+        case.id,
+        title="  Find hosts that beaconed  ",
+        sql="select host from dns",
+        hypothesis_id=first.id,
+        records=records,
+        duration_ms=12,
+    )
+    newer = await triage.record_query(
+        case.id,
+        title="Check the parent process",
+        sql="select * from nope",
+        hypothesis_id=first.id,
+        error="Binder Error",
+    )
+    loose = await triage.record_query(case.id, title="Explore", sql="show tables")
+    for index in (2, 0, 2):
+        await triage.add_observation(
+            second.id,
+            _observation(
+                f"qr_{index}",
+                citation_type=CitationType.QUERY_RESULT,
+                tactic=MitreTactic.DISCOVERY,
+            ),
+            query_id=older.id,
+            query_row_index=index,
+        )
+
+    statements: list[str] = []
+
+    def count(*args: Any) -> None:
+        statements.append(str(args[2]))
+
+    event.listen(session.sync_session.bind, "before_cursor_execute", count)
+    try:
+        read = await triage.get_triage(case.id)
+    finally:
+        event.remove(session.sync_session.bind, "before_cursor_execute", count)
+
+    assert read is not None
+    assert [query.id for query in read.queries] == [loose.id]
+    by_title = {hypothesis.title: hypothesis for hypothesis in read.hypotheses}
+    queries = by_title["Credential theft"].queries
+    assert [query.id for query in queries] == [older.id, newer.id]
+    assert queries[0].title == "Find hosts that beaconed"
+    assert queries[0].columns == ["host"]
+    assert queries[0].rows == [["ws-01"], ["ws-02"], ["ws-03"]]
+    assert (queries[0].row_count, queries[0].truncated) == (3, False)
+    assert queries[0].cited_row_indexes == [0, 2]
+    assert queries[0].duration_ms == 12
+    assert (queries[1].error, queries[1].rows) == ("Binder Error", [])
+    assert by_title["Malware"].queries == []
+    cited = by_title["Malware"].observations
+    assert {observation.query_id for observation in cited} == {older.id}
+    assert sorted(o.query_row_index or 0 for o in cited) == [0, 2, 2]
+    # Two statements for all queries and their cited rows, however many there are.
+    assert sum("case_triage_query" in statement for statement in statements) == 1
+    assert sum("query_row_index" in statement for statement in statements) <= 3
+
+
+async def test_query_and_cited_row_must_be_on_the_case(
+    cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    other_case = await _case(cases)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    foreign = await triage.create_hypothesis(
+        other_case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    with pytest.raises(TracecatValidationError, match="does not belong to this case"):
+        await triage.record_query(
+            case.id, title="Check", sql="select 1", hypothesis_id=foreign.id
+        )
+    with pytest.raises(TracecatNotFoundError):
+        await triage.record_query(uuid.uuid4(), title="Check", sql="select 1")
+    elsewhere = await triage.record_query(
+        other_case.id, title="Check", sql="select 1", records=[{"n": 1}]
+    )
+    here = await triage.record_query(
+        case.id, title="Check", sql="select 1", records=[{"n": 1}]
+    )
+    cite = _observation("qr_1", citation_type=CitationType.QUERY_RESULT)
+
+    with pytest.raises(TracecatValidationError, match="not run on this case"):
+        await triage.add_observation(
+            hypothesis.id, cite, query_id=elsewhere.id, query_row_index=0
+        )
+    with pytest.raises(TracecatValidationError, match="not a stored row"):
+        await triage.add_observation(
+            hypothesis.id, cite, query_id=here.id, query_row_index=1
+        )
+    with pytest.raises(TracecatValidationError, match="Only a query_result"):
+        await triage.add_observation(
+            hypothesis.id, _observation("$.a"), query_id=here.id, query_row_index=0
+        )
+    plain = await triage.add_observation(hypothesis.id, cite)
+    assert (plain.query_id, plain.query_row_index) == (None, None)
+
+
+async def test_deleting_a_hypothesis_keeps_its_queries_at_the_triage_level(
+    session: AsyncSession, cases: CasesService, triage: CaseTriageService
+) -> None:
+    case = await _case(cases)
+    await _queued(session, case)
+    hypothesis = await triage.create_hypothesis(
+        case.id, _hypothesis(), source=HypothesisSource.AGENT
+    )
+    query = await triage.record_query(
+        case.id, title="Check", sql="select 1", hypothesis_id=hypothesis.id
+    )
+    await session.execute(
+        sa.delete(CaseHypothesis).where(CaseHypothesis.id == hypothesis.id)
+    )
+    await session.commit()
+
+    read = await triage.get_triage(case.id)
+
+    assert read is not None and read.hypotheses == []
+    assert [stored.id for stored in read.queries] == [query.id]

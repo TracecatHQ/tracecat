@@ -12,6 +12,7 @@ import hmac
 import re
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import orjson
@@ -22,8 +23,9 @@ QUERY_RESULT_ID_PREFIX = "qr"
 QUERY_RESULT_ID_KEY = "_result_id"
 _DIGEST_HEX_CHARS = 20
 _QUERY_RESULT_ID_RE = re.compile(
-    rf"^{QUERY_RESULT_ID_PREFIX}_([0-9a-f]{{{_DIGEST_HEX_CHARS}}})"
-    rf"_([0-9a-f]{{{_DIGEST_HEX_CHARS}}})$"
+    rf"^{QUERY_RESULT_ID_PREFIX}_(?P<digest>[0-9a-f]{{{_DIGEST_HEX_CHARS}}})"
+    r"_(?P<query>[0-9a-f]{32})_(?P<row>\d{1,6})"
+    rf"_(?P<signature>[0-9a-f]{{{_DIGEST_HEX_CHARS}}})$"
 )
 _PATH_TOKEN_RE = re.compile(
     r"""
@@ -108,38 +110,68 @@ def normalize_payload_path(path: str) -> str:
     return rendered
 
 
-def _sign(session_id: uuid.UUID, digest: str) -> str:
+@dataclass(frozen=True, slots=True)
+class QueryResultRef:
+    """What a verified query-result ID points at."""
+
+    query_id: uuid.UUID
+    row_index: int
+    citation_ref: str
+    """Stored citation: the same record cited from two queries counts once."""
+
+
+def _sign(session_id: uuid.UUID, message: str) -> str:
     key = get_signing_secret().encode()
-    message = f"case-triage-query-result:{session_id}:{digest}".encode()
-    return hmac.new(key, message, hashlib.sha256).hexdigest()[:_DIGEST_HEX_CHARS]
+    signed = f"case-triage-query-result:{session_id}:{message}".encode()
+    return hmac.new(key, signed, hashlib.sha256).hexdigest()[:_DIGEST_HEX_CHARS]
 
 
-def query_result_id(session_id: uuid.UUID, record: object) -> str:
-    """Stable ID of one record a telemetry query returned to this run.
-
-    The same record always gets the same ID within a run. The ID is signed
-    with the run's agent session, so one from another run does not verify.
-    """
+def _record_digest(record: object) -> str:
     canonical = orjson.dumps(record, default=str, option=orjson.OPT_SORT_KEYS)
-    digest = hashlib.sha256(canonical).hexdigest()[:_DIGEST_HEX_CHARS]
-    return f"{QUERY_RESULT_ID_PREFIX}_{digest}_{_sign(session_id, digest)}"
+    return hashlib.sha256(canonical).hexdigest()[:_DIGEST_HEX_CHARS]
+
+
+def query_result_id(
+    session_id: uuid.UUID, query_id: uuid.UUID, row_index: int, record: object
+) -> str:
+    """Citable ID of one record a stored telemetry query returned to this run.
+
+    It names the record's content, the stored query and the row's index, and
+    is signed with the run's agent session, so one from another run, or one
+    with any part changed, does not verify.
+    """
+    digest = _record_digest(record)
+    body = f"{digest}_{query_id.hex}_{row_index}"
+    return f"{QUERY_RESULT_ID_PREFIX}_{body}_{_sign(session_id, body)}"
+
+
+def resolve_query_result(session_id: uuid.UUID, ref: str) -> QueryResultRef | None:
+    """The query and row a query-result ID names, if it was issued to this run."""
+    if (match := _QUERY_RESULT_ID_RE.match(ref.strip())) is None:
+        return None
+    digest, query, row = match.group("digest", "query", "row")
+    body = f"{digest}_{query}_{row}"
+    if not hmac.compare_digest(match.group("signature"), _sign(session_id, body)):
+        return None
+    return QueryResultRef(
+        query_id=uuid.UUID(hex=query),
+        row_index=int(row),
+        citation_ref=(f"{QUERY_RESULT_ID_PREFIX}_{digest}_{_sign(session_id, digest)}"),
+    )
 
 
 def is_query_result_of_run(session_id: uuid.UUID, ref: str) -> bool:
     """Whether ``ref`` is a query-result ID issued to this run."""
-    if (match := _QUERY_RESULT_ID_RE.match(ref.strip())) is None:
-        return False
-    digest, signature = match.groups()
-    return hmac.compare_digest(signature, _sign(session_id, digest))
+    return resolve_query_result(session_id, ref) is not None
 
 
 def tag_query_records(
-    session_id: uuid.UUID, records: Sequence[object]
+    session_id: uuid.UUID, query_id: uuid.UUID, records: Sequence[object]
 ) -> list[dict[str, Any]]:
-    """Attach a citable ``_result_id`` to each record of a query result."""
+    """Attach a citable ``_result_id`` to each record of a stored query result."""
     tagged: list[dict[str, Any]] = []
-    for record in records:
-        result_id = query_result_id(session_id, record)
+    for row_index, record in enumerate(records):
+        result_id = query_result_id(session_id, query_id, row_index, record)
         if isinstance(record, Mapping):
             tagged.append({QUERY_RESULT_ID_KEY: result_id, **record})
         else:

@@ -26,6 +26,7 @@ from tracecat.db.models import (
     CaseObservation,
     CaseTableRow,
     CaseTriage,
+    CaseTriageQuery,
     CaseTriageSettings,
     HypothesisCard,
 )
@@ -35,6 +36,9 @@ from tracecat.triage import engine
 from tracecat.triage.constants import (
     DEFAULT_SEVERITY_PRIORS_BPS,
     MAX_HYPOTHESIS_DEPTH,
+    MAX_QUERY_ERROR_CHARS,
+    MAX_QUERY_SQL_CHARS,
+    MAX_QUERY_TITLE_CHARS,
 )
 from tracecat.triage.enums import (
     CitationType,
@@ -48,6 +52,7 @@ from tracecat.triage.enums import (
 )
 from tracecat.triage.hooks import enqueue_triage, get_settings_row
 from tracecat.triage.metrics import analyst_verdicts
+from tracecat.triage.queries import cap_query_result
 from tracecat.triage.schemas import (
     AutoCloseRule,
     CaseTriageRead,
@@ -59,6 +64,7 @@ from tracecat.triage.schemas import (
     ObservationCreate,
     ObservationRead,
     PastHypothesisRead,
+    TriageQueryRead,
 )
 
 MAX_ENTITIES = 64
@@ -375,7 +381,11 @@ class CaseTriageService(BaseWorkspaceService):
         case = await self._get_case(case_id)
         rows = await self._list_hypothesis_rows(case.id)
         counted = await self._counted_ids([case.id])
-        return [_hypothesis_read(row, counted) for row in rows]
+        queries = _queries_by_hypothesis(await self._query_reads(case.id))
+        return [
+            _hypothesis_read(row, counted, queries=queries.get(row.id, ()))
+            for row in rows
+        ]
 
     @require_scope("case:update")
     async def update_hypothesis_status(
@@ -396,13 +406,24 @@ class CaseTriageService(BaseWorkspaceService):
             if observation.hypothesis_id == hypothesis.id
         ]
         counted = await self._counted_ids([hypothesis.case_id])
-        return _hypothesis_read(hypothesis, counted, observations=observations)
+        queries = _queries_by_hypothesis(await self._query_reads(hypothesis.case_id))
+        return _hypothesis_read(
+            hypothesis,
+            counted,
+            observations=observations,
+            queries=queries.get(hypothesis.id, ()),
+        )
 
     # === Observations ===
 
     @require_scope("case:update")
     async def add_observation(
-        self, hypothesis_id: uuid.UUID, params: ObservationCreate
+        self,
+        hypothesis_id: uuid.UUID,
+        params: ObservationCreate,
+        *,
+        query_id: uuid.UUID | None = None,
+        query_row_index: int | None = None,
     ) -> ObservationRead:
         """Record one cited piece of evidence for or against a hypothesis.
 
@@ -413,7 +434,8 @@ class CaseTriageService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: The hypothesis does not exist.
             TracecatValidationError: The cited row is not linked to the case,
-                or the level is decisive and the hypothesis is not linked to
+                the cited query row is not a stored row of a query on the
+                case, or the level is decisive and the hypothesis is not linked to
                 an enabled decisive card.
         """
         hypothesis = await self._get_hypothesis(hypothesis_id)
@@ -435,6 +457,28 @@ class CaseTriageService(BaseWorkspaceService):
                     "The cited table row is not linked to this case"
                 )
             ref = str(link_id)
+        if query_id is not None:
+            if params.citation.type is not CitationType.QUERY_RESULT:
+                raise TracecatValidationError(
+                    "Only a query_result citation can point at a stored query"
+                )
+            stored_rows = await self.session.scalar(
+                sa.select(sa.func.jsonb_array_length(CaseTriageQuery.rows)).where(
+                    CaseTriageQuery.id == query_id,
+                    CaseTriageQuery.workspace_id == self.workspace_id,
+                    CaseTriageQuery.case_id == hypothesis.case_id,
+                )
+            )
+            if stored_rows is None:
+                raise TracecatValidationError(
+                    "The cited query was not run on this case"
+                )
+            if query_row_index is None or not 0 <= query_row_index < stored_rows:
+                raise TracecatValidationError(
+                    "The cited row is not a stored row of that query"
+                )
+        else:
+            query_row_index = None
         observation = CaseObservation(
             workspace_id=self.workspace_id,
             case_id=hypothesis.case_id,
@@ -449,11 +493,113 @@ class CaseTriageService(BaseWorkspaceService):
             citation_ref=ref,
             citation_key=citation_key(params.citation.type, ref),
             cited=True,
+            query_id=query_id,
+            query_row_index=query_row_index,
         )
         self.session.add(observation)
         await self.session.commit()
         await self.session.refresh(observation)
         return _observation_read(observation, {observation.id})
+
+    # === Queries ===
+
+    @require_scope("case:update")
+    async def record_query(
+        self,
+        case_id: uuid.UUID,
+        *,
+        title: str,
+        sql: str,
+        hypothesis_id: uuid.UUID | None = None,
+        agent_session_id: uuid.UUID | None = None,
+        records: Sequence[object] = (),
+        error: str | None = None,
+        duration_ms: int = 0,
+    ) -> TriageQueryRead:
+        """Store one telemetry query run for a case, with its capped result.
+
+        Failed queries are stored too, with ``error`` set and no rows. The
+        stored rows are untrusted telemetry: show them as data and never put
+        them in a model prompt.
+
+        Args:
+            hypothesis_id: The hypothesis the query tests, if any.
+            records: What the query returned; cut to the stored caps.
+
+        Raises:
+            TracecatNotFoundError: The case does not exist.
+            TracecatValidationError: The hypothesis is not on this case.
+        """
+        case = await self._get_case(case_id)
+        await self.check_query_hypothesis(case.id, hypothesis_id)
+        capped = cap_query_result(records)
+        query = CaseTriageQuery(
+            workspace_id=self.workspace_id,
+            case_id=case.id,
+            hypothesis_id=hypothesis_id,
+            agent_session_id=agent_session_id,
+            title=title.strip()[:MAX_QUERY_TITLE_CHARS],
+            sql=sql[:MAX_QUERY_SQL_CHARS],
+            columns=capped.columns,
+            rows=capped.rows,
+            row_count=capped.row_count,
+            truncated=capped.truncated,
+            error=error[:MAX_QUERY_ERROR_CHARS] if error else None,
+            duration_ms=max(duration_ms, 0),
+        )
+        self.session.add(query)
+        await self.session.commit()
+        await self.session.refresh(query)
+        return _query_read(query, ())
+
+    async def check_query_hypothesis(
+        self, case_id: uuid.UUID, hypothesis_id: uuid.UUID | None
+    ) -> None:
+        """Raise unless ``hypothesis_id`` is unset or a hypothesis of the case.
+
+        Raises:
+            TracecatValidationError: The hypothesis is not on this case.
+        """
+        if hypothesis_id is None:
+            return
+        found = await self.session.scalar(
+            sa.select(CaseHypothesis.id).where(
+                CaseHypothesis.id == hypothesis_id,
+                CaseHypothesis.workspace_id == self.workspace_id,
+                CaseHypothesis.case_id == case_id,
+            )
+        )
+        if found is None:
+            raise TracecatValidationError(
+                "The hypothesis does not belong to this case",
+                detail={"code": "query_hypothesis_not_on_case"},
+            )
+
+    async def _query_reads(self, case_id: uuid.UUID) -> list[TriageQueryRead]:
+        """A case's stored queries, oldest first, in two statements."""
+        queries = (
+            await self.session.scalars(
+                sa.select(CaseTriageQuery)
+                .where(
+                    CaseTriageQuery.workspace_id == self.workspace_id,
+                    CaseTriageQuery.case_id == case_id,
+                )
+                .order_by(CaseTriageQuery.created_at, CaseTriageQuery.surrogate_id)
+            )
+        ).all()
+        if not queries:
+            return []
+        cited: dict[uuid.UUID, set[int]] = {}
+        for query_id, row_index in await self.session.execute(
+            sa.select(CaseObservation.query_id, CaseObservation.query_row_index).where(
+                CaseObservation.workspace_id == self.workspace_id,
+                CaseObservation.case_id == case_id,
+                CaseObservation.query_id.is_not(None),
+                CaseObservation.query_row_index.is_not(None),
+            )
+        ):
+            cited.setdefault(query_id, set()).add(row_index)
+        return [_query_read(query, cited.get(query.id, ())) for query in queries]
 
     async def _has_decisive_card(self, hypothesis: CaseHypothesis) -> bool:
         if hypothesis.card_id is None:
@@ -535,6 +681,7 @@ class CaseTriageService(BaseWorkspaceService):
     async def _triage_read(self, triage: CaseTriage) -> CaseTriageRead:
         rows = await self._list_hypothesis_rows(triage.case_id)
         counted = await self._counted_ids([triage.case_id])
+        queries = _queries_by_hypothesis(await self._query_reads(triage.case_id))
         return CaseTriageRead.model_validate(
             {
                 "case_id": triage.case_id,
@@ -552,7 +699,11 @@ class CaseTriageService(BaseWorkspaceService):
                 "error": triage.error,
                 "started_at": triage.started_at,
                 "completed_at": triage.completed_at,
-                "hypotheses": [_hypothesis_read(row, counted) for row in rows],
+                "hypotheses": [
+                    _hypothesis_read(row, counted, queries=queries.get(row.id, ()))
+                    for row in rows
+                ],
+                "queries": queries.get(None, ()),
             }
         )
 
@@ -812,8 +963,36 @@ def _observation_read(
         ),
         cited=observation.cited,
         counted=observation.id in counted,
+        query_id=observation.query_id,
+        query_row_index=observation.query_row_index,
         created_at=observation.created_at,
     )
+
+
+def _query_read(query: CaseTriageQuery, cited: Iterable[int]) -> TriageQueryRead:
+    return TriageQueryRead(
+        id=query.id,
+        hypothesis_id=query.hypothesis_id,
+        title=query.title,
+        sql=query.sql,
+        columns=query.columns,
+        rows=query.rows,
+        row_count=query.row_count,
+        truncated=query.truncated,
+        error=query.error,
+        duration_ms=query.duration_ms,
+        created_at=query.created_at,
+        cited_row_indexes=sorted(cited),
+    )
+
+
+def _queries_by_hypothesis(
+    queries: Iterable[TriageQueryRead],
+) -> dict[uuid.UUID | None, list[TriageQueryRead]]:
+    grouped: dict[uuid.UUID | None, list[TriageQueryRead]] = {}
+    for query in queries:
+        grouped.setdefault(query.hypothesis_id, []).append(query)
+    return grouped
 
 
 def _hypothesis_read(
@@ -821,6 +1000,7 @@ def _hypothesis_read(
     counted: set[uuid.UUID],
     *,
     observations: Sequence[CaseObservation] | None = None,
+    queries: Sequence[TriageQueryRead] = (),
 ) -> HypothesisRead:
     if observations is None:
         observations = hypothesis.observations
@@ -848,5 +1028,6 @@ def _hypothesis_read(
                     observations, key=lambda o: (o.created_at, o.id)
                 )
             ],
+            "queries": queries,
         }
     )

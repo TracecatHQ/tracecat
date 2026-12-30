@@ -22,6 +22,7 @@ _TABLES = (
     "hypothesis_card",
     "case_triage",
     "case_hypothesis",
+    "case_triage_query",
     "case_observation",
 )
 
@@ -351,6 +352,85 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_table(
+        "case_triage_query",
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("case_id", sa.UUID(), nullable=False),
+        sa.Column("hypothesis_id", sa.UUID(), nullable=True),
+        sa.Column("agent_session_id", sa.UUID(), nullable=True),
+        sa.Column("title", sa.String(length=200), nullable=False),
+        sa.Column("sql", sa.Text(), nullable=False),
+        sa.Column(
+            "columns",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "rows",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "row_count", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column(
+            "truncated", sa.Boolean(), server_default=sa.text("false"), nullable=False
+        ),
+        sa.Column("error", sa.Text(), nullable=True),
+        sa.Column(
+            "duration_ms", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("surrogate_id", sa.Integer(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["agent_session_id"],
+            ["agent_session.id"],
+            name=op.f("fk_case_triage_query_agent_session_id_agent_session"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["case_id"],
+            ["case.id"],
+            name=op.f("fk_case_triage_query_case_id_case"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["hypothesis_id"],
+            ["case_hypothesis.id"],
+            name=op.f("fk_case_triage_query_hypothesis_id_case_hypothesis"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            name=op.f("fk_case_triage_query_workspace_id_workspace"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_triage_query")),
+    )
+    op.create_index(
+        "ix_case_triage_query_case",
+        "case_triage_query",
+        ["workspace_id", "case_id", "created_at"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_case_triage_query_id"), "case_triage_query", ["id"], unique=True
+    )
+    op.create_table(
         "case_observation",
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("case_id", sa.UUID(), nullable=False),
@@ -367,6 +447,8 @@ def upgrade() -> None:
         sa.Column(
             "cited", sa.Boolean(), server_default=sa.text("true"), nullable=False
         ),
+        sa.Column("query_id", sa.UUID(), nullable=True),
+        sa.Column("query_row_index", sa.Integer(), nullable=True),
         sa.Column("workspace_id", sa.UUID(), nullable=False),
         sa.Column("surrogate_id", sa.Integer(), nullable=False),
         sa.Column(
@@ -392,6 +474,12 @@ def upgrade() -> None:
             ["case_hypothesis.id"],
             name=op.f("fk_case_observation_hypothesis_id_case_hypothesis"),
             ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["query_id"],
+            ["case_triage_query.id"],
+            name=op.f("fk_case_observation_query_id_case_triage_query"),
+            ondelete="SET NULL",
         ),
         sa.ForeignKeyConstraint(
             ["workspace_id"],

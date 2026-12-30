@@ -80,7 +80,14 @@ are leads only: never evidence, never citable.
 3. Then best first. Work on the hypothesis the evidence favours most. Test it \
 against the payload, the linked table rows and telemetry \
 (`{EXECUTE_SQL_TOOL}`). Refine it with a child hypothesis when that narrows the \
-question; the graph is at most {MAX_HYPOTHESIS_DEPTH} levels deep.
+question; the graph is at most {MAX_HYPOTHESIS_DEPTH} levels deep. Every \
+`{EXECUTE_SQL_TOOL}` call needs a `title`: a short plain-language statement \
+of what the query checks, such as "Confirm the beacon to the external host", \
+written for the analyst who reads your investigation, not a restatement of \
+the SQL. Pass the `hypothesis_id` of the hypothesis the query tests so the \
+query and its result appear under that hypothesis; leave it out only for an \
+exploratory query run before any hypothesis fits. Failed queries are kept \
+too, so fix the SQL instead of rerunning it unchanged.
 4. Record each piece of evidence with `{RECORD_OBSERVATION_TOOL}`. Every \
 observation needs one citation that resolves: a payload path that exists, the \
 link_id of a table row linked to this case, or the _result_id of a record \
