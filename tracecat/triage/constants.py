@@ -1,0 +1,64 @@
+"""Scoring constants for agentic case triage.
+
+Everything the Bayesian engine needs to turn stored observations into a
+verdict lives here, so the model can be replaced and every score recomputed
+from the raw observations.
+
+Probabilities are stored and compared as integer basis points (0-10000).
+Floats are used only inside the log-odds arithmetic.
+"""
+
+from typing import Final
+
+from tracecat.cases.enums import CaseSeverity, CaseVerdict
+from tracecat.triage.enums import EvidenceLevel
+
+ENGINE_VERSION: Final = "bayes-v1"
+
+BPS_SCALE: Final = 10_000
+MIN_BPS: Final = 1
+"""Posteriors are clamped to [MIN_BPS, MAX_BPS] so odds stay finite."""
+MAX_BPS: Final = 9_999
+
+MAX_HYPOTHESIS_DEPTH: Final = 3
+MIN_ROOT_HYPOTHESES: Final = 3
+MAX_ROOT_HYPOTHESES: Final = 5
+
+DEFAULT_SEVERITY_PRIORS_BPS: Final[dict[CaseSeverity, int]] = {
+    CaseSeverity.UNKNOWN: 500,
+    CaseSeverity.INFORMATIONAL: 100,
+    CaseSeverity.LOW: 200,
+    CaseSeverity.MEDIUM: 500,
+    CaseSeverity.HIGH: 1_000,
+    CaseSeverity.CRITICAL: 2_000,
+    CaseSeverity.FATAL: 2_000,
+    CaseSeverity.OTHER: 500,
+}
+"""Prior probability that a case of this severity is malicious."""
+
+LEVEL_LIKELIHOOD_RATIOS: Final[dict[EvidenceLevel, float]] = {
+    EvidenceLevel.INFORMATIONAL: 1.2,
+    EvidenceLevel.LOW: 1.5,
+    EvidenceLevel.MEDIUM: 2.5,
+    EvidenceLevel.HIGH: 6.0,
+    EvidenceLevel.CRITICAL: 12.0,
+}
+"""Likelihood ratio of one observation at each level.
+
+An observation that supports a benign explanation uses the reciprocal.
+"""
+
+MALICIOUS_THRESHOLD_BPS: Final = 9_000
+BENIGN_THRESHOLD_BPS: Final = 500
+SUSPICIOUS_THRESHOLD_BPS: Final = 5_000
+
+SMOKING_GUN_POSTERIOR_BPS: Final = 9_900
+EXCULPATORY_POSTERIOR_BPS: Final = 100
+
+VERDICT_MALICIOUS: Final = CaseVerdict.TRUE_POSITIVE
+VERDICT_BENIGN: Final = CaseVerdict.BENIGN
+VERDICT_SUSPICIOUS: Final = CaseVerdict.SUSPICIOUS
+VERDICT_UNDECIDED: Final = CaseVerdict.UNKNOWN
+
+MITRE_TECHNIQUE_PATTERN: Final = r"^T\d{4}$"
+"""Parent technique only; sub-techniques are truncated before storage."""

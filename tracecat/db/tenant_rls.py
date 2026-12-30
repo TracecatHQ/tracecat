@@ -138,6 +138,11 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "trigger_extension_config",
     "trigger_emission_receipt",
     "trigger_dispatch_outcome",
+    "case_triage_settings",
+    "case_triage",
+    "hypothesis_card",
+    "case_hypothesis",
+    "case_observation",
     "notification_subscription",
     "notification_outbox",
 )

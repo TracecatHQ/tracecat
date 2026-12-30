@@ -1,0 +1,99 @@
+"""Enums for agentic case triage."""
+
+from enum import StrEnum
+
+
+class TriageStatus(StrEnum):
+    """Lifecycle of the triage run for one case."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class TriageTrigger(StrEnum):
+    """What started a triage run."""
+
+    CASE_CREATED = "case_created"
+    PAYLOAD_CHANGED = "payload_changed"
+    ANALYST_HYPOTHESIS = "analyst_hypothesis"
+
+
+class HypothesisKind(StrEnum):
+    """Which side of the verdict a hypothesis argues for."""
+
+    MALICIOUS = "malicious"
+    BENIGN = "benign"
+
+
+class HypothesisStatus(StrEnum):
+    OPEN = "open"
+    SUPPORTED = "supported"
+    REFUTED = "refuted"
+    INCONCLUSIVE = "inconclusive"
+
+
+class HypothesisSource(StrEnum):
+    """Who authored a hypothesis."""
+
+    AGENT = "agent"
+    ANALYST = "analyst"
+
+
+class ObservationDirection(StrEnum):
+    """Whether an observation raises or lowers the odds of a malicious verdict."""
+
+    SUPPORTS_MALICIOUS = "supports_malicious"
+    SUPPORTS_BENIGN = "supports_benign"
+
+
+class CitationType(StrEnum):
+    """Where the evidence behind an observation lives."""
+
+    PAYLOAD_PATH = "payload_path"
+    """JSONPath-like path into the case payload."""
+    LINKED_ROW = "linked_row"
+    """``case_table_row.id`` of a row linked to the case."""
+    QUERY_RESULT = "query_result"
+    """Stable ID of a log record returned by a telemetry query."""
+
+
+class EvidenceLevel(StrEnum):
+    """Strength of a card or observation.
+
+    The five Sigma rule levels, which map one-to-one onto the OCSF severity
+    values ``CaseSeverity`` already uses. Unknown, fatal and other are not
+    valid evidence levels.
+    """
+
+    INFORMATIONAL = "informational"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class HypothesisCardSource(StrEnum):
+    BUILTIN = "builtin"
+    """Shipped in the built-in content pack; managed, not user-editable."""
+    CUSTOM = "custom"
+
+
+class MitreTactic(StrEnum):
+    """The 14 MITRE ATT&CK Enterprise tactics, by Sigma tag name."""
+
+    RECONNAISSANCE = "reconnaissance"
+    RESOURCE_DEVELOPMENT = "resource_development"
+    INITIAL_ACCESS = "initial_access"
+    EXECUTION = "execution"
+    PERSISTENCE = "persistence"
+    PRIVILEGE_ESCALATION = "privilege_escalation"
+    DEFENSE_EVASION = "defense_evasion"
+    CREDENTIAL_ACCESS = "credential_access"
+    DISCOVERY = "discovery"
+    LATERAL_MOVEMENT = "lateral_movement"
+    COLLECTION = "collection"
+    COMMAND_AND_CONTROL = "command_and_control"
+    EXFILTRATION = "exfiltration"
+    IMPACT = "impact"

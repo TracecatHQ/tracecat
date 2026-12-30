@@ -1,0 +1,437 @@
+"""add case triage tables
+
+Revision ID: a375fb7716e0
+Revises: a4c81f7e2d96
+Create Date: 2026-12-30 11:32:55.225504
+
+"""
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+
+from alembic import op
+from tracecat.db.tenant_rls import (
+    disable_workspace_table_rls,
+    enable_workspace_table_rls,
+)
+
+_TABLES = (
+    "case_triage_settings",
+    "hypothesis_card",
+    "case_triage",
+    "case_hypothesis",
+    "case_observation",
+)
+
+# revision identifiers, used by Alembic.
+revision: str = "a375fb7716e0"
+down_revision: str | None = "a4c81f7e2d96"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "case_triage_settings",
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("agent_preset_id", sa.UUID(), nullable=True),
+        sa.Column(
+            "require_payload",
+            sa.Boolean(),
+            server_default=sa.text("false"),
+            nullable=False,
+        ),
+        sa.Column(
+            "retriage_on_payload_change",
+            sa.Boolean(),
+            server_default=sa.text("true"),
+            nullable=False,
+        ),
+        sa.Column(
+            "severity_priors_bps",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "auto_close_rules",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("surrogate_id", sa.Integer(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["agent_preset_id"],
+            ["agent_preset.id"],
+            name=op.f("fk_case_triage_settings_agent_preset_id_agent_preset"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            name=op.f("fk_case_triage_settings_workspace_id_workspace"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_triage_settings")),
+        sa.UniqueConstraint("workspace_id", name="uq_case_triage_settings_workspace"),
+    )
+    op.create_index(
+        op.f("ix_case_triage_settings_id"), "case_triage_settings", ["id"], unique=True
+    )
+    op.create_table(
+        "hypothesis_card",
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("slug", sa.String(length=128), nullable=False),
+        sa.Column("title", sa.String(length=255), nullable=False),
+        sa.Column("description", sa.Text(), nullable=False),
+        sa.Column("kind", sa.String(length=32), nullable=False),
+        sa.Column("mitre_tactic", sa.String(length=64), nullable=True),
+        sa.Column("mitre_technique", sa.String(length=16), nullable=True),
+        sa.Column("log_source", sa.String(length=255), nullable=True),
+        sa.Column(
+            "false_positives",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column("level", sa.String(length=32), nullable=False),
+        sa.Column(
+            "enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False
+        ),
+        sa.Column("source", sa.String(length=32), nullable=False),
+        sa.Column("reference", sa.Text(), nullable=True),
+        sa.Column(
+            "search_tsv",
+            postgresql.TSVECTOR(),
+            sa.Computed(
+                "to_tsvector('pg_catalog.simple', coalesce(title, '') || ' ' || coalesce(description, ''))",
+                persisted=True,
+            ),
+            nullable=True,
+        ),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("surrogate_id", sa.Integer(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            name=op.f("fk_hypothesis_card_workspace_id_workspace"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_hypothesis_card")),
+        sa.UniqueConstraint("workspace_id", "slug", name="uq_hypothesis_card_slug"),
+    )
+    op.create_index(
+        op.f("ix_hypothesis_card_id"), "hypothesis_card", ["id"], unique=True
+    )
+    op.create_index(
+        "ix_hypothesis_card_search_tsv",
+        "hypothesis_card",
+        ["search_tsv"],
+        unique=False,
+        postgresql_using="gin",
+    )
+    op.create_index(
+        "ix_hypothesis_card_technique",
+        "hypothesis_card",
+        ["workspace_id", "mitre_technique"],
+        unique=False,
+    )
+    op.create_table(
+        "case_hypothesis",
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("case_id", sa.UUID(), nullable=False),
+        sa.Column("parent_id", sa.UUID(), nullable=True),
+        sa.Column("card_id", sa.UUID(), nullable=True),
+        sa.Column("depth", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column("title", sa.String(length=255), nullable=False),
+        sa.Column("statement", sa.Text(), nullable=False),
+        sa.Column("kind", sa.String(length=32), nullable=False),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("source", sa.String(length=32), nullable=False),
+        sa.Column("mitre_tactic", sa.String(length=64), nullable=True),
+        sa.Column("mitre_technique", sa.String(length=16), nullable=True),
+        sa.Column(
+            "entities",
+            postgresql.ARRAY(sa.Text()),
+            server_default=sa.text("'{}'::text[]"),
+            nullable=False,
+        ),
+        sa.Column("created_by", sa.UUID(), nullable=True),
+        sa.Column(
+            "search_tsv",
+            postgresql.TSVECTOR(),
+            sa.Computed(
+                "to_tsvector('pg_catalog.simple', coalesce(title, '') || ' ' || coalesce(statement, ''))",
+                persisted=True,
+            ),
+            nullable=True,
+        ),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("surrogate_id", sa.Integer(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["card_id"],
+            ["hypothesis_card.id"],
+            name=op.f("fk_case_hypothesis_card_id_hypothesis_card"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["case_id"],
+            ["case.id"],
+            name=op.f("fk_case_hypothesis_case_id_case"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["created_by"],
+            ["user.id"],
+            name=op.f("fk_case_hypothesis_created_by_user"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            name=op.f("fk_case_hypothesis_workspace_id_workspace"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_hypothesis")),
+    )
+    op.create_index(
+        "ix_case_hypothesis_case",
+        "case_hypothesis",
+        ["workspace_id", "case_id", "created_at"],
+        unique=False,
+    )
+    op.create_index(
+        "ix_case_hypothesis_created",
+        "case_hypothesis",
+        ["workspace_id", "created_at"],
+        unique=False,
+    )
+    op.create_index(
+        "ix_case_hypothesis_entities",
+        "case_hypothesis",
+        ["entities"],
+        unique=False,
+        postgresql_using="gin",
+    )
+    op.create_index(
+        op.f("ix_case_hypothesis_id"), "case_hypothesis", ["id"], unique=True
+    )
+    # Self-reference needs the unique index on id to exist first.
+    op.create_foreign_key(
+        op.f("fk_case_hypothesis_parent_id_case_hypothesis"),
+        "case_hypothesis",
+        "case_hypothesis",
+        ["parent_id"],
+        ["id"],
+        ondelete="CASCADE",
+    )
+    op.create_index(
+        "ix_case_hypothesis_search_tsv",
+        "case_hypothesis",
+        ["search_tsv"],
+        unique=False,
+        postgresql_using="gin",
+    )
+    op.create_table(
+        "case_triage",
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("case_id", sa.UUID(), nullable=False),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("trigger", sa.String(length=32), nullable=False),
+        sa.Column(
+            "run_count", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column("agent_preset_id", sa.UUID(), nullable=True),
+        sa.Column("agent_session_id", sa.UUID(), nullable=True),
+        sa.Column("prior_bps", sa.Integer(), nullable=True),
+        sa.Column("posterior_bps", sa.Integer(), nullable=True),
+        sa.Column("confidence_bps", sa.Integer(), nullable=True),
+        sa.Column("engine_verdict", sa.String(length=32), nullable=True),
+        sa.Column("engine_version", sa.String(length=32), nullable=True),
+        sa.Column(
+            "auto_closed", sa.Boolean(), server_default=sa.text("false"), nullable=False
+        ),
+        sa.Column("error", sa.Text(), nullable=True),
+        sa.Column("started_at", sa.TIMESTAMP(timezone=True), nullable=True),
+        sa.Column("completed_at", sa.TIMESTAMP(timezone=True), nullable=True),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("surrogate_id", sa.Integer(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "confidence_bps IS NULL OR confidence_bps BETWEEN 0 AND 10000",
+            name=op.f("ck_case_triage_confidence_bps_range"),
+        ),
+        sa.CheckConstraint(
+            "posterior_bps IS NULL OR posterior_bps BETWEEN 0 AND 10000",
+            name=op.f("ck_case_triage_posterior_bps_range"),
+        ),
+        sa.ForeignKeyConstraint(
+            ["agent_preset_id"],
+            ["agent_preset.id"],
+            name=op.f("fk_case_triage_agent_preset_id_agent_preset"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["agent_session_id"],
+            ["agent_session.id"],
+            name=op.f("fk_case_triage_agent_session_id_agent_session"),
+            ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["case_id"],
+            ["case.id"],
+            name=op.f("fk_case_triage_case_id_case"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            name=op.f("fk_case_triage_workspace_id_workspace"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_triage")),
+        sa.UniqueConstraint("case_id", name="uq_case_triage_case"),
+    )
+    op.create_index(op.f("ix_case_triage_id"), "case_triage", ["id"], unique=True)
+    op.create_index(
+        "ix_case_triage_workspace_status",
+        "case_triage",
+        ["workspace_id", "status"],
+        unique=False,
+    )
+    op.create_table(
+        "case_observation",
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("case_id", sa.UUID(), nullable=False),
+        sa.Column("hypothesis_id", sa.UUID(), nullable=False),
+        sa.Column("tag", sa.String(length=128), nullable=False),
+        sa.Column("summary", sa.Text(), nullable=False),
+        sa.Column("mitre_tactic", sa.String(length=64), nullable=False),
+        sa.Column("mitre_technique", sa.String(length=16), nullable=True),
+        sa.Column("direction", sa.String(length=32), nullable=False),
+        sa.Column("level", sa.String(length=32), nullable=False),
+        sa.Column(
+            "is_smoking_gun",
+            sa.Boolean(),
+            server_default=sa.text("false"),
+            nullable=False,
+        ),
+        sa.Column(
+            "is_exculpatory",
+            sa.Boolean(),
+            server_default=sa.text("false"),
+            nullable=False,
+        ),
+        sa.Column("citation_type", sa.String(length=32), nullable=False),
+        sa.Column("citation_ref", sa.Text(), nullable=False),
+        sa.Column("citation_key", sa.String(length=512), nullable=False),
+        sa.Column(
+            "cited", sa.Boolean(), server_default=sa.text("true"), nullable=False
+        ),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("surrogate_id", sa.Integer(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["case_id"],
+            ["case.id"],
+            name=op.f("fk_case_observation_case_id_case"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["hypothesis_id"],
+            ["case_hypothesis.id"],
+            name=op.f("fk_case_observation_hypothesis_id_case_hypothesis"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            name=op.f("fk_case_observation_workspace_id_workspace"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_observation")),
+    )
+    op.create_index(
+        "ix_case_observation_case",
+        "case_observation",
+        ["workspace_id", "case_id"],
+        unique=False,
+    )
+    op.create_index(
+        "ix_case_observation_hypothesis",
+        "case_observation",
+        ["hypothesis_id"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_case_observation_id"), "case_observation", ["id"], unique=True
+    )
+    for table in _TABLES:
+        op.execute(enable_workspace_table_rls(table))
+
+
+def downgrade() -> None:
+    for table in reversed(_TABLES):
+        op.execute(disable_workspace_table_rls(table))
+        op.drop_table(table)

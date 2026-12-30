@@ -101,8 +101,11 @@ changes.
 
 ## Case closure requirements
 
-Every new built-in case property must be configurable as a closure requirement
-in the same PR. Add it to `CaseClosureProperty`, enforce it in single-case,
+A new built-in case property is a candidate closure requirement, not an
+automatic one. Raise it with the user during planning and let them decide.
+Properties owned by a separate or experimental feature (for example the triage
+confidence score) may deliberately stay out so the feature remains reversible.
+When the user wants it as a requirement, do it in the same PR: add it to `CaseClosureProperty`, enforce it in single-case,
 bulk, and automatic sub-case closure, and expose it in the closure requirements
 settings UI, closure dialog, and MCP tools. Cover it with backend, frontend,
 and MCP tests.
@@ -126,8 +129,13 @@ production, so MCP coverage is part of the definition of done.
   easily reversible removals (for example, removing a case tag) may be fine.
   For anything potentially destructive, ask the user and get explicit
   confirmation before adding the tool.
-- If a change genuinely has no MCP surface (UI-only polish, internal
-  refactors), say so explicitly in the PR body instead of skipping silently.
+- This is the default, not an absolute. During planning, tell the user which
+  MCP tools you intend to add or skip and ask for guidance. The user may keep
+  an experimental feature, or part of one, off the MCP server so it stays
+  separate and reversible.
+- If a change has no MCP surface (UI-only polish, internal refactors) or the
+  user chose to leave it out, say so explicitly in the PR body instead of
+  skipping silently.
 
 ### MCP authorization review
 

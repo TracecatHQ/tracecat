@@ -1,0 +1,251 @@
+"""API schemas for agentic case triage.
+
+This file is the contract shared by the engine, the agent tools, the REST
+routes and the frontend. Probabilities are integer basis points (0-10000).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import Field, StringConstraints
+
+from tracecat.cases.enums import CaseSeverity, CaseStatus, CaseVerdict
+from tracecat.core.schemas import Schema
+from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
+from tracecat.triage.enums import (
+    CitationType,
+    EvidenceLevel,
+    HypothesisCardSource,
+    HypothesisKind,
+    HypothesisSource,
+    HypothesisStatus,
+    MitreTactic,
+    ObservationDirection,
+    TriageStatus,
+    TriageTrigger,
+)
+
+type Bps = Annotated[int, Field(ge=0, le=10_000)]
+type MitreTechnique = Annotated[str, StringConstraints(pattern=MITRE_TECHNIQUE_PATTERN)]
+
+
+# === Settings ===
+
+
+class AutoCloseRule(Schema):
+    """Close the case when the engine verdict matches at this confidence or higher."""
+
+    verdict: CaseVerdict
+    min_confidence_bps: Bps
+
+
+class CaseTriageSettingsRead(Schema):
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    require_payload: bool = Field(default=False)
+    retriage_on_payload_change: bool = Field(default=True)
+    severity_priors_bps: dict[CaseSeverity, Bps]
+    """Effective priors: defaults merged with the workspace's overrides."""
+    auto_close_rules: list[AutoCloseRule] = Field(default_factory=list)
+
+
+class CaseTriageSettingsUpdate(Schema):
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    require_payload: bool | None = Field(default=None)
+    retriage_on_payload_change: bool | None = Field(default=None)
+    severity_priors_bps: dict[CaseSeverity, Bps] | None = Field(default=None)
+    auto_close_rules: list[AutoCloseRule] | None = Field(default=None)
+
+
+# === Observations and hypotheses ===
+
+
+class Citation(Schema):
+    type: CitationType
+    ref: str = Field(min_length=1, max_length=2000)
+
+
+class ObservationCreate(Schema):
+    tag: str = Field(min_length=1, max_length=128)
+    summary: str = Field(default="", max_length=2000)
+    mitre_tactic: MitreTactic
+    mitre_technique: MitreTechnique | None = Field(default=None)
+    direction: ObservationDirection
+    level: EvidenceLevel
+    is_smoking_gun: bool = Field(default=False)
+    is_exculpatory: bool = Field(default=False)
+    citation: Citation
+
+
+class ObservationRead(Schema):
+    id: uuid.UUID
+    hypothesis_id: uuid.UUID
+    tag: str
+    summary: str
+    mitre_tactic: MitreTactic
+    mitre_technique: str | None
+    direction: ObservationDirection
+    level: EvidenceLevel
+    is_smoking_gun: bool
+    is_exculpatory: bool
+    citation: Citation
+    cited: bool
+    counted: bool = Field(default=True)
+    """False when the engine dropped it (uncited, duplicate, or not the tactic's strongest)."""
+    created_at: datetime
+
+
+class HypothesisCreate(Schema):
+    """Body for an analyst-written hypothesis. Creating one re-runs triage."""
+
+    title: str = Field(min_length=1, max_length=255)
+    statement: str = Field(default="", max_length=5000)
+    kind: HypothesisKind
+    parent_id: uuid.UUID | None = Field(default=None)
+    card_id: uuid.UUID | None = Field(default=None)
+    mitre_tactic: MitreTactic | None = Field(default=None)
+    mitre_technique: MitreTechnique | None = Field(default=None)
+
+
+class HypothesisRead(Schema):
+    id: uuid.UUID
+    case_id: uuid.UUID
+    parent_id: uuid.UUID | None
+    card_id: uuid.UUID | None
+    depth: int
+    title: str
+    statement: str
+    kind: HypothesisKind
+    status: HypothesisStatus
+    source: HypothesisSource
+    mitre_tactic: MitreTactic | None
+    mitre_technique: str | None
+    entities: list[str]
+    created_by: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+    observations: list[ObservationRead] = Field(default_factory=list)
+
+
+class CaseTriageRead(Schema):
+    case_id: uuid.UUID
+    status: TriageStatus
+    trigger: TriageTrigger
+    run_count: int
+    agent_preset_id: uuid.UUID | None
+    agent_session_id: uuid.UUID | None
+    prior_bps: Bps | None
+    posterior_bps: Bps | None
+    confidence_bps: Bps | None
+    engine_verdict: CaseVerdict | None
+    engine_version: str | None
+    auto_closed: bool
+    error: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    hypotheses: list[HypothesisRead] = Field(default_factory=list)
+
+
+class PastHypothesisRead(Schema):
+    """A hypothesis from another case, returned as a lead, never as evidence."""
+
+    hypothesis: HypothesisRead
+    case_id: uuid.UUID
+    case_short_id: str
+    case_summary: str
+    case_status: CaseStatus
+    case_verdict: CaseVerdict | None
+    analyst_overrode_verdict: bool
+    matched_entities: list[str]
+
+
+# === Known hypothesis cards ===
+
+
+class HypothesisCardCreate(Schema):
+    slug: str = Field(min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=5000)
+    kind: HypothesisKind = Field(default=HypothesisKind.MALICIOUS)
+    mitre_tactic: MitreTactic | None = Field(default=None)
+    mitre_technique: MitreTechnique | None = Field(default=None)
+    log_source: str | None = Field(default=None, max_length=255)
+    false_positives: list[str] = Field(default_factory=list)
+    level: EvidenceLevel = Field(default=EvidenceLevel.MEDIUM)
+    enabled: bool = Field(default=True)
+    reference: str | None = Field(default=None)
+
+
+class HypothesisCardUpdate(Schema):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=5000)
+    kind: HypothesisKind | None = Field(default=None)
+    mitre_tactic: MitreTactic | None = Field(default=None)
+    mitre_technique: MitreTechnique | None = Field(default=None)
+    log_source: str | None = Field(default=None, max_length=255)
+    false_positives: list[str] | None = Field(default=None)
+    level: EvidenceLevel | None = Field(default=None)
+    enabled: bool | None = Field(default=None)
+    reference: str | None = Field(default=None)
+
+
+class HypothesisCardRead(HypothesisCardCreate):
+    id: uuid.UUID
+    source: HypothesisCardSource
+    created_at: datetime
+    updated_at: datetime
+
+
+# === Funnel and evals ===
+
+
+class TriageFunnelRead(Schema):
+    """Counts for the triage funnel on the cases page, over one time range."""
+
+    cases: int
+    verdict_by_agent: int
+    """Cases whose verdict was set by the triage engine."""
+    auto_closed: int
+    needs_review: int
+    """Triaged cases the engine left undecided or suspicious, still open."""
+    overridden: int
+    """Cases where an analyst changed the engine's verdict."""
+
+
+class TriageEvalMetricsRead(Schema):
+    """Agent verdict against the analyst's final verdict.
+
+    Ratios are basis points and null when their denominator is zero. An
+    engine verdict nobody overrode counts as analyst-confirmed only once the
+    case is closed.
+    """
+
+    triaged: int
+    reviewed: int
+    overridden: int
+    accuracy_bps: Bps | None
+    precision_bps: Bps | None
+    recall_bps: Bps | None
+    override_rate_bps: Bps | None
+    auto_close_rate_bps: Bps | None
+    mean_confidence_bps: Bps | None
+
+
+class TriageEvalRowRead(Schema):
+    case_id: uuid.UUID
+    case_short_id: str
+    case_summary: str
+    severity: CaseSeverity
+    case_status: CaseStatus
+    engine_verdict: CaseVerdict | None
+    confidence_bps: Bps | None
+    final_verdict: CaseVerdict | None
+    overridden: bool
+    overridden_by: uuid.UUID | None
+    overridden_at: datetime | None
+    auto_closed: bool
+    hypothesis_count: int
+    observation_count: int
+    completed_at: datetime | None
