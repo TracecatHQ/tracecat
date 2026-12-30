@@ -20,13 +20,13 @@ from tests.database import TEST_DB_CONFIG
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
-from tracecat.cases.attachment_storage import attachment_storage_key
-from tracecat.cases.attachments.schemas import CaseAttachmentCreate
-from tracecat.cases.attachments.service import (
-    CaseAttachmentService,
+from tracecat.cases.attachment_storage import (
+    attachment_storage_key,
     blob_import_lock_key,
     blob_lock_key,
 )
+from tracecat.cases.attachments.schemas import CaseAttachmentCreate
+from tracecat.cases.attachments.service import CaseAttachmentService
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate
 from tracecat.cases.service import CaseEventsService, CasesService
@@ -676,11 +676,7 @@ async def test_delete_keeps_object_another_workspace_uses(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "lock_key", [blob_lock_key, blob_import_lock_key], ids=["upload", "import"]
-)
-async def test_delete_keeps_object_while_same_bytes_write_in_flight(
-    lock_key,
+async def test_delete_keeps_object_while_import_of_same_bytes_in_flight(
     configure_minio_for_attachments,
     test_case: tuple,
     attachments_service: CaseAttachmentService,
@@ -690,19 +686,50 @@ async def test_delete_keeps_object_while_same_bytes_write_in_flight(
     case, _ = test_case
     created = await attachments_service.create_attachment(case, attachment_params)
 
-    # Another transaction holds the lock a write of the same bytes takes.
+    # Another transaction holds the lock an import of the same bytes takes.
     engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
     try:
-        async with AsyncSession(engine) as upload_session:
+        async with AsyncSession(engine) as import_session:
             await pg_advisory_xact_lock_shared(
-                upload_session, lock_key(created.file.sha256)
+                import_session, blob_import_lock_key(created.file.sha256)
             )
             await attachments_service.delete_attachment(case, created.id)
-            await upload_session.rollback()
+            await import_session.rollback()
     finally:
         await engine.dispose()
 
     assert await file_exists(created.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_delete_waits_for_upload_of_same_bytes(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+
+    # Another transaction holds the lock an upload of the same bytes takes.
+    engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as upload_session:
+            await pg_advisory_xact_lock_shared(
+                upload_session, blob_lock_key(created.file.sha256)
+            )
+            delete = asyncio.create_task(
+                attachments_service.delete_attachment(case, created.id)
+            )
+            await asyncio.sleep(0.5)
+            assert not delete.done()
+            await upload_session.rollback()
+            await delete
+    finally:
+        await engine.dispose()
+
+    assert not await file_exists(created.storage_path, minio_bucket)
 
 
 @pytest.mark.anyio

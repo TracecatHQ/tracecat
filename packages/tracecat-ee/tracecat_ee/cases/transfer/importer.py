@@ -29,8 +29,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
-from tracecat.cases.attachment_storage import attachment_storage_key
-from tracecat.cases.attachments.service import blob_import_lock_key
+from tracecat.cases.attachment_storage import (
+    attachment_storage_key,
+    blob_import_lock_key,
+)
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.cases.schemas import CaseFieldCreate
 from tracecat.cases.service import CaseFieldsService

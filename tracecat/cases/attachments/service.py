@@ -15,7 +15,11 @@ from sqlalchemy.orm import selectinload
 
 from tracecat import config
 from tracecat.auth.types import Role
-from tracecat.cases.attachment_storage import attachment_storage_key
+from tracecat.cases.attachment_storage import (
+    attachment_storage_key,
+    blob_import_lock_key,
+    blob_lock_key,
+)
 from tracecat.cases.attachments.schemas import CaseAttachmentCreate
 from tracecat.cases.event_schemas import (
     AttachmentCreatedEvent,
@@ -23,7 +27,7 @@ from tracecat.cases.event_schemas import (
 )
 from tracecat.cases.events import CaseEventsService
 from tracecat.db.locks import (
-    derive_lock_key_from_parts,
+    pg_advisory_xact_lock,
     pg_advisory_xact_lock_shared,
     try_pg_advisory_xact_lock,
 )
@@ -48,18 +52,6 @@ from tracecat.storage.validation import FileSecurityValidator, mime_equivalence_
 IMAGE_PREVIEW_MIME_TYPES = frozenset(
     {"image/png", "image/jpeg", "image/gif", "image/webp"}
 )
-
-
-def blob_lock_key(sha256: str) -> int:
-    """Lock on one stored object: writers hold it shared, deletes exclusive."""
-    return derive_lock_key_from_parts("tracecat.case_attachment.blob", sha256)
-
-
-def blob_import_lock_key(sha256: str) -> int:
-    """Coarse lock for case imports, which hold one per hash prefix until commit."""
-    return derive_lock_key_from_parts(
-        "tracecat.case_attachment.blob_import", sha256[:2]
-    )
 
 
 class CaseAttachmentService(BaseWorkspaceService):
@@ -541,11 +533,11 @@ class CaseAttachmentService(BaseWorkspaceService):
                 "You don't have permission to delete this attachment"
             )
 
+        # Waits for uploads of the same bytes, which may reuse this file.
+        await pg_advisory_xact_lock(self.session, blob_lock_key(attachment.file.sha256))
+        # Read again: a delete that held the lock may have removed it.
+        attachment = await self._require_attachment(case, attachment_id)
         file = attachment.file
-        # Serializes deletes of this file from its different cases.
-        await self.session.execute(
-            select(File.id).where(File.id == file.id).with_for_update(key_share=True)
-        )
         other_cases = await self.session.scalar(
             select(
                 exists().where(
@@ -554,13 +546,10 @@ class CaseAttachmentService(BaseWorkspaceService):
                 )
             )
         )
-        delete_object = False
-        if other_cases or not await self._lock_blob_for_delete(file.sha256):
-            # The file stays for the other cases or the in-flight write.
+        if other_cases:
             await self.session.delete(attachment)
         else:
             file.deleted_at = datetime.now(UTC)
-            delete_object = True
 
         # Record deletion event
         await CaseEventsService(self.session, self.role).create_event(
@@ -575,7 +564,7 @@ class CaseAttachmentService(BaseWorkspaceService):
 
         await self.session.commit()
         # After the commit, so a failed commit never loses the stored file.
-        if delete_object:
+        if not other_cases:
             await self._delete_unused_object(file)
 
     async def _delete_unused_object(self, file: File) -> None:

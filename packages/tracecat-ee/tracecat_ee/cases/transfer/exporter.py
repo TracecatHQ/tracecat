@@ -417,10 +417,14 @@ class CaseExporter(BaseWorkspaceService):
                 continue
             if writer.has_attachment(sha256):
                 continue
+            if (key := keys.get(row["file_id"])) is None:
+                # Deleted after the rows were read.
+                state.missing_attachments += 1
+                continue
             path = writer.attachment_path(sha256)
             try:
                 await blob.download_file_to_path(
-                    key=keys[row["file_id"]],
+                    key=key,
                     bucket=self._bucket,
                     output_path=path,
                     expected_sha256=sha256,
