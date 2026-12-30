@@ -12,13 +12,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ENV_SH_ANSWERS = "y\nlocalhost\nn\nadmin@example.com\n"
 MIGRATION_ANSWERS = "n\ny\n"
 GENERATED_PASSWORD = re.compile(r"[0-9a-f]{64}")
-OTHER_GENERATED_SECRETS = (
-    "TRACECAT__DB_ENCRYPTION_KEY",
-    "TRACECAT__SERVICE_KEY",
-    "TRACECAT__SIGNING_SECRET",
-    "USER_AUTH_SECRET",
-    "TRACECAT__TUNNEL_SERVER_KEY",
-)
 
 
 def run_script(cwd: Path, script: str, answers: str) -> None:
@@ -29,6 +22,7 @@ def run_script(cwd: Path, script: str, answers: str) -> None:
         capture_output=True,
         text=True,
         check=True,
+        timeout=60,
     )
 
 
@@ -45,7 +39,8 @@ def test_env_example_ships_no_minio_root_password() -> None:
 def test_env_sh_generates_a_unique_minio_root_password(install_dir: Path) -> None:
     run_script(install_dir, "env.sh", ENV_SH_ANSWERS)
     first = dotenv_values(install_dir / ".env")["MINIO_ROOT_PASSWORD"]
-    run_script(install_dir, "env.sh", "y\n" + ENV_SH_ANSWERS)
+    # The overwrite prompt reads one character, so its answer has no newline.
+    run_script(install_dir, "env.sh", "y" + ENV_SH_ANSWERS)
     second = dotenv_values(install_dir / ".env")["MINIO_ROOT_PASSWORD"]
 
     assert first and GENERATED_PASSWORD.fullmatch(first)
@@ -71,10 +66,7 @@ def test_env_migration_keeps_an_existing_minio_root_password(
     run_script(install_dir, "env-migration.sh", MIGRATION_ANSWERS)
     after = dotenv_values(env_file)
 
-    password = after["MINIO_ROOT_PASSWORD"]
-    if old_value:
-        assert password == old_value
-    else:
-        assert password and GENERATED_PASSWORD.fullmatch(password)
-    for key in OTHER_GENERATED_SECRETS:
-        assert after[key] == before[key], key
+    # Every value that was set, including the MinIO password, survives as is.
+    assert {k: v for k, v in before.items() if v}.items() <= after.items()
+    if not old_value:
+        assert GENERATED_PASSWORD.fullmatch(after.get("MINIO_ROOT_PASSWORD") or "")

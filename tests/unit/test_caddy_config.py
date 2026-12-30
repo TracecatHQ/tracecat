@@ -108,7 +108,8 @@ def test_storage_route_forwards_only_presigned_object_requests() -> None:
         in matcher
     )
     assert "handle @storage_presigned {" in route
-    assert "respond 404" in route.split("handle @storage_presigned {")[1]
+    # The fallback 404 sits after the presigned handle, not inside it.
+    assert "\t\t}\n\t\trespond 404\n\t}" in route
 
 
 @pytest.mark.parametrize(

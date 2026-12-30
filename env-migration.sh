@@ -74,7 +74,11 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ "$key" == "MINIO_ROOT_PASSWORD" ]]; then
             if [[ -z "$old_value" ]]; then
                 old_value=$(openssl rand -hex 32)
-                echo "Generated a new MINIO_ROOT_PASSWORD."
+                if [[ -n "$old_value" ]]; then
+                    echo "Generated a new MINIO_ROOT_PASSWORD."
+                else
+                    echo "Could not run openssl. Set MINIO_ROOT_PASSWORD in .env with \`openssl rand -hex 32\`."
+                fi
             elif [[ "$old_value" == "password" ]]; then
                 echo "Kept MINIO_ROOT_PASSWORD. To change it (optional): https://docs.tracecat.com/self-hosting/updating#change-the-minio-password"
             fi
