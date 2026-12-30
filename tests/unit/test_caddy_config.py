@@ -90,7 +90,7 @@ def test_api_internal_routes_are_not_exposed_through_caddy() -> None:
 
 
 def test_storage_route_forwards_only_presigned_object_requests() -> None:
-    """The public storage route forwards presigned object GET and PUT only."""
+    """The public storage route forwards presigned object requests only."""
     caddyfile = (REPO_ROOT / "Caddyfile").read_text()
     route = caddyfile.split("handle_path /s3/* {", maxsplit=1)[1].split(
         "handle_path /api* {", maxsplit=1
@@ -99,7 +99,7 @@ def test_storage_route_forwards_only_presigned_object_requests() -> None:
         "\n\t\t}", maxsplit=1
     )[0]
 
-    assert "method GET PUT" in matcher
+    assert "method GET PUT OPTIONS" in matcher
     assert "query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Signature=*" in matcher
     assert "not header Authorization *" in matcher
     assert "path_regexp ^/[^/]+/[^/]" in matcher
