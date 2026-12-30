@@ -3,6 +3,7 @@ import {
   AlignLeft,
   Braces,
   Info,
+  Lightbulb,
   ListChecks,
   ListTree,
   type LucideIcon,
@@ -29,6 +30,7 @@ export const CASE_PANEL_KEYS = [
   "payload",
   "activity",
   "agent-sessions",
+  "hypotheses",
 ] as const
 
 /** One key from {@link CASE_PANEL_KEYS}. */
@@ -57,9 +59,10 @@ export interface CaseActivePanelDefinition<
    * Digit shortcut matching the panel's display position (`0` for the
    * preview-only Properties tab, `1`–`9` for route panels). Never derived
    * from the visible button list, so an entitlement-locked panel never
-   * renumbers the others.
+   * renumbers the others. Hypotheses has none: every digit was already taken
+   * and digits never renumber.
    */
-  shortcut: number
+  shortcut?: number
 }
 
 /** Static definition of one route switcher panel. */
@@ -90,6 +93,7 @@ export const CASE_PANELS: readonly CasePanelDefinition[] = [
     icon: MousePointerClick,
     shortcut: 9,
   },
+  { key: "hypotheses", label: "Hypotheses", icon: Lightbulb },
 ]
 
 /**

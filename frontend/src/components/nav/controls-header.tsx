@@ -33,6 +33,7 @@ import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
 import { AddCaseTag } from "@/components/cases/add-case-tag"
 import { AddCustomField } from "@/components/cases/add-custom-field"
+import { AddHypothesisCard } from "@/components/cases/add-hypothesis-card"
 import {
   PRIORITIES,
   SEVERITIES,
@@ -1925,6 +1926,12 @@ function AgentPresetBreadcrumb({
   )
 }
 
+/** Triage pages under Cases. They autosave, so they carry no sync actions. */
+const CASE_TRIAGE_PAGE_TITLES: Record<string, string | undefined> = {
+  "/cases/triage": "Triage",
+  "/cases/hypotheses": "Known hypotheses",
+}
+
 const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
   "/cases/custom-fields": "Custom fields",
   "/cases/dropdowns": "Dropdowns",
@@ -1987,6 +1994,12 @@ function getPageConfig(
   if (pagePath.startsWith("/approvals")) {
     return {
       title: "Approvals",
+    }
+  }
+
+  if (pagePath.startsWith("/evals")) {
+    return {
+      title: "Evals",
     }
   }
 
@@ -2061,6 +2074,17 @@ function getPageConfig(
   }
 
   if (pagePath.startsWith("/cases")) {
+    const triageSettingsPage = CASE_TRIAGE_PAGE_TITLES[pagePath]
+    if (triageSettingsPage) {
+      return {
+        title: triageSettingsPage,
+        parent: { label: "Cases", href: `${basePath}/cases` },
+        documentTitle: formatDocumentTitle("Cases", triageSettingsPage),
+        actions:
+          pagePath === "/cases/hypotheses" ? <AddHypothesisCard /> : undefined,
+      }
+    }
+
     const caseSettingsPage = CASE_SETTINGS_PAGE_TITLES[pagePath]
     if (caseSettingsPage) {
       return {

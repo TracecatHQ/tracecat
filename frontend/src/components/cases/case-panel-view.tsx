@@ -50,6 +50,7 @@ import {
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
+import { CaseTriageConfidence } from "@/components/cases/case-triage-confidence"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
@@ -313,7 +314,7 @@ export function CasePanelView({
   // side panel (`CaseSidePanel`). Chat artifacts keep it off so a case route
   // and a chat artifact mounted together never switch both on one keypress.
   useDigitShortcuts({
-    count: CASE_PANELS.length,
+    count: CASE_PANELS.filter((panel) => panel.shortcut !== undefined).length,
     includeZero: showPropertiesTab,
     onDigit: handleDigitShortcut,
     enabled: shortcutsEnabled,
@@ -565,7 +566,17 @@ export function CasePanelView({
               onClick={handlePanelFieldRowClick}
             >
               <span className={panelLabelClassName}>Verdict</span>
-              <div className={panelControlClassName}>
+              <div
+                className={cn(
+                  panelControlClassName,
+                  "flex items-center justify-end gap-2"
+                )}
+              >
+                <CaseTriageConfidence
+                  caseId={caseId}
+                  workspaceId={workspaceId}
+                  verdict={caseData.verdict}
+                />
                 <VerdictSelect
                   verdict={caseData.verdict}
                   onValueChange={handleVerdictChange}

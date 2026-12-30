@@ -39,6 +39,10 @@ jest.mock("@/lib/hooks", () => ({
   useBatchUpdateCases: () => ({ batchUpdateCases: jest.fn() }),
   useBatchChangeCaseParent: () => ({ batchChangeCaseParent: jest.fn() }),
 }))
+jest.mock("@/components/cases/triage-funnel", () => ({
+  TriageFunnel: () => null,
+}))
+
 jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: () => ({ hasEntitlement: () => true }),
 }))
