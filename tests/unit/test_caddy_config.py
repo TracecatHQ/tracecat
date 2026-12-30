@@ -92,11 +92,11 @@ def test_api_internal_routes_are_not_exposed_through_caddy() -> None:
 def test_storage_route_forwards_only_presigned_object_requests() -> None:
     """The public storage route forwards presigned object GET and PUT only."""
     caddyfile = (REPO_ROOT / "Caddyfile").read_text()
-    matcher = caddyfile.split("@storage_presigned {", maxsplit=1)[1].split(
-        "\n\t}", maxsplit=1
-    )[0]
     route = caddyfile.split("handle_path /s3/* {", maxsplit=1)[1].split(
         "handle_path /api* {", maxsplit=1
+    )[0]
+    matcher = route.split("@storage_presigned {", maxsplit=1)[1].split(
+        "\n\t\t}", maxsplit=1
     )[0]
 
     assert "method GET PUT" in matcher
