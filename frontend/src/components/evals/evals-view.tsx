@@ -127,6 +127,8 @@ export function EvalsView() {
     ])
   )
   const rows = evalsPage?.items ?? []
+  // The page of rows is capped by the limit; the metrics count every triaged case.
+  const triagedCount = metrics?.triaged ?? rows.length
 
   let content: ReactNode
   if (evalsIsLoading) {
@@ -203,8 +205,8 @@ export function EvalsView() {
         actions={
           <>
             <ListCount
-              count={rows.length}
-              label={rows.length === 1 ? "case" : "cases"}
+              count={triagedCount}
+              label={triagedCount === 1 ? "case" : "cases"}
             />
             <ListPagination
               hasPreviousPage={cursors.length > 1}
