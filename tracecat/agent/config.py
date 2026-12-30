@@ -459,6 +459,14 @@ PROVIDER_CREDENTIAL_CONFIGS = {
                 label="API Key",
                 type="password",
                 description="Your OpenRouter API key from openrouter.ai/keys.",
+                required=False,
+            ),
+            ProviderCredentialField(
+                key="OPENROUTER_FEDERATION_POLICY_ID",
+                label="Federation Policy ID",
+                type="text",
+                description="OpenRouter workload identity policy that trusts the Tracecat issuer.",
+                required=False,
             ),
             ProviderCredentialField(
                 key="OPENROUTER_BASE_URL",
@@ -620,6 +628,13 @@ PROVIDER_KEY_CHECKS: dict[str, ProviderKeyCheck] = {
         official_hosts=frozenset(
             {"api.mistral.ai", "api.eu.mistral.ai", "api.us.mistral.ai"}
         ),
+    ),
+    # GET /models is public, so this pins federated base URLs but never rejects a key.
+    "openrouter": ProviderKeyCheck(
+        api_key_field="OPENROUTER_API_KEY",
+        base_url_field="OPENROUTER_BASE_URL",
+        models_base_url=OPENROUTER_DEFAULT_BASE_URL,
+        official_hosts=frozenset({"openrouter.ai"}),
     ),
 }
 

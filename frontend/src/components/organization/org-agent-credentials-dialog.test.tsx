@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { WorkloadIdentitySetupRead } from "@/client"
 import { AgentCredentialsForm } from "@/components/organization/org-agent-credentials-dialog"
 
 const mockCreateProviderCredentials = jest.fn()
@@ -87,15 +88,16 @@ const OPENAI_PROVIDER_CONFIG = {
   ],
 }
 
-const WORKLOAD_IDENTITY_SETUP = {
+const WORKLOAD_IDENTITY_SETUP: WorkloadIdentitySetupRead = {
   issuer_url: "https://api.example.com/oauth/workload-identity",
   subject: "organization:00000000-0000-4000-8000-000000000001",
   audience: "https://api.openai.com/v1",
   jwks_keys: [{ kty: "EC", crv: "P-256", kid: "kid-1" }],
-  jwks_paste_format: "document" as const,
+  jwks_paste_format: "document",
   registration_hint:
     "In your OpenAI organization settings, add an identity provider for this issuer.",
 }
+let mockWorkloadIdentitySetup = WORKLOAD_IDENTITY_SETUP
 
 jest.mock("@/lib/hooks", () => ({
   useProviderCredentialConfig: () => ({
@@ -104,7 +106,7 @@ jest.mock("@/lib/hooks", () => ({
     providerConfigError: null,
   }),
   useProviderWorkloadIdentitySetup: () => ({
-    workloadIdentitySetup: WORKLOAD_IDENTITY_SETUP,
+    workloadIdentitySetup: mockWorkloadIdentitySetup,
     workloadIdentitySetupLoading: false,
     workloadIdentitySetupError: null,
   }),
@@ -124,6 +126,42 @@ describe("AgentCredentialsForm workload identity", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockInvalidateQueries.mockResolvedValue(undefined)
+    mockWorkloadIdentitySetup = WORKLOAD_IDENTITY_SETUP
+  })
+
+  it("offers the JWKS paste fallback only when the provider accepts pasted keys", () => {
+    const { unmount } = render(
+      <AgentCredentialsForm
+        layout="inline"
+        provider="openai"
+        providerConfigured={false}
+        onSuccess={jest.fn()}
+      />
+    )
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to Workload identity" })
+    )
+    expect(
+      screen.getByRole("button", { name: "Copy JWKS" })
+    ).toBeInTheDocument()
+    unmount()
+
+    mockWorkloadIdentitySetup = {
+      ...WORKLOAD_IDENTITY_SETUP,
+      jwks_paste_format: null,
+    }
+    render(
+      <AgentCredentialsForm
+        layout="inline"
+        provider="openai"
+        providerConfigured={false}
+        onSuccess={jest.fn()}
+      />
+    )
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to Workload identity" })
+    )
+    expect(screen.queryByRole("button", { name: "Copy JWKS" })).toBeNull()
   })
 
   it("switches to workload identity in inline layout and submits auth_method", async () => {

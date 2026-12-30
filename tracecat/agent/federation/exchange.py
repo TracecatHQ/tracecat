@@ -15,6 +15,7 @@ from tracecat.agent.federation.types import (
     AzureFederation,
     ExchangedToken,
     OpenAIFederation,
+    OpenRouterFederation,
 )
 from tracecat.network import DisallowedUrlError
 from tracecat.outbound import create_outbound_http_client
@@ -23,6 +24,8 @@ OPENAI_TOKEN_URL = "https://auth.openai.com/oauth/token"
 OPENAI_AUDIENCE = "https://api.openai.com/v1"
 ANTHROPIC_TOKEN_URL = "https://api.anthropic.com/v1/oauth/token"
 ANTHROPIC_AUDIENCE = "https://api.anthropic.com"
+OPENROUTER_TOKEN_URL = "https://openrouter.ai/api/v1/oauth/token"
+OPENROUTER_AUDIENCE = "https://openrouter.ai"
 AZURE_AUDIENCE = "api://AzureADTokenExchange"
 _AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _EXCHANGE_TIMEOUT_SECONDS = 10.0
@@ -58,6 +61,25 @@ async def exchange_anthropic(
         payload["workspace_id"] = settings.workspace_id
     return await _post_exchange(
         provider="Anthropic", url=ANTHROPIC_TOKEN_URL, payload=payload
+    )
+
+
+async def exchange_openrouter(
+    settings: OpenRouterFederation, assertion: str
+) -> ExchangedToken:
+    """Exchange an assertion for an OpenRouter inference token (RFC 8693)."""
+    return await _post_exchange(
+        provider="OpenRouter",
+        url=OPENROUTER_TOKEN_URL,
+        payload={
+            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+            "subject_token": assertion,
+            "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+            "federation_policy_id": settings.federation_policy_id,
+            # A policy acting as a management key fails here, not on inference.
+            "scope": "inference",
+        },
+        form_encoded=True,
     )
 
 
@@ -106,13 +128,17 @@ def _parse_expires_in(raw: object) -> int | None:
 
 
 async def _post_exchange(
-    *, provider: str, url: str, payload: dict[str, str]
+    *, provider: str, url: str, payload: dict[str, str], form_encoded: bool = False
 ) -> ExchangedToken:
     try:
         async with create_outbound_http_client(
             origin_url=url, timeout=_EXCHANGE_TIMEOUT_SECONDS
         ) as client:
-            response = await client.post(url, json=payload)
+            response = await (
+                client.post(url, data=payload)
+                if form_encoded
+                else client.post(url, json=payload)
+            )
     except httpx.HTTPError as exc:
         raise ProviderTokenExchangeError(
             provider,
