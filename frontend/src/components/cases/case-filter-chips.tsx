@@ -201,9 +201,12 @@ function FilterOptionList({
   emptyMessage?: string
 }) {
   const selected = new Set(value)
+  const hasSearch = options.length >= SEARCH_MIN_OPTIONS
   return (
-    <Command>
-      {options.length >= SEARCH_MIN_OPTIONS && (
+    // Without a search input the list itself takes focus, so arrow keys and
+    // Enter reach it.
+    <Command tabIndex={hasSearch ? -1 : 0} className="outline-none">
+      {hasSearch && (
         <CommandInput
           autoFocus
           placeholder={`${label}...`}

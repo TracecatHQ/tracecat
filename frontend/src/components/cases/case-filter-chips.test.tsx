@@ -88,6 +88,28 @@ describe("CaseMultiFilterChip", () => {
     expect(screen.getByRole("button", { name: "Tags" })).toBeInTheDocument()
   })
 
+  it("selects from a short list with the keyboard", async () => {
+    const onChange = jest.fn()
+    render(
+      <CaseMultiFilterChip
+        pinned
+        label="Tags"
+        noun="tags"
+        icon={null}
+        options={TAG_OPTIONS}
+        value={[]}
+        onChange={onChange}
+        mode="include"
+        onModeChange={jest.fn()}
+      />
+    )
+
+    await userEvent.tab()
+    await userEvent.keyboard("{Enter}")
+    await userEvent.keyboard("{ArrowDown}{Enter}")
+    expect(onChange).toHaveBeenCalledWith(["malware"])
+  })
+
   it("counts values that no longer have an option", () => {
     render(
       <CaseMultiFilterChip
