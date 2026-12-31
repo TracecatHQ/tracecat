@@ -479,7 +479,7 @@ def test_estimate_prices_each_token_at_its_dearest_rate() -> None:
         # Ollama's -1 lifts the limit, so the model's own maximum counts.
         ({"max_tokens": 1, "num_predict": -1}, 500),
         ({"max_tokens": float("inf")}, 500),
-        ({"max_tokens": 10**400, "n": 10**400}, (2**31 - 1) ** 2),
+        ({"max_tokens": 10**400, "n": 10**400}, 2**31 - 1),
     ],
 )
 def test_estimate_treats_unbounded_or_huge_limits_safely(
@@ -506,6 +506,7 @@ async def test_estimate_holds_every_completion_the_provider_bills(
         {"max_completion_tokens": 100.0, "candidateCount": 3},
         {"max_tokens": 1, "maxOutputTokens": 100, "n": 3},
         {"max_tokens": 1, "maxTokens": 100, "n": 3},
+        {"max_tokens": 100, "n": 3, "candidate_count": 0},
     ):
         hold = await _hold(tenant, request)
         assert hold is not None

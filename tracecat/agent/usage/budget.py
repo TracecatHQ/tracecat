@@ -71,7 +71,7 @@ _MAX_OUTPUT_KEYS = (
     "maxTokens",
     "num_predict",
 )
-# Keeps limit × count inside Postgres bigint; providers cap far below this.
+# Keeps summed holds inside Postgres bigint; providers cap far below this.
 _MAX_REQUEST_INT = 2**31 - 1
 # The provider bills every generated completion; best_of is at least n.
 _COMPLETION_COUNT_KEYS = ("best_of", "n", "candidate_count", "candidateCount")
@@ -117,23 +117,20 @@ class _Verdict(StrEnum):
     REFUSE = "refuse"
 
 
-def _request_int(data: Mapping[str, Any] | None, keys: tuple[str, ...]) -> int | None:
-    """The largest number a request body sets under ``keys``; None if unset or unbounded.
-
-    Providers differ in which key they honour; a non-positive one (Ollama's -1) is no limit.
-    """
-    values = [
+def _request_numbers(
+    data: Mapping[str, Any] | None, keys: tuple[str, ...]
+) -> list[float]:
+    """The numbers a request body sets under ``keys``."""
+    return [
         value
         for key in keys
         if isinstance(value := (data or {}).get(key), int | float)
         and not isinstance(value, bool)
     ]
-    if not values or any(
-        value <= 0 or not (isinstance(value, int) or math.isfinite(value))
-        for value in values
-    ):
-        return None
-    return min(math.ceil(max(values)), _MAX_REQUEST_INT)
+
+
+def _is_bounded(value: float) -> bool:
+    return value > 0 and (isinstance(value, int) or math.isfinite(value))
 
 
 def estimate_llm_call(
@@ -147,11 +144,16 @@ def estimate_llm_call(
     input_tokens = math.ceil(input_bytes / _BYTES_PER_TOKEN)
     if facts.max_input_tokens is not None:
         input_tokens = min(input_tokens, facts.max_input_tokens)
-    output_tokens = (
-        _request_int(request, _MAX_OUTPUT_KEYS)
-        or facts.max_output_tokens
-        or _UNKNOWN_MAX_OUTPUT_TOKENS
-    ) * (_request_int(request, _COMPLETION_COUNT_KEYS) or 1)
+    # Providers differ in which key they honour, so the largest counts; a
+    # non-positive or infinite limit (Ollama's -1) lifts it to the model's maximum.
+    limits = _request_numbers(request, _MAX_OUTPUT_KEYS)
+    limit = (max(limits) if limits and all(map(_is_bounded, limits)) else 0) or (
+        facts.max_output_tokens or _UNKNOWN_MAX_OUTPUT_TOKENS
+    )
+    counts = filter(_is_bounded, _request_numbers(request, _COMPLETION_COUNT_KEYS))
+    output_tokens = min(
+        math.ceil(limit) * math.ceil(max(counts, default=1)), _MAX_REQUEST_INT
+    )
     rates = facts.price_rates if priced else None
     # Each token may bill at its dearest rate: a cache read or write, or reasoning.
     worst_cases = [
