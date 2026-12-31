@@ -111,11 +111,35 @@ export function PageFilterBar({
   )
 }
 
+/** Props for {@link ListSelectionCheckbox}. */
+export interface ListSelectionCheckboxProps
+  extends ComponentProps<typeof Checkbox> {
+  /** Hide the checkbox until its row (`group/item` or `group/row`) is hovered, focused, or checked. */
+  showOnHover?: boolean
+}
+
 /** Aligns a list checkbox with the search icon and leaves room for row content. */
-export function ListSelectionCheckbox(props: ComponentProps<typeof Checkbox>) {
+export function ListSelectionCheckbox({
+  showOnHover = false,
+  className,
+  ...props
+}: ListSelectionCheckboxProps) {
+  const isSelected = props.checked === true || props.checked === "indeterminate"
+
   return (
     <span className="flex h-6 w-7 shrink-0 items-center justify-center">
-      {props?.["aria-label"] && <Checkbox {...props} />}
+      {props?.["aria-label"] && (
+        <Checkbox
+          {...props}
+          className={cn(
+            "border-muted-foreground/40 bg-transparent transition-colors",
+            showOnHover &&
+              !isSelected &&
+              "opacity-0 group-hover/item:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100",
+            className
+          )}
+        />
+      )}
     </span>
   )
 }

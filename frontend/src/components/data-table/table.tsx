@@ -509,7 +509,7 @@ function SortableDataTableRow<TData>({
           data-state={row.getIsSelected() && "selected"}
           onClick={!href ? onClickRow?.(row) : undefined}
           className={cn(
-            "h-11 border-border/50",
+            "group/item h-11 border-border/50",
             (href || onClickRow) && "cursor-pointer",
             isDragging && "relative z-10 bg-muted/60 opacity-80"
           )}
@@ -696,7 +696,7 @@ function TableContents<TData>({
               data-state={row.getIsSelected() && "selected"}
               onClick={!href ? onClickRow?.(row) : undefined}
               className={cn(
-                "h-11 border-border/50",
+                "group/item h-11 border-border/50",
                 (href || onClickRow) && "cursor-pointer"
               )}
             >

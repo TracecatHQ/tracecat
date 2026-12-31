@@ -207,6 +207,11 @@ export function PlatformRegistryVersionsTable() {
                 checked={row.getIsSelected()}
                 onCheckedChange={(value) => row.toggleSelected(!!value)}
                 onClick={(event) => event.stopPropagation()}
+                className={
+                  row.getIsSelected()
+                    ? "border-muted-foreground/40 bg-transparent transition-colors"
+                    : "border-muted-foreground/40 bg-transparent opacity-0 transition-colors group-hover/item:opacity-100 focus-visible:opacity-100"
+                }
               />
             ),
             enableSorting: false,

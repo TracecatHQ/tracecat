@@ -78,11 +78,12 @@ async def test_default_settings_preserve_concurrent_insert() -> None:
                     await writer.commit()
 
             settings = list(await service.list_org_settings())
-            expected = {
-                key: to_jsonable_python(value)
-                for group in service.groups
-                for key, value in group()
-            }
+            expected: dict[str, Any] = {}
+            for group in service.groups:
+                persisted_keys = group.keys()
+                for key, value in group():
+                    if key in persisted_keys:
+                        expected[key] = to_jsonable_python(value)
             expected["agent_default_model"] = "configured-model"
             assert {row.key: service.get_value(row) for row in settings} == expected
             assert {row.key for row in settings if row.is_encrypted} == (

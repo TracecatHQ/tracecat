@@ -6,6 +6,7 @@ import {
   BriefcaseIcon,
   CalendarIcon,
   Check,
+  ChevronDownIcon,
   ListFilterIcon,
   MoonIcon,
   PlusIcon,
@@ -37,6 +38,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
@@ -199,9 +201,12 @@ function FilterOptionList({
   emptyMessage?: string
 }) {
   const selected = new Set(value)
+  const hasSearch = options.length >= SEARCH_MIN_OPTIONS
   return (
-    <Command>
-      {options.length >= SEARCH_MIN_OPTIONS && (
+    // Without a search input the list itself takes focus, so arrow keys and
+    // Enter reach it.
+    <Command tabIndex={hasSearch ? -1 : 0} className="outline-none">
+      {hasSearch && (
         <CommandInput
           autoFocus
           placeholder={`${label}...`}
@@ -403,9 +408,14 @@ interface CaseMultiFilterChipProps {
   onModeChange: (mode: FilterMode) => void
   allowExclude?: boolean
   emptyMessage?: string
+  /** Keep the filter in the bar as a dropdown when no value is chosen. */
+  pinned?: boolean
 }
 
-/** An applied multi-value filter, such as status or tags. */
+/**
+ * A multi-value filter, such as status or tags. With `pinned` it stays in the
+ * bar as a plain dropdown until a value is chosen.
+ */
 export function CaseMultiFilterChip({
   label,
   icon,
@@ -417,6 +427,7 @@ export function CaseMultiFilterChip({
   onModeChange,
   allowExclude = true,
   emptyMessage,
+  pinned = false,
 }: CaseMultiFilterChipProps) {
   const [open, setOpen] = useState(false)
   const selected = useMemo(
@@ -501,14 +512,28 @@ export function CaseMultiFilterChip({
     )
   }
 
-  return (
-    <FilterChipFrame
-      icon={icon}
-      label={label}
-      operator={operator}
-      onRemove={() => onChange([])}
-    >
-      <Popover open={open} onOpenChange={setOpen}>
+  let chip: ReactNode
+  if (pinned && count === 0) {
+    chip = (
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex h-6 items-center gap-1.5 rounded-md border border-input px-2 text-xs font-medium transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          {icon}
+          {label}
+          <ChevronDownIcon className="size-3 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+    )
+  } else {
+    chip = (
+      <FilterChipFrame
+        icon={icon}
+        label={label}
+        operator={operator}
+        onRemove={() => onChange([])}
+      >
         <PopoverTrigger asChild>
           <button
             type="button"
@@ -518,17 +543,29 @@ export function CaseMultiFilterChip({
             {summary}
           </button>
         </PopoverTrigger>
-        <PopoverContent className="w-56 p-0 shadow-sm" align="start">
-          <FilterOptionList
-            label={label}
-            options={options}
-            value={value}
-            onChange={onChange}
-            emptyMessage={emptyMessage}
-          />
-        </PopoverContent>
-      </Popover>
-    </FilterChipFrame>
+      </FilterChipFrame>
+    )
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      {/* Anchor to the whole chip so the open list stays put when the first
+          choice turns the dropdown into a chip. */}
+      {pinned ? (
+        <PopoverAnchor className="min-w-0 max-w-full">{chip}</PopoverAnchor>
+      ) : (
+        chip
+      )}
+      <PopoverContent className="w-56 p-0 shadow-sm" align="start">
+        <FilterOptionList
+          label={label}
+          options={options}
+          value={value}
+          onChange={onChange}
+          emptyMessage={emptyMessage}
+        />
+      </PopoverContent>
+    </Popover>
   )
 }
 

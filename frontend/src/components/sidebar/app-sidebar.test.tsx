@@ -402,7 +402,7 @@ describe("AppSidebar rail and panel", () => {
     expect(screen.queryByRole("link", { name: "Organizations" })).toBeNull()
   })
 
-  it("places Response in Automate under Actions instead of Cases", () => {
+  it("places Response in Automate instead of Cases", () => {
     scopes["workflow:read"] = true
     scopes["org:registry:read"] = true
     scopes["case:read"] = true
@@ -416,12 +416,32 @@ describe("AppSidebar rail and panel", () => {
     const labels = Array.from(automatePanel?.querySelectorAll("a") ?? []).map(
       (link) => link.textContent
     )
-    expect(labels).toEqual(["Workflows", "Triggers", "Actions", "Response"])
+    expect(labels).toEqual(["Workflows", "Triggers", "Response"])
     expect(screen.getByRole("link", { name: "Response" })).toHaveAttribute(
       "href",
       "/workspaces/workspace-1/response-actions"
     )
     expect(screen.getByRole("link", { name: "Response" })).toHaveAttribute(
+      "data-active",
+      "true"
+    )
+  })
+
+  it("places Actions in Configure under Integrations", () => {
+    scopes["org:registry:read"] = true
+    scopes["integration:read"] = true
+    pathname = "/workspaces/workspace-1/actions"
+
+    renderSidebar()
+
+    const configurePanel = screen.getByRole("heading", {
+      name: "Configure",
+    }).parentElement?.parentElement
+    const labels = Array.from(configurePanel?.querySelectorAll("a") ?? []).map(
+      (link) => link.textContent
+    )
+    expect(labels).toEqual(["Integrations", "Actions"])
+    expect(screen.getByRole("link", { name: "Actions" })).toHaveAttribute(
       "data-active",
       "true"
     )
@@ -515,10 +535,10 @@ describe("AppSidebar rail and panel", () => {
     expect(labels).toEqual([
       "Organization",
       "Access",
+      "Agent",
       "General",
       "Security",
       "Custom registry",
-      "Agent",
     ])
     expect(screen.getByRole("link", { name: "Repository" })).toHaveAttribute(
       "href",

@@ -24,11 +24,7 @@ import type {
   ResponseActionSortBy,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import {
-  CaseAddFilterMenu,
-  type CaseFilterProperty,
-  CaseMultiFilterChip,
-} from "@/components/cases/case-filter-chips"
+import { CaseMultiFilterChip } from "@/components/cases/case-filter-chips"
 import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import {
@@ -218,35 +214,6 @@ export function ResponseActionsDashboard() {
     setRevertibleFilter("all")
   }
 
-  const filterProperties: CaseFilterProperty[] = [
-    {
-      kind: "multi",
-      key: "kind",
-      label: "Type",
-      icon: <ShapesIcon className={FILTER_ICON_CLASS} />,
-      options: KIND_OPTIONS,
-      value: kindValue,
-      onChange: setKind,
-    },
-    {
-      kind: "multi",
-      key: "defend-tactic",
-      label: "D3FEND tactic",
-      icon: <ShieldIcon className={FILTER_ICON_CLASS} />,
-      options: TACTIC_OPTIONS,
-      value: tacticValue,
-      onChange: setTactic,
-    },
-    {
-      kind: "multi",
-      key: "revertible",
-      label: "Revertible",
-      icon: <Undo2Icon className={FILTER_ICON_CLASS} />,
-      options: REVERTIBLE_OPTIONS,
-      value: revertibleValue,
-      onChange: setRevertible,
-    },
-  ]
   const hasFilterChips =
     kindValue.length > 0 || tacticValue.length > 0 || revertibleValue.length > 0
 
@@ -359,48 +326,41 @@ export function ResponseActionsDashboard() {
       >
         <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <legend className="sr-only">Response action filters</legend>
-          {kindValue.length > 0 && (
-            <CaseMultiFilterChip
-              label="Type"
-              icon={<ShapesIcon className={FILTER_ICON_CLASS} />}
-              noun="types"
-              options={KIND_OPTIONS}
-              value={kindValue}
-              onChange={setKind}
-              mode="include"
-              onModeChange={noMode}
-              allowExclude={false}
-            />
-          )}
-          {tacticValue.length > 0 && (
-            <CaseMultiFilterChip
-              label="D3FEND tactic"
-              icon={<ShieldIcon className={FILTER_ICON_CLASS} />}
-              noun="tactics"
-              options={TACTIC_OPTIONS}
-              value={tacticValue}
-              onChange={setTactic}
-              mode="include"
-              onModeChange={noMode}
-              allowExclude={false}
-            />
-          )}
-          {revertibleValue.length > 0 && (
-            <CaseMultiFilterChip
-              label="Revertible"
-              icon={<Undo2Icon className={FILTER_ICON_CLASS} />}
-              noun="options"
-              options={REVERTIBLE_OPTIONS}
-              value={revertibleValue}
-              onChange={setRevertible}
-              mode="include"
-              onModeChange={noMode}
-              allowExclude={false}
-            />
-          )}
-          <CaseAddFilterMenu
-            properties={filterProperties}
-            showLabel={!hasFilterChips}
+          <CaseMultiFilterChip
+            pinned
+            label="Type"
+            icon={<ShapesIcon className={FILTER_ICON_CLASS} />}
+            noun="types"
+            options={KIND_OPTIONS}
+            value={kindValue}
+            onChange={setKind}
+            mode="include"
+            onModeChange={noMode}
+            allowExclude={false}
+          />
+          <CaseMultiFilterChip
+            pinned
+            label="D3FEND tactic"
+            icon={<ShieldIcon className={FILTER_ICON_CLASS} />}
+            noun="tactics"
+            options={TACTIC_OPTIONS}
+            value={tacticValue}
+            onChange={setTactic}
+            mode="include"
+            onModeChange={noMode}
+            allowExclude={false}
+          />
+          <CaseMultiFilterChip
+            pinned
+            label="Revertible"
+            icon={<Undo2Icon className={FILTER_ICON_CLASS} />}
+            noun="options"
+            options={REVERTIBLE_OPTIONS}
+            value={revertibleValue}
+            onChange={setRevertible}
+            mode="include"
+            onModeChange={noMode}
+            allowExclude={false}
           />
         </fieldset>
       </PageFilterBar>

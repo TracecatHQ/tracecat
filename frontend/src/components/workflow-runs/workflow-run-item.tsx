@@ -308,11 +308,8 @@ export function WorkflowRunItem({
         )}
         <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center">
           <ListSelectionCheckbox
-            className={cn(
-              "pointer-events-auto",
-              !checked &&
-                "opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100"
-            )}
+            showOnHover
+            className="pointer-events-auto"
             checked={checked}
             onCheckedChange={(next) => onCheckedChange(next === true)}
             aria-label={`Select run ${run.id}`}

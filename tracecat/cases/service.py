@@ -767,6 +767,9 @@ class CasesService(BaseWorkspaceService):
     ) -> Case:
         """Create a case, its tags, and its ``CASE_CREATED`` event in one commit.
 
+        If ``params.assignee_id`` cannot be assigned in this workspace, logs a
+        warning and creates the case unassigned instead of failing creation.
+
         Args:
             params: The case to create.
             tags: Tag IDs, refs, or names to add to the case. They commit with the
@@ -779,9 +782,20 @@ class CasesService(BaseWorkspaceService):
                 false. No case is created.
         """
         try:
-            await _validate_case_assignee(
-                self.session, params.assignee_id, workspace_id=self.workspace_id
-            )
+            assignee_id = params.assignee_id
+            if assignee_id is not None:
+                try:
+                    await _validate_case_assignee(
+                        self.session, assignee_id, workspace_id=self.workspace_id
+                    )
+                except TracecatValidationError:
+                    self.logger.warning(
+                        "Requested case assignee cannot be assigned in workspace; "
+                        "creating case unassigned",
+                        requested_assignee_id=str(assignee_id),
+                        workspace_id=str(self.workspace_id),
+                    )
+                    assignee_id = None
             # Ensure the workspace-scoped `case_fields` schema/table exists before we
             # take locks on the `case` table (e.g. via INSERT/UPDATE). This avoids
             # deadlocks under concurrency when schema initialization requires a
@@ -811,7 +825,7 @@ class CasesService(BaseWorkspaceService):
                 severity=params.severity,
                 verdict=params.verdict,
                 status=params.status,
-                assignee_id=params.assignee_id,
+                assignee_id=assignee_id,
                 payload=params.payload,
                 parent_id=parent.id if parent is not None else None,
                 created_at=now,

@@ -4856,9 +4856,9 @@ async def test_get_secret_metadata_audits_the_read(
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("resolved_workspace")
 async def test_create_case_passes_tags_into_the_create(monkeypatch):
     """Tags go into the case's own create so they commit with it."""
+    _scoped_workspace(monkeypatch, "case:create")
     captured: dict[str, Any] = {}
     case_id = uuid.uuid4()
 
@@ -4866,7 +4866,7 @@ async def test_create_case_passes_tags_into_the_create(monkeypatch):
         captured["summary"] = params.summary
         captured["tags"] = tags
         captured["create_missing_tags"] = create_missing_tags
-        return SimpleNamespace(id=case_id, short_id="CASE-0001")
+        return SimpleNamespace(id=case_id, short_id="CASE-0001", assignee_id=None)
 
     case_service = SimpleNamespace(create_case=_create_case)
     monkeypatch.setattr(
@@ -4895,6 +4895,78 @@ async def test_create_case_passes_tags_into_the_create(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_create_case_reports_unassignable_assignee(monkeypatch):
+    """MCP create_case signals when an unassignable assignee was dropped."""
+    _scoped_workspace(monkeypatch, "case:create")
+    assigned_id = uuid.uuid4()
+    requested_invalid_id = uuid.uuid4()
+
+    async def _create_case(params, *, tags, create_missing_tags):
+        kept = assigned_id if params.assignee_id == assigned_id else None
+        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0002", assignee_id=kept)
+
+    case_service = SimpleNamespace(create_case=_create_case)
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(case_service)),
+    )
+
+    assigned = await _tool(mcp_server.create_case)(
+        workspace_id=str(uuid.uuid4()),
+        summary="Assigned",
+        description="Assigned case",
+        status="new",
+        priority="medium",
+        severity="low",
+        assignee_id=str(assigned_id),
+    )
+    assert _payload(assigned)["message"] == "Case created successfully"
+    assert _payload(assigned)["assignee_id"] == str(assigned_id)
+
+    dropped = await _tool(mcp_server.create_case)(
+        workspace_id=str(uuid.uuid4()),
+        summary="Unassigned fallback",
+        description="Assignee could not be assigned",
+        status="new",
+        priority="medium",
+        severity="low",
+        assignee_id=str(requested_invalid_id),
+    )
+    assert _payload(dropped)["message"] == "Case created, but couldn't be assigned"
+    assert _payload(dropped)["assignee_id"] is None
+
+    # Viewer lacks case:create and must be refused before any service call runs.
+    called = False
+
+    async def _unexpected_create(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("service should not run")
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(create_case=_unexpected_create)
+            )
+        ),
+    )
+    viewer_workspace_id = _scoped_workspace(monkeypatch, "case:read")
+    with pytest.raises(ToolError, match="Missing required scope"):
+        await _tool(mcp_server.create_case)(
+            workspace_id=str(viewer_workspace_id),
+            summary="Denied",
+            description="Viewer cannot create",
+            status="new",
+            priority="medium",
+            severity="low",
+        )
+    assert not called
+
+
+@pytest.mark.anyio
 async def test_create_case_rejects_retired_case_type() -> None:
     with pytest.raises(MCPError, match="Unexpected keyword argument"):
         await mcp_server.mcp.call_tool(
@@ -4912,13 +4984,13 @@ async def test_create_case_rejects_retired_case_type() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("resolved_workspace")
 async def test_create_case_passes_verdict(monkeypatch):
+    _scoped_workspace(monkeypatch, "case:create")
     captured: dict[str, Any] = {}
 
     async def _create_case(params, *, tags, create_missing_tags):
         captured["verdict"] = params.verdict
-        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001")
+        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001", assignee_id=None)
 
     case_service = SimpleNamespace(create_case=_create_case)
     monkeypatch.setattr(
@@ -7249,13 +7321,13 @@ async def test_case_tools_are_annotated_and_list_backend_enum_values() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("resolved_workspace")
 async def test_create_case_forwards_dropdown_selections(monkeypatch):
+    _scoped_workspace(monkeypatch, "case:create")
     captured: dict[str, Any] = {}
 
     async def _create_case(params, *, tags, create_missing_tags):
         captured["dropdown_values"] = params.dropdown_values
-        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001")
+        return SimpleNamespace(id=uuid.uuid4(), short_id="CASE-0001", assignee_id=None)
 
     monkeypatch.setattr(
         mcp_server,

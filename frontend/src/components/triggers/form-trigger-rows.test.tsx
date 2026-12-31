@@ -191,7 +191,7 @@ describe("Forms in the Triggers tab", () => {
     expect(formsListForms).not.toHaveBeenCalled()
   })
 
-  it("filters forms in the browser when the Kind filter selects forms", async () => {
+  it("gives forms a tab, filtered in the browser", async () => {
     const user = userEvent.setup()
     searchParams = new URLSearchParams("kind=form")
     const offline = {
@@ -211,14 +211,14 @@ describe("Forms in the Triggers tab", () => {
 
     renderWithClient(<WorkspaceTriggers />)
 
-    expect(
-      await screen.findByRole("button", { name: "Kind values" })
-    ).toHaveTextContent("Form")
-    await screen.findByRole("link", { name: /Report phishing/ })
+    expect(await screen.findByRole("tab", { name: /Form/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
     expect(
       screen.getByRole("link", { name: /Report phishing/ })
     ).toBeInTheDocument()
-    // The schedule does not match the form filter.
+    // Forms only: the schedule is on its own tab and on All.
     expect(screen.queryByRole("link", { name: /Nightly report/ })).toBeNull()
 
     await user.type(
@@ -231,16 +231,15 @@ describe("Forms in the Triggers tab", () => {
     await waitFor(() =>
       expect(screen.queryByRole("link", { name: /Report phishing/ })).toBeNull()
     )
-    await user.click(screen.getByRole("button", { name: "Add filter" }))
-    await user.click(await screen.findByRole("option", { name: "Status" }))
-    await user.click(await screen.findByRole("option", { name: "Online" }))
+    await user.click(screen.getByRole("button", { name: "Status" }))
+    await user.click(await screen.findByText("Online"))
     expect(await screen.findByText("No triggers found")).toBeInTheDocument()
   })
 
-  it("says no forms match under the Form filter, whatever the trigger list holds", async () => {
+  it("says no forms match on the Form tab, whatever the trigger list holds", async () => {
     const user = userEvent.setup()
     searchParams = new URLSearchParams("kind=form")
-    // More trigger pages, and a failed one: neither belongs to the Form filter.
+    // More trigger pages, and a failed one: neither belongs to the Form tab.
     jest.mocked(triggersListTriggers).mockResolvedValue({
       items: [SCHEDULE],
       has_more: true,
@@ -275,9 +274,10 @@ describe("Forms in the Triggers tab", () => {
     renderWithClient(<WorkspaceTriggers />)
 
     expect(await screen.findByText("Couldn't load forms.")).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Kind values" })
-    ).toHaveTextContent("Form")
+    expect(screen.getByRole("tab", { name: "Form" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
     expect(screen.queryByRole("link", { name: /Nightly report/ })).toBeNull()
   })
 

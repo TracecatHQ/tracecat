@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useState } from "react"
 import {
   CaseAddFilterMenu,
   type CaseFilterProperty,
@@ -54,6 +55,59 @@ describe("CaseMultiFilterChip", () => {
       screen.getByRole("button", { name: "Remove tags filter" })
     )
     expect(onChange).toHaveBeenCalledWith([])
+  })
+
+  it("stays in the bar as an open dropdown while pinned values change", async () => {
+    function PinnedFilter() {
+      const [value, setValue] = useState<string[]>([])
+      return (
+        <CaseMultiFilterChip
+          pinned
+          label="Tags"
+          noun="tags"
+          icon={null}
+          options={TAG_OPTIONS}
+          value={value}
+          onChange={setValue}
+          mode="include"
+          onModeChange={jest.fn()}
+        />
+      )
+    }
+    render(<PinnedFilter />)
+
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }))
+    await userEvent.click(screen.getByRole("option", { name: "phishing" }))
+    await userEvent.click(screen.getByRole("option", { name: "malware" }))
+    expect(screen.getByText("2 tags")).toBeInTheDocument()
+
+    await userEvent.keyboard("{Escape}")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove tags filter" })
+    )
+    expect(screen.getByRole("button", { name: "Tags" })).toBeInTheDocument()
+  })
+
+  it("selects from a short list with the keyboard", async () => {
+    const onChange = jest.fn()
+    render(
+      <CaseMultiFilterChip
+        pinned
+        label="Tags"
+        noun="tags"
+        icon={null}
+        options={TAG_OPTIONS}
+        value={[]}
+        onChange={onChange}
+        mode="include"
+        onModeChange={jest.fn()}
+      />
+    )
+
+    await userEvent.tab()
+    await userEvent.keyboard("{Enter}")
+    await userEvent.keyboard("{ArrowDown}{Enter}")
+    expect(onChange).toHaveBeenCalledWith(["malware"])
   })
 
   it("counts values that no longer have an option", () => {
