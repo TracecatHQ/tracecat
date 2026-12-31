@@ -13,7 +13,13 @@ from scripts.triage_seed.client import (
     TracecatClient,
     ensure_not_production,
 )
-from scripts.triage_seed.metrics import CaseResult, evaluate, format_report, ratio_bps
+from scripts.triage_seed.metrics import (
+    CaseResult,
+    evaluate,
+    format_report,
+    format_thresholds,
+    ratio_bps,
+)
 from scripts.triage_seed.scenarios import (
     Entity,
     GroundTruth,
@@ -220,6 +226,19 @@ def test_evaluate_metrics() -> None:
     assert report.always_escalate_accuracy_bps == ratio_bps(4, 7)
     assert (report.benign_cases, report.benign_unknown) == (2, 0)
     assert report.benign_unknown_bps == 0
+    # Escalated counts suspicious too: tp-hit, tp-miss, benign-fp, unsure-hit.
+    assert (report.malicious_cases, report.escalated) == (4, 4)
+    assert (report.escalated_malicious, report.escalated_benign) == (2, 1)
+    assert report.escalation_recall_bps == 5_000
+    assert report.escalation_precision_bps == 5_000
+    assert report.escalated_benign_bps == 5_000
+    # The strict figures still count only the true-positive verdict.
+    assert report.recall_bps == 2_500
+    assert (
+        "escalated (true positive or suspicious): 4  "
+        "escalation recall: 2/4 (50.0%)  escalation precision: 50.0%  "
+        "benign escalated: 1/2 (50.0%)"
+    ) in format_report(report)
     assert [row.correct for row in report.rows] == [
         True,
         False,
@@ -238,6 +257,37 @@ def test_evaluate_without_positives_reports_undefined_metrics() -> None:
     assert report.accuracy_bps == 10_000
     assert report.precision_bps is None
     assert report.recall_bps is None
+
+
+def test_escalation_view_follows_rederived_verdicts() -> None:
+    truths = [_truth("tp", "true_positive"), _truth("b", "benign")]
+    results = {
+        "tp": replace(_result("tp", CaseVerdict.UNKNOWN, None), posterior_bps=6_000),
+        "b": replace(
+            _result("b", CaseVerdict.UNKNOWN, None),
+            posterior_bps=50,
+            benign_evidence=True,
+        ),
+    }
+
+    stored = evaluate(truths, results)
+    assert (stored.escalated, stored.escalation_recall_bps) == (0, 0)
+    assert stored.escalation_precision_bps is None
+    assert stored.escalated_benign_bps == 0
+
+    # Re-derived at a benign threshold, 60% is suspicious, so it is escalated
+    # although it is not a true-positive verdict.
+    rederived = evaluate(truths, results, benign_threshold_bps=100)
+    assert rederived.recall_bps == 0
+    assert rederived.escalation_recall_bps == 10_000
+    assert rederived.escalation_precision_bps == 10_000
+    assert rederived.escalated_benign == 0
+    table = format_thresholds({100: rederived})
+    assert "escalation recall" in table and "benign escalated" in table
+
+    empty = evaluate([], {})
+    assert empty.escalation_recall_bps is None
+    assert empty.escalated_benign_bps is None
 
 
 def test_brier_score_and_benign_cases_left_unknown() -> None:

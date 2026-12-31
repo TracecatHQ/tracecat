@@ -196,7 +196,12 @@ from `GET /cases/{id}/triage`, then prints:
    - the Brier score: the mean squared error of the posterior against the
      0/1 answer over triaged malicious and benign cases (lower is better;
      always answering 50% scores 0.25);
-   - the share of benign cases triage left `unknown`.
+   - the share of benign cases triage left `unknown`;
+   - the escalated view, where `true_positive` and `suspicious` both count
+     as escalated: escalation recall (malicious cases escalated over
+     malicious cases), escalation precision (escalated cases that are
+     malicious) and the benign cases escalated. The strict figures above
+     still count only `true_positive`.
 2. A calibration table: triaged cases grouped by posterior, with the fraction
    that is actually malicious next to the mean posterior of the bucket.
 3. One line per `--benign-threshold-bps` value (default `100 500`), with

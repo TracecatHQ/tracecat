@@ -33,6 +33,11 @@ CALIBRATION_EDGES_BPS: tuple[int, ...] = (
 )
 """Posterior bucket edges; the engine's thresholds are all on an edge."""
 
+ESCALATED_VERDICTS: frozenset[CaseVerdict] = frozenset(
+    {VERDICT_MALICIOUS, VERDICT_SUSPICIOUS}
+)
+"""Verdicts that hand the case to an analyst instead of closing or parking it."""
+
 
 @dataclass(frozen=True, slots=True)
 class CaseResult:
@@ -94,7 +99,19 @@ class EvalReport:
     benign_unknown: int
     """Benign scenarios triage left unknown."""
     benign_unknown_bps: int | None
-    brier_bps: int | None
+    malicious_cases: int = 0
+    """Scenarios whose expected verdict is malicious."""
+    escalated: int = 0
+    """Cases called true positive or suspicious: what an analyst is handed."""
+    escalated_malicious: int = 0
+    escalated_benign: int = 0
+    """Benign scenarios called true positive or suspicious."""
+    escalation_recall_bps: int | None = None
+    """Malicious scenarios escalated over all malicious scenarios."""
+    escalation_precision_bps: int | None = None
+    """Escalated cases that are malicious over all escalated cases."""
+    escalated_benign_bps: int | None = None
+    brier_bps: int | None = None
     """Mean squared error of the posterior against the 0/1 answer, times
     10000, over triaged cases whose answer is malicious or benign. Lower is
     better; always answering 50% scores 2500."""
@@ -184,6 +201,7 @@ def evaluate(
     """Score every scenario; a case that was not seeded or triaged is wrong.
 
     Precision and recall treat the malicious verdict as the positive class.
+    The escalation figures also count a suspicious verdict as a positive.
     Accuracy divides by all scenarios so skipped cases cannot inflate it.
 
     With ``benign_threshold_bps`` the verdict is re-derived from each stored
@@ -193,6 +211,7 @@ def evaluate(
     rows: list[ScenarioRow] = []
     tp = fp = fn = benign_calls = benign_misses = 0
     negatives = escalate_correct = benign_cases = benign_unknown = 0
+    malicious_cases = escalated = escalated_malicious = escalated_benign = 0
     confidences: list[int] = []
     for truth in truths:
         result = results.get(truth.key) or CaseResult(key=truth.key)
@@ -207,9 +226,14 @@ def evaluate(
         benign_misses += verdict == VERDICT_BENIGN and actually_malicious
         negatives += not actually_malicious
         escalate_correct += VERDICT_MALICIOUS in truth.acceptable_verdicts
+        is_escalated = verdict in ESCALATED_VERDICTS
+        malicious_cases += actually_malicious
+        escalated += is_escalated
+        escalated_malicious += is_escalated and actually_malicious
         if truth.expected_verdict == VERDICT_BENIGN:
             benign_cases += 1
             benign_unknown += verdict == VERDICT_UNDECIDED
+            escalated_benign += is_escalated
         confidence = _scored_confidence(
             result, verdict, rederived=benign_threshold_bps is not None
         )
@@ -244,6 +268,13 @@ def evaluate(
         benign_cases=benign_cases,
         benign_unknown=benign_unknown,
         benign_unknown_bps=ratio_bps(benign_unknown, benign_cases),
+        malicious_cases=malicious_cases,
+        escalated=escalated,
+        escalated_malicious=escalated_malicious,
+        escalated_benign=escalated_benign,
+        escalation_recall_bps=ratio_bps(escalated_malicious, malicious_cases),
+        escalation_precision_bps=ratio_bps(escalated_malicious, escalated),
+        escalated_benign_bps=ratio_bps(escalated_benign, benign_cases),
         brier_bps=brier_bps(truths, results),
     )
 
@@ -353,6 +384,9 @@ def format_thresholds(reports: dict[int, EvalReport]) -> str:
             "of which malicious",
             "benign left unknown",
             "false-positive rate",
+            "escalation recall",
+            "escalation precision",
+            "benign escalated",
             "mean confidence",
         )
     ]
@@ -367,6 +401,9 @@ def format_thresholds(reports: dict[int, EvalReport]) -> str:
                 str(report.benign_misses),
                 _pct(report.benign_unknown_bps),
                 _pct(report.false_positive_rate_bps),
+                _pct(report.escalation_recall_bps),
+                _pct(report.escalation_precision_bps),
+                str(report.escalated_benign),
                 _pct(report.mean_confidence_bps),
             )
         )
@@ -390,6 +427,12 @@ def format_report(report: EvalReport) -> str:
         f"Brier score: {_brier(report.brier_bps)}",
         f"benign cases left unknown: {report.benign_unknown}/{report.benign_cases} "
         f"({_pct(report.benign_unknown_bps)})",
+        f"escalated (true positive or suspicious): {report.escalated}  "
+        f"escalation recall: {report.escalated_malicious}/{report.malicious_cases} "
+        f"({_pct(report.escalation_recall_bps)})  "
+        f"escalation precision: {_pct(report.escalation_precision_bps)}  "
+        f"benign escalated: {report.escalated_benign}/{report.benign_cases} "
+        f"({_pct(report.escalated_benign_bps)})",
         "",
     ]
     table: list[tuple[str, ...]] = [
