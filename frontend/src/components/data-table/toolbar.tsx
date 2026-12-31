@@ -103,18 +103,22 @@ export function DataTableToolbar<TData>({
   const searchValue = typeof rawSearchValue === "string" ? rawSearchValue : ""
   const hasFields = fields !== undefined && fields.length > 0
   const canDeleteSelection = hasSelection && onDeleteRows !== undefined
-  const selectAll = selectAllLabel && table.getRowModel().rows.length > 0 && (
-    <ListSelectionCheckbox
-      aria-label={selectAllLabel}
-      checked={
-        table.getIsAllPageRowsSelected() ||
-        (table.getIsSomePageRowsSelected() ? "indeterminate" : false)
-      }
-      onCheckedChange={(checked) =>
-        table.toggleAllPageRowsSelected(checked === true)
-      }
-    />
-  )
+  const selectAll = selectAllLabel ? (
+    table.getRowModel().rows.length > 0 ? (
+      <ListSelectionCheckbox
+        aria-label={selectAllLabel}
+        checked={
+          table.getIsAllPageRowsSelected() ||
+          (table.getIsSomePageRowsSelected() ? "indeterminate" : false)
+        }
+        onCheckedChange={(checked) =>
+          table.toggleAllPageRowsSelected(checked === true)
+        }
+      />
+    ) : (
+      <ListSelectionCheckbox />
+    )
+  ) : null
   const showFilterBar = hasFields || canDeleteSelection || Boolean(selectAll)
 
   const filterProperties: CaseFilterProperty[] = (fields ?? []).map((field) => {

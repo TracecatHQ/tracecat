@@ -21,14 +21,15 @@ export function useBulkDeleteSelection({
   const [busy, setBusy] = useState(false)
   const selectedIds = eligibleIds.filter((id) => selection.has(id))
   const count = selectedIds.length
-  let allSelected: boolean | "indeterminate" = count === eligibleIds.length
+  let allSelected: boolean | "indeterminate" =
+    eligibleIds.length > 0 && count === eligibleIds.length
   if (!allSelected && count > 0) allSelected = "indeterminate"
 
   return {
     rowCheckbox(id: string | null, label: string) {
-      if (!eligibleIds.length) return null
       return id && eligibleIds.includes(id) ? (
         <ListSelectionCheckbox
+          showOnHover
           aria-label={`Select ${label}`}
           checked={selection.has(id)}
           disabled={busy}
@@ -46,36 +47,36 @@ export function useBulkDeleteSelection({
         <ListSelectionCheckbox />
       )
     },
-    toolbar:
-      eligibleIds.length > 0
-        ? {
-            selectAll: (
-              <ListSelectionCheckbox
-                aria-label={`Select all visible ${noun}s`}
-                checked={allSelected}
-                disabled={busy}
-                onCheckedChange={(checked) =>
-                  setSelection(new Set(checked ? eligibleIds : []))
-                }
-              />
-            ),
-            actions:
-              count > 0 ? (
-                <BulkActionsPalette
-                  count={count}
-                  clear={() => setSelection(new Set())}
-                  busy={busy}
-                  actions={[
-                    {
-                      label: `Delete selected ${noun}s`,
-                      destructive: true,
-                      run: () => setConfirmOpen(true),
-                    },
-                  ]}
-                />
-              ) : null,
-          }
-        : undefined,
+    toolbar: {
+      selectAll:
+        eligibleIds.length > 0 ? (
+          <ListSelectionCheckbox
+            aria-label={`Select all visible ${noun}s`}
+            checked={allSelected}
+            disabled={busy}
+            onCheckedChange={(checked) =>
+              setSelection(new Set(checked ? eligibleIds : []))
+            }
+          />
+        ) : (
+          <ListSelectionCheckbox />
+        ),
+      actions:
+        count > 0 ? (
+          <BulkActionsPalette
+            count={count}
+            clear={() => setSelection(new Set())}
+            busy={busy}
+            actions={[
+              {
+                label: `Delete selected ${noun}s`,
+                destructive: true,
+                run: () => setConfirmOpen(true),
+              },
+            ]}
+          />
+        ) : null,
+    },
     dialog: confirmOpen && count > 0 && (
       <ConfirmDestructiveDialog
         open={confirmOpen && count > 0}
