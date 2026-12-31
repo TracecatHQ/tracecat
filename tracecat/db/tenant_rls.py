@@ -155,6 +155,8 @@ POST_RLS_ORG_SCOPED_TABLES = (
     "agent_channel_user",
     "notification_preference",
     "agent_provider_key",
+    "agent_budget_balance",
+    "agent_budget_reservation",
 )
 
 POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
@@ -167,6 +169,7 @@ POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "agent_usage_event",
     "agent_provider_key_binding",
     "agent_usage_counter",
+    "agent_budget",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(

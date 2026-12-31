@@ -41,6 +41,8 @@ from tracecat import config as app_config
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.common.exceptions import (
+    AgentBudgetExceededError,
+    AgentBudgetUnavailableError,
     AgentPreparationError,
     AgentSandboxValidationError,
 )
@@ -91,6 +93,7 @@ from tracecat.agent.sandbox.llm_reasoning import (
 )
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
+    is_metered_request,
     prepare_metered_request,
 )
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
@@ -100,6 +103,12 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
     sanitize_messages_response_body,
 )
 from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.usage.budget import (
+    BudgetCall,
+    BudgetHold,
+    hold_llm_call,
+    requested_max_output,
+)
 from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
@@ -2203,6 +2212,28 @@ class LLMSocketProxy:
             self.routing_plan.error_diagnostics, request_model, upstream_request.headers
         )
 
+        budget_hold: BudgetHold | None = None
+        if recorder is not None and is_metered_request(method, route_path):
+            try:
+                # The gateway reserves managed calls. Subagents share the run's root.
+                budget_hold = await hold_llm_call(
+                    BudgetCall.for_attribution(
+                        recorder.attribution,
+                        credential_id=route.credential_id,
+                        call_id=call_id,
+                        created_at=call_created_at,
+                    ),
+                    catalog_id=route.catalog_id,
+                    model_provider=route.model_provider,
+                    model_name=route.upstream_model_name or str(request_model),
+                    input_bytes=len(body),
+                    max_output_tokens=requested_max_output(data),
+                )
+            except (AgentBudgetExceededError, AgentBudgetUnavailableError) as exc:
+                await self._write_budget_refusal(
+                    writer, exc, trace_request_id=trace_request_id
+                )
+                return
         response_phase: Literal["response_headers", "error_body"] = "response_headers"
         try:
             client = (
@@ -2388,6 +2419,9 @@ class LLMSocketProxy:
                                         ),
                                         call_id=call_id,
                                         created_at=call_created_at,
+                                        on_usage=budget_hold.keep_for_usage
+                                        if budget_hold is not None
+                                        else None,
                                     )
 
                             await self._write_response(
@@ -2469,6 +2503,41 @@ class LLMSocketProxy:
                         route="direct" if route.is_direct else "managed"
                     ),
                 )
+        finally:
+            if budget_hold is not None:
+                await budget_hold.end()
+
+    async def _write_budget_refusal(
+        self,
+        writer: asyncio.StreamWriter,
+        error: AgentBudgetExceededError | AgentBudgetUnavailableError,
+        *,
+        trace_request_id: str,
+    ) -> None:
+        """Refuse a direct call in the provider error shape both SDKs read."""
+        if isinstance(error, AgentBudgetExceededError):
+            status = "429 Too Many Requests"
+            error_type = "budget_exceeded"
+            self._emit_error(str(error), agent_llm_budget_exceeded())
+        else:
+            status = "503 Service Unavailable"
+            error_type = "tracecat_llm_budget_unavailable"
+        if writer.is_closing():
+            return
+        body = orjson.dumps(
+            {"type": "error", "error": {"type": error_type, "message": str(error)}}
+        )
+        writer.write(
+            (
+                f"HTTP/1.1 {status}\r\n"
+                "Content-Type: application/json\r\n"
+                f"Content-Length: {len(body)}\r\n"
+                f"X-Request-ID: {trace_request_id}\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode()
+            + body
+        )
+        await writer.drain()
 
     async def _rewrite_tool_use(
         self,

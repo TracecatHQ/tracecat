@@ -52,6 +52,11 @@ _METERED_FRAME = re.compile(rb'"usage"\s*:\s*\{|"message_stop"')
 _USAGE_RECORD_DRAIN_SECONDS = 5.0
 
 
+def is_metered_request(method: str, route_path: str) -> bool:
+    """Whether a request is inference whose usage the proxy records."""
+    return method == "POST" and route_path in _USAGE_PARSERS
+
+
 def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, Any]:
     """Return ``data`` with a streaming completion asked to report usage.
 
@@ -95,7 +100,7 @@ class LLMUsageMeter:
         content_type: str,
     ) -> LLMUsageMeter | None:
         """Return a meter for a successful inference response, else None."""
-        if method != "POST" or status_code >= 300 or route_path not in _USAGE_PARSERS:
+        if not is_metered_request(method, route_path) or status_code >= 300:
             return None
         content_type = content_type.lower()
         if "text/event-stream" in content_type:
@@ -291,8 +296,12 @@ class LLMUsageRecorder:
         target: LLMCallTarget,
         call_id: uuid.UUID,
         created_at: datetime,
+        on_usage: Callable[[], None] | None = None,
     ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference."""
+        """Relay a direct response's body, metering it when it is inference.
+
+        ``on_usage`` runs when the call's usage is handed off for recording.
+        """
         meter = LLMUsageMeter.for_response(
             method=method,
             route_path=route_path,
@@ -309,6 +318,7 @@ class LLMUsageRecorder:
             attribution=attribution,
             call_id=call_id,
             created_at=created_at,
+            on_usage=on_usage,
         )
 
     async def _relay(
@@ -320,12 +330,15 @@ class LLMUsageRecorder:
         attribution: LLMUsageAttribution,
         call_id: uuid.UUID,
         created_at: datetime,
+        on_usage: Callable[[], None] | None,
     ) -> AsyncIterator[bytes]:
         async for chunk in chunks:
             meter.observe(chunk)
             yield chunk
         if (usage := meter.finish()) is None:
             return
+        if on_usage is not None and not usage.is_empty:
+            on_usage()
         task = asyncio.create_task(
             record_llm_usage(
                 attribution,

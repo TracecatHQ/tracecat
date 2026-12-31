@@ -47,6 +47,10 @@ from tracecat.agent.catalog.cloud_matching import is_cloud_catalog_provider
 from tracecat.agent.catalog.model_lookup import load_selected_model_facts
 from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
+from tracecat.agent.common.exceptions import (
+    AgentBudgetExceededError,
+    AgentBudgetUnavailableError,
+)
 from tracecat.agent.config import PROVIDER_KEY_CHECKS
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.exceptions import (
@@ -91,6 +95,12 @@ from tracecat.agent.provider_key import resolution
 from tracecat.agent.provider_key.resolution import provider_credentials_role
 from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.usage.budget import (
+    BudgetCall,
+    hold_llm_call,
+    release_llm_call,
+    requested_max_output,
+)
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
@@ -821,6 +831,77 @@ def _retry_after_seconds(rate_limit: Exception) -> int | None:
     return min(math.ceil(seconds), _MAX_RETRY_AFTER_SECONDS)
 
 
+# Prompt content a request sends; the rest of the body adds little.
+_PROMPT_KEYS = ("system", "messages", "input", "instructions", "prompt", "tools")
+
+
+async def _hold_call_budget(
+    metadata: LLMTokenAuthMetadata,
+    data: dict[str, Any],
+    *,
+    credential_id: uuid.UUID | None,
+    call_id: uuid.UUID,
+    created_at: datetime,
+    catalog_id: uuid.UUID | None,
+    provider: str,
+    model: str,
+) -> None:
+    """Reserve a managed call; its hold is extended while this request runs."""
+    call = BudgetCall.for_attribution(
+        LLMUsageClaim.model_validate(metadata["usage"]).attribution(
+            session_id=uuid.UUID(metadata["session_id"]),
+            workspace_id=WorkspaceID(metadata["workspace_id"]),
+            organization_id=OrganizationID(metadata["organization_id"]),
+        ),
+        credential_id=credential_id,
+        call_id=call_id,
+        created_at=created_at,
+    )
+    prompt = {key: data[key] for key in _PROMPT_KEYS if key in data}
+    # The request's task streams the response, so it ends with the call.
+    request_task = asyncio.current_task()
+    try:
+        await hold_llm_call(
+            call,
+            catalog_id=catalog_id,
+            model_provider=provider,
+            model_name=strip_provider_model_prefix(model, provider),
+            input_bytes=len(orjson.dumps(prompt, default=str)),
+            max_output_tokens=requested_max_output(data),
+            alive=lambda: request_task is not None and not request_task.done(),
+        )
+    except AgentBudgetExceededError as exc:
+        raise ProxyException(
+            message=str(exc), type="budget_exceeded", param=None, code=429
+        ) from exc
+    except AgentBudgetUnavailableError as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="tracecat_llm_budget_unavailable",
+            param=None,
+            code=503,
+        ) from exc
+
+
+async def _release_failed_call_budget(
+    request_data: dict[str, Any], user_api_key_dict: UserAPIKeyAuth
+) -> None:
+    """A failed managed call records no usage, so its hold goes now."""
+    request_metadata = request_data.get(
+        get_metadata_variable_name_from_kwargs(request_data)
+    )
+    match (request_metadata, user_api_key_dict.metadata):
+        case (
+            {"tracecat_usage_route": {"call_id": str(call_id)}},
+            {"workspace_id": str(workspace_id), "organization_id": str(org_id)},
+        ):
+            await release_llm_call(
+                organization_id=OrganizationID(org_id),
+                workspace_id=WorkspaceID(workspace_id),
+                call_id=uuid.UUID(call_id),
+            )
+
+
 class TracecatCallbackHandler(CustomLogger):
     """LiteLLM callback handler that injects provider credentials per request."""
 
@@ -835,8 +916,9 @@ class TracecatCallbackHandler(CustomLogger):
         user_api_key_dict: UserAPIKeyAuth,
         traceback_str: str | None = None,
     ) -> HTTPException | None:
-        """Label typed gateway and provider failures without copying details."""
-        del request_data, user_api_key_dict, traceback_str
+        """Release the call's budget hold, then label typed failures without copying details."""
+        del traceback_str
+        await _release_failed_call_budget(request_data, user_api_key_dict)
         if isinstance(original_exception, ProxyException):
             if original_exception.type in {
                 "tracecat_llm_token_invalid",
@@ -845,6 +927,7 @@ class TracecatCallbackHandler(CustomLogger):
                 "tracecat_llm_provider_subscription_required",
                 "tracecat_llm_provider_role_denied",
                 "budget_exceeded",
+                "tracecat_llm_budget_unavailable",
             }:
                 original_exception.message = _anthropic_error_message(
                     original_exception.type, original_exception.message
@@ -1095,6 +1178,19 @@ class TracecatCallbackHandler(CustomLogger):
         if provider == "bedrock" and call_type != "anthropic_messages":
             _strip_bedrock_unsupported_params(data)
 
+        call_id = uuid.uuid4()
+        created_at = datetime.now(UTC)
+        # Last step before the provider call, so no later check strands the hold.
+        await _hold_call_budget(
+            metadata,
+            data,
+            credential_id=resolved.key_id,
+            call_id=call_id,
+            created_at=created_at,
+            catalog_id=catalog_id,
+            provider=provider,
+            model=model,
+        )
         _attach_usage_route(
             data,
             LLMUsageRoute(
@@ -1106,8 +1202,8 @@ class TracecatCallbackHandler(CustomLogger):
                 if selected_route
                 else None,
                 credential_id=(str(resolved.key_id) if resolved.key_id else None),
-                call_id=str(uuid.uuid4()),
-                created_at=datetime.now(UTC).isoformat(),
+                call_id=str(call_id),
+                created_at=created_at.isoformat(),
             ),
         )
 

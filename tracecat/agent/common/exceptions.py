@@ -11,6 +11,14 @@ class AgentSandboxValidationError(AgentSandboxError):
     """Raised when sandbox input validation fails."""
 
 
+class AgentBudgetExceededError(AgentSandboxError):
+    """Raised when a hard budget refuses an LLM call: spent, or held by calls in flight."""
+
+
+class AgentBudgetUnavailableError(AgentSandboxError):
+    """Raised when budgets could not be checked before an LLM call; retryable."""
+
+
 class AgentSandboxTimeoutError(AgentSandboxError):
     """Raised when agent execution times out."""
 
