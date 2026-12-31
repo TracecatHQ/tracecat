@@ -193,8 +193,8 @@ async def complete_with_target(
                     max_tokens=max_tokens,
                     timeout_seconds=timeout_seconds,
                 )
-                if budget_hold is not None and usage is not None and not usage.is_empty:
-                    budget_hold.keep_for_usage()
+                if budget_hold is not None:
+                    budget_hold.keep_for_usage(usage)
             else:
                 token = mint_llm_token(
                     workspace_id=role.workspace_id,

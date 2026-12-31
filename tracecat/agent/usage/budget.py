@@ -11,8 +11,8 @@ import math
 import random
 import time
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -20,7 +20,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from aiocache import Cache
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import SQLAlchemyError
 from tenacity import (
     AsyncRetrying,
     retry_if_exception,
@@ -60,10 +60,12 @@ _FULL_WAIT_SECONDS = 30.0
 _POLL_SECONDS = (0.25, 1.0)
 _DB_ATTEMPTS = 3
 # Within this window a DB outage admits calls of a tenant last seen with no budget.
-_EMPTY_MEMORY_SECONDS = 60.0
-_CHARS_PER_TOKEN = 4
+_EMPTY_MEMORY_SECONDS = 60
+_BYTES_PER_TOKEN = 4
 _UNKNOWN_MAX_OUTPUT_TOKENS = 32_000
 _MAX_OUTPUT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+# Pool exhaustion raises sqlalchemy's TimeoutError, which is no DBAPIError.
+_DB_ERRORS = (SQLAlchemyError, OSError)
 
 # The tenant context and the call share one autocommit statement, so locks
 # are released at its end with no network wait under them.
@@ -91,8 +93,8 @@ _RELEASE_SQL = sa.text(
 _model_facts_cache: Any = Cache(
     Cache.MEMORY, ttl=config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
 )
-# (organization, workspace) -> when the DB last said it had no enabled budget.
-_confirmed_empty: dict[tuple[OrganizationID, WorkspaceID], float] = {}
+# Tenants the DB said had no enabled budget, keyed "organization:workspace".
+_confirmed_empty: Any = Cache(Cache.MEMORY, ttl=_EMPTY_MEMORY_SECONDS)
 _keepers: set[asyncio.Task[None]] = set()
 
 
@@ -176,7 +178,7 @@ def estimate_llm_call(
     max_output_tokens: int | None,
 ) -> BudgetEstimate:
     """Estimate a call at the ledger's catalog rates; unpriced calls cost nothing."""
-    input_tokens = math.ceil(input_bytes / _CHARS_PER_TOKEN)
+    input_tokens = math.ceil(input_bytes / _BYTES_PER_TOKEN)
     if facts.max_input_tokens is not None:
         input_tokens = min(input_tokens, facts.max_input_tokens)
     output_tokens = (
@@ -197,13 +199,9 @@ async def _model_facts(
     key = f"{organization_id}:{selection}"
     if isinstance(cached := await _model_facts_cache.get(key), CatalogModelFacts):
         return cached
-    try:
-        [facts] = await load_selected_model_facts(
-            organization_id=organization_id, selections=[selection]
-        )
-    except (DBAPIError, OSError):
-        # The reservation applies the outage rule.
-        return CatalogModelFacts()
+    [facts] = await load_selected_model_facts(
+        organization_id=organization_id, selections=[selection]
+    )
     await _model_facts_cache.set(key, facts)
     return facts
 
@@ -213,16 +211,12 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 async def _tenant_scalar(
-    statement: sa.TextClause,
-    params: dict[str, Any],
-    *,
-    organization_id: OrganizationID,
-    workspace_id: WorkspaceID,
+    statement: sa.TextClause, call: BudgetCall, **params: object
 ) -> object:
-    """Run one autocommit statement in the tenant's RLS context, retrying briefly."""
+    """Run one autocommit statement in the call's RLS context, retrying briefly."""
     tenant = {
-        "tenant_org": str(organization_id),
-        "tenant_workspace": str(workspace_id),
+        "tenant_org": str(call.organization_id),
+        "tenant_workspace": str(call.workspace_id),
     }
     async for attempt in AsyncRetrying(
         stop=stop_after_attempt(_DB_ATTEMPTS),
@@ -236,121 +230,94 @@ async def _tenant_scalar(
                 return await connection.scalar(statement, params | tenant)
 
 
+async def _admit_during_outage(call: BudgetCall, exc: Exception) -> None:
+    """Admit a tenant seen with no budget in the last 60 s, else block the call."""
+    admit = await _confirmed_empty.get(f"{call.organization_id}:{call.workspace_id}")
+    logger.warning(
+        "Budget check failed; admitting a call of a tenant with no budgets"
+        if admit
+        else "Budget check failed; blocking the LLM call",
+        organization_id=str(call.organization_id),
+        error_type=type(exc).__name__,
+    )
+    if not admit:
+        raise AgentBudgetUnavailableError(BUDGET_UNAVAILABLE_MESSAGE) from exc
+
+
 async def _reserve_once(call: BudgetCall, estimate: BudgetEstimate) -> _Verdict:
-    key = (call.organization_id, call.workspace_id)
+    key = f"{call.organization_id}:{call.workspace_id}"
     try:
         raw = await _tenant_scalar(
             _RESERVE_SQL,
-            {
-                "organization_id": call.organization_id,
-                "workspace_id": call.workspace_id,
-                "session_id": call.session_id,
-                "root_session_id": call.root_session_id,
-                "root_preset_id": call.root_preset_id,
-                "credential_id": call.credential_id,
-                "call_id": call.call_id,
-                "created_at": call.created_at,
-                "usd": estimate.usd,
-                "tokens": estimate.tokens,
-                "ttl": RESERVATION_TTL_SECONDS,
-            },
-            organization_id=call.organization_id,
-            workspace_id=call.workspace_id,
+            call,
+            **asdict(call),
+            usd=estimate.usd,
+            tokens=estimate.tokens,
+            ttl=RESERVATION_TTL_SECONDS,
         )
-    except (DBAPIError, OSError) as exc:
-        confirmed_at = _confirmed_empty.get(key)
-        if (
-            confirmed_at is not None
-            and time.monotonic() - confirmed_at < _EMPTY_MEMORY_SECONDS
-        ):
-            logger.warning(
-                "Budget check failed; admitting a call of a tenant with no budgets",
-                organization_id=str(call.organization_id),
-                error_type=type(exc).__name__,
-            )
-            return _Verdict.EMPTY
-        logger.warning(
-            "Budget check failed; blocking the LLM call",
-            organization_id=str(call.organization_id),
-            error_type=type(exc).__name__,
-        )
-        raise AgentBudgetUnavailableError(BUDGET_UNAVAILABLE_MESSAGE) from exc
+    except _DB_ERRORS as exc:
+        await _admit_during_outage(call, exc)
+        return _Verdict.EMPTY
     verdict = _Verdict(str(raw))
     if verdict is _Verdict.EMPTY:
-        _confirmed_empty[key] = time.monotonic()
+        await _confirmed_empty.set(key, True)
     else:
-        _confirmed_empty.pop(key, None)
+        await _confirmed_empty.delete(key)
     return verdict
 
 
 async def reserve_llm_call(call: BudgetCall, estimate: BudgetEstimate) -> bool:
-    """Hold ``estimate`` against every enabled budget covering ``call``.
+    """Hold ``estimate`` on every enabled budget covering ``call``; False if none does.
 
-    Waits up to 30 s while calls in flight hold what is left, then refuses.
-    Retrying the same ``call_id`` reserves once.
-
-    Returns:
-        Whether anything was held; False when no enabled budget covers the call.
-
-    Raises:
-        AgentBudgetExceededError: A budget is spent, or stayed fully held.
-        AgentBudgetUnavailableError: Budgets could not be checked.
+    Waits up to 30 s for calls in flight to free room, then refuses. Retrying a
+    ``call_id`` reserves once.
     """
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _FULL_WAIT_SECONDS
+    deadline = time.monotonic() + _FULL_WAIT_SECONDS
     while True:
         verdict = await _reserve_once(call, estimate)
         if verdict is _Verdict.OK:
             return True
         if verdict in (_Verdict.EMPTY, _Verdict.NONE):
             return False
-        if verdict is _Verdict.REFUSE or loop.time() >= deadline:
+        if verdict is _Verdict.REFUSE or time.monotonic() >= deadline:
             raise AgentBudgetExceededError(BUDGET_EXCEEDED_MESSAGE)
         # No connection is held between polls.
         await asyncio.sleep(random.uniform(*_POLL_SECONDS))
 
 
-async def release_llm_call(
-    *,
-    organization_id: OrganizationID,
-    workspace_id: WorkspaceID,
-    call_id: uuid.UUID,
-) -> None:
+async def release_llm_call(call: BudgetCall) -> None:
     """Release a call's holds now; one that fails lapses at its TTL."""
     try:
         await _tenant_scalar(
             _RELEASE_SQL,
-            {"organization_id": str(organization_id), "call_id": str(call_id)},
-            organization_id=organization_id,
-            workspace_id=workspace_id,
+            call,
+            organization_id=str(call.organization_id),
+            call_id=str(call.call_id),
         )
-    except (DBAPIError, OSError) as exc:
+    except _DB_ERRORS as exc:
         logger.warning(
             "Failed to release an LLM call's budget hold; it lapses at its TTL",
-            call_id=str(call_id),
+            call_id=str(call.call_id),
             error_type=type(exc).__name__,
         )
 
 
-async def _keep_alive(call: BudgetCall, alive: Callable[[], bool]) -> None:
-    """Extend a running call's holds until it ends, they are gone, or the cap passes."""
+async def _keep_alive(call: BudgetCall, task: asyncio.Task[Any] | None) -> None:
+    """Extend the holds while ``task`` runs, until they are gone or the cap passes."""
     deadline = time.monotonic() + _MAX_HOLD_SECONDS
     while time.monotonic() < deadline:
         await asyncio.sleep(_EXTEND_EVERY_SECONDS)
-        if not alive():
+        if task is None or task.done():
             return
         try:
             held = await _tenant_scalar(
                 _EXTEND_SQL,
-                {
-                    "organization_id": call.organization_id,
-                    "call_id": call.call_id,
-                    "ttl": RESERVATION_TTL_SECONDS,
-                },
+                call,
                 organization_id=call.organization_id,
-                workspace_id=call.workspace_id,
+                call_id=call.call_id,
+                ttl=RESERVATION_TTL_SECONDS,
             )
-        except (DBAPIError, OSError) as exc:
+        except _DB_ERRORS as exc:
             logger.warning(
                 "Failed to extend an LLM call's budget hold",
                 call_id=str(call.call_id),
@@ -362,28 +329,25 @@ async def _keep_alive(call: BudgetCall, alive: Callable[[], bool]) -> None:
 
 
 class BudgetHold:
-    """A running call's holds, extended in the background until ``end``."""
+    """A call's holds, extended while the task that reserved them runs, until ``end``."""
 
-    def __init__(self, call: BudgetCall, alive: Callable[[], bool]) -> None:
+    def __init__(self, call: BudgetCall) -> None:
         self.call = call
         self._usage_pending = False
-        self._keeper = asyncio.create_task(_keep_alive(call, alive))
+        self._keeper = asyncio.create_task(_keep_alive(call, asyncio.current_task()))
         _keepers.add(self._keeper)
         self._keeper.add_done_callback(_keepers.discard)
 
-    def keep_for_usage(self) -> None:
-        """The call's usage will be recorded: leave the hold for the rollup."""
-        self._usage_pending = True
+    def keep_for_usage(self, usage: LLMUsage | None) -> None:
+        """Leave the hold for the rollup when ``usage`` will be recorded."""
+        if usage is not None and not usage.is_empty:
+            self._usage_pending = True
 
     async def end(self) -> None:
         """Stop extending; release now unless usage will settle the hold."""
         self._keeper.cancel()
         if not self._usage_pending:
-            await release_llm_call(
-                organization_id=self.call.organization_id,
-                workspace_id=self.call.workspace_id,
-                call_id=self.call.call_id,
-            )
+            await release_llm_call(self.call)
 
 
 async def hold_llm_call(
@@ -394,21 +358,23 @@ async def hold_llm_call(
     model_name: str,
     input_bytes: int,
     max_output_tokens: int | None,
-    alive: Callable[[], bool] = lambda: True,
 ) -> BudgetHold | None:
-    """Reserve ``call`` and extend its holds while ``alive()``; None when unbudgeted.
+    """Reserve ``call`` and extend its holds while this task runs; None when unbudgeted.
 
-    Raises:
-        AgentBudgetExceededError: A budget is spent, or stayed fully held.
-        AgentBudgetUnavailableError: Budgets could not be checked.
+    Raises AgentBudgetExceededError or AgentBudgetUnavailableError.
     """
     selection = ModelSelection(catalog_id, model_provider, model_name)
+    try:
+        facts = await _model_facts(call.organization_id, selection)
+    except _DB_ERRORS as exc:
+        await _admit_during_outage(call, exc)
+        return None
     estimate = estimate_llm_call(
-        await _model_facts(call.organization_id, selection),
+        facts,
         priced=catalog_id is not None,
         input_bytes=input_bytes,
         max_output_tokens=max_output_tokens,
     )
     if not await reserve_llm_call(call, estimate):
         return None
-    return BudgetHold(call, alive)
+    return BudgetHold(call)

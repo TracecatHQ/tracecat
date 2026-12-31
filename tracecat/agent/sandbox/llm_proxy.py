@@ -2515,29 +2515,24 @@ class LLMSocketProxy:
         trace_request_id: str,
     ) -> None:
         """Refuse a direct call in the provider error shape both SDKs read."""
-        if isinstance(error, AgentBudgetExceededError):
-            status = "429 Too Many Requests"
-            error_type = "budget_exceeded"
+        exceeded = isinstance(error, AgentBudgetExceededError)
+        if exceeded:
             self._emit_error(str(error), agent_llm_budget_exceeded())
-        else:
-            status = "503 Service Unavailable"
-            error_type = "tracecat_llm_budget_unavailable"
-        if writer.is_closing():
-            return
+        kind = "budget_exceeded" if exceeded else "tracecat_llm_budget_unavailable"
         body = orjson.dumps(
-            {"type": "error", "error": {"type": error_type, "message": str(error)}}
+            {"type": "error", "error": {"type": kind, "message": str(error)}}
         )
-        writer.write(
-            (
-                f"HTTP/1.1 {status}\r\n"
-                "Content-Type: application/json\r\n"
-                f"Content-Length: {len(body)}\r\n"
-                f"X-Request-ID: {trace_request_id}\r\n"
-                "Connection: close\r\n\r\n"
-            ).encode()
-            + body
+        await self._write_response(
+            writer,
+            status_code=429 if exceeded else 503,
+            reason_phrase="Too Many Requests" if exceeded else "Service Unavailable",
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+            },
+            body_chunks=[body],
+            trace_request_id=trace_request_id,
         )
-        await writer.drain()
 
     async def _rewrite_tool_use(
         self,

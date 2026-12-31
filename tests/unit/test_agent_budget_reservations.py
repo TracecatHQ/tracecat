@@ -25,7 +25,10 @@ import httpx
 import orjson
 import pytest
 import sqlalchemy as sa
+from aiocache import Cache
+from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.proxy._types import ProxyException, UserAPIKeyAuth
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from tests.unit.agent_usage_fixtures import SeededUsageTenant, seed_usage_tenant
 from tracecat.agent import gateway as gateway_mod
@@ -58,7 +61,7 @@ from tracecat.db.models import (
     AgentBudgetReservation,
     AgentUsageCounter,
 )
-from tracecat.identifiers import OrganizationID, WorkspaceID
+from tracecat.identifiers import WorkspaceID
 
 pytestmark = pytest.mark.anyio
 
@@ -96,7 +99,7 @@ async def tenant(
                 )
 
         monkeypatch.setattr(budget_mod, "load_selected_model_facts", load_facts)
-        monkeypatch.setattr(budget_mod, "_confirmed_empty", {})
+        monkeypatch.setattr(budget_mod, "_confirmed_empty", Cache(Cache.MEMORY, ttl=60))
         yield seeded
 
 
@@ -129,9 +132,7 @@ def _estimate(usd: str, tokens: int = 200) -> BudgetEstimate:
     return BudgetEstimate(usd=Decimal(usd), tokens=tokens)
 
 
-async def _hold(
-    tenant: SeededUsageTenant, *, alive: Callable[[], bool] = lambda: True
-) -> BudgetHold | None:
+async def _hold(tenant: SeededUsageTenant) -> BudgetHold | None:
     """Hold a priced call: 400 prompt bytes and 100 output tokens are $0.30 and 200 tokens."""
     return await hold_llm_call(
         _call(tenant),
@@ -140,7 +141,6 @@ async def _hold(
         model_name=f"claude-priced-{tenant.org_id.hex[:8]}",
         input_bytes=400,
         max_output_tokens=100,
-        alive=alive,
     )
 
 
@@ -300,11 +300,7 @@ async def test_lone_large_call_is_admitted_and_spent_budget_refuses_at_once(
     # Nothing else is held, so a call larger than what is left still runs.
     lone = _call(tenant)
     assert await reserve_llm_call(lone, _estimate("5.00")) is True
-    await release_llm_call(
-        organization_id=lone.organization_id,
-        workspace_id=lone.workspace_id,
-        call_id=lone.call_id,
-    )
+    await release_llm_call(lone)
 
     for _ in range(3):
         await _spend(tenant, _call(tenant))
@@ -324,11 +320,7 @@ async def test_full_budget_waits_then_admits(tenant: SeededUsageTenant) -> None:
 
     async def release_soon() -> None:
         await asyncio.sleep(0.5)
-        await release_llm_call(
-            organization_id=first.organization_id,
-            workspace_id=first.workspace_id,
-            call_id=first.call_id,
-        )
+        await release_llm_call(first)
 
     started = time.monotonic()
     releaser = asyncio.create_task(release_soon())
@@ -371,11 +363,7 @@ async def test_settle_racing_release_and_expiry_counts_each_call_once(
 
         await asyncio.gather(
             drain_usage_pending(),
-            release_llm_call(
-                organization_id=call.organization_id,
-                workspace_id=call.workspace_id,
-                call_id=call.call_id,
-            ),
+            release_llm_call(call),
             sweep_now(),
         )
         await drain_usage_pending()
@@ -410,17 +398,23 @@ async def test_running_call_extends_its_hold_until_it_ends(
     monkeypatch.setattr(budget_mod, "_EXTEND_EVERY_SECONDS", 0.2)
     monkeypatch.setattr(budget_mod, "RESERVATION_TTL_SECONDS", 1)
     await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
-    running = True
-    hold = await _hold(tenant, alive=lambda: running)
-    assert hold is not None
+    finished = asyncio.Event()
 
+    async def running_call() -> BudgetHold | None:
+        hold = await _hold(tenant)
+        await finished.wait()
+        return hold
+
+    call = asyncio.create_task(running_call())
     # Well past the 1 s TTL, the hold is still there and not yet expired.
     await asyncio.sleep(2.5)
     await drain_usage_pending()
     [reservation] = await _reservations(tenant)
     assert reservation.expires_at > datetime.now(UTC)
 
-    running = False
+    finished.set()
+    hold = await call
+    assert hold is not None
     await asyncio.sleep(1.5)
     await drain_usage_pending()
     assert await _reservations(tenant) == []
@@ -433,12 +427,13 @@ async def test_hold_released_on_end_unless_usage_will_settle_it(
     await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
     failed = await _hold(tenant)
     assert failed is not None
+    failed.keep_for_usage(LLMUsage())
     await failed.end()
     assert await _reservations(tenant) == []
 
     succeeded = await _hold(tenant)
     assert succeeded is not None
-    succeeded.keep_for_usage()
+    succeeded.keep_for_usage(SPEND)
     await succeeded.end()
     [held] = await _reservations(tenant)
     assert held.call_id == succeeded.call.call_id
@@ -543,20 +538,11 @@ async def test_unreadable_budgets_block_unless_recently_confirmed_empty(
     database_down = True
 
     async def tenant_scalar(
-        statement: sa.TextClause,
-        params: dict[str, Any],
-        *,
-        organization_id: OrganizationID,
-        workspace_id: WorkspaceID,
+        statement: sa.TextClause, call: BudgetCall, **params: object
     ) -> object:
         if database_down:
             raise OSError("connection refused")
-        return await real_tenant_scalar(
-            statement,
-            params,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-        )
+        return await real_tenant_scalar(statement, call, **params)
 
     monkeypatch.setattr(budget_mod, "_tenant_scalar", tenant_scalar)
     with pytest.raises(AgentBudgetUnavailableError, match="retry shortly"):
@@ -568,10 +554,58 @@ async def test_unreadable_budgets_block_unless_recently_confirmed_empty(
     database_down = True
     assert await reserve_llm_call(call, _estimate("0.30")) is False
 
-    key = (call.organization_id, call.workspace_id)
-    budget_mod._confirmed_empty[key] = time.monotonic() - 61
+    # The memory lapses with its TTL.
+    monkeypatch.setattr(budget_mod, "_confirmed_empty", Cache(Cache.MEMORY, ttl=0.1))
+    database_down = False
+    assert await reserve_llm_call(call, _estimate("0.30")) is False
+    database_down = True
+    await asyncio.sleep(0.2)
     with pytest.raises(AgentBudgetUnavailableError):
         await reserve_llm_call(call, _estimate("0.30"))
+
+
+async def test_pool_timeout_blocks_and_never_stops_the_keeper(
+    tenant: SeededUsageTenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(budget_mod, "_EXTEND_EVERY_SECONDS", 0.1)
+    await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
+    hold = await _hold(tenant)
+    assert hold is not None
+    engine = budget_mod.get_async_engine()
+
+    class ExhaustedPool:
+        def connect(self) -> object:
+            raise SQLAlchemyTimeoutError("QueuePool limit reached")
+
+    monkeypatch.setattr(budget_mod, "get_async_engine", ExhaustedPool)
+    with pytest.raises(AgentBudgetUnavailableError):
+        await reserve_llm_call(_call(tenant), _estimate("0.30"))
+    await asyncio.sleep(0.3)
+    assert not hold._keeper.done()
+
+    monkeypatch.setattr(budget_mod, "get_async_engine", lambda: engine)
+    await hold.end()
+    assert await _reservations(tenant) == []
+
+
+async def test_unreadable_model_facts_follow_the_outage_rule(
+    tenant: SeededUsageTenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def facts_down(**kwargs: object) -> list[CatalogModelFacts]:
+        raise SQLAlchemyTimeoutError("QueuePool limit reached")
+
+    await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
+    monkeypatch.setattr(budget_mod, "load_selected_model_facts", facts_down)
+    with pytest.raises(AgentBudgetUnavailableError):
+        await _hold(tenant)
+    assert await _reservations(tenant) == []
+
+    # A tenant confirmed budget-less in the last 60 s is admitted.
+    call = _call(tenant)
+    await budget_mod._confirmed_empty.set(
+        f"{call.organization_id}:{call.workspace_id}", True
+    )
+    assert await _hold(tenant) is None
 
 
 async def test_transient_errors_are_retried_before_blocking(
@@ -732,11 +766,8 @@ async def test_direct_proxy_call_keeps_its_hold_for_usage_and_releases_on_failur
         assert len(await _reservations(tenant)) == 1
 
 
-async def test_gateway_refusal_and_failure_release(
-    tenant: SeededUsageTenant,
-) -> None:
-    await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
-    metadata = {
+def _gateway_metadata(tenant: SeededUsageTenant) -> dict[str, Any]:
+    return {
         "workspace_id": str(tenant.ws1_id),
         "organization_id": str(tenant.org_id),
         "session_id": str(tenant.root_session_id),
@@ -745,17 +776,30 @@ async def test_gateway_refusal_and_failure_release(
             "root_preset_id": str(tenant.preset_id),
         },
     }
-    held = uuid.uuid4()
+
+
+async def _gateway_hold(
+    tenant: SeededUsageTenant, call_id: uuid.UUID, logging_obj: object = None
+) -> None:
     await gateway_mod._hold_call_budget(
-        cast(gateway_mod.LLMTokenAuthMetadata, metadata),
-        {"messages": [], "max_tokens": 100},
+        cast(gateway_mod.LLMTokenAuthMetadata, _gateway_metadata(tenant)),
+        {"messages": [], "max_tokens": 100, "litellm_logging_obj": logging_obj},
         credential_id=None,
-        call_id=held,
+        call_id=call_id,
         created_at=datetime.now(UTC),
         catalog_id=tenant.priced_catalog_id,
         provider="anthropic",
         model=f"claude-priced-{tenant.org_id.hex[:8]}",
     )
+
+
+async def test_gateway_refusal_and_failure_release(
+    tenant: SeededUsageTenant,
+) -> None:
+    await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
+    metadata = _gateway_metadata(tenant)
+    held = uuid.uuid4()
+    await _gateway_hold(tenant, held)
     [reservation] = await _reservations(tenant)
     # 100 output tokens at $0.002, plus a few input tokens at $0.001.
     assert Decimal("0.2") < reservation.reserved_usd < Decimal("0.25")
@@ -810,3 +854,69 @@ async def test_passthrough_completion_refused_before_the_provider_call(
             agent_session_id=tenant.root_session_id,
         )
     provider.assert_not_awaited()
+
+
+async def test_gateway_hold_waits_for_the_success_log_unless_the_client_left(
+    tenant: SeededUsageTenant,
+) -> None:
+    await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
+    handler = gateway_mod.TracecatCallbackHandler()
+
+    async def request(call_id: uuid.UUID, *, client_left: bool) -> None:
+        logging_obj = Logging(
+            model="claude-priced",
+            messages=[],
+            stream=True,
+            call_type="anthropic_messages",
+            start_time=datetime.now(),
+            litellm_call_id=str(call_id),
+            function_id="test",
+        )
+        await _gateway_hold(tenant, call_id, logging_obj)
+        if client_left:
+            # LiteLLM marks the disconnect in the request's stream cleanup.
+            logging_obj.model_call_details["metadata"] = {"client_disconnected": True}
+
+    async def success_log(call_id: uuid.UUID, usage_object: dict[str, int]) -> None:
+        await handler.async_log_success_event(
+            kwargs={
+                "litellm_params": {
+                    "metadata": {
+                        "user_api_key_metadata": _gateway_metadata(tenant),
+                        "tracecat_usage_route": {
+                            "provider": "anthropic",
+                            "catalog_id": str(tenant.priced_catalog_id),
+                            "model_name": "claude-priced",
+                            "credential_id": None,
+                            "call_id": str(call_id),
+                            "created_at": datetime.now(UTC).isoformat(),
+                        },
+                    }
+                },
+                "standard_logging_object": {"metadata": {"usage_object": usage_object}},
+            },
+            response_obj=None,
+            start_time=None,
+            end_time=None,
+        )
+
+    async def held_calls() -> set[uuid.UUID]:
+        await asyncio.sleep(0.2)
+        return {row.call_id for row in await _reservations(tenant)}
+
+    # The client left with nothing logged: released as the request ends.
+    await asyncio.create_task(request(uuid.uuid4(), client_left=True))
+    assert await held_calls() == set()
+
+    # A completed call's success log runs after its request ends.
+    empty, spent = uuid.uuid4(), uuid.uuid4()
+    await asyncio.create_task(request(empty, client_left=False))
+    await asyncio.create_task(request(spent, client_left=False))
+    assert await held_calls() == {empty, spent}
+
+    await success_log(empty, {})
+    await success_log(spent, {"prompt_tokens": 100, "completion_tokens": 100})
+    assert await held_calls() == {spent}
+    await drain_usage_pending()
+    assert await held_calls() == set()
+    assert await _counter_usd(tenant) == SPEND_USD

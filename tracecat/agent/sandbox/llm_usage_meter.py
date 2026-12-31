@@ -296,7 +296,7 @@ class LLMUsageRecorder:
         target: LLMCallTarget,
         call_id: uuid.UUID,
         created_at: datetime,
-        on_usage: Callable[[], None] | None = None,
+        on_usage: Callable[[LLMUsage], None] | None = None,
     ) -> AsyncIterable[bytes]:
         """Relay a direct response's body, metering it when it is inference.
 
@@ -330,15 +330,15 @@ class LLMUsageRecorder:
         attribution: LLMUsageAttribution,
         call_id: uuid.UUID,
         created_at: datetime,
-        on_usage: Callable[[], None] | None,
+        on_usage: Callable[[LLMUsage], None] | None,
     ) -> AsyncIterator[bytes]:
         async for chunk in chunks:
             meter.observe(chunk)
             yield chunk
         if (usage := meter.finish()) is None:
             return
-        if on_usage is not None and not usage.is_empty:
-            on_usage()
+        if on_usage is not None:
+            on_usage(usage)
         task = asyncio.create_task(
             record_llm_usage(
                 attribution,

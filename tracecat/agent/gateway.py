@@ -8,6 +8,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -34,6 +35,7 @@ from litellm.litellm_core_utils.core_helpers import (
     get_litellm_metadata_from_kwargs,
     get_metadata_variable_name_from_kwargs,
 )
+from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.proxy._types import LitellmUserRoles, ProxyException, UserAPIKeyAuth
 from litellm.types.router import RouterRateLimitError
 from litellm.types.utils import CallTypesLiteral
@@ -96,14 +98,20 @@ from tracecat.agent.provider_key.resolution import provider_credentials_role
 from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.budget import (
+    RESERVATION_TTL_SECONDS,
     BudgetCall,
+    BudgetHold,
     hold_llm_call,
-    release_llm_call,
     requested_max_output,
 )
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
+from tracecat.agent.usage.types import (
+    LLMCallTarget,
+    LLMUsage,
+    LLMUsageClaim,
+    LLMUsageRoute,
+)
 from tracecat.auth.types import Role
 from tracecat.concurrency import KeyedSingleFlight
 from tracecat.contexts import ctx_role
@@ -833,6 +841,9 @@ def _retry_after_seconds(rate_limit: Exception) -> int | None:
 
 # Prompt content a request sends; the rest of the body adds little.
 _PROMPT_KEYS = ("system", "messages", "input", "instructions", "prompt", "tools")
+# Managed calls' holds by call_id, until a callback or the request's end settles them.
+_gateway_holds: dict[uuid.UUID, BudgetHold] = {}
+_settling: set[asyncio.Task[None]] = set()
 
 
 async def _hold_call_budget(
@@ -858,48 +869,66 @@ async def _hold_call_budget(
         created_at=created_at,
     )
     prompt = {key: data[key] for key in _PROMPT_KEYS if key in data}
-    # The request's task streams the response, so it ends with the call.
-    request_task = asyncio.current_task()
     try:
-        await hold_llm_call(
+        # The request's task streams the response, so it ends with the call.
+        hold = await hold_llm_call(
             call,
             catalog_id=catalog_id,
             model_provider=provider,
             model_name=strip_provider_model_prefix(model, provider),
             input_bytes=len(orjson.dumps(prompt, default=str)),
             max_output_tokens=requested_max_output(data),
-            alive=lambda: request_task is not None and not request_task.done(),
         )
-    except AgentBudgetExceededError as exc:
-        raise ProxyException(
-            message=str(exc), type="budget_exceeded", param=None, code=429
-        ) from exc
-    except AgentBudgetUnavailableError as exc:
+    except (AgentBudgetExceededError, AgentBudgetUnavailableError) as exc:
+        exceeded = isinstance(exc, AgentBudgetExceededError)
         raise ProxyException(
             message=str(exc),
-            type="tracecat_llm_budget_unavailable",
+            type="budget_exceeded" if exceeded else "tracecat_llm_budget_unavailable",
             param=None,
-            code=503,
+            code=429 if exceeded else 503,
         ) from exc
+    if hold is not None and (request_task := asyncio.current_task()) is not None:
+        _gateway_holds[call_id] = hold
+        request_task.add_done_callback(
+            partial(_settle_after_request, call_id, data.get("litellm_logging_obj"))
+        )
 
 
-async def _release_failed_call_budget(
-    request_data: dict[str, Any], user_api_key_dict: UserAPIKeyAuth
+async def _settle_gateway_hold(call_id: uuid.UUID, usage: LLMUsage | None) -> None:
+    """Release a managed call's hold unless ``usage`` will settle it; once per call."""
+    if (hold := _gateway_holds.pop(call_id, None)) is not None:
+        hold.keep_for_usage(usage)
+        await hold.end()
+
+
+def _settle_after_request(
+    call_id: uuid.UUID, logging_obj: object, request_task: asyncio.Task[Any]
 ) -> None:
-    """A failed managed call records no usage, so its hold goes now."""
-    request_metadata = request_data.get(
-        get_metadata_variable_name_from_kwargs(request_data)
-    )
-    match (request_metadata, user_api_key_dict.metadata):
-        case (
-            {"tracecat_usage_route": {"call_id": str(call_id)}},
-            {"workspace_id": str(workspace_id), "organization_id": str(org_id)},
+    """Release a disconnected call's hold once no success log can still record it."""
+    # LiteLLM logs a disconnect's usage before the request ends, a completed call's later.
+    del request_task
+    if call_id not in _gateway_holds:
+        return
+    loop = asyncio.get_running_loop()
+    match logging_obj.model_call_details if isinstance(logging_obj, Logging) else None:
+        case {"metadata": {"client_disconnected": True}} as details if not details.get(
+            "has_dispatched_final_stream_success"
         ):
-            await release_llm_call(
-                organization_id=OrganizationID(org_id),
-                workspace_id=WorkspaceID(workspace_id),
-                call_id=uuid.UUID(call_id),
-            )
+            task = loop.create_task(_settle_gateway_hold(call_id, None))
+            _settling.add(task)
+            task.add_done_callback(_settling.discard)
+        case _:
+            # By then an unsettled hold has lapsed in the database.
+            loop.call_later(RESERVATION_TTL_SECONDS, _gateway_holds.pop, call_id, None)
+
+
+def _usage_route_call_id(metadata: object) -> uuid.UUID | None:
+    match (
+        metadata.get(_USAGE_ROUTE_METADATA_KEY) if isinstance(metadata, dict) else None
+    ):
+        case {"call_id": str(call_id)}:
+            return uuid.UUID(call_id)
+    return None
 
 
 class TracecatCallbackHandler(CustomLogger):
@@ -917,8 +946,12 @@ class TracecatCallbackHandler(CustomLogger):
         traceback_str: str | None = None,
     ) -> HTTPException | None:
         """Release the call's budget hold, then label typed failures without copying details."""
-        del traceback_str
-        await _release_failed_call_budget(request_data, user_api_key_dict)
+        del traceback_str, user_api_key_dict
+        # A failed managed call records no usage, so its hold goes now.
+        if call_id := _usage_route_call_id(
+            request_data.get(get_metadata_variable_name_from_kwargs(request_data))
+        ):
+            await _settle_gateway_hold(call_id, None)
         if isinstance(original_exception, ProxyException):
             if original_exception.type in {
                 "tracecat_llm_token_invalid",
@@ -1255,7 +1288,12 @@ class TracecatCallbackHandler(CustomLogger):
             ):
                 pass
             case _:
+                # No usage is recorded, so the hold goes now.
+                if call_id := _usage_route_call_id(logging_metadata):
+                    await _settle_gateway_hold(call_id, None)
                 return
+        usage = usage_from_chat_completions(usage_object)
+        await _settle_gateway_hold(uuid.UUID(raw_call_id), usage)
         claim = LLMUsageClaim.model_validate(token_metadata["usage"])
         agent_preset = usage_route.get("agent_preset")
         # The token verifier and the pre-call hook stringified these UUIDs.
@@ -1275,7 +1313,7 @@ class TracecatCallbackHandler(CustomLogger):
                 else None,
                 credential_id=uuid.UUID(credential_id) if credential_id else None,
             ),
-            usage=usage_from_chat_completions(usage_object),
+            usage=usage,
             call_id=uuid.UUID(raw_call_id),
             created_at=datetime.fromisoformat(raw_created_at),
         )
