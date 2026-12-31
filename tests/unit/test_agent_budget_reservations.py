@@ -13,7 +13,7 @@ import asyncio
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -144,7 +144,7 @@ def _estimate(usd: str, tokens: int = 200) -> BudgetEstimate:
 
 
 async def _hold(
-    tenant: SeededUsageTenant, request: dict[str, int] | None = None
+    tenant: SeededUsageTenant, request: Mapping[str, float] | None = None
 ) -> BudgetHold | None:
     """Hold a priced call: 400 prompt bytes and 100 output tokens are $0.30 and 200 tokens."""
     return await hold_llm_call(
@@ -480,6 +480,9 @@ async def test_estimate_holds_every_completion_the_provider_bills(
     for request in (
         {"max_tokens": 100, "n": 3},
         {"max_tokens": 100, "best_of": 3, "n": 1},
+        # Providers may honour the larger limit or a Gemini candidate count.
+        {"max_tokens": 1, "max_completion_tokens": 100, "candidate_count": 3},
+        {"max_completion_tokens": 100.0, "candidateCount": 3},
     ):
         hold = await _hold(tenant, request)
         assert hold is not None
