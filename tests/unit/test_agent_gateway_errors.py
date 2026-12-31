@@ -116,16 +116,25 @@ async def _gateway_failure(
 @pytest.mark.anyio
 @pytest.mark.parametrize("endpoint", ["anthropic", "openai"])
 @pytest.mark.parametrize(
-    ("error", "should_retry"),
+    ("error", "should_retry", "kind"),
     [
-        (AgentBudgetExceededError("out of budget"), "false"),
-        (AgentBudgetUnavailableError("budgets could not be checked"), None),
+        (
+            AgentBudgetExceededError("out of budget"),
+            "false",
+            RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED,
+        ),
+        (
+            AgentBudgetUnavailableError("budgets could not be checked"),
+            None,
+            RuntimeErrorKind.AGENT_LLM_BUDGET_UNAVAILABLE,
+        ),
     ],
 )
 async def test_budget_refusal_is_final_and_unavailable_retryable(
     endpoint: Literal["anthropic", "openai"],
     error: AgentBudgetError,
     should_retry: str | None,
+    kind: RuntimeErrorKind,
     gateway_callbacks: ProxyLogging,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -155,7 +164,12 @@ async def test_budget_refusal_is_final_and_unavailable_retryable(
     assert failure.status_code == error.status_code
     # SDK clients and the Claude Code CLI honor this header; 503 stays retryable.
     assert failure.headers.get("x-should-retry") == should_retry
-    assert str(error) in bytes(failure.body).decode()
+    body = bytes(failure.body)
+    assert str(error) in body.decode()
+    classification = _http_error_classification(
+        error.status_code, route_is_direct=False, body=body
+    )
+    assert classification.kind is kind
 
 
 @pytest.mark.anyio

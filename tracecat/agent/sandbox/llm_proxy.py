@@ -58,6 +58,7 @@ from tracecat.agent.error_policy import (
     agent_executor_timed_out,
     agent_executor_unclassified,
     agent_llm_budget_exceeded,
+    agent_llm_budget_unavailable,
     agent_llm_context_window_exceeded,
     agent_llm_gateway_auth_failed,
     agent_llm_gateway_unavailable,
@@ -468,6 +469,8 @@ def _http_error_classification(
         return agent_llm_provider_unavailable(status_code=status_code)
     if error_type == "tracecat_llm_deployment_unavailable" and status_code >= 500:
         return agent_llm_gateway_unavailable(status_code=status_code)
+    if error_type == "tracecat_llm_budget_unavailable" and status_code >= 500:
+        return agent_llm_budget_unavailable()
     if status_code >= 500:
         return _managed_unclassified(status_code, body)
     return agent_llm_provider_rejected_request(

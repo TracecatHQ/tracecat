@@ -1436,6 +1436,22 @@ async def test_read_timeout_before_headers_records_route(
             False,
         ),
         (
+            503,
+            "tracecat_llm_budget_unavailable",
+            False,
+            RuntimeErrorKind.AGENT_LLM_BUDGET_UNAVAILABLE,
+            RuntimeErrorOwner.PLATFORM,
+            True,
+        ),
+        (
+            503,
+            "tracecat_llm_budget_unavailable",
+            True,
+            RuntimeErrorKind.AGENT_EXECUTION_FAILED,
+            RuntimeErrorOwner.USER,
+            False,
+        ),
+        (
             429,
             "rate_limit_error",
             False,

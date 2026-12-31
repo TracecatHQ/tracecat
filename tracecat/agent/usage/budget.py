@@ -143,10 +143,7 @@ class BudgetCall:
         call_id: uuid.UUID,
         created_at: datetime,
     ) -> BudgetCall:
-        """Charge the call to the root session and preset the ledger writer records.
-
-        Without root lineage the database resolves it, as the ledger writer does.
-        """
+        """Charge the ledger's root session and preset; the DB resolves missing ones."""
         root_session_id = attribution.root_session_id
         root_preset_id = attribution.root_preset_id
         if root_session_id == attribution.session_id:
@@ -191,11 +188,8 @@ def estimate_llm_call(
         or _UNKNOWN_MAX_OUTPUT_TOKENS
     ) * (_request_int(request, _COMPLETION_COUNT_KEYS) or 1)
     usage = LLMUsage(input_tokens=input_tokens, output_tokens=output_tokens)
-    cost = (
-        cost_at_catalog_rates(usage, facts.price_rates)
-        if priced and facts.price_rates
-        else None
-    )
+    rates = facts.price_rates if priced else None
+    cost = cost_at_catalog_rates(usage, rates) if rates else None
     return BudgetEstimate(usd=cost or Decimal(0), tokens=input_tokens + output_tokens)
 
 
@@ -360,6 +354,4 @@ async def hold_llm_call(
         input_bytes=input_bytes,
         request=request,
     )
-    if not await reserve_llm_call(call, estimate):
-        return None
-    return BudgetHold(call)
+    return BudgetHold(call) if await reserve_llm_call(call, estimate) else None

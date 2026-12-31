@@ -6,9 +6,8 @@ drains the queue every ~1.5 seconds, looping without sleeping while a backlog
 remains. Several workers may run at once: each batch claims disjoint keys with
 ``FOR UPDATE SKIP LOCKED``, deletes them, joins their ledger rows, and adds
 them to the counters in one statement and one transaction. If the transaction
-fails, the delete rolls back and the keys stay queued for the next tick. The
-same transaction deletes the calls' budget holds; each tick without a backlog
-also sweeps lapsed holds.
+fails, the delete rolls back and the keys stay queued for the next tick.
+The same transaction settles budget holds; a tick with no backlog sweeps lapsed ones.
 """
 
 from __future__ import annotations
@@ -183,9 +182,8 @@ _OLDEST_PENDING_AGE_SQL = sa.text(
 async def rollup_usage_pending_batch(session: AsyncSession) -> int:
     """Claim, delete, and add up to ``DEFAULT_BATCH_SIZE`` queued rows to counters.
 
-    Runs inside the caller's transaction, which also settles the calls' budget
-    holds; caller commits. Returns the claimed row count; a full batch tells
-    the drain loop to continue.
+    Settles the calls' budget holds in the caller's transaction; caller commits.
+    Returns the claimed row count; a full batch tells the drain loop to continue.
     """
     batch = {"batch_size": DEFAULT_BATCH_SIZE}
     count, call_ids = (await session.execute(_ROLLUP_BATCH_SQL, batch)).one()
