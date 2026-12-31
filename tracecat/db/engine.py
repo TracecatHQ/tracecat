@@ -462,31 +462,26 @@ async def _open_session_with_rls_retry(
 
     Only setup before ``yield`` is retried: nothing has been written yet, so a
     fresh connection cannot duplicate work. The ``yield`` stays outside the
-    retry loop so caller exceptions thrown into the generator never retry.
+    ``try`` block so caller exceptions thrown into the generator never retry.
     """
-    async with contextlib.AsyncExitStack() as stack:
-        session: AsyncSession | None = None
-        for attempt in range(2):
-            session = await stack.enter_async_context(
-                AsyncSession(bind, expire_on_commit=False)
-            )
+    for attempt in range(2):
+        async with AsyncSession(bind, expire_on_commit=False) as session:
             try:
                 await setup(session)
             except Exception as exc:
-                if is_connection_lost(exc):
-                    await session.invalidate()
-                    if attempt == 0:
-                        logger.warning(
-                            "Database connection lost during session RLS setup; retrying once",
-                            session_kind=session_kind,
-                            error_type=type(exc).__name__,
-                        )
-                        await stack.aclose()
-                        continue
-                raise
-            break
-        assert session is not None
-        yield session
+                if not is_connection_lost(exc):
+                    raise
+                await session.invalidate()
+                if attempt > 0:
+                    raise
+                logger.warning(
+                    "Database connection lost during session RLS setup; retrying once",
+                    session_kind=session_kind,
+                    error_type=type(exc).__name__,
+                )
+                continue
+            yield session
+            return
 
 
 async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
@@ -599,17 +594,12 @@ async def get_serialized_session(lock_key: int) -> AsyncGenerator[AsyncSession, 
     # after the previous holder committed, and may commit more than once.
     async with hold_pg_advisory_xact_lock(engine, lock_key) as holder:
         assert holder is not None
-
-        async def _setup(session: AsyncSession) -> None:
-            require_lock_holder_on_commit(session, holder, lock_key)
-            await _initialize_session_rls_context(session)
-
-        async with _open_session_with_rls_retry(
-            engine.execution_options(isolation_level="SERIALIZABLE"),
-            _setup,
-            session_kind="serialized",
-        ) as session:
-            yield session
+        async with engine.connect() as connection:
+            await connection.execution_options(isolation_level="SERIALIZABLE")
+            async with AsyncSession(connection, expire_on_commit=False) as session:
+                require_lock_holder_on_commit(session, holder, lock_key)
+                await _initialize_session_rls_context(session)
+                yield session
 
 
 _WORKSPACE_ORGANIZATION_SQL = text(

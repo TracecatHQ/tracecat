@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import uuid
-from collections.abc import AsyncGenerator
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from asyncpg import (
@@ -51,7 +49,6 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
     get_async_session_context_manager,
     get_async_session_tenant_context_manager,
-    get_serialized_session,
     reset_async_engine,
 )
 from tracecat.db.errors import is_connection_lost
@@ -521,36 +518,57 @@ def test_is_connection_lost_rejects_non_disconnect_errors(error: BaseException) 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "lost_error_factory",
+    ("opener_kind", "rls_mode", "lost_error_factory"),
     [
-        pytest.param(_sqlalchemy_connection_does_not_exist, id="connection-reset"),
         pytest.param(
+            "request",
+            config.RLSMode.OFF,
+            _sqlalchemy_connection_does_not_exist,
+            id="request-off",
+        ),
+        pytest.param(
+            "request",
+            config.RLSMode.SHADOW,
             lambda: _sqlalchemy_internal_client_error(
                 InternalClientError("got result for unknown protocol state")
             ),
-            id="internal-client-error",
+            id="request-shadow-internal-client-error",
         ),
-    ],
-)
-@pytest.mark.parametrize(
-    ("opener_kind", "rls_mode"),
-    [
-        pytest.param("request", config.RLSMode.OFF, id="request-off"),
-        pytest.param("request", config.RLSMode.SHADOW, id="request-shadow"),
-        pytest.param("request", config.RLSMode.ENFORCE, id="request-enforce"),
-        pytest.param("bypass", config.RLSMode.ENFORCE, id="bypass"),
-        pytest.param("auth", config.RLSMode.ENFORCE, id="auth"),
-        pytest.param("tenant-org", config.RLSMode.OFF, id="tenant-org-off"),
-        pytest.param("tenant-org", config.RLSMode.SHADOW, id="tenant-org-shadow"),
-        pytest.param("tenant-org", config.RLSMode.ENFORCE, id="tenant-org-enforce"),
-        pytest.param("serialized", config.RLSMode.ENFORCE, id="serialized-enforce"),
+        pytest.param(
+            "request",
+            config.RLSMode.ENFORCE,
+            _sqlalchemy_connection_does_not_exist,
+            id="request-enforce",
+        ),
+        pytest.param(
+            "bypass",
+            config.RLSMode.ENFORCE,
+            lambda: _sqlalchemy_internal_client_error(
+                InternalClientError("got result for unknown protocol state")
+            ),
+            id="bypass",
+        ),
+        pytest.param(
+            "auth",
+            config.RLSMode.ENFORCE,
+            _sqlalchemy_connection_does_not_exist,
+            id="auth",
+        ),
+        pytest.param(
+            "tenant-org",
+            config.RLSMode.ENFORCE,
+            lambda: _sqlalchemy_internal_client_error(
+                InternalClientError("got result for unknown protocol state")
+            ),
+            id="tenant-org-enforce",
+        ),
     ],
 )
 async def test_session_openers_retry_once_on_lost_connection(
     monkeypatch: pytest.MonkeyPatch,
-    lost_error_factory: Any,
     opener_kind: str,
     rls_mode: config.RLSMode,
+    lost_error_factory: Any,
 ) -> None:
     sessions, events, factory = _make_session_factory()
     org_id = uuid.uuid4()
@@ -567,7 +585,6 @@ async def test_session_openers_retry_once_on_lost_connection(
     fail_once = True
     set_rls_calls: list[tuple[AsyncMock, dict[str, Any]]] = []
     set_role_calls: list[AsyncMock] = []
-    lock_guard_sessions: list[AsyncMock] = []
 
     async def fake_set_rls_context(session: AsyncMock, **kwargs: Any) -> None:
         nonlocal fail_once
@@ -583,31 +600,13 @@ async def test_session_openers_retry_once_on_lost_connection(
             fail_once = False
             raise lost_error_factory()
 
-    fake_engine = Mock()
-    fake_engine.execution_options.return_value = fake_engine
-
-    @contextlib.asynccontextmanager
-    async def fake_hold_lock(
-        _engine: object, _lock_key: int
-    ) -> AsyncGenerator[object, None]:
-        yield object()
-
-    def fake_require_lock_holder(
-        session: AsyncMock, _holder: object, _lock_key: int
-    ) -> None:
-        lock_guard_sessions.append(session)
-
     monkeypatch.setattr("tracecat.db.engine.AsyncSession", factory)
     monkeypatch.setattr("tracecat.db.engine.set_rls_context", fake_set_rls_context)
     monkeypatch.setattr(
         "tracecat.db.engine.set_rls_context_from_role", fake_set_rls_context_from_role
     )
-    monkeypatch.setattr("tracecat.db.engine.get_async_engine", lambda: fake_engine)
-    monkeypatch.setattr("tracecat.db.engine.get_async_auth_engine", lambda: fake_engine)
-    monkeypatch.setattr("tracecat.db.engine.hold_pg_advisory_xact_lock", fake_hold_lock)
-    monkeypatch.setattr(
-        "tracecat.db.engine.require_lock_holder_on_commit", fake_require_lock_holder
-    )
+    monkeypatch.setattr("tracecat.db.engine.get_async_engine", lambda: object())
+    monkeypatch.setattr("tracecat.db.engine.get_async_auth_engine", lambda: object())
     monkeypatch.setattr(config, "TRACECAT__RLS_MODE", rls_mode)
 
     warnings, sink_id = _capture_warnings()
@@ -619,10 +618,8 @@ async def test_session_openers_retry_once_on_lost_connection(
             cm = get_async_session_bypass_rls_context_manager()
         elif opener_kind == "auth":
             cm = get_async_session_auth_context_manager()
-        elif opener_kind == "tenant-org":
-            cm = get_async_session_tenant_context_manager(organization_id=org_id)
         else:
-            cm = get_serialized_session(42)
+            cm = get_async_session_tenant_context_manager(organization_id=org_id)
 
         async with cm as yielded:
             assert len(sessions) == 2
@@ -655,11 +652,9 @@ async def test_session_openers_retry_once_on_lost_connection(
     assert str(user_id) not in rendered_warning
     assert "postgresql://" not in rendered_warning
 
-    if opener_kind in ("request", "serialized") and rls_mode == config.RLSMode.ENFORCE:
+    if opener_kind == "request" and rls_mode == config.RLSMode.ENFORCE:
         assert set_role_calls == [sessions[0], sessions[1]]
-        if opener_kind == "serialized":
-            assert lock_guard_sessions == [sessions[0], sessions[1]]
-    elif opener_kind == "tenant-org" and rls_mode == config.RLSMode.ENFORCE:
+    elif opener_kind == "tenant-org":
         assert set_rls_calls[-1] == (
             sessions[1],
             {"org_id": org_id, "workspace_id": None},
@@ -843,14 +838,17 @@ async def test_session_setup_non_connection_lost_errors_do_not_retry(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "opener_kind",
-    ["request", "bypass", "auth", "tenant", "serialized"],
-)
-@pytest.mark.parametrize(
-    "body_error_factory",
+    ("opener_kind", "body_error_factory"),
     [
-        pytest.param(_sqlalchemy_connection_does_not_exist, id="lost-connection"),
-        pytest.param(lambda: RuntimeError("caller failure"), id="runtime-error"),
+        pytest.param(
+            "request", _sqlalchemy_connection_does_not_exist, id="request-lost"
+        ),
+        pytest.param("bypass", _sqlalchemy_connection_does_not_exist, id="bypass-lost"),
+        pytest.param("auth", _sqlalchemy_connection_does_not_exist, id="auth-lost"),
+        pytest.param("tenant", _sqlalchemy_connection_does_not_exist, id="tenant-lost"),
+        pytest.param(
+            "request", lambda: RuntimeError("caller failure"), id="request-runtime"
+        ),
     ],
 )
 async def test_caller_body_exception_never_triggers_retry(
@@ -859,24 +857,11 @@ async def test_caller_body_exception_never_triggers_retry(
     body_error_factory: Any,
 ) -> None:
     sessions, events, factory = _make_session_factory()
-    set_context = AsyncMock()
-    set_from_role = AsyncMock()
-    fake_engine = Mock()
-    fake_engine.execution_options.return_value = fake_engine
-
-    @contextlib.asynccontextmanager
-    async def fake_hold_lock(
-        _engine: object, _lock_key: int
-    ) -> AsyncGenerator[object, None]:
-        yield object()
-
     monkeypatch.setattr("tracecat.db.engine.AsyncSession", factory)
-    monkeypatch.setattr("tracecat.db.engine.set_rls_context", set_context)
-    monkeypatch.setattr("tracecat.db.engine.set_rls_context_from_role", set_from_role)
-    monkeypatch.setattr("tracecat.db.engine.get_async_engine", lambda: fake_engine)
-    monkeypatch.setattr("tracecat.db.engine.get_async_auth_engine", lambda: fake_engine)
-    monkeypatch.setattr("tracecat.db.engine.hold_pg_advisory_xact_lock", fake_hold_lock)
-    monkeypatch.setattr("tracecat.db.engine.require_lock_holder_on_commit", Mock())
+    monkeypatch.setattr("tracecat.db.engine.set_rls_context", AsyncMock())
+    monkeypatch.setattr("tracecat.db.engine.set_rls_context_from_role", AsyncMock())
+    monkeypatch.setattr("tracecat.db.engine.get_async_engine", lambda: object())
+    monkeypatch.setattr("tracecat.db.engine.get_async_auth_engine", lambda: object())
     monkeypatch.setattr(config, "TRACECAT__RLS_MODE", config.RLSMode.ENFORCE)
 
     body_error = body_error_factory()
@@ -888,10 +873,8 @@ async def test_caller_body_exception_never_triggers_retry(
             cm = get_async_session_bypass_rls_context_manager()
         elif opener_kind == "auth":
             cm = get_async_session_auth_context_manager()
-        elif opener_kind == "tenant":
-            cm = get_async_session_tenant_context_manager(organization_id=uuid.uuid4())
         else:
-            cm = get_serialized_session(42)
+            cm = get_async_session_tenant_context_manager(organization_id=uuid.uuid4())
 
         with pytest.raises(type(body_error)) as exc_info:
             async with cm:

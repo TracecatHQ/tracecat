@@ -6,7 +6,6 @@ import asyncio
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
 
 import pytest
 from sqlalchemy import event, func, select, text
@@ -28,7 +27,6 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
     get_async_session_context_manager,
     get_async_session_tenant_context_manager,
-    get_serialized_session,
 )
 from tracecat.db.rls import (
     RLS_BYPASS_OFF,
@@ -247,53 +245,6 @@ async def test_tenant_session_recovers_after_backend_terminated_post_checkout(
         "workspace_id": "",
         "user_id": "",
     }
-    pool = engine.pool
-    assert isinstance(pool, QueuePool)
-    assert pool.checkedout() == 0
-
-
-async def test_serialized_session_recovers_after_backend_terminated_post_checkout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    engine = get_async_engine()
-    await engine.dispose()
-    # Warm two idle connections so both the lock holder and snapshot checkout
-    # come from the pool; kill the second checkout (the snapshot session).
-    async with (
-        AsyncSession(engine, expire_on_commit=False) as s1,
-        AsyncSession(engine, expire_on_commit=False) as s2,
-    ):
-        await s1.scalar(text("SELECT 1"))
-        await s2.scalar(text("SELECT 1"))
-
-    checkouts = 0
-    killed_pids: list[int] = []
-
-    def _kill_second_checkout(
-        dbapi_conn: Any, _conn_record: object, _conn_proxy: object
-    ) -> None:
-        nonlocal checkouts
-        checkouts += 1
-        if checkouts == 2:
-            pid = dbapi_conn._connection.get_server_pid()
-            killed_pids.append(pid)
-            await_only(_terminate_backend_and_wait(pid))
-
-    lock_key = uuid.uuid4().int % (2**63)
-    monkeypatch.setattr(config, "TRACECAT__RLS_MODE", config.RLSMode.OFF)
-    event.listen(engine.sync_engine, "checkout", _kill_second_checkout)
-    try:
-        async with get_serialized_session(lock_key) as session:
-            isolation = await session.scalar(text("SHOW transaction_isolation"))
-            new_pid = await session.scalar(text("SELECT pg_backend_pid()"))
-            gucs = await _read_rls_gucs(session)
-    finally:
-        event.remove(engine.sync_engine, "checkout", _kill_second_checkout)
-
-    assert len(killed_pids) == 1
-    assert isinstance(new_pid, int) and new_pid != killed_pids[0]
-    assert isolation == "serializable"
-    assert gucs["bypass"] == RLS_BYPASS_ON
     pool = engine.pool
     assert isinstance(pool, QueuePool)
     assert pool.checkedout() == 0
