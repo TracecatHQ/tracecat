@@ -800,13 +800,6 @@ export function AppSidebar({
           visible: triggersVisible,
         },
         {
-          title: "Actions",
-          url: `${basePath}/actions`,
-          icon: BoxIcon,
-          isActive: under("/actions"),
-          visible: canViewActions === true,
-        },
-        {
           title: "Response",
           url: `${basePath}/response-actions`,
           icon: ListChecksIcon,
@@ -891,6 +884,13 @@ export function AppSidebar({
           icon: BlocksIcon,
           isActive: under("/integrations"),
           visible: canViewIntegrations === true || canViewSecrets === true,
+        },
+        {
+          title: "Actions",
+          url: `${basePath}/actions`,
+          icon: BoxIcon,
+          isActive: under("/actions"),
+          visible: canViewActions === true,
         },
       ],
     },
