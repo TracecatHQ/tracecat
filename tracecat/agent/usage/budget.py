@@ -182,7 +182,7 @@ def estimate_llm_call(
         else 1
     )
     output_tokens = min(
-        math.ceil(limit) * math.ceil(max(counts, default=1)) * max(batch, 1),
+        math.ceil(limit) * math.ceil(max(counts, default=1)) * batch,
         _MAX_REQUEST_INT,
     )
     rates = facts.price_rates if priced else None
