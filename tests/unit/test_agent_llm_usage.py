@@ -582,8 +582,8 @@ _CHAT = "/v1/chat/completions?beta=true"
         pytest.param(
             "/v1/chat/completions",
             {"stream": True, "stream_options": {"include_usage": False}},
-            {"include_usage": False},
-            id="caller-choice-kept",
+            {"include_usage": True},
+            id="caller-cannot-turn-usage-off",
         ),
         pytest.param("/v1/chat/completions", {"stream": False}, None, id="no-stream"),
         pytest.param(

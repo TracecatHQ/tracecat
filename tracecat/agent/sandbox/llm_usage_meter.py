@@ -61,14 +61,14 @@ def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, 
     """Return ``data`` with a streaming completion asked to report usage.
 
     Chat and legacy completions stream usage only in a final chunk on request.
-    Other routes, and callers that already chose, get ``data`` back unchanged.
+    Callers cannot turn it off: budgets and the ledger settle on that usage.
     """
     if route_path not in _STREAM_USAGE_ON_REQUEST or data.get("stream") is not True:
         return data
     match data.get("stream_options"):
         case None:
             return {**data, "stream_options": {"include_usage": True}}
-        case dict() as options if "include_usage" not in options:
+        case dict() as options if options.get("include_usage") is not True:
             return {**data, "stream_options": {**options, "include_usage": True}}
         case _:
             return data
