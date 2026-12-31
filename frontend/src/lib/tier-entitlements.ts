@@ -81,6 +81,7 @@ const ENTITLEMENT_GROUP_SPECS: ReadonlyArray<{
       "table_triggers",
       "object_triggers",
       "trigger_targets",
+      "event_queue",
       "semantic_search",
     ],
   },

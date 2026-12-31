@@ -75,6 +75,8 @@ def resolve_oss_default_entitlements(
     Object storage triggers are gated by ``object_triggers``, off on both paths.
     Triggers that start targets other than their own workflow are gated by
     ``trigger_targets``, off on both paths.
+    Grouping incoming events before they start anything is gated by
+    ``event_queue``, off on both paths.
     Table triggers are gated by ``table_triggers``, off on both paths.
     Custom branding is gated by ``custom_branding``, off on both paths.
 
@@ -102,6 +104,7 @@ def resolve_oss_default_entitlements(
             agent_channels_preview=False,
             object_triggers=False,
             trigger_targets=False,
+            event_queue=False,
             table_triggers=False,
             custom_branding=False,
             custom_views=False,
@@ -151,6 +154,7 @@ def resolve_oss_default_entitlements(
         agent_channels_preview=False,
         object_triggers=False,
         trigger_targets=False,
+        event_queue=False,
         table_triggers=False,
         custom_branding=False,
         custom_views=False,

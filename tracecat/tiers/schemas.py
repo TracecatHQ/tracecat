@@ -169,6 +169,12 @@ class EffectiveEntitlements(Schema):
         description="Whether a schedule, webhook or case trigger may start"
         " targets other than its own workflow, and exist without one",
     )
+    event_queue: bool = Field(
+        default=False,
+        title="Event queue",
+        description="Whether the organization can group incoming events before"
+        " starting workflows or agents",
+    )
     table_triggers: bool = Field(
         default=False,
         title="Table triggers",

@@ -8224,6 +8224,10 @@ export type EffectiveEntitlements = {
    */
   trigger_targets?: boolean
   /**
+   * Whether the organization can group incoming events before starting workflows or agents
+   */
+  event_queue?: boolean
+  /**
    * Whether inserted and updated table rows may start workflows and agents
    */
   table_triggers?: boolean
@@ -8332,6 +8336,7 @@ export type Entitlement =
   | "agent_channels_preview"
   | "object_triggers"
   | "trigger_targets"
+  | "event_queue"
   | "table_triggers"
   | "custom_branding"
   | "custom_views"
@@ -8415,6 +8420,10 @@ export type EntitlementsDict = {
    * Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one
    */
   trigger_targets?: boolean
+  /**
+   * Whether the organization can group incoming events before starting workflows or agents
+   */
+  event_queue?: boolean
   /**
    * Whether inserted and updated table rows may start workflows and agents
    */
