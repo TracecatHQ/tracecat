@@ -21,6 +21,7 @@ from tracecat.db.models import Base
 MIGRATION_REVISION = "7914c14867ea"
 PREVIOUS_REVISION = "d7f3b8c2a194"
 TABLES = ("agent_budget", "agent_budget_balance", "agent_budget_reservation")
+_POSTGRESQL_ENUM_DIFFS = frozenset({"create_enum", "drop_enum", "change_enum_variants"})
 FUNCTIONS = (
     "reserve_agent_budget",
     "release_agent_budget_reservations",
@@ -65,7 +66,13 @@ def _model_drift(engine: Engine) -> list[Any]:
                 "compare_server_default": True,
             },
         )
-        return list(compare_metadata(context, Base.metadata))
+        # alembic_postgresql_enum, once imported by any test, adds
+        # database-wide enum diffs that `include_object` cannot filter.
+        return [
+            diff
+            for diff in compare_metadata(context, Base.metadata)
+            if not (isinstance(diff, tuple) and diff[0] in _POSTGRESQL_ENUM_DIFFS)
+        ]
 
 
 def test_agent_budget_reservations_migration_round_trip() -> None:
