@@ -463,13 +463,14 @@ def test_estimate_prices_each_token_at_its_dearest_rate() -> None:
             "output_cost_per_token": 0.002,
             "output_cost_per_reasoning_token": 0.01,
             "cache_creation_input_token_cost": 0.005,
+            "cache_read_input_token_cost": 0.008,
         }
     )
     estimate = budget_mod.estimate_llm_call(
         facts, priced=True, input_bytes=400, request={"max_tokens": 100}
     )
-    # 100 input tokens as cache writes ($0.50) and 100 output as reasoning ($1.00).
-    assert estimate == BudgetEstimate(usd=Decimal("1.5"), tokens=200)
+    # 100 input tokens as cache reads ($0.80) and 100 output as reasoning ($1.00).
+    assert estimate == BudgetEstimate(usd=Decimal("1.8"), tokens=200)
 
 
 async def test_estimate_holds_every_completion_the_provider_bills(

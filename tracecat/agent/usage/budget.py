@@ -134,18 +134,21 @@ def estimate_llm_call(
         or _UNKNOWN_MAX_OUTPUT_TOKENS
     ) * (_request_int(request, _COMPLETION_COUNT_KEYS) or 1)
     rates = facts.price_rates if priced else None
-    # Each token may bill at its dearest rate: cache writes or reasoning can cost more.
+    # Each token may bill at its dearest rate: a cache read or write, or reasoning.
     worst_cases = [
         LLMUsage(
-            input_tokens=input_tokens - written,
-            cache_write_tokens=written,
+            input_tokens=input_tokens if split == "input" else 0,
+            cache_read_tokens=input_tokens if split == "cache_read" else 0,
+            cache_write_tokens=input_tokens if split == "cache_write" else 0,
             output_tokens=output_tokens,
             reasoning_tokens=reasoning,
         )
-        for written in (0, input_tokens)
+        for split in ("input", "cache_read", "cache_write")
         for reasoning in (0, output_tokens)
     ]
-    costs = [cost_at_catalog_rates(usage, rates) for usage in worst_cases if rates]
+    costs = (
+        [cost_at_catalog_rates(usage, rates) for usage in worst_cases] if rates else []
+    )
     usd = max((cost for cost in costs if cost is not None), default=Decimal(0))
     return BudgetEstimate(usd=usd, tokens=input_tokens + output_tokens)
 
