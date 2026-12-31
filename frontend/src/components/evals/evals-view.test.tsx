@@ -3,6 +3,7 @@ import {
   dayPoints,
   dayTicks,
   EVAL_DEFINITIONS,
+  escalationDetail,
   evalRange,
   funnelBandPath,
   funnelStages,
@@ -158,16 +159,18 @@ function mockEvalRows(rows: unknown[]) {
 }
 
 describe("EvalsView", () => {
-  it("shows exactly four widgets with values and deltas against the previous period", () => {
+  it("shows exactly five widgets with values and deltas against the previous period", () => {
     render(<EvalsView />)
     const metrics = screen.getByLabelText("Eval metrics")
-    expect(within(metrics).getAllByRole("region")).toHaveLength(4)
+    expect(within(metrics).getAllByRole("region")).toHaveLength(5)
     const accuracy = within(screen.getByRole("region", { name: "Accuracy" }))
     expect(accuracy.getByText("96.4%")).toBeInTheDocument()
     expect(accuracy.getByText("+8.3 pts")).toBeInTheDocument()
     const recall = within(screen.getByRole("region", { name: "Recall" }))
     expect(recall.getByText("90%")).toBeInTheDocument()
-    expect(metrics).not.toHaveTextContent("Precision")
+    expect(
+      screen.queryByRole("region", { name: "Precision" })
+    ).not.toBeInTheDocument()
     const verdict = within(
       screen.getByRole("region", { name: "Verdict set by agent" })
     )
@@ -176,6 +179,7 @@ describe("EvalsView", () => {
     for (const title of [
       "Accuracy",
       "Recall",
+      "Escalation recall",
       "Verdict set by agent",
       "Median time to verdict",
       "Triage funnel",
@@ -203,11 +207,49 @@ describe("EvalsView", () => {
     })
     render(<EvalsView />)
     const metrics = within(screen.getByLabelText("Eval metrics"))
-    expect(metrics.getAllByText("No data yet")).toHaveLength(4)
+    expect(metrics.getAllByText("No data yet")).toHaveLength(5)
     expect(metrics.queryByText("-")).not.toBeInTheDocument()
     expect(
       screen.getByText("No cases were created in this range.")
     ).toBeInTheDocument()
+  })
+
+  it("shows escalation recall with its delta, precision and benign escalated", () => {
+    setMetrics({
+      ...TOTALS,
+      escalation_recall_bps: 9500,
+      previous: { ...TOTALS, escalation_recall_bps: 9000 },
+      series: [{ ...TOTALS, day: "2026-01-01" }],
+    })
+    render(<EvalsView />)
+    const widget = within(
+      screen.getByRole("region", { name: "Escalation recall" })
+    )
+    expect(widget.getByText("95%")).toBeInTheDocument()
+    expect(widget.getByText("+5 pts")).toBeInTheDocument()
+    expect(widget.getByText("Precision 86%")).toBeInTheDocument()
+    expect(widget.getByText("1 benign escalated (25%)")).toBeInTheDocument()
+  })
+
+  it("shows the empty state for escalation recall alone when it has no value", () => {
+    setMetrics({
+      ...TOTALS,
+      escalation_recall_bps: null,
+      escalation_precision_bps: null,
+      escalated_benign_bps: null,
+      previous: TOTALS,
+      series: [{ ...TOTALS, escalation_recall_bps: null, day: "2026-01-01" }],
+    })
+    render(<EvalsView />)
+    const widget = within(
+      screen.getByRole("region", { name: "Escalation recall" })
+    )
+    expect(widget.getByText("No data yet")).toBeInTheDocument()
+    expect(widget.queryByText(/pts/)).not.toBeInTheDocument()
+    expect(widget.queryByText(/Precision/)).not.toBeInTheDocument()
+    expect(
+      within(screen.getByLabelText("Eval metrics")).getAllByText("No data yet")
+    ).toHaveLength(1)
   })
 
   it("shows the funnel stages with their drop-off", () => {
@@ -335,11 +377,26 @@ describe("eval chart helpers", () => {
     })
     expect(points[1]).toMatchObject({
       accuracy: 9640,
+      escalationRecall: 10000,
       upheld: 8,
       overridden: 1,
       none: 3,
       seconds: 102,
     })
+  })
+
+  it("leaves out escalation figures that have no value", () => {
+    expect(escalationDetail(TOTALS)).toEqual([
+      "Precision 86%",
+      "1 benign escalated (25%)",
+    ])
+    expect(
+      escalationDetail({ ...TOTALS, escalation_precision_bps: null })
+    ).toEqual(["1 benign escalated (25%)"])
+    expect(escalationDetail({ ...TOTALS, escalated_benign_bps: null })).toEqual(
+      ["Precision 86%"]
+    )
+    expect(escalationDetail(EMPTY_TOTALS)).toEqual([])
   })
 
   it("hides a delta when either period has no value", () => {
@@ -392,6 +449,9 @@ describe("eval chart helpers", () => {
   it("defines every metric with its denominator", () => {
     expect(EVAL_DEFINITIONS.accuracy).toMatch(/reviewed cases/)
     expect(EVAL_DEFINITIONS.recall).toMatch(/final verdict is true positive/)
+    expect(EVAL_DEFINITIONS.escalationRecall).toMatch(
+      /finally judged malicious that the engine called true positive or suspicious/
+    )
     expect(EVAL_DEFINITIONS.verdict).toMatch(/triaged cases/)
     expect(EVAL_DEFINITIONS.time).toMatch(/first triage run/)
     expect(EVAL_DEFINITIONS.funnel).toMatch(/Verdict upheld/)

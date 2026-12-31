@@ -49,6 +49,7 @@ interface DayPoint {
   accuracy: number | null
   precision: number | null
   recall: number | null
+  escalationRecall: number | null
   upheld: number
   overridden: number
   none: number
@@ -71,6 +72,7 @@ export function dayPoints(
       accuracy: bucket?.accuracy_bps ?? null,
       precision: bucket?.precision_bps ?? null,
       recall: bucket?.recall_bps ?? null,
+      escalationRecall: bucket?.escalation_recall_bps ?? null,
       upheld: bucket?.agent_verdict_upheld ?? 0,
       overridden: bucket?.agent_verdict_overridden ?? 0,
       none: bucket?.no_agent_verdict ?? 0,
@@ -137,6 +139,7 @@ const REVIEWED_DEFINITION =
 export const EVAL_DEFINITIONS = {
   accuracy: `Share of reviewed cases where the agent's verdict matched the final verdict. ${REVIEWED_DEFINITION}`,
   recall: `Share of real attacks the agent caught: reviewed cases where the agent and the final verdict are both true positive, out of reviewed cases whose final verdict is true positive. ${REVIEWED_DEFINITION}`,
+  escalationRecall: `Share of cases finally judged malicious that the engine called true positive or suspicious. ${REVIEWED_DEFINITION}`,
   verdict:
     "Share of triaged cases where the agent reached a benign or true positive verdict, rather than unknown or suspicious. Bars split each day into verdicts that stood, verdicts an analyst overrode, and cases with no agent verdict.",
   time: "Median time from the start of a case's first triage run to its first score. Later re-runs do not count.",
@@ -172,6 +175,7 @@ function Widget({
   deltaTitle,
   value,
   emptyHint,
+  detail,
   children,
 }: {
   title: string
@@ -183,6 +187,8 @@ function Widget({
   value: string | null
   /** What the widget needs before it can show a value. */
   emptyHint: string
+  /** Related figures, one short line each, beside the value. */
+  detail?: string[]
   children: ReactNode
 }) {
   return (
@@ -209,7 +215,20 @@ function Widget({
         </div>
       ) : (
         <>
-          <div className="text-xl font-medium tabular-nums">{value}</div>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="shrink-0 text-xl font-medium tabular-nums">
+              {value}
+            </span>
+            {detail && detail.length > 0 ? (
+              <span className="flex min-w-0 flex-col text-[11px] leading-[14px] tabular-nums text-muted-foreground">
+                {detail.map((line) => (
+                  <span key={line} className="truncate" title={line}>
+                    {line}
+                  </span>
+                ))}
+              </span>
+            ) : null}
+          </div>
           {children}
         </>
       )}
@@ -227,6 +246,10 @@ const ACCURACY_CONFIG = {
 
 const RECALL_CONFIG = {
   recall: { label: "Recall", color: PRIMARY },
+} satisfies ChartConfig
+
+const ESCALATION_RECALL_CONFIG = {
+  escalationRecall: { label: "Escalation recall", color: PRIMARY },
 } satisfies ChartConfig
 
 const VERDICT_CONFIG = {
@@ -276,7 +299,7 @@ function durationTooltip(value: unknown): string {
  */
 function lonePoint(
   points: DayPoint[],
-  dataKey: "accuracy" | "recall" | "seconds"
+  dataKey: "accuracy" | "recall" | "escalationRecall" | "seconds"
 ): boolean {
   return points.filter((point) => point[dataKey] !== null).length === 1
 }
@@ -288,7 +311,7 @@ function RateLine({
   config,
 }: {
   points: DayPoint[]
-  dataKey: "accuracy" | "recall"
+  dataKey: "accuracy" | "recall" | "escalationRecall"
   config: ChartConfig
 }) {
   return (
@@ -318,6 +341,28 @@ function RateLine({
   )
 }
 
+/**
+ * Escalation precision and the benign cases the engine escalated, one line
+ * each; empty when the range has neither figure.
+ */
+export function escalationDetail(
+  totals: Pick<
+    TriageEvalMetricsRead,
+    "escalation_precision_bps" | "escalated_benign" | "escalated_benign_bps"
+  >
+): string[] {
+  const parts: string[] = []
+  if (totals.escalation_precision_bps !== null) {
+    parts.push(`Precision ${formatBps(totals.escalation_precision_bps, 0)}`)
+  }
+  if (totals.escalated_benign_bps !== null) {
+    parts.push(
+      `${totals.escalated_benign.toLocaleString()} benign escalated (${formatBps(totals.escalated_benign_bps, 0)})`
+    )
+  }
+  return parts
+}
+
 /** Props for {@link EvalWidgets}. */
 export interface EvalWidgetsProps {
   metrics: TriageEvalMetricsRead
@@ -327,8 +372,8 @@ export interface EvalWidgetsProps {
 }
 
 /**
- * The four eval widgets: accuracy, recall, verdict set by agent, and median
- * time to verdict. Each shows the value over the whole range, the change
+ * The five eval widgets: accuracy, recall, escalation recall, verdict set by
+ * agent, and median time to verdict. Each shows the value over the whole range, the change
  * against the range before it, and one bar or point per day.
  */
 export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
@@ -341,7 +386,7 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
   return (
     <div
       aria-label="Eval metrics"
-      className="grid shrink-0 grid-cols-4 border-b"
+      className="grid shrink-0 grid-cols-5 border-b"
     >
       <Widget
         title="Accuracy"
@@ -367,6 +412,29 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
         emptyHint="Needs reviewed cases with a true positive final verdict."
       >
         <RateLine points={points} dataKey="recall" config={RECALL_CONFIG} />
+      </Widget>
+
+      <Widget
+        title="Escalation recall"
+        definition={EVAL_DEFINITIONS.escalationRecall}
+        delta={pointsDelta(
+          metrics.escalation_recall_bps,
+          previous?.escalation_recall_bps
+        )}
+        deltaTitle={versus}
+        value={
+          metrics.escalation_recall_bps === null
+            ? null
+            : formatBps(metrics.escalation_recall_bps)
+        }
+        emptyHint="Needs reviewed cases with a true positive final verdict."
+        detail={escalationDetail(metrics)}
+      >
+        <RateLine
+          points={points}
+          dataKey="escalationRecall"
+          config={ESCALATION_RECALL_CONFIG}
+        />
       </Widget>
 
       <Widget
