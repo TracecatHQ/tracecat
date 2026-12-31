@@ -2931,84 +2931,85 @@ export function OrgSettingsAgentForm() {
               >
                 <SelectTrigger
                   aria-label="Default model"
-                  className="h-9 w-72 [&>svg]:shrink-0"
+                  className="h-9 w-72 gap-2 [&>svg]:shrink-0"
                 >
                   {currentDefaultModelOption ? (
-                    <div className="flex min-w-0 items-center gap-3 text-left">
+                    <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
                       <ProviderIcon
-                        className="size-5 rounded-sm p-0.5"
+                        className="size-4 shrink-0 rounded-sm"
                         providerId={getProviderIconId(
                           currentDefaultModelOption.model_provider
                         )}
                       />
-                      <div className="min-w-0 space-y-0.5">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {currentDefaultModelOption.model_name}
-                          </span>
-                          {currentDefaultModelOption.lifecycle ? (
-                            <span
-                              className="shrink-0 text-xs text-muted-foreground"
-                              title={
-                                getModelLifecycleNote(
-                                  currentDefaultModelOption.lifecycle
-                                ) ?? undefined
-                              }
-                            >
-                              {getModelLifecycleLabel(
-                                currentDefaultModelOption.lifecycle
-                              )}
-                            </span>
-                          ) : null}
+                      <span
+                        className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                        title={currentDefaultModelOption.model_name}
+                      >
+                        {currentDefaultModelOption.model_name}
+                      </span>
+                      {currentDefaultModelOption.lifecycle ? (
+                        <span
+                          className="shrink-0 text-xs text-muted-foreground"
+                          title={
+                            getModelLifecycleNote(
+                              currentDefaultModelOption.lifecycle
+                            ) ?? undefined
+                          }
+                        >
+                          {getModelLifecycleLabel(
+                            currentDefaultModelOption.lifecycle
+                          )}
                         </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {currentDefaultModelOption.source_label}
-                        </span>
-                      </div>
+                      ) : null}
+                      <span
+                        className="max-w-24 shrink-0 truncate text-xs text-muted-foreground"
+                        title={currentDefaultModelOption.source_label}
+                      >
+                        {currentDefaultModelOption.source_label}
+                      </span>
                     </div>
                   ) : (
                     <SelectValue placeholder="Choose a default model" />
                   )}
                 </SelectTrigger>
-                <SelectContent>
-                  {defaultModelOptions.map((model) => {
-                    const isSelected =
-                      model.catalog_id === defaultModelSelection?.catalog_id
-
-                    return (
-                      <SelectItem
-                        key={model.catalog_id}
-                        value={model.catalog_id}
-                      >
-                        <div className="flex min-w-0 items-start gap-3 py-1">
-                          <ProviderIcon
-                            className="mt-0.5 size-5 rounded-sm p-0.5"
-                            providerId={getProviderIconId(model.model_provider)}
-                          />
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className="truncate text-sm font-medium">
-                                {model.model_name}
-                              </span>
-                              {isSelected ? (
-                                <span className="shrink-0 text-xs text-muted-foreground">
-                                  Current default
-                                </span>
-                              ) : null}
-                            </div>
-                            <p className="truncate text-xs text-muted-foreground">
-                              {model.source_label}
-                            </p>
-                            {model.lifecycle ? (
-                              <p className="truncate text-xs text-muted-foreground">
-                                {getModelLifecycleNote(model.lifecycle)}
-                              </p>
-                            ) : null}
-                          </div>
-                        </div>
-                      </SelectItem>
-                    )
-                  })}
+                <SelectContent className="w-[var(--radix-select-trigger-width)]">
+                  {defaultModelOptions.map((model) => (
+                    <SelectItem
+                      key={model.catalog_id}
+                      value={model.catalog_id}
+                      className="[&>span:last-child]:flex [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1"
+                    >
+                      <div className="flex w-full min-w-0 items-center gap-2">
+                        <ProviderIcon
+                          className="size-4 shrink-0 rounded-sm"
+                          providerId={getProviderIconId(model.model_provider)}
+                        />
+                        <span
+                          className="min-w-0 flex-1 truncate font-medium"
+                          title={model.model_name}
+                        >
+                          {model.model_name}
+                        </span>
+                        {model.lifecycle ? (
+                          <span
+                            className="shrink-0 text-muted-foreground"
+                            title={
+                              getModelLifecycleNote(model.lifecycle) ??
+                              undefined
+                            }
+                          >
+                            {getModelLifecycleLabel(model.lifecycle)}
+                          </span>
+                        ) : null}
+                        <span
+                          className="max-w-24 shrink-0 truncate text-muted-foreground"
+                          title={model.source_label}
+                        >
+                          {model.source_label}
+                        </span>
+                      </div>
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             )}
