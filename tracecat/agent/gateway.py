@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import time
 import uuid
@@ -828,7 +829,9 @@ def _usage_route_call_id(metadata: object) -> uuid.UUID | None:
         metadata.get(_USAGE_ROUTE_METADATA_KEY) if isinstance(metadata, dict) else None
     ):
         case {"call_id": str(call_id)}:
-            return uuid.UUID(call_id)
+            # Clients can send this metadata key; a failed request keeps theirs.
+            with contextlib.suppress(ValueError):
+                return uuid.UUID(call_id)
     return None
 
 
@@ -1198,8 +1201,7 @@ class TracecatCallbackHandler(CustomLogger):
                     await settle_gateway_hold(call_id, None)
                 return
         usage = usage_from_chat_completions(usage_object)
-        call_id = uuid.UUID(raw_call_id)
-        await settle_gateway_hold(call_id, usage)
+        await settle_gateway_hold(uuid.UUID(raw_call_id), usage)
         claim = LLMUsageClaim.model_validate(token_metadata["usage"])
         agent_preset = usage_route.get("agent_preset")
         # The token verifier and the pre-call hook stringified these UUIDs.
@@ -1220,7 +1222,7 @@ class TracecatCallbackHandler(CustomLogger):
                 credential_id=uuid.UUID(credential_id) if credential_id else None,
             ),
             usage=usage,
-            call_id=call_id,
+            call_id=uuid.UUID(raw_call_id),
             created_at=datetime.fromisoformat(raw_created_at),
         )
 

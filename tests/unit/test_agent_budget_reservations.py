@@ -838,6 +838,15 @@ async def test_gateway_refusal_and_failure_release(
         )
     assert (refused.value.type, refused.value.code) == ("budget_exceeded", "429")
 
+    # A client-planted usage route neither breaks the hook nor releases a hold.
+    await gateway_mod.TracecatCallbackHandler().async_post_call_failure_hook(
+        request_data={"metadata": {"tracecat_usage_route": {"call_id": "planted"}}},
+        original_exception=refused.value,
+        user_api_key_dict=UserAPIKeyAuth(api_key="llm-token", metadata=metadata),
+    )
+    assert "out of budget" in refused.value.message
+    assert len(await _reservations(tenant)) == 1
+
     await gateway_mod.TracecatCallbackHandler().async_post_call_failure_hook(
         request_data={
             "metadata": {"tracecat_usage_route": {"call_id": str(held)}},

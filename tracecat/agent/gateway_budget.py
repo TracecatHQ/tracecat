@@ -69,10 +69,9 @@ async def settle_gateway_hold(call_id: uuid.UUID, usage: LLMUsage | None) -> Non
 
 
 def _settle_after_request(
-    call_id: uuid.UUID, logging_obj: object, request_task: asyncio.Task[Any]
+    call_id: uuid.UUID, logging_obj: object, _request_task: asyncio.Task[Any]
 ) -> None:
     """Schedule the release of a hold no success log has settled yet."""
-    del request_task
     if call_id not in _gateway_holds:
         return
     details = logging_obj.model_call_details if isinstance(logging_obj, Logging) else {}
