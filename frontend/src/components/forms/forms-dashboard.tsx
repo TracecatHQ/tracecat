@@ -77,7 +77,7 @@ import { cn, copyToClipboard, shortTimeAgo } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const BADGE_CLASS = "h-5 px-2 text-[10px] font-normal"
-const ROW_NAME_COLUMN_CLASS = "min-w-0 w-[340px] shrink-0"
+const ROW_NAME_COLUMN_CLASS = "min-w-0 w-[340px] max-w-[45%] shrink-0"
 
 /**
  * Pick the workflow a new form starts (one form per workflow; an unpublished
