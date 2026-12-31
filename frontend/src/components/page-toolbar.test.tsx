@@ -53,7 +53,7 @@ describe("PageFilterBar", () => {
     )
   })
 
-  it("aligns selectable view controls with the first data column", () => {
+  it("keeps horizontal padding on the View dropdown in selectable lists", () => {
     render(
       <PageFilterBar
         selection={{
@@ -64,10 +64,46 @@ describe("PageFilterBar", () => {
       </PageFilterBar>
     )
 
-    expect(screen.getByRole("combobox", { name: "View" })).toHaveClass(
-      "px-2",
-      "pl-0",
+    const viewTrigger = screen.getByRole("combobox", { name: "View" })
+    expect(viewTrigger).toHaveClass("px-2")
+    expect(viewTrigger).not.toHaveClass("pl-0")
+    expect(viewTrigger).not.toHaveClass(
       "group-data-[has-selection=true]/filter:pl-0"
     )
+  })
+
+  it("renders greyscale checkboxes and hides hover-only row checkboxes until hovered or checked", () => {
+    render(
+      <>
+        <ListSelectionCheckbox aria-label="Select all" checked={false} />
+        <ListSelectionCheckbox
+          aria-label="Select item"
+          showOnHover
+          checked={false}
+        />
+        <ListSelectionCheckbox
+          aria-label="Select checked item"
+          showOnHover
+          checked
+        />
+      </>
+    )
+
+    const selectAll = screen.getByRole("checkbox", { name: "Select all" })
+    expect(selectAll).toHaveClass("border-muted-foreground/40")
+    expect(selectAll).not.toHaveClass("opacity-0")
+
+    const rowUnchecked = screen.getByRole("checkbox", { name: "Select item" })
+    expect(rowUnchecked).toHaveClass(
+      "border-muted-foreground/40",
+      "opacity-0",
+      "group-hover/item:opacity-100"
+    )
+
+    const rowChecked = screen.getByRole("checkbox", {
+      name: "Select checked item",
+    })
+    expect(rowChecked).toHaveClass("border-muted-foreground/40")
+    expect(rowChecked).not.toHaveClass("opacity-0")
   })
 })

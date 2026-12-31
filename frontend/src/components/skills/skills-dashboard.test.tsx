@@ -288,9 +288,9 @@ describe("SkillsDashboard entitlement split", () => {
       const selectAll = screen.getByRole("checkbox", {
         name: "Select all visible skills",
       })
-      expect(screen.getByRole("combobox", { name: "View" })).toHaveClass(
-        "group-data-[has-selection=true]/filter:pl-0"
-      )
+      const viewTrigger = screen.getByRole("combobox", { name: "View" })
+      expect(viewTrigger).toHaveClass("px-2")
+      expect(viewTrigger).not.toHaveClass("pl-0")
       expect(selectAll.closest("fieldset")).toBeNull()
       expect(selectAll.parentElement?.nextElementSibling).toHaveAttribute(
         "data-has-selection",

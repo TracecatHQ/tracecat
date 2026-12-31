@@ -1719,16 +1719,19 @@ function WorkflowRunsList({
       <PageFilterBar
         className="flex-nowrap items-start"
         selection={{
-          selectAll: runs.length > 0 && (
-            <ListSelectionCheckbox
-              aria-label={allVisibleSelected ? "Deselect all" : "Select all"}
-              checked={
-                allVisibleSelected ||
-                (selectedCount > 0 ? "indeterminate" : false)
-              }
-              onCheckedChange={handleSelectAllVisible}
-            />
-          ),
+          selectAll:
+            runs.length > 0 ? (
+              <ListSelectionCheckbox
+                aria-label={allVisibleSelected ? "Deselect all" : "Select all"}
+                checked={
+                  allVisibleSelected ||
+                  (selectedCount > 0 ? "indeterminate" : false)
+                }
+                onCheckedChange={handleSelectAllVisible}
+              />
+            ) : (
+              <ListSelectionCheckbox />
+            ),
           actions: selectedCount > 0 && (
             <BulkActionsPalette
               count={selectedCount}

@@ -47,3 +47,24 @@ test("confirms bulk deletion and keeps failed items selected", async () => {
     screen.getByRole("checkbox", { name: "Select First" })
   ).not.toBeChecked()
 })
+
+test("keeps the selection gutter when nothing is selectable and hides unchecked row checkboxes until hover", () => {
+  function EmptyList() {
+    const { toolbar, rowCheckbox } = useBulkDeleteSelection({
+      noun: "agent",
+      eligibleIds: [],
+      remove: jest.fn(),
+    })
+    return (
+      <>
+        <div data-testid="header-slot">{toolbar.selectAll}</div>
+        <div data-testid="folder-slot">{rowCheckbox(null, "Development")}</div>
+      </>
+    )
+  }
+
+  render(<EmptyList />)
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+  expect(screen.getByTestId("header-slot").firstElementChild).toHaveClass("w-7")
+  expect(screen.getByTestId("folder-slot").firstElementChild).toHaveClass("w-7")
+})
