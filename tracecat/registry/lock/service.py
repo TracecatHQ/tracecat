@@ -31,7 +31,7 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers import OrganizationID
 from tracecat.registry.actions.schemas import RegistryActionImplValidator
-from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
+from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN, is_protected_action
 from tracecat.registry.lock.types import (
     KeyLock,
     KeyLockKey,
@@ -108,6 +108,22 @@ def _is_valid_udf_implementation(implementation: dict[str, Any]) -> bool:
         and isinstance(implementation.get("module"), str)
         and isinstance(implementation.get("name"), str)
     )
+
+
+def _select_origins(
+    action_name: str, origins: list[str], *, in_builtin_template: bool
+) -> list[str]:
+    """Narrow the origins that define an action to the ones allowed to serve it.
+
+    A custom action replaces the built-in one with the same name, except in
+    protected namespaces. Steps of a built-in template always stay built-in.
+    More than one origin left means the name is ambiguous.
+    """
+    builtin = [origin for origin in origins if origin == DEFAULT_REGISTRY_ORIGIN]
+    if in_builtin_template or (builtin and is_protected_action(action_name)):
+        return builtin
+    custom = [origin for origin in origins if origin != DEFAULT_REGISTRY_ORIGIN]
+    return custom or builtin
 
 
 def _build_lock_index(manifest_json: str) -> LockIndex:
@@ -253,7 +269,12 @@ class RegistryLockService(BaseOrgService):
 
         Actions are resolved from both platform registries (globally shared)
         and organization registries. Organization registries take precedence
-        when the same origin exists in both.
+        when the same origin exists in both, and a custom action replaces the
+        built-in one with the same name (see ``_select_origins``).
+
+        ``actions`` holds one origin per name, so when a run uses a custom action
+        both directly and through a built-in template, the lock binds the custom
+        one. The executor runs the template's step from the built-in registry.
 
         Args:
             action_names: Top-level action names used in the workflow
@@ -390,20 +411,28 @@ class RegistryLockService(BaseOrgService):
                 builtin_fingerprint = fingerprint
 
         # Build action -> origin mapping using BFS to include template step actions.
+        # Each entry also says whether a built-in template's step asked for it.
         actions: dict[str, str] = {}
-        queue: deque[str] = deque(sorted(action_names))
+        queue: deque[tuple[str, bool]] = deque(
+            (action_name, False) for action_name in sorted(action_names)
+        )
+        visited: set[tuple[str, bool]] = set()
 
         while queue:
-            action_name = queue.popleft()
+            action_name, in_builtin_template = queue.popleft()
 
             # Skip if already resolved
-            if action_name in actions:
+            if (action_name, in_builtin_template) in visited:
                 continue
+            visited.add((action_name, in_builtin_template))
 
             matching_origins: list[str] = []
             for origin_str, index in origin_indexes.items():
                 if action_name in index.action_names:
                     matching_origins.append(origin_str)
+            matching_origins = _select_origins(
+                action_name, matching_origins, in_builtin_template=in_builtin_template
+            )
 
             if len(matching_origins) == 0:
                 if not custom_registry_enabled:
@@ -425,7 +454,12 @@ class RegistryLockService(BaseOrgService):
                 raise RegistryLockAmbiguousActionError(action_name, matching_origins)
 
             resolved_origin = matching_origins[0]
-            actions[action_name] = resolved_origin
+            if in_builtin_template:
+                # The executor derives this origin from the template, so never
+                # replace the binding of a direct or custom-template use.
+                actions.setdefault(action_name, resolved_origin)
+            else:
+                actions[action_name] = resolved_origin
 
             resolved_index = origin_indexes[resolved_origin]
             if (
@@ -443,8 +477,7 @@ class RegistryLockService(BaseOrgService):
                         f"platform action '{step.action}'. Platform actions cannot be used "
                         f"inside templates - use them directly in workflows instead."
                     )
-                if step.action not in actions:
-                    queue.append(step.action)
+                queue.append((step.action, resolved_origin == DEFAULT_REGISTRY_ORIGIN))
 
         # Only keep origins needed for resolved actions. Always include the
         # builtin platform registry — tracecat_registry is a runtime dependency

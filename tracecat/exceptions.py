@@ -188,16 +188,16 @@ class RegistryLockActionNotFoundError(RegistryLockInvalidDataError):
 class RegistryLockAmbiguousActionError(RegistryLockInvalidDataError):
     """Raised when an action name resolves to more than one registry origin.
 
-    The collision is caused by an org registry defining an action whose
-    namespace and name shadow another registry's action, so the message is
-    safe to surface and actionable for the org's registry maintainers.
+    The collision is caused by two of the org's custom registries defining the
+    same namespace and name, so the message is safe to surface and actionable
+    for the org's registry maintainers.
     """
 
     def __init__(self, action_name: str, origins: list[str]):
         message = (
             f"Action '{action_name}' is defined in multiple registries: "
             f"{origins}. Rename or remove the duplicate action in your custom "
-            "registry so each action name resolves to a single registry."
+            "registries so each action name resolves to a single registry."
         )
         super().__init__(
             message,
