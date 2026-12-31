@@ -20,10 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.config import TRACECAT__LITELLM_BASE_URL
-from tracecat.agent.common.exceptions import (
-    AgentBudgetExceededError,
-    AgentBudgetUnavailableError,
-)
+from tracecat.agent.common.exceptions import AgentBudgetError
 from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.provider_key import resolution
@@ -166,25 +163,26 @@ async def complete_with_target(
     )
     budget_hold: BudgetHold | None = None
     try:
+        if target.passthrough:
+            # The gateway reserves managed calls. A budget wait is not an LLM timeout.
+            try:
+                budget_hold = await hold_llm_call(
+                    BudgetCall.for_attribution(
+                        attribution,
+                        credential_id=target.credential_id,
+                        call_id=call_id,
+                        created_at=call_created_at,
+                    ),
+                    catalog_id=target.catalog_id,
+                    model_provider=target.model_provider,
+                    model_name=target.model_name,
+                    input_bytes=len(orjson.dumps(messages)),
+                    max_output_tokens=max_tokens,
+                )
+            except AgentBudgetError as e:
+                raise LLMCompletionError(str(e)) from e
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:
-                # The gateway reserves managed calls; passthrough ones reserve here.
-                try:
-                    budget_hold = await hold_llm_call(
-                        BudgetCall.for_attribution(
-                            attribution,
-                            credential_id=target.credential_id,
-                            call_id=call_id,
-                            created_at=call_created_at,
-                        ),
-                        catalog_id=target.catalog_id,
-                        model_provider=target.model_provider,
-                        model_name=target.model_name,
-                        input_bytes=len(orjson.dumps(messages)),
-                        max_output_tokens=max_tokens,
-                    )
-                except (AgentBudgetExceededError, AgentBudgetUnavailableError) as e:
-                    raise LLMCompletionError(str(e)) from e
                 resp, usage = await _call_passthrough(
                     messages=messages,
                     model_name=target.model_name,

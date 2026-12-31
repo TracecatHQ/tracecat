@@ -960,6 +960,8 @@ async def test_pre_call_hook_filters_model_settings(
         metadata={
             "workspace_id": "00000000-0000-0000-0000-000000000001",
             "organization_id": "00000000-0000-0000-0000-000000000002",
+            "session_id": "00000000-0000-0000-0000-000000000003",
+            "usage": {},
             "model": "gpt-5",
             "provider": "openai",
             "model_settings": {
@@ -1026,6 +1028,8 @@ async def test_pre_call_hook_logs_proxy_trace_request_id(
             metadata={
                 "workspace_id": "00000000-0000-0000-0000-000000000001",
                 "organization_id": "00000000-0000-0000-0000-000000000002",
+                "session_id": "00000000-0000-0000-0000-000000000003",
+                "usage": {},
                 "model": "gpt-5",
                 "provider": "openai",
                 "use_workspace_credentials": True,
@@ -1067,6 +1071,8 @@ async def test_pre_call_hook_uses_request_model_route_claim(
         metadata={
             "workspace_id": "00000000-0000-0000-0000-000000000001",
             "organization_id": "00000000-0000-0000-0000-000000000002",
+            "session_id": "00000000-0000-0000-0000-000000000003",
+            "usage": {},
             "model": "gpt-5",
             "provider": "openai",
             "model_settings": {"temperature": 0.8},
@@ -1189,6 +1195,8 @@ async def test_pre_call_hook_routes_custom_provider_models_through_hosted_vllm(
             metadata={
                 "workspace_id": "00000000-0000-0000-0000-000000000001",
                 "organization_id": "00000000-0000-0000-0000-000000000002",
+                "session_id": "00000000-0000-0000-0000-000000000003",
+                "usage": {},
                 "model": model,
                 "provider": "custom-model-provider",
                 "use_workspace_credentials": True,
@@ -1223,6 +1231,8 @@ async def test_pre_call_hook_does_not_inject_reasoning_effort_without_model_sett
         metadata={
             "workspace_id": "00000000-0000-0000-0000-000000000001",
             "organization_id": "00000000-0000-0000-0000-000000000002",
+            "session_id": "00000000-0000-0000-0000-000000000003",
+            "usage": {},
             "model": "gpt-5",
             "provider": "openai",
             "model_settings": {},
@@ -1274,6 +1284,8 @@ async def _pre_call_reasoning(
             metadata={
                 "workspace_id": "00000000-0000-0000-0000-000000000001",
                 "organization_id": "00000000-0000-0000-0000-000000000002",
+                "session_id": "00000000-0000-0000-0000-000000000003",
+                "usage": {},
                 "model": model,
                 "provider": provider,
                 "model_settings": model_settings or {},
@@ -1539,6 +1551,8 @@ async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthro
         metadata={
             "workspace_id": "00000000-0000-0000-0000-000000000001",
             "organization_id": "00000000-0000-0000-0000-000000000002",
+            "session_id": "00000000-0000-0000-0000-000000000003",
+            "usage": {},
             "model": "gpt-5",
             "provider": "openai",
             "model_settings": {},
@@ -1841,6 +1855,8 @@ def _federation_hook_auth(
         metadata={
             "workspace_id": "00000000-0000-0000-0000-000000000001",
             "organization_id": "00000000-0000-0000-0000-000000000002",
+            "session_id": "00000000-0000-0000-0000-000000000003",
+            "usage": {},
             "model": "gpt-5",
             "provider": provider,
             "base_url": base_url,
@@ -2309,6 +2325,8 @@ def _hook_auth(**route: object) -> UserAPIKeyAuth:
         metadata={
             "workspace_id": _WORKSPACE_ID,
             "organization_id": _ORGANIZATION_ID,
+            "session_id": "00000000-0000-0000-0000-000000000003",
+            "usage": {},
             **route,
         },
     )

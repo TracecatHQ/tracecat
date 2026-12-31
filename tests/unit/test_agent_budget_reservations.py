@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx
@@ -32,6 +32,7 @@ from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from tests.unit.agent_usage_fixtures import SeededUsageTenant, seed_usage_tenant
 from tracecat.agent import gateway as gateway_mod
+from tracecat.agent import gateway_budget as gateway_budget_mod
 from tracecat.agent import llm as llm_mod
 from tracecat.agent.catalog.model_lookup import query_selected_model_facts
 from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
@@ -781,15 +782,17 @@ def _gateway_metadata(tenant: SeededUsageTenant) -> dict[str, Any]:
 async def _gateway_hold(
     tenant: SeededUsageTenant, call_id: uuid.UUID, logging_obj: object = None
 ) -> None:
-    await gateway_mod._hold_call_budget(
-        cast(gateway_mod.LLMTokenAuthMetadata, _gateway_metadata(tenant)),
+    await gateway_budget_mod.hold_gateway_call(
+        BudgetCall.for_attribution(
+            _attribution(tenant),
+            credential_id=None,
+            call_id=call_id,
+            created_at=datetime.now(UTC),
+        ),
         {"messages": [], "max_tokens": 100, "litellm_logging_obj": logging_obj},
-        credential_id=None,
-        call_id=call_id,
-        created_at=datetime.now(UTC),
         catalog_id=tenant.priced_catalog_id,
-        provider="anthropic",
-        model=f"claude-priced-{tenant.org_id.hex[:8]}",
+        model_provider="anthropic",
+        model_name=f"claude-priced-{tenant.org_id.hex[:8]}",
     )
 
 
@@ -808,15 +811,12 @@ async def test_gateway_refusal_and_failure_release(
         await _spend(tenant, _call(tenant))
     await drain_usage_pending()
     with pytest.raises(ProxyException) as refused:
-        await gateway_mod._hold_call_budget(
-            cast(gateway_mod.LLMTokenAuthMetadata, metadata),
+        await gateway_budget_mod.hold_gateway_call(
+            _call(tenant),
             {"messages": []},
-            credential_id=None,
-            call_id=uuid.uuid4(),
-            created_at=datetime.now(UTC),
             catalog_id=None,
-            provider="anthropic",
-            model="claude-priced",
+            model_provider="anthropic",
+            model_name="claude-priced",
         )
     assert (refused.value.type, refused.value.code) == ("budget_exceeded", "429")
 
@@ -856,10 +856,14 @@ async def test_passthrough_completion_refused_before_the_provider_call(
     provider.assert_not_awaited()
 
 
-async def test_gateway_hold_waits_for_the_success_log_unless_the_client_left(
-    tenant: SeededUsageTenant,
+async def test_gateway_hold_waits_for_the_success_log_even_after_a_disconnect(
+    tenant: SeededUsageTenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
+    # LiteLLM's logging worker allows each log this long once it runs.
+    monkeypatch.setattr(
+        gateway_budget_mod, "LOGGING_WORKER_MAX_TIME_PER_COROUTINE", 0.5
+    )
     handler = gateway_mod.TracecatCallbackHandler()
 
     async def request(call_id: uuid.UUID, *, client_left: bool) -> None:
@@ -904,8 +908,16 @@ async def test_gateway_hold_waits_for_the_success_log_unless_the_client_left(
         await asyncio.sleep(0.2)
         return {row.call_id for row in await _reservations(tenant)}
 
-    # The client left with nothing logged: released as the request ends.
-    await asyncio.create_task(request(uuid.uuid4(), client_left=True))
+    # The client left: a log queued before the request ended may still run.
+    unlogged, queued = uuid.uuid4(), uuid.uuid4()
+    await asyncio.create_task(request(unlogged, client_left=True))
+    await asyncio.create_task(request(queued, client_left=True))
+    assert await held_calls() == {unlogged, queued}
+    await success_log(queued, {"prompt_tokens": 100, "completion_tokens": 100})
+    # After the grace only the call no log settled is released.
+    await asyncio.sleep(0.5)
+    assert await held_calls() == {queued}
+    await drain_usage_pending()
     assert await held_calls() == set()
 
     # A completed call's success log runs after its request ends.
@@ -919,4 +931,4 @@ async def test_gateway_hold_waits_for_the_success_log_unless_the_client_left(
     assert await held_calls() == {spent}
     await drain_usage_pending()
     assert await held_calls() == set()
-    assert await _counter_usd(tenant) == SPEND_USD
+    assert await _counter_usd(tenant) == 2 * SPEND_USD

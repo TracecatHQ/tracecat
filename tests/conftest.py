@@ -1685,7 +1685,7 @@ def inprocess_api_server(
 
 # Each LLM entry point's binding of the budget hold.
 _LLM_BUDGET_HOLDS = (
-    ("tracecat.agent.gateway", "_hold_call_budget"),
+    ("tracecat.agent.gateway", "hold_gateway_call"),
     ("tracecat.agent.sandbox.llm_proxy", "hold_llm_call"),
     ("tracecat.agent.llm", "hold_llm_call"),
 )

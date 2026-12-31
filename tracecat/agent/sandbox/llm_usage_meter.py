@@ -298,10 +298,7 @@ class LLMUsageRecorder:
         created_at: datetime,
         on_usage: Callable[[LLMUsage], None] | None = None,
     ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference.
-
-        ``on_usage`` runs when the call's usage is handed off for recording.
-        """
+        """Relay a direct response, metering inference; ``on_usage`` gets the usage."""
         meter = LLMUsageMeter.for_response(
             method=method,
             route_path=route_path,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 
 class AgentSandboxError(Exception):
     """Base exception for agent sandbox errors."""
@@ -11,12 +13,25 @@ class AgentSandboxValidationError(AgentSandboxError):
     """Raised when sandbox input validation fails."""
 
 
-class AgentBudgetExceededError(AgentSandboxError):
+class AgentBudgetError(AgentSandboxError):
+    """Raised when budgets stop an LLM call; carries its wire error type and status."""
+
+    error_type: ClassVar[str]
+    status_code: ClassVar[int]
+
+
+class AgentBudgetExceededError(AgentBudgetError):
     """Raised when a hard budget refuses an LLM call: spent, or held by calls in flight."""
 
+    error_type = "budget_exceeded"
+    status_code = 429
 
-class AgentBudgetUnavailableError(AgentSandboxError):
+
+class AgentBudgetUnavailableError(AgentBudgetError):
     """Raised when budgets could not be checked before an LLM call; retryable."""
+
+    error_type = "tracecat_llm_budget_unavailable"
+    status_code = 503
 
 
 class AgentSandboxTimeoutError(AgentSandboxError):

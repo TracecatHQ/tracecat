@@ -93,7 +93,7 @@ _RELEASE_SQL = sa.text(
 _model_facts_cache: Any = Cache(
     Cache.MEMORY, ttl=config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
 )
-# Tenants the DB said had no enabled budget, keyed "organization:workspace".
+# Tenants the DB said had no enabled budget, keyed by ``BudgetCall.tenant_key``.
 _confirmed_empty: Any = Cache(Cache.MEMORY, ttl=_EMPTY_MEMORY_SECONDS)
 _keepers: set[asyncio.Task[None]] = set()
 
@@ -126,6 +126,10 @@ class BudgetCall:
     credential_id: uuid.UUID | None
     call_id: uuid.UUID
     created_at: datetime
+
+    @property
+    def tenant_key(self) -> str:
+        return f"{self.organization_id}:{self.workspace_id}"
 
     @classmethod
     def for_attribution(
@@ -211,13 +215,12 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 async def _tenant_scalar(
-    statement: sa.TextClause, call: BudgetCall, **params: object
+    statement: sa.TextClause, call: BudgetCall, **extras: object
 ) -> object:
     """Run one autocommit statement in the call's RLS context, retrying briefly."""
-    tenant = {
-        "tenant_org": str(call.organization_id),
-        "tenant_workspace": str(call.workspace_id),
-    }
+    params = asdict(call) | extras
+    params["tenant_org"] = str(call.organization_id)
+    params["tenant_workspace"] = str(call.workspace_id)
     async for attempt in AsyncRetrying(
         stop=stop_after_attempt(_DB_ATTEMPTS),
         wait=wait_exponential(multiplier=0.1, max=1),
@@ -227,12 +230,12 @@ async def _tenant_scalar(
         with attempt:
             async with get_async_engine().connect() as connection:
                 await connection.execution_options(isolation_level="AUTOCOMMIT")
-                return await connection.scalar(statement, params | tenant)
+                return await connection.scalar(statement, params)
 
 
 async def _admit_during_outage(call: BudgetCall, exc: Exception) -> None:
     """Admit a tenant seen with no budget in the last 60 s, else block the call."""
-    admit = await _confirmed_empty.get(f"{call.organization_id}:{call.workspace_id}")
+    admit = await _confirmed_empty.get(call.tenant_key)
     logger.warning(
         "Budget check failed; admitting a call of a tenant with no budgets"
         if admit
@@ -245,24 +248,18 @@ async def _admit_during_outage(call: BudgetCall, exc: Exception) -> None:
 
 
 async def _reserve_once(call: BudgetCall, estimate: BudgetEstimate) -> _Verdict:
-    key = f"{call.organization_id}:{call.workspace_id}"
     try:
         raw = await _tenant_scalar(
-            _RESERVE_SQL,
-            call,
-            **asdict(call),
-            usd=estimate.usd,
-            tokens=estimate.tokens,
-            ttl=RESERVATION_TTL_SECONDS,
+            _RESERVE_SQL, call, ttl=RESERVATION_TTL_SECONDS, **asdict(estimate)
         )
     except _DB_ERRORS as exc:
         await _admit_during_outage(call, exc)
         return _Verdict.EMPTY
     verdict = _Verdict(str(raw))
     if verdict is _Verdict.EMPTY:
-        await _confirmed_empty.set(key, True)
+        await _confirmed_empty.set(call.tenant_key, True)
     else:
-        await _confirmed_empty.delete(key)
+        await _confirmed_empty.delete(call.tenant_key)
     return verdict
 
 
@@ -288,12 +285,7 @@ async def reserve_llm_call(call: BudgetCall, estimate: BudgetEstimate) -> bool:
 async def release_llm_call(call: BudgetCall) -> None:
     """Release a call's holds now; one that fails lapses at its TTL."""
     try:
-        await _tenant_scalar(
-            _RELEASE_SQL,
-            call,
-            organization_id=str(call.organization_id),
-            call_id=str(call.call_id),
-        )
+        await _tenant_scalar(_RELEASE_SQL, call)
     except _DB_ERRORS as exc:
         logger.warning(
             "Failed to release an LLM call's budget hold; it lapses at its TTL",
@@ -302,21 +294,15 @@ async def release_llm_call(call: BudgetCall) -> None:
         )
 
 
-async def _keep_alive(call: BudgetCall, task: asyncio.Task[Any] | None) -> None:
+async def _keep_alive(call: BudgetCall, task: asyncio.Task[Any]) -> None:
     """Extend the holds while ``task`` runs, until they are gone or the cap passes."""
     deadline = time.monotonic() + _MAX_HOLD_SECONDS
     while time.monotonic() < deadline:
         await asyncio.sleep(_EXTEND_EVERY_SECONDS)
-        if task is None or task.done():
+        if task.done():
             return
         try:
-            held = await _tenant_scalar(
-                _EXTEND_SQL,
-                call,
-                organization_id=call.organization_id,
-                call_id=call.call_id,
-                ttl=RESERVATION_TTL_SECONDS,
-            )
+            held = await _tenant_scalar(_EXTEND_SQL, call, ttl=RESERVATION_TTL_SECONDS)
         except _DB_ERRORS as exc:
             logger.warning(
                 "Failed to extend an LLM call's budget hold",
@@ -332,9 +318,12 @@ class BudgetHold:
     """A call's holds, extended while the task that reserved them runs, until ``end``."""
 
     def __init__(self, call: BudgetCall) -> None:
+        if (task := asyncio.current_task()) is None:
+            raise RuntimeError("A budget hold must be taken inside a task")
         self.call = call
+        self.task = task
         self._usage_pending = False
-        self._keeper = asyncio.create_task(_keep_alive(call, asyncio.current_task()))
+        self._keeper = asyncio.create_task(_keep_alive(call, task))
         _keepers.add(self._keeper)
         self._keeper.add_done_callback(_keepers.discard)
 

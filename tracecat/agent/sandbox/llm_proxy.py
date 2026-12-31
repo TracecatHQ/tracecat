@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cache, partial
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import uuid4
@@ -41,8 +42,8 @@ from tracecat import config as app_config
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.common.exceptions import (
+    AgentBudgetError,
     AgentBudgetExceededError,
-    AgentBudgetUnavailableError,
     AgentPreparationError,
     AgentSandboxValidationError,
 )
@@ -2229,7 +2230,7 @@ class LLMSocketProxy:
                     input_bytes=len(body),
                     max_output_tokens=requested_max_output(data),
                 )
-            except (AgentBudgetExceededError, AgentBudgetUnavailableError) as exc:
+            except AgentBudgetError as exc:
                 await self._write_budget_refusal(
                     writer, exc, trace_request_id=trace_request_id
                 )
@@ -2510,22 +2511,19 @@ class LLMSocketProxy:
     async def _write_budget_refusal(
         self,
         writer: asyncio.StreamWriter,
-        error: AgentBudgetExceededError | AgentBudgetUnavailableError,
+        error: AgentBudgetError,
         *,
         trace_request_id: str,
     ) -> None:
         """Refuse a direct call in the provider error shape both SDKs read."""
-        exceeded = isinstance(error, AgentBudgetExceededError)
-        if exceeded:
+        if isinstance(error, AgentBudgetExceededError):
             self._emit_error(str(error), agent_llm_budget_exceeded())
-        kind = "budget_exceeded" if exceeded else "tracecat_llm_budget_unavailable"
-        body = orjson.dumps(
-            {"type": "error", "error": {"type": kind, "message": str(error)}}
-        )
+        detail = {"type": error.error_type, "message": str(error)}
+        body = orjson.dumps({"type": "error", "error": detail})
         await self._write_response(
             writer,
-            status_code=429 if exceeded else 503,
-            reason_phrase="Too Many Requests" if exceeded else "Service Unavailable",
+            status_code=error.status_code,
+            reason_phrase=HTTPStatus(error.status_code).phrase,
             headers={
                 "Content-Type": "application/json",
                 "Content-Length": str(len(body)),

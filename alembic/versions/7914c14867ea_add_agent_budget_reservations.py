@@ -324,12 +324,14 @@ $$;
 """
 
 # Lapsed holds of crashed callers; SKIP LOCKED lets several workers sweep.
+# A contended balance row fails the sweep fast; the next tick retries it.
 SWEEP_FUNCTION_SQL = """
 CREATE OR REPLACE FUNCTION public.sweep_agent_budget_reservations(p_limit integer)
 RETURNS integer
 LANGUAGE plpgsql
 VOLATILE
 SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '2s'
 AS $$
 DECLARE
     v_calls uuid[];
