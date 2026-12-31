@@ -823,6 +823,44 @@ describe("WorkspaceTriggers sort", () => {
     )
   })
 
+  it("falls back to All for legacy exclude and multi-kind filter links", async () => {
+    searchParams = new URLSearchParams(
+      "kind=schedule&kind_mode=exclude&order_by=name&sort=desc"
+    )
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByRole("tab", { name: /All/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        "/workspaces/workspace-1/triggers?order_by=name&sort=desc"
+      )
+    )
+
+    replace.mockClear()
+    searchParams = new URLSearchParams("kind=schedule&kind=object_storage")
+    rerender(<WorkspaceTriggers />)
+
+    expect(await screen.findByRole("tab", { name: /All/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/workspaces/workspace-1/triggers")
+    )
+  })
+
+  it("renders a tabpanel linked to the active tab via aria-controls", async () => {
+    renderWithClient(<WorkspaceTriggers />)
+
+    const allTab = await screen.findByRole("tab", { name: /All/ })
+    const panel = screen.getByRole("tabpanel")
+    expect(panel).toHaveAttribute("id", allTab.getAttribute("aria-controls"))
+    expect(panel).toHaveAttribute("aria-labelledby", allTab.getAttribute("id"))
+  })
+
   it("ignores a sort the API doesn't take", async () => {
     searchParams = new URLSearchParams("order_by=targets&sort=desc")
     renderWithClient(<WorkspaceTriggers />)

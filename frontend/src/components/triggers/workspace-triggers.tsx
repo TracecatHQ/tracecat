@@ -68,7 +68,7 @@ import {
   RowMenuItem,
   RowMenuTarget,
 } from "@/components/ui/row-menu"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useDebounce } from "@/hooks/use-debounce"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -269,7 +269,12 @@ export function WorkspaceTriggers() {
   const extraViews = getWorkspaceTriggersViews({ workspaceId }).filter(
     (view) => !view.entitlement || hasEntitlement(view.entitlement)
   )
-  const kindParam = searchParams?.get("kind") ?? null
+  const kindParams = searchParams?.getAll("kind") ?? []
+  const kindMode = searchParams?.get("kind_mode")
+  // Legacy multi-kind or exclude filter links have no single-tab equivalent.
+  const hasUnsupportedKindFilter =
+    kindMode === "exclude" || kindParams.length > 1
+  const kindParam = hasUnsupportedKindFilter ? null : (kindParams[0] ?? null)
   const activeExtraView =
     kindParam !== null
       ? extraViews.find((view) => view.id === kindParam)
@@ -328,8 +333,10 @@ export function WorkspaceTriggers() {
     requested !== null &&
     showKindTabs &&
     kindTabs.some((t) => t.tab === requested)
-  // An unknown, empty or hidden kind opens All.
-  const redirecting = requested !== null && countsKnown && !requestedShown
+  // An unknown, empty, hidden or unsupported kind opens All.
+  const redirecting =
+    hasUnsupportedKindFilter ||
+    (requested !== null && countsKnown && !requestedShown)
   let tab: ListTab = "all"
   if (activeExtraView) {
     tab = activeExtraView.id
@@ -498,14 +505,90 @@ export function WorkspaceTriggers() {
     (counts ?? []).reduce((sum, { count }) => sum + count, 0) +
     forms.forms.length
 
+  const content = activeExtraView ? (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <activeExtraView.Component workspaceId={workspaceId} />
+    </div>
+  ) : (
+    <>
+      <PageToolbar
+        actions={
+          <>
+            <FilterMultiSelect
+              placeholder="Status"
+              icon={CircleDotIcon}
+              value={statuses}
+              options={STATUS_OPTIONS}
+              onChange={setStatuses}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
+            />
+            <FilterMultiSelect
+              placeholder="Target"
+              icon={WorkflowIcon}
+              value={targets}
+              options={targetOptions}
+              // One target at a time: the last pick replaces the first.
+              onChange={(values) => {
+                const last = values.at(-1)
+                setTargets(last ? [last] : [])
+              }}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
+              emptyMessage="No workflows or agents."
+            />
+            {filtered ? <FilterResetButton onReset={clearFilters} /> : null}
+            <ListSortSelect
+              value={listSort}
+              onChange={sortBy}
+              options={SORT_OPTIONS}
+            />
+            <span className="whitespace-nowrap text-xs text-muted-foreground">
+              {shownCount}
+              {hasMoreTriggers ? "+" : ""}{" "}
+              {shownCount === 1 ? "trigger" : "triggers"}
+            </span>
+            {hasMoreTriggers ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={isFetchingNextPage}
+                onClick={() => fetchNextPage()}
+              >
+                {isFetchingNextPage ? "Loading…" : "Load more"}
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        <ListHeaderSearch
+          placeholder="Search triggers..."
+          // The API's limit; a longer search would only be refused.
+          maxLength={TRIGGER_SEARCH_MAX_LENGTH}
+          aria-label="Search triggers"
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
+        />
+      </PageToolbar>
+      <div className="min-h-0 flex-1">{body}</div>
+    </>
+  )
+
   return (
     <TablePage>
       <ExtensionBannersSlot
         placement="workspace-triggers"
         context={{ workspaceId }}
       />
-      {showTabs ? (
-        <Tabs value={tab} onValueChange={selectTab}>
+      <Tabs
+        value={tab}
+        onValueChange={selectTab}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {showTabs ? (
           <TabsList
             aria-label="Trigger kinds"
             className="flex h-10 w-full shrink-0 items-stretch justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0 px-2"
@@ -543,79 +626,11 @@ export function WorkspaceTriggers() {
               )
             })}
           </TabsList>
-        </Tabs>
-      ) : null}
-      {activeExtraView ? (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <activeExtraView.Component workspaceId={workspaceId} />
-        </div>
-      ) : (
-        <>
-          <PageToolbar
-            actions={
-              <>
-                <FilterMultiSelect
-                  placeholder="Status"
-                  icon={CircleDotIcon}
-                  value={statuses}
-                  options={STATUS_OPTIONS}
-                  onChange={setStatuses}
-                  mode="include"
-                  onModeChange={() => {}}
-                  allowExclude={false}
-                />
-                <FilterMultiSelect
-                  placeholder="Target"
-                  icon={WorkflowIcon}
-                  value={targets}
-                  options={targetOptions}
-                  // One target at a time: the last pick replaces the first.
-                  onChange={(values) => {
-                    const last = values.at(-1)
-                    setTargets(last ? [last] : [])
-                  }}
-                  mode="include"
-                  onModeChange={() => {}}
-                  allowExclude={false}
-                  emptyMessage="No workflows or agents."
-                />
-                {filtered ? <FilterResetButton onReset={clearFilters} /> : null}
-                <ListSortSelect
-                  value={listSort}
-                  onChange={sortBy}
-                  options={SORT_OPTIONS}
-                />
-                <span className="whitespace-nowrap text-xs text-muted-foreground">
-                  {shownCount}
-                  {hasMoreTriggers ? "+" : ""}{" "}
-                  {shownCount === 1 ? "trigger" : "triggers"}
-                </span>
-                {hasMoreTriggers ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7"
-                    disabled={isFetchingNextPage}
-                    onClick={() => fetchNextPage()}
-                  >
-                    {isFetchingNextPage ? "Loading…" : "Load more"}
-                  </Button>
-                ) : null}
-              </>
-            }
-          >
-            <ListHeaderSearch
-              placeholder="Search triggers..."
-              // The API's limit; a longer search would only be refused.
-              maxLength={TRIGGER_SEARCH_MAX_LENGTH}
-              aria-label="Search triggers"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-            />
-          </PageToolbar>
-          <div className="min-h-0 flex-1">{body}</div>
-        </>
-      )}
+        ) : null}
+        <TabsContent value={tab} className="flex min-h-0 flex-1 flex-col">
+          {content}
+        </TabsContent>
+      </Tabs>
     </TablePage>
   )
 }
