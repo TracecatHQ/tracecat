@@ -172,8 +172,18 @@ def estimate_llm_call(
         _is_bounded,
         _request_numbers(request, _COMPLETION_COUNT_KEYS, numeric_strings=True),
     )
+    # A legacy completion generates for each prompt in a batch; token IDs are one prompt.
+    prompt = (request or {}).get("prompt")
+    batch = (
+        len(prompt)
+        if endpoint == "/v1/completions"
+        and isinstance(prompt, list)
+        and not all(isinstance(token, int) for token in prompt)
+        else 1
+    )
     output_tokens = min(
-        math.ceil(limit) * math.ceil(max(counts, default=1)), _MAX_REQUEST_INT
+        math.ceil(limit) * math.ceil(max(counts, default=1)) * max(batch, 1),
+        _MAX_REQUEST_INT,
     )
     rates = facts.price_rates if priced else None
     # Each token may bill at its dearest rate: a cache read or write, or reasoning.

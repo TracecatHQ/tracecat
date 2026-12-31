@@ -526,6 +526,23 @@ def test_estimate_lowers_only_by_the_endpoints_own_limit() -> None:
     assert output_tokens("/v1/embeddings") == 500
 
 
+def test_estimate_holds_every_prompt_in_a_completion_batch() -> None:
+    def output_tokens(prompt: object) -> int:
+        estimate = budget_mod.estimate_llm_call(
+            CatalogModelFacts(max_output_tokens=500),
+            priced=False,
+            input_bytes=400,
+            request={"prompt": prompt, "max_tokens": 10, "n": 2},
+            endpoint="/v1/completions",
+        )
+        return estimate.tokens - 100
+
+    assert output_tokens(["hello", "world", "again"]) == 60
+    assert output_tokens([[1, 2], [3]]) == 40
+    assert output_tokens([1, 2, 3]) == 20
+    assert output_tokens("hello") == 20
+
+
 async def test_estimate_holds_every_completion_the_provider_bills(
     tenant: SeededUsageTenant,
 ) -> None:
