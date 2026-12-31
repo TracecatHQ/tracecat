@@ -527,6 +527,13 @@ async def test_index_lookups_pick_the_action_runs_use(
         "core.acme.lookup": DEFAULT_REGISTRY_ORIGIN,
     }
     names = list(expected)
+    # Unselect the org-level builtin repository that registry_version_with_manifest
+    # commits: it would hide the platform version. Production has no such rows.
+    await session.execute(
+        update(RegistryRepository)
+        .where(RegistryRepository.origin == DEFAULT_REGISTRY_ORIGIN)
+        .values(current_version_id=None)
+    )
     await _seed_platform_registry(
         session,
         origin=DEFAULT_REGISTRY_ORIGIN,
