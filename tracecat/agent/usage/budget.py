@@ -337,6 +337,10 @@ class BudgetHold:
         if usage is not None and not usage.is_empty:
             self._usage_pending = True
 
+    def keep_until_expiry(self) -> None:
+        """Let the hold lapse at its expiry: the call may have billed unreported usage."""
+        self._usage_pending = True
+
     async def end(self) -> None:
         """Stop extending; release now unless usage will settle the hold."""
         self._keeper.cancel()

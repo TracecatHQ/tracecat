@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -507,6 +507,32 @@ async def test_proxy_records_direct_call_once(
 
 
 @pytest.mark.anyio
+async def test_proxy_resend_is_its_own_call(
+    tmp_path: Path,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    catalog = await _catalog(session, _LIST)
+    for _ in range(2):
+        await _forward(
+            tmp_path,
+            lambda _: httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                content=_MESSAGES_STREAM,
+            ),
+            _request({"model": "direct-model", "stream": True}, path="/v1/messages"),
+            routing_plan=_metered_plan(catalog.id),
+            usage_attribution=_attribution(svc_workspace, mock_agent_session.id),
+        )
+
+    rows = await _ledger(session, mock_agent_session.id)
+    assert len({row.call_id for row in rows}) == len(rows) == 2
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("model", "path", "body", "attributed"),
     [
@@ -782,6 +808,100 @@ async def test_usage_recorder_drain_is_bounded(
     assert len(recorder._tasks) == 1
     release.set()
     await asyncio.gather(*recorder._tasks)
+
+
+async def _relay_until(
+    monkeypatch: pytest.MonkeyPatch,
+    route_path: str,
+    stream: bytes,
+    frames_read: int | None,
+) -> tuple[list[LLMUsage], list[LLMUsage | None]]:
+    """Relay ``stream``, stopping after ``frames_read`` frames as a cancel does."""
+    recorded: list[LLMUsage] = []
+
+    async def record(*_args: object, usage: LLMUsage, **_kwargs: object) -> None:
+        recorded.append(usage)
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
+    )
+    recorder = LLMUsageRecorder(
+        LLMUsageAttribution(
+            session_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        subagent_presets={},
+    )
+    settled: list[LLMUsage | None] = []
+
+    async def body() -> AsyncIterator[bytes]:
+        for frame in stream.split(b"\n\n"):
+            if frame:
+                yield frame + b"\n\n"
+
+    relay = cast(
+        AsyncGenerator[bytes, None],
+        recorder.metered(
+            body(),
+            httpx.Response(200, headers={"content-type": "text/event-stream"}),
+            method="POST",
+            route_path=route_path,
+            headers={},
+            request_model=None,
+            target=LLMCallTarget(model_provider="anthropic", model_name="m"),
+            call_id=uuid.uuid4(),
+            created_at=datetime.now(UTC),
+            on_usage=settled.append,
+            on_cut_off=lambda: settled.append(None),
+        ),
+    )
+    async for _ in relay:
+        frames_read = None if frames_read is None else frames_read - 1
+        if frames_read == 0:
+            break
+    await relay.aclose()
+    await relay.aclose()
+    await asyncio.gather(*recorder._tasks)
+    return recorded, settled
+
+
+@pytest.mark.anyio
+async def test_finished_stream_records_its_usage_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded, settled = await _relay_until(
+        monkeypatch, "/v1/messages", _MESSAGES_STREAM, None
+    )
+
+    assert [usage.output_tokens for usage in recorded] == [30]
+    assert settled == recorded
+
+
+@pytest.mark.anyio
+async def test_cancelled_stream_records_the_usage_reported_so_far_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded, settled = await _relay_until(
+        monkeypatch, "/v1/messages", _MESSAGES_STREAM, 1
+    )
+
+    # message_start reported the input and one output token before the cancel.
+    assert [usage.output_tokens for usage in recorded] == [1]
+    assert recorded[0].input_tokens > 0
+    assert settled == recorded
+
+
+@pytest.mark.anyio
+async def test_stream_cut_off_before_usage_keeps_its_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded, settled = await _relay_until(
+        monkeypatch, "/v1/chat/completions", _CHAT_STREAM, 1
+    )
+
+    assert recorded == []
+    assert settled == [None]
 
 
 def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:

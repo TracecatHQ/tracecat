@@ -16,7 +16,7 @@ import re
 import ssl
 import time
 import uuid
-from collections.abc import AsyncIterable, Callable, Iterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -2212,6 +2212,7 @@ class LLMSocketProxy:
         )
 
         budget_hold: BudgetHold | None = None
+        metered_chunks: AsyncIterable[bytes] | None = None
         if recorder is not None and is_metered_request(method, route_path):
             try:
                 # The gateway reserves managed calls. Subagents share the run's root.
@@ -2402,7 +2403,7 @@ class LLMSocketProxy:
                                     response, method=method, route_path=route_path
                                 )
                                 if recorder:
-                                    body_chunks = recorder.metered(
+                                    body_chunks = metered_chunks = recorder.metered(
                                         body_chunks,
                                         response,
                                         method=method,
@@ -2420,6 +2421,9 @@ class LLMSocketProxy:
                                         call_id=call_id,
                                         created_at=call_created_at,
                                         on_usage=budget_hold.keep_for_usage
+                                        if budget_hold is not None
+                                        else None,
+                                        on_cut_off=budget_hold.keep_until_expiry
                                         if budget_hold is not None
                                         else None,
                                     )
@@ -2504,6 +2508,9 @@ class LLMSocketProxy:
                     ),
                 )
         finally:
+            # A cut-off relay settles from reported usage before its hold ends.
+            if isinstance(metered_chunks, AsyncGenerator):
+                await metered_chunks.aclose()
             if budget_hold is not None:
                 await budget_hold.end()
 

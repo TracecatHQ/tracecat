@@ -436,7 +436,7 @@ async def test_running_call_extends_its_hold_until_it_ends(
     await hold.end()
 
 
-async def test_hold_released_on_end_unless_usage_will_settle_it(
+async def test_hold_released_on_end_unless_usage_or_expiry_will_settle_it(
     tenant: SeededUsageTenant,
 ) -> None:
     await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="1.00")
@@ -456,6 +456,13 @@ async def test_hold_released_on_end_unless_usage_will_settle_it(
     await _spend(tenant, succeeded.call)
     await drain_usage_pending()
     assert await _reservations(tenant) == []
+
+    cut_off = await _hold(tenant)
+    assert cut_off is not None
+    cut_off.keep_until_expiry()
+    await cut_off.end()
+    [lapsing] = await _reservations(tenant)
+    assert lapsing.call_id == cut_off.call.call_id
 
 
 def test_estimate_prices_each_token_at_its_dearest_rate() -> None:

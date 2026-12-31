@@ -141,6 +141,12 @@ class LLMUsageMeter:
             return None
         return _USAGE_PARSERS[self._route_path](self._usage)
 
+    def reported(self) -> LLMUsage | None:
+        """Usage the provider reported before the body was cut off, if any."""
+        if self._overflowed or not self._usage:
+            return None
+        return _USAGE_PARSERS[self._route_path](self._usage)
+
     def _observe_frame(self, frame: bytes) -> None:
         if not _METERED_FRAME.search(frame):
             return
@@ -300,8 +306,12 @@ class LLMUsageRecorder:
         call_id: uuid.UUID,
         created_at: datetime,
         on_usage: Callable[[LLMUsage], None] | None = None,
+        on_cut_off: Callable[[], None] | None = None,
     ) -> AsyncIterable[bytes]:
-        """Relay a direct response, metering inference; ``on_usage`` gets the usage."""
+        """Relay a direct response, metering inference; ``on_usage`` gets the usage.
+
+        ``on_cut_off`` runs when the body is cut off before any usage was reported.
+        """
         meter = LLMUsageMeter.for_response(
             method=method,
             route_path=route_path,
@@ -319,6 +329,7 @@ class LLMUsageRecorder:
             call_id=call_id,
             created_at=created_at,
             on_usage=on_usage,
+            on_cut_off=on_cut_off,
         )
 
     async def _relay(
@@ -331,26 +342,35 @@ class LLMUsageRecorder:
         call_id: uuid.UUID,
         created_at: datetime,
         on_usage: Callable[[LLMUsage], None] | None,
+        on_cut_off: Callable[[], None] | None,
     ) -> AsyncIterator[bytes]:
-        async for chunk in chunks:
-            meter.observe(chunk)
-            yield chunk
-        if (usage := meter.finish()) is None:
-            return
-        if on_usage is not None:
-            on_usage(usage)
-        task = asyncio.create_task(
-            record_llm_usage(
-                attribution,
-                service_id="tracecat-agent-executor",
-                target=target,
-                usage=usage,
-                call_id=call_id,
-                created_at=created_at,
-            )
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        finished = False
+        try:
+            async for chunk in chunks:
+                meter.observe(chunk)
+                yield chunk
+            finished = True
+        finally:
+            # A cut-off call may still bill: count only usage the provider reported.
+            usage = meter.finish() if finished else meter.reported()
+            if usage is None:
+                if not finished and on_cut_off is not None:
+                    on_cut_off()
+            else:
+                if on_usage is not None:
+                    on_usage(usage)
+                task = asyncio.create_task(
+                    record_llm_usage(
+                        attribution,
+                        service_id="tracecat-agent-executor",
+                        target=target,
+                        usage=usage,
+                        call_id=call_id,
+                        created_at=created_at,
+                    )
+                )
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
 
     async def drain(self) -> None:
         """Wait, bounded, for in-flight usage writes."""
