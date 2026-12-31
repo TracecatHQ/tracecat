@@ -7,6 +7,7 @@ row; a call without usage releases them; a crashed caller's holds lapse.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import random
 import time
@@ -71,6 +72,13 @@ _MAX_OUTPUT_KEYS = (
     "maxTokens",
     "num_predict",
 )
+# Each endpoint's own output limit, the only key that may lower a call's hold.
+ENDPOINT_OUTPUT_LIMIT_KEYS = {
+    "/v1/chat/completions": ("max_tokens", "max_completion_tokens"),
+    "/v1/completions": ("max_tokens",),
+    "/v1/responses": ("max_output_tokens",),
+    "/v1/messages": ("max_tokens",),
+}
 # Keeps summed holds inside Postgres bigint; providers cap far below this.
 _MAX_REQUEST_INT = 2**31 - 1
 # The provider bills every generated completion; best_of is at least n.
@@ -118,15 +126,21 @@ class _Verdict(StrEnum):
 
 
 def _request_numbers(
-    data: Mapping[str, Any] | None, keys: tuple[str, ...]
+    data: Mapping[str, Any] | None,
+    keys: tuple[str, ...],
+    *,
+    numeric_strings: bool = False,
 ) -> list[float]:
-    """The numbers a request body sets under ``keys``."""
-    return [
-        value
-        for key in keys
-        if isinstance(value := (data or {}).get(key), int | float)
-        and not isinstance(value, bool)
-    ]
+    """The numbers a request body sets under ``keys``; other values count as unset."""
+    numbers: list[float] = []
+    for key in keys:
+        value = (data or {}).get(key)
+        if numeric_strings and isinstance(value, str):
+            with contextlib.suppress(ValueError):
+                value = float(value)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            numbers.append(value)
+    return numbers
 
 
 def _is_bounded(value: float) -> bool:
@@ -139,18 +153,23 @@ def estimate_llm_call(
     priced: bool,
     input_bytes: int,
     request: Mapping[str, Any] | None,
+    endpoint: str,
 ) -> BudgetEstimate:
     """Estimate a call at the ledger's catalog rates; unpriced calls cost nothing."""
     input_tokens = math.ceil(input_bytes / _BYTES_PER_TOKEN)
     if facts.max_input_tokens is not None:
         input_tokens = min(input_tokens, facts.max_input_tokens)
-    # Providers differ in which key they honour, so the largest counts; a
-    # non-positive or infinite limit (Ollama's -1) lifts it to the model's maximum.
-    limits = _request_numbers(request, _MAX_OUTPUT_KEYS)
-    limit = (max(limits) if limits and all(map(_is_bounded, limits)) else 0) or (
-        facts.max_output_tokens or _UNKNOWN_MAX_OUTPUT_TOKENS
+    fallback = facts.max_output_tokens or _UNKNOWN_MAX_OUTPUT_TOKENS
+    # Other providers' keys may only raise the hold; an unbounded one (Ollama's -1)
+    # lifts it to the model's maximum.
+    own = _request_numbers(request, ENDPOINT_OUTPUT_LIMIT_KEYS.get(endpoint, ()))
+    limit = max(own) if own and all(map(_is_bounded, own)) else fallback
+    for value in _request_numbers(request, _MAX_OUTPUT_KEYS):
+        limit = max(limit, value if _is_bounded(value) else fallback)
+    counts = filter(
+        _is_bounded,
+        _request_numbers(request, _COMPLETION_COUNT_KEYS, numeric_strings=True),
     )
-    counts = filter(_is_bounded, _request_numbers(request, _COMPLETION_COUNT_KEYS))
     output_tokens = min(
         math.ceil(limit) * math.ceil(max(counts, default=1)), _MAX_REQUEST_INT
     )
@@ -321,6 +340,7 @@ async def hold_llm_call(
     model_name: str,
     input_bytes: int,
     request: Mapping[str, Any] | None,
+    endpoint: str,
 ) -> BudgetHold | None:
     """Hold ``call`` while its task runs; None if unbudgeted. Raises on refusal."""
     selection = ModelSelection(catalog_id, model_provider, model_name)
@@ -334,5 +354,6 @@ async def hold_llm_call(
         priced=catalog_id is not None,
         input_bytes=input_bytes,
         request=request,
+        endpoint=endpoint,
     )
     return BudgetHold(call) if await reserve_llm_call(call, estimate) else None

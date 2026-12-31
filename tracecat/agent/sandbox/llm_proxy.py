@@ -2227,6 +2227,7 @@ class LLMSocketProxy:
                     model_name=route.upstream_model_name or str(request_model),
                     input_bytes=len(body),
                     request=data,
+                    endpoint=route_path,
                 )
             except AgentBudgetError as exc:
                 await self._write_budget_refusal(

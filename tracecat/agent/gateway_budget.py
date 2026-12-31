@@ -11,6 +11,7 @@ import orjson
 from litellm.constants import LOGGING_WORKER_MAX_TIME_PER_COROUTINE
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.proxy._types import ProxyException
+from litellm.types.utils import CallTypesLiteral
 
 from tracecat.agent.common.exceptions import AgentBudgetError
 from tracecat.agent.usage.budget import (
@@ -22,6 +23,13 @@ from tracecat.agent.usage.types import BudgetCall, LLMUsage
 
 # Prompt content a request sends; the rest of the body adds little.
 _PROMPT_KEYS = ("system", "messages", "input", "instructions", "prompt", "tools")
+# The endpoint whose output limit each LiteLLM call type carries.
+_CALL_TYPE_ENDPOINTS: dict[str, str] = {
+    **dict.fromkeys(("completion", "acompletion"), "/v1/chat/completions"),
+    **dict.fromkeys(("text_completion", "atext_completion"), "/v1/completions"),
+    **dict.fromkeys(("responses", "aresponses"), "/v1/responses"),
+    **dict.fromkeys(("anthropic_messages", "aanthropic_messages"), "/v1/messages"),
+}
 # Managed calls' holds by call_id, until a callback or the request's end settles them.
 _gateway_holds: dict[uuid.UUID, BudgetHold] = {}
 _settling: set[asyncio.Task[None]] = set()
@@ -30,6 +38,7 @@ _settling: set[asyncio.Task[None]] = set()
 async def hold_gateway_call(
     call: BudgetCall,
     data: dict[str, Any],
+    call_type: CallTypesLiteral,
     *,
     catalog_id: uuid.UUID | None,
     model_provider: str,
@@ -45,6 +54,7 @@ async def hold_gateway_call(
             model_name=model_name,
             input_bytes=len(orjson.dumps(prompt, default=str)),
             request=data,
+            endpoint=_CALL_TYPE_ENDPOINTS.get(call_type, ""),
         )
     except AgentBudgetError as exc:
         raise ProxyException(

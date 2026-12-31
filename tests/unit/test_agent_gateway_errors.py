@@ -151,7 +151,12 @@ async def test_budget_refusal_is_final_and_unavailable_retryable(
     )
     with pytest.raises(ProxyException) as raised:
         await gateway_budget.hold_gateway_call(
-            call, {}, catalog_id=None, model_provider="anthropic", model_name="m"
+            call,
+            {},
+            "acompletion",
+            catalog_id=None,
+            model_provider="anthropic",
+            model_name="m",
         )
 
     failure = await _gateway_failure(

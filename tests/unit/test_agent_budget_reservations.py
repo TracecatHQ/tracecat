@@ -154,6 +154,7 @@ async def _hold(
         model_name=f"claude-priced-{tenant.org_id.hex[:8]}",
         input_bytes=400,
         request=request or {"max_tokens": 100},
+        endpoint="/v1/chat/completions",
     )
 
 
@@ -467,7 +468,11 @@ def test_estimate_prices_each_token_at_its_dearest_rate() -> None:
         }
     )
     estimate = budget_mod.estimate_llm_call(
-        facts, priced=True, input_bytes=400, request={"max_tokens": 100}
+        facts,
+        priced=True,
+        input_bytes=400,
+        request={"max_tokens": 100},
+        endpoint="/v1/chat/completions",
     )
     # 100 input tokens as cache reads ($0.80) and 100 output as reasoning ($1.00).
     assert estimate == BudgetEstimate(usd=Decimal("1.8"), tokens=200)
@@ -480,18 +485,42 @@ def test_estimate_prices_each_token_at_its_dearest_rate() -> None:
         ({"max_tokens": 1, "num_predict": -1}, 500),
         ({"max_tokens": float("inf")}, 500),
         ({"max_tokens": 10**400, "n": 10**400}, 2**31 - 1),
+        # Only the endpoint's own limit lowers the hold; other keys only raise it.
+        ({"maxTokens": 1}, 500),
+        ({"max_output_tokens": 1}, 500),
+        ({"max_tokens": 1, "maxTokens": 100}, 100),
+        ({"max_tokens": "1"}, 500),
+        ({"max_tokens": 10, "n": "16"}, 160),
+        ({"max_tokens": 10, "n": "many"}, 10),
     ],
 )
 def test_estimate_treats_unbounded_or_huge_limits_safely(
-    request_body: dict[str, float], output_tokens: int
+    request_body: dict[str, object], output_tokens: int
 ) -> None:
     estimate = budget_mod.estimate_llm_call(
         CatalogModelFacts(max_output_tokens=500),
         priced=False,
         input_bytes=400,
         request=request_body,
+        endpoint="/v1/chat/completions",
     )
     assert estimate == BudgetEstimate(usd=Decimal(0), tokens=100 + output_tokens)
+
+
+def test_estimate_lowers_only_by_the_endpoints_own_limit() -> None:
+    def output_tokens(endpoint: str) -> int:
+        estimate = budget_mod.estimate_llm_call(
+            CatalogModelFacts(max_output_tokens=500),
+            priced=False,
+            input_bytes=400,
+            request={"max_output_tokens": 10},
+            endpoint=endpoint,
+        )
+        return estimate.tokens - 100
+
+    assert output_tokens("/v1/responses") == 10
+    assert output_tokens("/v1/chat/completions") == 500
+    assert output_tokens("/v1/embeddings") == 500
 
 
 async def test_estimate_holds_every_completion_the_provider_bills(
@@ -890,6 +919,7 @@ async def _gateway_hold(
             created_at=datetime.now(UTC),
         ),
         {"messages": [], "max_tokens": 100, "litellm_logging_obj": logging_obj},
+        "acompletion",
         catalog_id=tenant.priced_catalog_id,
         model_provider="anthropic",
         model_name=f"claude-priced-{tenant.org_id.hex[:8]}",
@@ -914,6 +944,7 @@ async def test_gateway_refusal_and_failure_release(
         await gateway_budget_mod.hold_gateway_call(
             _call(tenant),
             {"messages": []},
+            "acompletion",
             catalog_id=None,
             model_provider="anthropic",
             model_name="claude-priced",

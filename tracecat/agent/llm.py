@@ -182,6 +182,7 @@ async def complete_with_target(
                 model_name=target.model_name,
                 input_bytes=len(orjson.dumps(messages)),
                 request={"max_tokens": max_tokens},
+                endpoint="/v1/chat/completions",
             )
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:

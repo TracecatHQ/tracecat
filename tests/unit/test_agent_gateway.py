@@ -1907,7 +1907,7 @@ async def test_pre_call_hook_pins_federated_tokens_to_official_host(
 
 
 @pytest.mark.anyio
-async def test_pre_call_hook_drops_client_extra_body(
+async def test_pre_call_hook_drops_client_params_that_change_limits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Budget holds read top-level limits, so extra_body cannot raise them unseen."""
@@ -1922,12 +1922,18 @@ async def test_pre_call_hook_drops_client_extra_body(
     data = await TracecatCallbackHandler().async_pre_call_hook(
         user_api_key_dict=_federation_hook_auth(None),
         cache=cast(DualCache, object()),
-        data={"model": "gpt-5", "max_tokens": 10, "extra_body": {"n": 8}},
+        data={
+            "model": "gpt-5",
+            "max_tokens": 10,
+            "extra_body": {"n": 8},
+            "additional_drop_params": ["max_tokens"],
+            "drop_params": True,
+        },
         call_type="completion",
     )
 
     assert isinstance(data, dict)
-    assert "extra_body" not in data
+    assert not {"extra_body", "additional_drop_params", "drop_params"} & data.keys()
     assert data["max_tokens"] == 10
 
 
