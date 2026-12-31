@@ -2514,8 +2514,10 @@ class LLMSocketProxy:
         trace_request_id: str,
     ) -> None:
         """Refuse a direct call in the provider error shape both SDKs read."""
+        classify = agent_llm_budget_unavailable
         if isinstance(error, AgentBudgetExceededError):
-            self._emit_error(str(error), agent_llm_budget_exceeded())
+            classify = agent_llm_budget_exceeded
+        self._emit_error(str(error), classify())
         detail = {"type": error.error_type, "message": str(error)}
         body = orjson.dumps({"type": "error", "error": detail})
         await self._write_response(

@@ -146,10 +146,10 @@ class BudgetCall:
         """Charge the ledger's root session and preset; the DB resolves missing ones."""
         root_session_id = attribution.root_session_id
         root_preset_id = attribution.root_preset_id
-        if root_session_id == attribution.session_id:
-            root_preset_id = root_preset_id or attribution.agent_preset_id
-        elif root_session_id is None:
+        if root_session_id is None:
             root_preset_id = None
+        elif root_session_id == attribution.session_id:
+            root_preset_id = root_preset_id or attribution.agent_preset_id
         return cls(
             organization_id=attribution.organization_id,
             workspace_id=attribution.workspace_id,
@@ -341,7 +341,7 @@ async def hold_llm_call(
     input_bytes: int,
     request: Mapping[str, Any] | None,
 ) -> BudgetHold | None:
-    """Reserve ``call`` and extend its holds while this task runs; None when unbudgeted."""
+    """Hold ``call`` while its task runs; None if unbudgeted. Raises on refusal."""
     selection = ModelSelection(catalog_id, model_provider, model_name)
     try:
         facts = await _model_facts(call.organization_id, selection)

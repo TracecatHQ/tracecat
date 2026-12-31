@@ -40,7 +40,12 @@ from tracecat.agent.common.exceptions import (
     AgentBudgetExceededError,
     AgentBudgetUnavailableError,
 )
-from tracecat.agent.sandbox.llm_proxy import LLMRoute, LLMRoutingPlan, LLMSocketProxy
+from tracecat.agent.sandbox.llm_proxy import (
+    LLMProxyError,
+    LLMRoute,
+    LLMRoutingPlan,
+    LLMSocketProxy,
+)
 from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.usage import budget as budget_mod
 from tracecat.agent.usage import rollup as rollup_mod
@@ -63,6 +68,7 @@ from tracecat.db.models import (
     AgentUsageCounter,
 )
 from tracecat.identifiers import WorkspaceID
+from tracecat.runtime.errors import RuntimeErrorKind
 
 pytestmark = pytest.mark.anyio
 
@@ -679,7 +685,9 @@ async def test_a_non_transient_error_blocks_without_retry(
 
 @asynccontextmanager
 async def _direct_proxy(
-    tenant: SeededUsageTenant, handler: Callable[[httpx.Request], httpx.Response]
+    tenant: SeededUsageTenant,
+    handler: Callable[[httpx.Request], httpx.Response],
+    errors: list[LLMProxyError] | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:
     """A socket proxy whose one direct route answers from ``handler``."""
     plan = LLMRoutingPlan(
@@ -704,6 +712,7 @@ async def _direct_proxy(
             socket_path=socket_path,
             routing_plan=plan,
             usage_recorder=LLMUsageRecorder(_attribution(tenant), subagent_presets={}),
+            on_error=errors.append if errors is not None else None,
         )
         try:
             await proxy.start()
@@ -744,6 +753,29 @@ async def test_direct_proxy_call_refused_without_reaching_the_provider(
     # The Pi runtime treats "out of budget" as final and does not retry it.
     assert "out of budget" in error["message"]
     assert upstream_calls == 0
+
+
+async def test_direct_proxy_call_blocked_retryably_when_budgets_are_unreadable(
+    tenant: SeededUsageTenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_usd="100")
+
+    async def tenant_scalar(*args: object, **kwargs: object) -> object:
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(budget_mod, "_tenant_scalar", tenant_scalar)
+    errors: list[LLMProxyError] = []
+    async with _direct_proxy(tenant, lambda _: httpx.Response(200), errors) as client:
+        response = await client.post(
+            "http://llm/v1/messages",
+            json={"model": "ollama/root-model", "messages": [], "max_tokens": 100},
+        )
+
+    assert response.status_code == 503
+    assert "x-should-retry" not in response.headers
+    assert response.json()["error"]["type"] == "tracecat_llm_budget_unavailable"
+    [error] = errors
+    assert error.classification.kind is RuntimeErrorKind.AGENT_LLM_BUDGET_UNAVAILABLE
 
 
 async def test_direct_proxy_call_keeps_its_hold_for_usage_and_releases_on_failure(
