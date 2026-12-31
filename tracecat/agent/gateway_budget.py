@@ -49,7 +49,11 @@ async def hold_gateway_call(
         )
     except AgentBudgetError as exc:
         raise ProxyException(
-            message=str(exc), type=exc.error_type, param=None, code=exc.status_code
+            message=str(exc),
+            type=exc.error_type,
+            param=None,
+            code=exc.status_code,
+            headers=dict(exc.headers),
         ) from exc
     if hold is not None:
         _gateway_holds[call.call_id] = hold

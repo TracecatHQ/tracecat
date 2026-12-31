@@ -44,6 +44,7 @@ class AgentBudgetError(Exception):
 
     error_type: ClassVar[str]
     status_code: ClassVar[int]
+    headers: ClassVar[dict[str, str]] = {}
 
 
 class AgentBudgetExceededError(AgentBudgetError):
@@ -51,6 +52,8 @@ class AgentBudgetExceededError(AgentBudgetError):
 
     error_type = "budget_exceeded"
     status_code = 429
+    # The Anthropic and OpenAI SDKs and the Claude Code CLI do not retry this.
+    headers: ClassVar[dict[str, str]] = {"x-should-retry": "false"}
 
 
 class AgentBudgetUnavailableError(AgentBudgetError):

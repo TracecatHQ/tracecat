@@ -148,14 +148,11 @@ class BudgetCall:
         Without root lineage the database resolves it, as the ledger writer does.
         """
         root_session_id = attribution.root_session_id
-        root_preset_id = None
-        if root_session_id is not None:
-            is_child = root_session_id != attribution.session_id
-            root_preset_id = (
-                attribution.root_preset_id
-                if is_child
-                else attribution.root_preset_id or attribution.agent_preset_id
-            )
+        root_preset_id = attribution.root_preset_id
+        if root_session_id == attribution.session_id:
+            root_preset_id = root_preset_id or attribution.agent_preset_id
+        elif root_session_id is None:
+            root_preset_id = None
         return cls(
             organization_id=attribution.organization_id,
             workspace_id=attribution.workspace_id,
@@ -350,10 +347,7 @@ async def hold_llm_call(
     input_bytes: int,
     request: Mapping[str, Any] | None,
 ) -> BudgetHold | None:
-    """Reserve ``call`` and extend its holds while this task runs; None when unbudgeted.
-
-    Raises AgentBudgetExceededError or AgentBudgetUnavailableError.
-    """
+    """Reserve ``call`` and extend its holds while this task runs; None when unbudgeted."""
     selection = ModelSelection(catalog_id, model_provider, model_name)
     try:
         facts = await _model_facts(call.organization_id, selection)

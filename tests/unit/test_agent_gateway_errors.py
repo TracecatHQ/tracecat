@@ -1,5 +1,7 @@
 """Failure classification through the managed gateway's actual endpoint."""
 
+import uuid
+from datetime import UTC, datetime
 from typing import Literal
 from unittest.mock import AsyncMock
 
@@ -31,11 +33,18 @@ from openai import AsyncOpenAI
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from tracecat.agent import gateway_budget
+from tracecat.agent.common.exceptions import (
+    AgentBudgetError,
+    AgentBudgetExceededError,
+    AgentBudgetUnavailableError,
+)
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.sandbox.llm_proxy import (
     _error_object_retry_after,
     _http_error_classification,
 )
+from tracecat.agent.usage.budget import BudgetCall
 from tracecat.outbound import OutboundRequestDenied
 from tracecat.runtime.errors import (
     RetryDisposition,
@@ -100,7 +109,53 @@ async def _gateway_failure(
     return JSONResponse(
         status_code=int(failure.value.code),
         content={"error": failure.value.to_dict()},
+        headers=failure.value.headers,
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("endpoint", ["anthropic", "openai"])
+@pytest.mark.parametrize(
+    ("error", "should_retry"),
+    [
+        (AgentBudgetExceededError("out of budget"), "false"),
+        (AgentBudgetUnavailableError("budgets could not be checked"), None),
+    ],
+)
+async def test_budget_refusal_is_final_and_unavailable_retryable(
+    endpoint: Literal["anthropic", "openai"],
+    error: AgentBudgetError,
+    should_retry: str | None,
+    gateway_callbacks: ProxyLogging,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gateway_budget, "hold_llm_call", AsyncMock(side_effect=error))
+    call = BudgetCall(
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        root_session_id=None,
+        root_preset_id=None,
+        credential_id=None,
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
+    )
+    with pytest.raises(ProxyException) as raised:
+        await gateway_budget.hold_gateway_call(
+            call, {}, catalog_id=None, model_provider="anthropic", model_name="m"
+        )
+
+    failure = await _gateway_failure(
+        raised.value,
+        endpoint=endpoint,
+        proxy_logging=gateway_callbacks,
+        monkeypatch=monkeypatch,
+    )
+
+    assert failure.status_code == error.status_code
+    # SDK clients and the Claude Code CLI honor this header; 503 stays retryable.
+    assert failure.headers.get("x-should-retry") == should_retry
+    assert str(error) in bytes(failure.body).decode()
 
 
 @pytest.mark.anyio

@@ -737,6 +737,8 @@ async def test_direct_proxy_call_refused_without_reaching_the_provider(
         )
 
     assert response.status_code == 429
+    # SDK clients, the Claude Code CLI among them, do not retry a refusal.
+    assert response.headers["x-should-retry"] == "false"
     error = response.json()["error"]
     assert error["type"] == "budget_exceeded"
     # The Pi runtime treats "out of budget" as final and does not retry it.
