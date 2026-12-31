@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import time
 import uuid
@@ -60,6 +61,7 @@ from tracecat.agent.federation.credentials import (
     parse_federation_settings,
     stored_auth_method,
 )
+from tracecat.agent.gateway_budget import hold_gateway_call, settle_gateway_hold
 from tracecat.agent.gateway_drain import (
     GATEWAY_IDENTITY_HEADER,
     gateway_identity,
@@ -93,7 +95,12 @@ from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
+from tracecat.agent.usage.types import (
+    BudgetCall,
+    LLMCallTarget,
+    LLMUsageClaim,
+    LLMUsageRoute,
+)
 from tracecat.auth.types import Role
 from tracecat.concurrency import KeyedSingleFlight
 from tracecat.contexts import ctx_role
@@ -821,6 +828,17 @@ def _retry_after_seconds(rate_limit: Exception) -> int | None:
     return min(math.ceil(seconds), _MAX_RETRY_AFTER_SECONDS)
 
 
+def _usage_route_call_id(metadata: object) -> uuid.UUID | None:
+    match (
+        metadata.get(_USAGE_ROUTE_METADATA_KEY) if isinstance(metadata, dict) else None
+    ):
+        case {"call_id": str(call_id)}:
+            # Clients can send this metadata key; a failed request keeps theirs.
+            with contextlib.suppress(ValueError):
+                return uuid.UUID(call_id)
+    return None
+
+
 class TracecatCallbackHandler(CustomLogger):
     """LiteLLM callback handler that injects provider credentials per request."""
 
@@ -835,8 +853,12 @@ class TracecatCallbackHandler(CustomLogger):
         user_api_key_dict: UserAPIKeyAuth,
         traceback_str: str | None = None,
     ) -> HTTPException | None:
-        """Label typed gateway and provider failures without copying details."""
-        del request_data, user_api_key_dict, traceback_str
+        """Release the call's budget hold, then label typed failures without copying details."""
+        del traceback_str, user_api_key_dict
+        if call_id := _usage_route_call_id(
+            request_data.get(get_metadata_variable_name_from_kwargs(request_data))
+        ):
+            await settle_gateway_hold(call_id, None)
         if isinstance(original_exception, ProxyException):
             if original_exception.type in {
                 "tracecat_llm_token_invalid",
@@ -845,6 +867,7 @@ class TracecatCallbackHandler(CustomLogger):
                 "tracecat_llm_provider_subscription_required",
                 "tracecat_llm_provider_role_denied",
                 "budget_exceeded",
+                "tracecat_llm_budget_unavailable",
             }:
                 original_exception.message = _anthropic_error_message(
                     original_exception.type, original_exception.message
@@ -988,6 +1011,12 @@ class TracecatCallbackHandler(CustomLogger):
         # The upstream endpoint comes only from the credentials or signed token.
         data.pop("api_base", None)
         data.pop("base_url", None)
+        # Budget holds read top-level limits; these could raise or drop them unseen.
+        for key in ("extra_body", "additional_drop_params", "drop_params"):
+            data.pop(key, None)
+        # A background response settles with no usage, outside its budget hold.
+        if data.get("background"):
+            data["background"] = False
         _inject_provider_credentials(data, provider, creds)
 
         # Built-in gateway providers resolve api_base from their own
@@ -1095,6 +1124,25 @@ class TracecatCallbackHandler(CustomLogger):
         if provider == "bedrock" and call_type != "anthropic_messages":
             _strip_bedrock_unsupported_params(data)
 
+        call = BudgetCall.for_attribution(
+            LLMUsageClaim.model_validate(metadata["usage"]).attribution(
+                session_id=uuid.UUID(metadata["session_id"]),
+                workspace_id=workspace_id,
+                organization_id=organization_id,
+            ),
+            credential_id=resolved.key_id,
+            call_id=uuid.uuid4(),
+            created_at=datetime.now(UTC),
+        )
+        # Last step before the provider call, so no later check strands the hold.
+        await hold_gateway_call(
+            call,
+            data,
+            call_type,
+            catalog_id=catalog_id,
+            model_provider=provider,
+            model_name=strip_provider_model_prefix(model, provider),
+        )
         _attach_usage_route(
             data,
             LLMUsageRoute(
@@ -1106,8 +1154,8 @@ class TracecatCallbackHandler(CustomLogger):
                 if selected_route
                 else None,
                 credential_id=(str(resolved.key_id) if resolved.key_id else None),
-                call_id=str(uuid.uuid4()),
-                created_at=datetime.now(UTC).isoformat(),
+                call_id=str(call.call_id),
+                created_at=call.created_at.isoformat(),
             ),
         )
 
@@ -1159,7 +1207,12 @@ class TracecatCallbackHandler(CustomLogger):
             ):
                 pass
             case _:
+                # No usage is recorded, so the hold goes now.
+                if call_id := _usage_route_call_id(logging_metadata):
+                    await settle_gateway_hold(call_id, None)
                 return
+        usage = usage_from_chat_completions(usage_object)
+        await settle_gateway_hold(uuid.UUID(raw_call_id), usage)
         claim = LLMUsageClaim.model_validate(token_metadata["usage"])
         agent_preset = usage_route.get("agent_preset")
         # The token verifier and the pre-call hook stringified these UUIDs.
@@ -1179,7 +1232,7 @@ class TracecatCallbackHandler(CustomLogger):
                 else None,
                 credential_id=uuid.UUID(credential_id) if credential_id else None,
             ),
-            usage=usage_from_chat_completions(usage_object),
+            usage=usage,
             call_id=uuid.UUID(raw_call_id),
             created_at=datetime.fromisoformat(raw_created_at),
         )

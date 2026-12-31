@@ -40,6 +40,7 @@ from sqlalchemy import (
     Numeric,
     PrimaryKeyConstraint,
     Select,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -6295,6 +6296,134 @@ class AgentUsagePending(Base):
         nullable=False,
         server_default=func.now(),
         doc="When the ledger row was written; measures rollup lag.",
+    )
+
+
+class AgentBudget(Base):
+    """Hard LLM spend or token cap on an org, credential, workspace, preset, or session.
+
+    Spend comes from ``agent_usage_counter`` for the same scope: the current
+    UTC month's row for monthly caps, all months for cumulative caps.
+    """
+
+    __tablename__ = "agent_budget"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "scope_type",
+            "scope_id",
+            "period",
+            name="uq_agent_budget_org_scope_period",
+        ),
+        CheckConstraint(
+            "cap_usd IS NOT NULL OR cap_tokens IS NOT NULL", name="has_cap"
+        ),
+        CheckConstraint("cap_usd IS NULL OR cap_usd > 0", name="cap_usd_positive"),
+        CheckConstraint(
+            "cap_tokens IS NULL OR cap_tokens > 0", name="cap_tokens_positive"
+        ),
+        CheckConstraint(
+            "scope_type != 'session' OR period = 'cumulative'",
+            name="session_cumulative",
+        ),
+        CheckConstraint(
+            "(scope_type != 'organization' OR workspace_id IS NULL) "
+            "AND (scope_type != 'credential' OR workspace_id IS NULL) "
+            "AND (scope_type != 'workspace' OR workspace_id = scope_id) "
+            "AND (scope_type != 'session' OR workspace_id IS NOT NULL) "
+            "AND (scope_type != 'agent_preset' OR workspace_id IS NOT NULL)",
+            name="workspace_alignment",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[WorkspaceID | None] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=True
+    )
+    scope_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    scope_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    period: Mapped[str] = mapped_column(String(32), nullable=False)
+    cap_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 10), nullable=True)
+    cap_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AgentBudgetBalance(Base):
+    """What in-flight LLM calls hold against one budget in one period.
+
+    Monthly budgets have a row per UTC month; cumulative budgets use one row
+    dated 1970-01-01. ``shard_id`` is reserved for splitting a hot budget.
+    """
+
+    __tablename__ = "agent_budget_balance"
+
+    budget_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("agent_budget.id", ondelete="CASCADE"), primary_key=True
+    )
+    period_start: Mapped[date] = mapped_column(Date, primary_key=True)
+    shard_id: Mapped[int] = mapped_column(
+        SmallInteger, primary_key=True, server_default="0"
+    )
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    reserved_usd: Mapped[Decimal] = mapped_column(
+        Numeric(20, 10), nullable=False, server_default="0"
+    )
+    reserved_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+
+
+class AgentBudgetReservation(Base):
+    """One in-flight LLM call's estimate held against one budget balance row.
+
+    Keyed by the ledger ``call_id``. The rollup deletes it when the call's
+    ledger row is counted; a failed call releases it; a lapsed one is swept.
+    """
+
+    __tablename__ = "agent_budget_reservation"
+    __table_args__ = (
+        Index("ix_agent_budget_reservation_expires_at", "expires_at"),
+        ForeignKeyConstraint(
+            ["budget_id", "period_start", "shard_id"],
+            [
+                "agent_budget_balance.budget_id",
+                "agent_budget_balance.period_start",
+                "agent_budget_balance.shard_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_agent_budget_reservation_budget_id_agent_budget_balance",
+        ),
+    )
+
+    call_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    budget_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    shard_id: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default="0"
+    )
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(20, 10), nullable=False)
+    reserved_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False
     )
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 
 class AgentSandboxError(Exception):
     """Base exception for agent sandbox errors."""
@@ -35,6 +37,30 @@ class AgentSandboxProcessExitError(AgentSandboxExecutionError):
     def __init__(self, exit_code: int) -> None:
         super().__init__(f"Agent sandbox process exited with code {exit_code}")
         self.exit_code = exit_code
+
+
+class AgentBudgetError(Exception):
+    """Raised when budgets stop an LLM call; carries its wire error type and status."""
+
+    error_type: ClassVar[str]
+    status_code: ClassVar[int]
+    headers: ClassVar[dict[str, str]] = {}
+
+
+class AgentBudgetExceededError(AgentBudgetError):
+    """Raised when a hard budget refuses an LLM call: spent, or held by calls in flight."""
+
+    error_type = "budget_exceeded"
+    status_code = 429
+    # The Anthropic and OpenAI SDKs and the Claude Code CLI do not retry this.
+    headers: ClassVar[dict[str, str]] = {"x-should-retry": "false"}
+
+
+class AgentBudgetUnavailableError(AgentBudgetError):
+    """Raised when budgets could not be checked before an LLM call; retryable."""
+
+    error_type = "tracecat_llm_budget_unavailable"
+    status_code = 503
 
 
 class AgentToolResolutionError(ValueError):

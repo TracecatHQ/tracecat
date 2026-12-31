@@ -1436,6 +1436,22 @@ async def test_read_timeout_before_headers_records_route(
             False,
         ),
         (
+            503,
+            "tracecat_llm_budget_unavailable",
+            False,
+            RuntimeErrorKind.AGENT_LLM_BUDGET_UNAVAILABLE,
+            RuntimeErrorOwner.PLATFORM,
+            True,
+        ),
+        (
+            503,
+            "tracecat_llm_budget_unavailable",
+            True,
+            RuntimeErrorKind.AGENT_EXECUTION_FAILED,
+            RuntimeErrorOwner.USER,
+            False,
+        ),
+        (
             429,
             "rate_limit_error",
             False,
@@ -2625,6 +2641,25 @@ async def test_forward_request_does_not_retry_non_rate_limit_failures(
     assert attempts == 1
     assert len(errors) == 1
     assert errors[0].classification.kind is not RuntimeErrorKind.AGENT_LLM_RATE_LIMITED
+
+
+@pytest.mark.anyio
+async def test_forward_request_relays_gateway_budget_refusal_as_final(
+    tmp_path: Path,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            headers={"x-should-retry": "false"},
+            json={"error": {"type": "budget_exceeded"}},
+        )
+
+    output, errors = await _forward(tmp_path, handler)
+
+    assert output.startswith("HTTP/1.1 429")
+    # The sandbox's SDK client reads this header and does not retry.
+    assert "x-should-retry: false\r\n" in output
+    assert errors[0].classification.kind is RuntimeErrorKind.AGENT_LLM_BUDGET_EXCEEDED
 
 
 def _rate_limited_retry_state(

@@ -15,19 +15,27 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+import orjson
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.config import TRACECAT__LITELLM_BASE_URL
+from tracecat.agent.common.exceptions import AgentBudgetError
 from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.provider_key import resolution
 from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import mint_llm_token
+from tracecat.agent.usage.budget import BudgetHold, hold_llm_call
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageClaim
+from tracecat.agent.usage.types import (
+    BudgetCall,
+    LLMCallTarget,
+    LLMUsage,
+    LLMUsageClaim,
+)
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -120,6 +128,10 @@ async def resolve_default_model_target(
     )
 
 
+# Transport failures before the request reached the provider.
+_UNSENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
 async def complete_with_target(
     *,
     target: ResolvedCompletionTarget,
@@ -153,17 +165,47 @@ async def complete_with_target(
     # Stamp idempotency key and partition timestamp before the provider call.
     call_id = uuid.uuid4()
     call_created_at = datetime.now(UTC)
+    attribution = usage_claim.attribution(
+        session_id=agent_session_id,
+        workspace_id=role.workspace_id,
+        organization_id=role.organization_id,
+    )
+    budget_hold: BudgetHold | None = None
     try:
+        if target.passthrough:
+            # The gateway reserves managed calls. A budget wait is not an LLM timeout.
+            budget_hold = await hold_llm_call(
+                BudgetCall.for_attribution(
+                    attribution,
+                    credential_id=target.credential_id,
+                    call_id=call_id,
+                    created_at=call_created_at,
+                ),
+                catalog_id=target.catalog_id,
+                model_provider=target.model_provider,
+                model_name=target.model_name,
+                input_bytes=len(orjson.dumps(messages)),
+                request={"max_tokens": max_tokens},
+                endpoint="/v1/chat/completions",
+            )
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:
-                resp, usage = await _call_passthrough(
-                    messages=messages,
-                    model_name=target.model_name,
-                    base_url=target.base_url,
-                    api_key=target.api_key,
-                    max_tokens=max_tokens,
-                    timeout_seconds=timeout_seconds,
-                )
+                try:
+                    resp, usage = await _call_passthrough(
+                        messages=messages,
+                        model_name=target.model_name,
+                        base_url=target.base_url,
+                        api_key=target.api_key,
+                        max_tokens=max_tokens,
+                        timeout_seconds=timeout_seconds,
+                    )
+                except (asyncio.CancelledError, httpx.TransportError) as exc:
+                    # A sent call left unanswered may still bill; let its hold lapse.
+                    if budget_hold is not None and not isinstance(exc, _UNSENT_ERRORS):
+                        budget_hold.keep_until_expiry()
+                    raise
+                if budget_hold is not None:
+                    budget_hold.keep_for_usage(usage)
             else:
                 token = mint_llm_token(
                     workspace_id=role.workspace_id,
@@ -186,6 +228,8 @@ async def complete_with_target(
                     max_tokens=max_tokens,
                     timeout_seconds=timeout_seconds,
                 )
+    except AgentBudgetError as e:
+        raise LLMCompletionError(str(e)) from e
     except TimeoutError as e:
         raise LLMCompletionError("Timed out while waiting for LLM completion") from e
     except httpx.HTTPStatusError as e:
@@ -199,15 +243,14 @@ async def complete_with_target(
     except (TracecatValidationError, DisallowedUrlError) as e:
         detail = str(e) or "model configuration failed validation"
         raise LLMCompletionError(f"LLM model configuration is invalid: {detail}") from e
+    finally:
+        if budget_hold is not None:
+            await budget_hold.end()
 
     if usage is not None:
         # Managed calls are recorded by the gateway from the minted token.
         await record_llm_usage(
-            usage_claim.attribution(
-                session_id=agent_session_id,
-                workspace_id=role.workspace_id,
-                organization_id=role.organization_id,
-            ),
+            attribution,
             service_id=role.service_id,
             target=LLMCallTarget(
                 model_provider=target.model_provider,

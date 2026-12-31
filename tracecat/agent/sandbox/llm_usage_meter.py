@@ -52,28 +52,36 @@ _METERED_FRAME = re.compile(rb'"usage"\s*:\s*\{|"message_stop"')
 _USAGE_RECORD_DRAIN_SECONDS = 5.0
 
 
+def is_metered_request(method: str, route_path: str) -> bool:
+    """Whether a request is inference whose usage the proxy records."""
+    return method == "POST" and route_path in _USAGE_PARSERS
+
+
 def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, Any]:
-    """Return ``data`` with a streaming completion asked to report usage.
+    """Return ``data`` rewritten so the response reports usage the meter can settle on.
 
     Chat and legacy completions stream usage only in a final chunk on request.
-    Other routes, and callers that already chose, get ``data`` back unchanged.
+    Callers cannot turn it off: budgets and the ledger settle on that usage.
     """
+    if route_path == RESPONSES_PATH and data.get("background"):
+        # A background response reports usage only to a poll this proxy never forwards.
+        return {**data, "background": False}
     if route_path not in _STREAM_USAGE_ON_REQUEST or data.get("stream") is not True:
         return data
     match data.get("stream_options"):
         case None:
             return {**data, "stream_options": {"include_usage": True}}
-        case dict() as options if "include_usage" not in options:
+        case dict() as options if options.get("include_usage") is not True:
             return {**data, "stream_options": {**options, "include_usage": True}}
         case _:
             return data
 
 
 class LLMUsageMeter:
-    """Observe one inference response body and report its usage once it completes.
+    """Observe one inference response body and report its usage.
 
-    Usage is returned only for a response that ended cleanly with usage
-    reported, so a dropped stream the runtime re-sends is never counted twice.
+    ``finish`` returns usage only for a body that ended cleanly with usage reported;
+    ``reported`` returns what a cut-off body reported before it stopped.
     """
 
     def __init__(self, route_path: str, *, streaming: bool) -> None:
@@ -95,7 +103,7 @@ class LLMUsageMeter:
         content_type: str,
     ) -> LLMUsageMeter | None:
         """Return a meter for a successful inference response, else None."""
-        if method != "POST" or status_code >= 300 or route_path not in _USAGE_PARSERS:
+        if not is_metered_request(method, route_path) or status_code >= 300:
             return None
         content_type = content_type.lower()
         if "text/event-stream" in content_type:
@@ -130,6 +138,12 @@ class LLMUsageMeter:
         else:
             self._observe_json_body()
         if not self._completed:
+            return None
+        return _USAGE_PARSERS[self._route_path](self._usage)
+
+    def reported(self) -> LLMUsage | None:
+        """Usage the provider reported before the body was cut off, if any."""
+        if self._overflowed or not self._usage:
             return None
         return _USAGE_PARSERS[self._route_path](self._usage)
 
@@ -291,8 +305,13 @@ class LLMUsageRecorder:
         target: LLMCallTarget,
         call_id: uuid.UUID,
         created_at: datetime,
+        on_usage: Callable[[LLMUsage], None] | None = None,
+        on_cut_off: Callable[[], None] | None = None,
     ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference."""
+        """Relay a direct response, metering inference; ``on_usage`` gets the usage.
+
+        ``on_cut_off`` runs when the body is cut off before any usage was reported.
+        """
         meter = LLMUsageMeter.for_response(
             method=method,
             route_path=route_path,
@@ -309,6 +328,8 @@ class LLMUsageRecorder:
             attribution=attribution,
             call_id=call_id,
             created_at=created_at,
+            on_usage=on_usage,
+            on_cut_off=on_cut_off,
         )
 
     async def _relay(
@@ -320,24 +341,36 @@ class LLMUsageRecorder:
         attribution: LLMUsageAttribution,
         call_id: uuid.UUID,
         created_at: datetime,
+        on_usage: Callable[[LLMUsage], None] | None,
+        on_cut_off: Callable[[], None] | None,
     ) -> AsyncIterator[bytes]:
-        async for chunk in chunks:
-            meter.observe(chunk)
-            yield chunk
-        if (usage := meter.finish()) is None:
-            return
-        task = asyncio.create_task(
-            record_llm_usage(
-                attribution,
-                service_id="tracecat-agent-executor",
-                target=target,
-                usage=usage,
-                call_id=call_id,
-                created_at=created_at,
-            )
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        finished = False
+        try:
+            async for chunk in chunks:
+                meter.observe(chunk)
+                yield chunk
+            finished = True
+        finally:
+            # A cut-off call may still bill: count only usage the provider reported.
+            usage = meter.finish() if finished else meter.reported()
+            if usage is None:
+                if not finished and on_cut_off is not None:
+                    on_cut_off()
+            else:
+                if on_usage is not None:
+                    on_usage(usage)
+                task = asyncio.create_task(
+                    record_llm_usage(
+                        attribution,
+                        service_id="tracecat-agent-executor",
+                        target=target,
+                        usage=usage,
+                        call_id=call_id,
+                        created_at=created_at,
+                    )
+                )
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
 
     async def drain(self) -> None:
         """Wait, bounded, for in-flight usage writes."""

@@ -357,6 +357,80 @@ def test_app_queues_usage_rows_it_can_neither_read_nor_change(
         superuser.execute("DELETE FROM organization WHERE id = %s", (org_id,))
 
 
+_RESERVE_AS_TENANT = (
+    "SELECT public.reserve_agent_budget(%(org)s, %(ws)s, %(call)s, %(call)s, NULL,"
+    " NULL, %(call)s, now(), 1, 10, 60)"
+    " FROM (SELECT set_config('app.current_org_id', %(tenant_org)s, true),"
+    " set_config('app.current_workspace_id', %(tenant_ws)s, true),"
+    " set_config('app.rls_bypass', 'off', true)) AS tenant"
+)
+
+
+def test_app_reserves_budget_only_inside_its_own_organization(
+    topology: Topology,
+) -> None:
+    """Under enforced RLS a call can neither reserve for nor release another org."""
+    orgs = {name: (uuid.uuid4(), uuid.uuid4()) for name in ("a", "b")}
+    with psycopg.connect(
+        _url("postgres", "postgres", topology.database), autocommit=True
+    ) as superuser:
+        for org_id, ws_id in orgs.values():
+            superuser.execute(
+                "INSERT INTO organization (id, name, slug, is_active)"
+                " VALUES (%s, 'o', %s, true)",
+                (org_id, f"o-{org_id.hex[:8]}"),
+            )
+            superuser.execute(
+                "INSERT INTO workspace (id, name, organization_id) VALUES (%s, 'w', %s)",
+                (ws_id, org_id),
+            )
+            superuser.execute(
+                "INSERT INTO agent_budget (id, organization_id, scope_type, scope_id,"
+                " period, cap_usd) VALUES (%s, %s, 'organization', %s, 'monthly', 100)",
+                (uuid.uuid4(), org_id, org_id),
+            )
+
+        def reserve(
+            app: psycopg.Connection, tenant: str, org: str, ws: str, call: uuid.UUID
+        ) -> object:
+            row = app.execute(
+                _RESERVE_AS_TENANT,
+                {
+                    "org": orgs[org][0],
+                    "ws": orgs[ws][1],
+                    "call": call,
+                    "tenant_org": str(orgs[tenant][0]),
+                    "tenant_ws": str(orgs[tenant][1]),
+                },
+            ).fetchone()
+            return row[0] if row else None
+
+        b_call = uuid.uuid4()
+        with psycopg.connect(topology.url(topology.roles.app), autocommit=True) as app:
+            assert reserve(app, "b", "b", "b", b_call) == "ok"
+            assert reserve(app, "a", "a", "a", uuid.uuid4()) == "ok"
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                reserve(app, "a", "b", "b", uuid.uuid4())
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                reserve(app, "a", "a", "b", uuid.uuid4())
+            # Org A's context sees, and so releases, none of org B's holds.
+            released = app.execute(
+                "SELECT public.release_agent_budget_reservations(NULL, ARRAY[%s]::uuid[])"
+                " FROM (SELECT set_config('app.current_org_id', %s, true)) AS tenant",
+                (b_call, str(orgs["a"][0])),
+            ).fetchone()
+            assert released == (0,)
+
+        held = superuser.execute(
+            "SELECT organization_id, count(*) FROM agent_budget_reservation"
+            " GROUP BY organization_id"
+        ).fetchall()
+        assert sorted(held) == sorted([(orgs["a"][0], 1), (orgs["b"][0], 1)])
+        for org_id, ws_id in orgs.values():
+            superuser.execute("DELETE FROM workspace WHERE id = %s", (ws_id,))
+            superuser.execute("DELETE FROM organization WHERE id = %s", (org_id,))
+
+
 def test_readonly_keyring_can_only_select(topology: Topology) -> None:
     roles = topology.roles
     with psycopg.connect(topology.url(topology.admin)) as conn:
@@ -1032,6 +1106,9 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_usage_event", "input_tokens"),
     ("agent_usage_event", "output_tokens"),
     ("agent_usage_event", "reasoning_tokens"),
+    ("agent_budget", "cap_tokens"),
+    ("agent_budget_balance", "reserved_tokens"),
+    ("agent_budget_reservation", "reserved_tokens"),
     ("agent_session_command", "payload_hash"),
     # Identifies which MCP token or OAuth client connected; never the secret.
     ("mcp_client_connection", "credential_id"),

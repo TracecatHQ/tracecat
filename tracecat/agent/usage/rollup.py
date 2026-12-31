@@ -7,6 +7,7 @@ remains. Several workers may run at once: each batch claims disjoint keys with
 ``FOR UPDATE SKIP LOCKED``, deletes them, joins their ledger rows, and adds
 them to the counters in one statement and one transaction. If the transaction
 fails, the delete rolls back and the keys stay queued for the next tick.
+The same transaction settles budget holds; a tick with no backlog sweeps lapsed ones.
 """
 
 from __future__ import annotations
@@ -153,9 +154,19 @@ _ROLLUP_BATCH_SQL = sa.text(
             call_count = public.agent_usage_counter.call_count + EXCLUDED.call_count,
             unpriced_call_count = public.agent_usage_counter.unpriced_call_count + EXCLUDED.unpriced_call_count
     )
-    SELECT COUNT(*)::bigint FROM claimed
+    SELECT
+        (SELECT COUNT(*) FROM claimed)::bigint,
+        ARRAY(SELECT call_id FROM calls WHERE call_id IS NOT NULL)
     """
 )
+
+# Same transaction as the counters: a call's budget hold goes as its spend lands.
+_SETTLE_BUDGET_HOLDS_SQL = sa.text(
+    "SELECT public.release_agent_budget_reservations(NULL, :call_ids)"
+)
+_SWEEP_BUDGET_HOLDS_SQL = sa.text(
+    "SELECT public.sweep_agent_budget_reservations(:limit)"
+).bindparams(limit=DEFAULT_BATCH_SIZE)
 
 # The next row the rollup claims, read through the primary key.
 _OLDEST_PENDING_AGE_SQL = sa.text(
@@ -171,10 +182,13 @@ _OLDEST_PENDING_AGE_SQL = sa.text(
 async def rollup_usage_pending_batch(session: AsyncSession) -> int:
     """Claim, delete, and add up to ``DEFAULT_BATCH_SIZE`` queued rows to counters.
 
-    Runs in one SQL statement inside the caller's transaction; caller commits.
+    Settles the calls' budget holds in the caller's transaction; caller commits.
     Returns the claimed row count; a full batch tells the drain loop to continue.
     """
-    count = await session.scalar(_ROLLUP_BATCH_SQL, {"batch_size": DEFAULT_BATCH_SIZE})
+    batch = {"batch_size": DEFAULT_BATCH_SIZE}
+    count, call_ids = (await session.execute(_ROLLUP_BATCH_SQL, batch)).one()
+    if call_ids:
+        await session.execute(_SETTLE_BUDGET_HOLDS_SQL, {"call_ids": call_ids})
     return int(count or 0)
 
 
@@ -201,6 +215,10 @@ async def drain_usage_pending() -> bool:
             backlog = rows >= DEFAULT_BATCH_SIZE
             if not backlog:
                 break
+        if not backlog:
+            # A queued ledger row may still settle a lapsed hold.
+            await session.execute(_SWEEP_BUDGET_HOLDS_SQL)
+            await session.commit()
         lag_seconds = await oldest_pending_age_seconds(session)
     record_usage_rollup_lag(lag_seconds)
     if lag_seconds >= LAG_WARN_SECONDS:

@@ -530,6 +530,15 @@ def agent_llm_budget_exceeded() -> RuntimeErrorClassification:
     )
 
 
+def agent_llm_budget_unavailable() -> RuntimeErrorClassification:
+    """Classify an LLM call blocked because Tracecat could not check its budgets."""
+    return RuntimeErrorClassification.platform(
+        kind=RuntimeErrorKind.AGENT_LLM_BUDGET_UNAVAILABLE,
+        message="LLM budgets could not be checked; retry shortly",
+        retry_disposition=RetryDisposition.RETRYABLE,
+    )
+
+
 def agent_llm_context_window_exceeded(
     *,
     max_input_tokens: int | None,

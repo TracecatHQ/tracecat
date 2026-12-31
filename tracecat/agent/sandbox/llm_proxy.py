@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import asyncio
 import http.cookiejar
+import inspect
 import math
 import os
 import re
 import ssl
 import time
 import uuid
-from collections.abc import AsyncIterable, Callable, Iterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cache, partial
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import uuid4
@@ -41,6 +43,8 @@ from tracecat import config as app_config
 from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.reasoning import keep_only_output_config_effort
 from tracecat.agent.common.exceptions import (
+    AgentBudgetError,
+    AgentBudgetExceededError,
     AgentPreparationError,
     AgentSandboxValidationError,
 )
@@ -55,6 +59,7 @@ from tracecat.agent.error_policy import (
     agent_executor_timed_out,
     agent_executor_unclassified,
     agent_llm_budget_exceeded,
+    agent_llm_budget_unavailable,
     agent_llm_context_window_exceeded,
     agent_llm_gateway_auth_failed,
     agent_llm_gateway_unavailable,
@@ -91,6 +96,7 @@ from tracecat.agent.sandbox.llm_reasoning import (
 )
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
+    is_metered_request,
     prepare_metered_request,
 )
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
@@ -100,7 +106,8 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
     sanitize_messages_response_body,
 )
 from tracecat.agent.tokens import verify_llm_token
-from tracecat.agent.usage.types import LLMCallTarget
+from tracecat.agent.usage.budget import BudgetHold, hold_llm_call
+from tracecat.agent.usage.types import BudgetCall, LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
 from tracecat.network import DisallowedUrlError
@@ -463,6 +470,8 @@ def _http_error_classification(
         return agent_llm_provider_unavailable(status_code=status_code)
     if error_type == "tracecat_llm_deployment_unavailable" and status_code >= 500:
         return agent_llm_gateway_unavailable(status_code=status_code)
+    if error_type == "tracecat_llm_budget_unavailable" and status_code >= 500:
+        return agent_llm_budget_unavailable()
     if status_code >= 500:
         return _managed_unclassified(status_code, body)
     return agent_llm_provider_rejected_request(
@@ -2203,6 +2212,30 @@ class LLMSocketProxy:
             self.routing_plan.error_diagnostics, request_model, upstream_request.headers
         )
 
+        budget_hold: BudgetHold | None = None
+        metered_chunks: AsyncIterable[bytes] | None = None
+        if recorder is not None and is_metered_request(method, route_path):
+            try:
+                # The gateway reserves managed calls. Subagents share the run's root.
+                budget_hold = await hold_llm_call(
+                    BudgetCall.for_attribution(
+                        recorder.attribution,
+                        credential_id=route.credential_id,
+                        call_id=call_id,
+                        created_at=call_created_at,
+                    ),
+                    catalog_id=route.catalog_id,
+                    model_provider=route.model_provider,
+                    model_name=route.upstream_model_name or str(request_model),
+                    input_bytes=len(body),
+                    request=data,
+                    endpoint=route_path,
+                )
+            except AgentBudgetError as exc:
+                await self._write_budget_refusal(
+                    writer, exc, trace_request_id=trace_request_id
+                )
+                return
         response_phase: Literal["response_headers", "error_body"] = "response_headers"
         try:
             client = (
@@ -2371,7 +2404,7 @@ class LLMSocketProxy:
                                     response, method=method, route_path=route_path
                                 )
                                 if recorder:
-                                    body_chunks = recorder.metered(
+                                    body_chunks = metered_chunks = recorder.metered(
                                         body_chunks,
                                         response,
                                         method=method,
@@ -2388,6 +2421,12 @@ class LLMSocketProxy:
                                         ),
                                         call_id=call_id,
                                         created_at=call_created_at,
+                                        on_usage=budget_hold.keep_for_usage
+                                        if budget_hold is not None
+                                        else None,
+                                        on_cut_off=budget_hold.keep_until_expiry
+                                        if budget_hold is not None
+                                        else None,
                                     )
 
                             await self._write_response(
@@ -2469,6 +2508,44 @@ class LLMSocketProxy:
                         route="direct" if route.is_direct else "managed"
                     ),
                 )
+        finally:
+            # A cut-off relay settles from reported usage before its hold ends.
+            if isinstance(metered_chunks, AsyncGenerator):
+                if budget_hold is not None and (
+                    inspect.getasyncgenstate(metered_chunks) == inspect.AGEN_CREATED
+                ):
+                    # Headers arrived but no body was read: the call may have billed.
+                    budget_hold.keep_until_expiry()
+                await metered_chunks.aclose()
+            if budget_hold is not None:
+                await budget_hold.end()
+
+    async def _write_budget_refusal(
+        self,
+        writer: asyncio.StreamWriter,
+        error: AgentBudgetError,
+        *,
+        trace_request_id: str,
+    ) -> None:
+        """Refuse a direct call in the provider error shape both SDKs read."""
+        classify = agent_llm_budget_unavailable
+        if isinstance(error, AgentBudgetExceededError):
+            classify = agent_llm_budget_exceeded
+        self._emit_error(str(error), classify())
+        detail = {"type": error.error_type, "message": str(error)}
+        body = orjson.dumps({"type": "error", "error": detail})
+        await self._write_response(
+            writer,
+            status_code=error.status_code,
+            reason_phrase=HTTPStatus(error.status_code).phrase,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                **error.headers,
+            },
+            body_chunks=[body],
+            trace_request_id=trace_request_id,
+        )
 
     async def _rewrite_tool_use(
         self,

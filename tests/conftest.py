@@ -202,6 +202,9 @@ REASONING_EFFORT_SYNC_MIGRATION = (
 AGENT_USAGE_COUNTERS_MIGRATION = (
     _MIGRATIONS / "d7f3b8c2a194_add_agent_usage_counters.py"
 )
+AGENT_BUDGET_RESERVATIONS_MIGRATION = (
+    _MIGRATIONS / "7914c14867ea_add_agent_budget_reservations.py"
+)
 
 
 def _install_partitioned_table(
@@ -282,7 +285,7 @@ def _install_reasoning_effort_sync(conn: Any) -> None:
 
 
 def _install_agent_usage_functions(conn: Any) -> None:
-    """Install the session-root SQL helper and the ledger's rollup queue trigger."""
+    """Install the session-root SQL helper, the ledger's rollup queue trigger and the budget functions."""
     spec = importlib.util.spec_from_file_location(
         AGENT_USAGE_COUNTERS_MIGRATION.stem, AGENT_USAGE_COUNTERS_MIGRATION
     )
@@ -296,6 +299,15 @@ def _install_agent_usage_functions(conn: Any) -> None:
         conn, "trg_agent_usage_event_queue_rollup", "agent_usage_event"
     ):
         conn.execute(text(migration.PENDING_TRIGGER_SQL))
+    budget_spec = importlib.util.spec_from_file_location(
+        AGENT_BUDGET_RESERVATIONS_MIGRATION.stem, AGENT_BUDGET_RESERVATIONS_MIGRATION
+    )
+    if budget_spec is None or budget_spec.loader is None:
+        raise RuntimeError(f"Unable to load {AGENT_BUDGET_RESERVATIONS_MIGRATION}")
+    budget_migration = importlib.util.module_from_spec(budget_spec)
+    budget_spec.loader.exec_module(budget_migration)
+    for function_sql in budget_migration.BUDGET_FUNCTIONS_SQL:
+        conn.execute(text(function_sql))
 
 
 def _install_trigger_sync(conn: Any) -> None:
@@ -1669,6 +1681,30 @@ def inprocess_api_server(
                 process.kill()
                 process.wait(timeout=10)
         log_file.close()
+
+
+# Each LLM entry point's binding of the budget hold.
+_LLM_BUDGET_HOLDS = (
+    ("tracecat.agent.gateway", "hold_gateway_call"),
+    ("tracecat.agent.sandbox.llm_proxy", "hold_llm_call"),
+    ("tracecat.agent.llm", "hold_llm_call"),
+)
+
+
+@pytest.fixture(autouse=True)
+def llm_budget_holds_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LLM entry points admit every call without a budget check.
+
+    Budget suites override this fixture to run the real holds on Postgres.
+    Only modules a test already imported are patched, so none is imported here.
+    """
+
+    async def no_hold(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    for module_name, attribute in _LLM_BUDGET_HOLDS:
+        if (module := sys.modules.get(module_name)) is not None:
+            monkeypatch.setattr(module, attribute, no_hold)
 
 
 @pytest.fixture(autouse=True)
