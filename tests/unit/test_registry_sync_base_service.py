@@ -195,7 +195,7 @@ async def test_custom_sync_rejects_actions_that_shadow_builtin_registry(
     mocker,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A custom registry cannot redefine an action name the builtin registry owns."""
+    """A custom registry can replace a builtin action, but not a protected one."""
     monkeypatch.setattr(config, "TRACECAT__REGISTRY_SYNC_SANDBOX_ENABLED", False)
 
     session.add(
@@ -220,6 +220,11 @@ async def test_custom_sync_rejects_actions_that_shadow_builtin_registry(
     builtin_actions = [
         _make_action(repository_id=platform_repo.id, default_title="Builtin")
     ]
+    replaceable_action = _make_action(
+        repository_id=platform_repo.id, default_title="Builtin"
+    )
+    replaceable_action.namespace = "tools.acme"
+    builtin_actions.append(replaceable_action)
     platform_version = PlatformRegistryVersion(
         repository_id=platform_repo.id,
         version=f"builtin-{uuid.uuid4().hex[:8]}",
@@ -248,18 +253,18 @@ async def test_custom_sync_rejects_actions_that_shadow_builtin_registry(
     )
 
     shadowing_action = _make_action(repository_id=repo.id, default_title="Shadow")
-    distinct_action = _make_action(repository_id=repo.id, default_title="Distinct")
-    distinct_action.namespace = "tools.acme_custom"
+    replacing_action = _make_action(repository_id=repo.id, default_title="Replacing")
+    replacing_action.namespace = "tools.acme"
     mocker.patch(
         "tracecat.registry.sync.base_service.fetch_actions_from_subprocess",
         side_effect=[
             SimpleNamespace(
-                actions=[shadowing_action, distinct_action],
+                actions=[shadowing_action, replacing_action],
                 commit_sha="abc123",
                 validation_errors={},
             ),
             SimpleNamespace(
-                actions=[distinct_action], commit_sha="abc123", validation_errors={}
+                actions=[replacing_action], commit_sha="abc123", validation_errors={}
             ),
         ],
     )
@@ -283,7 +288,7 @@ async def test_custom_sync_rejects_actions_that_shadow_builtin_registry(
     assert await versions_service.list_versions(repository_id=repo.id) == []
 
     result = await sync_service.sync_repository_v2(repo, commit=False)
-    assert set(result.version.manifest["actions"]) == {"tools.acme_custom.reshape"}
+    assert set(result.version.manifest["actions"]) == {"tools.acme.reshape"}
     assert repo.current_version_id == result.version.id
 
 

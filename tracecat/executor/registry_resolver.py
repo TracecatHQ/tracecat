@@ -426,10 +426,25 @@ async def prefetch_lock(lock: RegistryLock, organization_id: OrganizationID) -> 
     )
 
 
+def _get_locked_origin(
+    action_name: str, lock: RegistryLock, *, template_origin: str | None = None
+) -> str | None:
+    """Return the origin that serves an action, or None if the lock has none.
+
+    Steps of a built-in template always run built-in actions, even when the lock
+    binds the same name to a custom registry for other uses in the run.
+    """
+    if template_origin == DEFAULT_REGISTRY_ORIGIN:
+        return DEFAULT_REGISTRY_ORIGIN
+    return lock.actions.get(action_name)
+
+
 async def resolve_action(
     action_name: str,
     lock: RegistryLock,
     organization_id: OrganizationID,
+    *,
+    template_origin: str | None = None,
 ) -> ActionImplementation:
     """Resolve action implementation from registry lock.
 
@@ -439,6 +454,7 @@ async def resolve_action(
     Args:
         action_name: Full action name (e.g., "core.transform.reshape")
         lock: Registry lock with origins and action bindings
+        template_origin: Origin of the template whose step this is, if any
 
     Returns:
         ActionImplementation for the resolved action
@@ -447,13 +463,12 @@ async def resolve_action(
         RegistryError: If action not bound in lock
     """
     # O(1) lookup: action_name -> origin
-    if action_name not in lock.actions:
+    origin = _get_locked_origin(action_name, lock, template_origin=template_origin)
+    if origin is None:
         raise RegistryError(
             f"Action '{action_name}' not bound in registry_lock. "
             f"Available actions: {list(lock.actions.keys())}"
         )
-
-    origin = lock.actions[action_name]
 
     # O(1) lookup: origin -> version
     if origin not in lock.origins:
@@ -543,13 +558,16 @@ async def collect_action_secrets_from_manifest(
         )
 
     # Collect secrets from this action
-    await _collect_secrets_recursive(manifest_action, lock, secrets, organization_id)
+    await _collect_secrets_recursive(
+        manifest_action, origin, lock, secrets, organization_id
+    )
 
     return secrets
 
 
 async def _collect_secrets_recursive(
     manifest_action: RegistryVersionManifestAction,
+    origin: str,
     lock: RegistryLock,
     secrets: set[RegistrySecretType],
     organization_id: OrganizationID,
@@ -571,7 +589,9 @@ async def _collect_secrets_recursive(
             step_action_name = step.action
 
             # Get step action from its origin's manifest
-            step_origin = lock.actions.get(step_action_name)
+            step_origin = _get_locked_origin(
+                step_action_name, lock, template_origin=origin
+            )
             if step_origin is None:
                 # Step action not bound - skip (will error at execution time)
                 continue
@@ -594,7 +614,7 @@ async def _collect_secrets_recursive(
                 continue
 
             await _collect_secrets_recursive(
-                step_manifest_action, lock, secrets, organization_id
+                step_manifest_action, step_origin, lock, secrets, organization_id
             )
 
 

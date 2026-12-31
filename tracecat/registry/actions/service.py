@@ -75,7 +75,7 @@ from tracecat.registry.actions.types import (
     RegistrySource,
     RepositorySyncOutcome,
 )
-from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
+from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN, is_protected_action
 from tracecat.registry.loaders import (
     LoaderMode,
     get_bound_action_from_manifest,
@@ -264,6 +264,22 @@ class _SearchIndexRow(NamedTuple):
     deprecated: str | None
     origin: str
     source: str
+
+
+def _by_precedence[RowT: (_IndexSelectRow, _ActionMetadataRow, _SearchIndexRow)](
+    rows: Sequence[RowT],
+) -> list[RowT]:
+    """Order rows so the first one for each action name is the one runs use.
+
+    Org rows come before platform rows, except in protected namespaces. Keep
+    this in line with ``RegistryLockService``.
+    """
+    return sorted(
+        rows,
+        key=lambda row: (
+            (row.source == "platform") != is_protected_action(row.namespace)
+        ),
+    )
 
 
 class SecretAggregate(TypedDict):
@@ -587,6 +603,7 @@ class RegistryActionsService(BaseOrgService):
         )
         result = await self.session.execute(combined)
         rows = typing_cast(list[_IndexSelectRow], result.all())
+        rows = _by_precedence(rows)
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
@@ -598,12 +615,8 @@ class RegistryActionsService(BaseOrgService):
             if not allow_custom_origins and self._is_custom_origin(row.origin):
                 continue
             action_name = f"{row.namespace}.{row.name}"
-            # Skip duplicates (org-scoped takes precedence due to ORDER BY)
+            # Skip duplicates (the first row takes precedence)
             if action_name in seen_actions:
-                self.logger.warning(
-                    "Duplicate action found in registry index. This should not happen.",
-                    action_name=action_name,
-                )
                 continue
             seen_actions.add(action_name)
 
@@ -904,6 +917,7 @@ class RegistryActionsService(BaseOrgService):
         )
         result = await self.session.execute(combined)
         rows = typing_cast(list[_ActionMetadataRow], result.all())
+        rows = _by_precedence(rows)
         if not rows:
             return None
 
@@ -919,7 +933,7 @@ class RegistryActionsService(BaseOrgService):
                 if enabled_entitlements is None:
                     enabled_entitlements = await self._get_enabled_entitlements()
                 if not required.issubset(enabled_entitlements):
-                    continue
+                    return None
             return row
         return None
 
@@ -1178,6 +1192,7 @@ class RegistryActionsService(BaseOrgService):
         )
         result = await self.session.execute(combined)
         rows = typing_cast(list[_ActionMetadataRow], result.all())
+        rows = _by_precedence(rows)
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
@@ -1404,6 +1419,7 @@ class RegistryActionsService(BaseOrgService):
         )
         result = await self.session.execute(combined)
         rows = typing_cast(list[_SearchIndexRow], result.all())
+        rows = _by_precedence(rows)
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )

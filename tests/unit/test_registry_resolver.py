@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from tracecat_registry._internal.models import RegistrySecret
 
 from tracecat.auth.types import Role
 from tracecat.dsl.common import create_default_execution_context
@@ -812,8 +813,6 @@ class TestCollectActionSecretsFromManifest:
     @pytest.mark.anyio
     async def test_collect_udf_secrets(self):
         """Test collecting secrets from UDF action."""
-        from tracecat_registry._internal.models import RegistrySecret
-
         manifest = _make_manifest(
             {
                 "tools.api.call": {
@@ -1320,3 +1319,179 @@ class TestTemplateActionModelCache:
             )
 
         assert impl.get_cached_template_args_model() is None
+
+
+class TestReplacedBuiltinAction:
+    """A custom action and a built-in one share the name ``tools.acme.lookup``."""
+
+    CUSTOM = "git+ssh://git@example.com/acme/custom-registry.git"
+    BUILTIN = "tracecat_registry"
+    LOOKUP = "tools.acme.lookup"
+
+    @pytest.fixture(autouse=True)
+    def manifests(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def build(origin: str, templates: dict[str, str]) -> RegistryVersionManifest:
+            actions: dict[str, dict] = {
+                self.LOOKUP: {
+                    "type": "udf",
+                    "url": origin,
+                    "module": "acme.lookup",
+                    "name": "lookup",
+                }
+            }
+            for template, step in templates.items():
+                namespace, name = template.rsplit(".", 1)
+                definition = _make_template_definition_dict(
+                    namespace=namespace, name=name, expects={}, step_action=step
+                )
+                actions[template] = {
+                    "type": "template",
+                    "template_action": {"definition": definition},
+                }
+            manifest = _make_manifest(actions)
+            secret = "acme_builtin" if origin == self.BUILTIN else "acme_custom"
+            manifest.actions[self.LOOKUP].secrets = [
+                RegistrySecret(name=secret, keys=["API_KEY"])
+            ]
+            return manifest
+
+        entries = {
+            self.BUILTIN: registry_resolver.ManifestCacheEntry(
+                manifest=build(
+                    self.BUILTIN,
+                    {
+                        "tools.acme.report": self.LOOKUP,
+                        "tools.acme.digest": "tools.acme.report",
+                    },
+                )
+            ),
+            self.CUSTOM: registry_resolver.ManifestCacheEntry(
+                manifest=build(
+                    self.CUSTOM,
+                    {
+                        "tools.custom.report": self.LOOKUP,
+                        "tools.custom.nested": "tools.custom.report",
+                        "tools.custom.digest": "tools.acme.digest",
+                    },
+                )
+            ),
+        }
+
+        async def get_entry(
+            origin: str, version: str, organization_id: uuid.UUID
+        ) -> registry_resolver.ManifestCacheEntry:
+            return entries[origin]
+
+        monkeypatch.setattr(registry_resolver, "_get_manifest_entry", get_entry)
+        monkeypatch.setattr(
+            executor_service, "_mint_action_executor_token", lambda *_: "tok"
+        )
+
+    async def _run(self, action: str, lock: RegistryLock) -> tuple[list[str], set[str]]:
+        """Run an action; return the origins its UDFs ran from and its secrets."""
+        role = Role(
+            type="service",
+            user_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            service_id="tracecat-executor",
+        )
+        assert role.organization_id is not None
+        run_input = RunActionInput(
+            task=ActionStatement(ref="t1", action=action, args={}),
+            exec_context=create_default_execution_context(),
+            run_context=RunContext(
+                wf_id=WorkflowUUID.from_legacy("wf-" + "0" * 32),
+                wf_exec_id="wf-" + "0" * 32 + ":exec-" + "0" * 32,
+                wf_run_id=uuid.uuid4(),
+                environment="default",
+                logical_time=datetime.now(UTC),
+            ),
+            registry_lock=lock,
+        )
+        origins: list[str] = []
+
+        class _RecordingBackend:
+            async def execute(self, **kwargs: object) -> ExecutorResultSuccess:
+                context = kwargs["resolved_context"]
+                assert isinstance(context, ResolvedContext)
+                assert context.action_impl.origin is not None
+                origins.append(context.action_impl.origin)
+                return ExecutorResultSuccess(result=None)
+
+        impl = await registry_resolver.resolve_action(
+            action, lock, role.organization_id
+        )
+        await executor_service._invoke_step(
+            backend=_RecordingBackend(),  # ty: ignore[invalid-argument-type] -- only execute() is used
+            resolved_context=ResolvedContext(
+                action_impl=impl,
+                evaluated_args={},
+                workspace_id=str(role.workspace_id),
+                workflow_id=str(run_input.run_context.wf_id),
+                run_id=str(run_input.run_context.wf_run_id),
+                executor_token="tok",
+            ),
+            input=run_input,
+            ctx=executor_service.DispatchActionContext(role=role),
+            timeout=30.0,
+            provenance={},
+        )
+        secrets = await registry_resolver.collect_action_secrets_from_manifest(
+            action, lock, role.organization_id
+        )
+        return origins, {s.name for s in secrets if isinstance(s, RegistrySecret)}
+
+    @pytest.mark.anyio
+    async def test_one_run_uses_both_with_their_own_secrets(self) -> None:
+        """Direct and custom-template uses run the custom action; a built-in
+        template's step stays built-in, at every depth."""
+        lock = RegistryLock(
+            origins={self.BUILTIN: "2.0", self.CUSTOM: "1.0"},
+            actions={
+                self.LOOKUP: self.CUSTOM,
+                "tools.acme.report": self.BUILTIN,
+                "tools.acme.digest": self.BUILTIN,
+                "tools.custom.report": self.CUSTOM,
+                "tools.custom.nested": self.CUSTOM,
+                "tools.custom.digest": self.CUSTOM,
+            },
+        )
+        custom = ([self.CUSTOM], {"acme_custom"})
+        builtin = ([self.BUILTIN], {"acme_builtin"})
+
+        assert {action: await self._run(action, lock) for action in lock.actions} == {
+            self.LOOKUP: custom,
+            "tools.custom.report": custom,
+            "tools.custom.nested": custom,
+            "tools.acme.report": builtin,
+            "tools.acme.digest": builtin,
+            "tools.custom.digest": builtin,
+        }
+
+    @pytest.mark.anyio
+    async def test_saved_lock_keeps_its_origins(self) -> None:
+        """Locks stored before a name existed in both registries run as saved."""
+        builtin_lock = RegistryLock.model_validate(
+            {
+                "origins": {self.BUILTIN: "2.0"},
+                "actions": {
+                    self.LOOKUP: self.BUILTIN,
+                    "tools.acme.report": self.BUILTIN,
+                },
+            }
+        )
+        custom_lock = RegistryLock.model_validate(
+            {
+                "origins": {self.BUILTIN: "1.0", self.CUSTOM: "1.0"},
+                "actions": {
+                    self.LOOKUP: self.CUSTOM,
+                    "tools.custom.report": self.CUSTOM,
+                },
+            }
+        )
+
+        for action in builtin_lock.actions:
+            assert (await self._run(action, builtin_lock))[0] == [self.BUILTIN]
+        for action in custom_lock.actions:
+            assert (await self._run(action, custom_lock))[0] == [self.CUSTOM]

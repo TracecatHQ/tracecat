@@ -33,6 +33,7 @@ from tracecat.registry.actions.service import (
     _CachedOrgManifest,
 )
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
+from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.versions.schemas import RegistryVersionManifest
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -512,6 +513,48 @@ async def test_registry_state_cache_never_crosses_organizations(
     assert other_state.custom_registry_enabled is False
     assert private_repo.id in {repo.id for repo in owner_state.repositories}
     assert private_repo.id not in {repo.id for repo in other_state.repositories}
+
+
+@pytest.mark.anyio
+async def test_index_lookups_pick_the_action_runs_use(
+    svc_role: Role,
+    session: AsyncSession,
+) -> None:
+    """Every lookup agrees with lock resolution: custom wins, core stays builtin."""
+    custom_origin = "git+ssh://git@example.com/acme/custom-registry.git"
+    expected = {
+        "tools.acme.lookup": custom_origin,
+        "core.acme.lookup": DEFAULT_REGISTRY_ORIGIN,
+    }
+    names = list(expected)
+    await _seed_platform_registry(
+        session,
+        origin=DEFAULT_REGISTRY_ORIGIN,
+        version="platform-1.0",
+        action_names=names,
+    )
+    await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin=custom_origin,
+        version="org-1.0",
+        action_names=names,
+    )
+
+    service = RegistryActionsService(session, role=svc_role)
+    listed = await service.list_actions_from_index(include_keys=set(names))
+    searched = await service.search_actions_from_index("acme.lookup")
+    batch = await service.get_actions_from_index(names)
+    single = {name: await service.get_action_from_index(name) for name in names}
+    lock = await RegistryLockService(session, role=svc_role).resolve_lock_with_bindings(
+        set(names)
+    )
+
+    assert {f"{e.namespace}.{e.name}": origin for e, origin in listed} == expected
+    assert {f"{e.namespace}.{e.name}": origin for e, origin in searched} == expected
+    assert {name: result.origin for name, result in batch.items()} == expected
+    assert {name: r.origin for name, r in single.items() if r is not None} == expected
+    assert lock.actions == expected
 
 
 @pytest.mark.anyio
