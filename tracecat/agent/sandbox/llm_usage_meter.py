@@ -58,7 +58,7 @@ def is_metered_request(method: str, route_path: str) -> bool:
 
 
 def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, Any]:
-    """Return ``data`` with a streaming completion asked to report usage.
+    """Return ``data`` rewritten so the response reports usage the meter can settle on.
 
     Chat and legacy completions stream usage only in a final chunk on request.
     Callers cannot turn it off: budgets and the ledger settle on that usage.
