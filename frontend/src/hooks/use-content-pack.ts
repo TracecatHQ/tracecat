@@ -76,9 +76,6 @@ const INSTALL_POLL_INTERVAL_MS = 2_000
 /** Stop polling after this many fetches (~60 s), for workspaces startup apply skips. */
 const INSTALL_POLL_MAX_FETCHES = 30
 
-/** How long content-pack status stays fresh before background refetching. */
-const CONTENT_PACK_STALE_TIME_MS = 60_000
-
 /** Query key for the workspace's content pack status. */
 export function contentPackQueryKey(workspaceId: string) {
   return ["workspace", workspaceId, "content-pack"] as const
@@ -100,7 +97,7 @@ export function useContentPack(
     queryKey: contentPackQueryKey(workspaceId),
     queryFn: async () => await contentPackGetContentPack({ workspaceId }),
     enabled: !!workspaceId && (options?.enabled ?? true),
-    staleTime: CONTENT_PACK_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     // Single-tenant startup auto-installs into untouched workspaces; poll
     // briefly until it reports installed. Multi-tenant never auto-installs.
     refetchInterval: (query) => {

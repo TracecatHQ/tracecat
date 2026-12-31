@@ -13,6 +13,13 @@ const mockVariablesGetVariableByName = jest.fn()
 const mockVariablesUpdateVariableById = jest.fn()
 const mockVariablesCreateVariable = jest.fn()
 
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({
+    appInfo: { ee_multi_tenant: true },
+    appInfoIsLoading: false,
+  }),
+}))
+
 jest.mock("@/client", () => ({
   ApiError: class ApiError extends Error {
     status: number
