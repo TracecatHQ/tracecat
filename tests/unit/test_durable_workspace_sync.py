@@ -129,7 +129,7 @@ async def test_diff_pages_do_not_download_snapshot_or_other_file_contents(monkey
 
 
 @pytest.mark.anyio
-async def test_load_prepared_strips_legacy_case_type_paths(monkeypatch):
+async def test_load_prepared_rejects_legacy_case_type_paths(monkeypatch):
     prepared = prepared_diff(0).model_dump(mode="json")
     paths = {
         "case_type": {"legacy": "case_types/legacy.yml"},
@@ -170,20 +170,8 @@ async def test_load_prepared_strips_legacy_case_type_paths(monkeypatch):
     download = AsyncMock(return_value=json.dumps({"prepared": prepared}).encode())
     monkeypatch.setattr(storage, "_download", download)
 
-    loaded = await storage.load_prepared("old-artifact")
-
-    assert loaded.projection is not None
-    assert loaded.snapshot is not None
-    assert (
-        loaded.projection.paths
-        == loaded.snapshot.paths
-        == {"variable": {"kept": "variables/kept.yml"}}
-    )
-    assert [target.source_id for target in loaded.projection.mapping_targets] == [
-        "kept"
-    ]
-    assert loaded.projection.manifest.package is not None
-    assert not loaded.projection.manifest.package.explicit
+    with pytest.raises(ValidationError, match=r"paths\.case_type"):
+        await storage.load_prepared("old-artifact")
 
 
 @pytest.mark.anyio

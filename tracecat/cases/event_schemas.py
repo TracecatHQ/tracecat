@@ -97,7 +97,6 @@ class _CaseValues(Schema):
     verdict: CaseVerdict | None = None
     assignee_id: uuid.UUID | None = None
     parent_id: uuid.UUID | None = None
-    case_type_version_id: uuid.UUID | None = None
     payload: Any = Field(
         default=None, description="The payload, or a truncation stub if too large."
     )

@@ -100,7 +100,6 @@ class CaseSnapshotDict(TypedDict, total=False):
     verdict: Any
     assignee_id: Any
     parent_id: Any
-    case_type_version_id: Any
     summary: Any
     description: Any
     payload: Any

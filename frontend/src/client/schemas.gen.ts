@@ -16837,18 +16837,6 @@ export const $CaseSnapshot = {
       ],
       title: "Parent Id",
     },
-    case_type_version_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Type Version Id",
-    },
     payload: {
       title: "Payload",
       description: "The payload, or a truncation stub if too large.",
@@ -16998,18 +16986,6 @@ export const $CaseState = {
         },
       ],
       title: "Parent Id",
-    },
-    case_type_version_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Case Type Version Id",
     },
     payload: {
       title: "Payload",

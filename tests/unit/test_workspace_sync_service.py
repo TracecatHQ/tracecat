@@ -445,6 +445,28 @@ async def test_parse_files_rejects_legacy_string_version_manifest(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("legacy_blob", ["case_types/legacy.yml", None])
+async def test_parse_files_accepts_only_unused_legacy_case_type_root(
+    workspace_sync_service: WorkspaceSyncService, legacy_blob: str | None
+) -> None:
+    files = {
+        MANIFEST_FILENAME: '{"version":2,"resources":{"case_types":"case_types/"}}'
+    }
+    paths = {MANIFEST_FILENAME}
+    if legacy_blob:
+        paths.add(legacy_blob)
+
+    _, diagnostics = await workspace_sync_service.parse_files(files, blob_paths=paths)
+
+    if legacy_blob:
+        [diagnostic] = diagnostics
+        assert diagnostic.error_type == "parse"
+        assert "resources.case_types" in diagnostic.message
+    else:
+        assert not diagnostics
+
+
+@pytest.mark.anyio
 async def test_parse_files_accepts_nested_workflow_manifest_root(
     workspace_sync_service: WorkspaceSyncService,
     sample_dsl: DSLInput,
@@ -1578,7 +1600,6 @@ async def test_full_export_deletes_stale_sync_files(
     files = fake_vcs.repo_files(git_url, ref=result.commit.sha)
     assert "workflows/stale/definition.yml" not in files
     assert files["README.md"] == "# keep me\n"
-    assert files["case_types/legacy.yml"] == "not valid YAML: [\n"
 
 
 @pytest.mark.anyio
@@ -2850,7 +2871,6 @@ async def _seed_fake_sync_branch(
             MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
             "workflows/stale/definition.yml": "version: 1\n",
             "README.md": "# keep me\n",
-            "case_types/legacy.yml": "not valid YAML: [\n",
         },
         message="Seed sync branch",
         branch=branch,

@@ -367,7 +367,6 @@ def test_field_lists_match_the_change_line_writer() -> None:
     """The anchor field grammar and the lines case creation writes come from
     tracecat.cases.constants; they must match what change_lines writes."""
     assert set(FIXED_FIELDS) == FIXED_CHANGE_FIELDS
-    legacy_type_version_id = uuid.uuid4()
     snapshot = CaseSnapshot.model_validate(
         {
             "id": str(uuid.uuid4()),
@@ -379,12 +378,12 @@ def test_field_lists_match_the_change_line_writer() -> None:
             "severity": "low",
             "verdict": "true_positive",
             "assignee_id": str(uuid.uuid4()),
-            "case_type_version_id": str(legacy_type_version_id),
+            "case_type_version_id": str(uuid.uuid4()),
             "payload": {"a": 1},
             "fields": {"risk": 5},
         }
     )
-    assert snapshot.case_type_version_id == legacy_type_version_id
+    assert "case_type_version_id" not in snapshot.model_dump()
     keys = {line.field_key for line in created_lines(snapshot, ["risk"])}
     assert keys == CREATED_LINE_FIXED_FIELDS | {"field:risk"}
 
