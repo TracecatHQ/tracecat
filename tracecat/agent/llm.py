@@ -27,10 +27,15 @@ from tracecat.agent.provider_key import resolution
 from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import mint_llm_token
-from tracecat.agent.usage.budget import BudgetCall, BudgetHold, hold_llm_call
+from tracecat.agent.usage.budget import BudgetHold, hold_llm_call
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageClaim
+from tracecat.agent.usage.types import (
+    BudgetCall,
+    LLMCallTarget,
+    LLMUsage,
+    LLMUsageClaim,
+)
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     TracecatAuthorizationError,

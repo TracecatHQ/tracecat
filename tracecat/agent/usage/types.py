@@ -2,7 +2,9 @@
 
 import uuid
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -130,3 +132,56 @@ class LLMUsageRoute(TypedDict):
     credential_id: str | None
     call_id: str
     created_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetEstimate:
+    """The most one call may cost: input estimate plus its maximum output."""
+
+    usd: Decimal
+    tokens: int
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetCall:
+    """One LLM call, keyed by its ledger ``call_id``, and the scopes it is charged to."""
+
+    organization_id: OrganizationID
+    workspace_id: WorkspaceID
+    session_id: uuid.UUID
+    root_session_id: uuid.UUID | None
+    root_preset_id: uuid.UUID | None
+    credential_id: uuid.UUID | None
+    call_id: uuid.UUID
+    created_at: datetime
+
+    @property
+    def tenant_key(self) -> str:
+        return f"{self.organization_id}:{self.workspace_id}"
+
+    @classmethod
+    def for_attribution(
+        cls,
+        attribution: LLMUsageAttribution,
+        *,
+        credential_id: uuid.UUID | None,
+        call_id: uuid.UUID,
+        created_at: datetime,
+    ) -> Self:
+        """Charge the ledger's root session and preset; the DB resolves missing ones."""
+        root_session_id = attribution.root_session_id
+        root_preset_id = attribution.root_preset_id
+        if root_session_id is None:
+            root_preset_id = None
+        elif root_session_id == attribution.session_id:
+            root_preset_id = root_preset_id or attribution.agent_preset_id
+        return cls(
+            organization_id=attribution.organization_id,
+            workspace_id=attribution.workspace_id,
+            session_id=attribution.session_id,
+            root_session_id=root_session_id,
+            root_preset_id=root_preset_id,
+            credential_id=credential_id,
+            call_id=call_id,
+            created_at=created_at,
+        )

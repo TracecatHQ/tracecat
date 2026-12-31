@@ -44,7 +44,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     _error_object_retry_after,
     _http_error_classification,
 )
-from tracecat.agent.usage.budget import BudgetCall
+from tracecat.agent.usage.types import BudgetCall
 from tracecat.outbound import OutboundRequestDenied
 from tracecat.runtime.errors import (
     RetryDisposition,

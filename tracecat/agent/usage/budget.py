@@ -12,8 +12,7 @@ import random
 import time
 import uuid
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
-from datetime import datetime
+from dataclasses import asdict
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -38,9 +37,9 @@ from tracecat.agent.common.exceptions import (
 )
 from tracecat.agent.usage.pricing import cost_at_catalog_rates
 from tracecat.agent.usage.service import _is_transient_usage_write_error
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import BudgetCall, BudgetEstimate, LLMUsage
 from tracecat.db.engine import get_async_engine
-from tracecat.identifiers import OrganizationID, WorkspaceID
+from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 
 # The Pi runtime treats "out of budget" as final, so it never retries a refusal.
@@ -109,59 +108,6 @@ class _Verdict(StrEnum):
     REFUSE = "refuse"
 
 
-@dataclass(frozen=True, slots=True)
-class BudgetEstimate:
-    """The most one call may cost: input estimate plus its maximum output."""
-
-    usd: Decimal
-    tokens: int
-
-
-@dataclass(frozen=True, slots=True)
-class BudgetCall:
-    """One LLM call, keyed by its ledger ``call_id``, and the scopes it is charged to."""
-
-    organization_id: OrganizationID
-    workspace_id: WorkspaceID
-    session_id: uuid.UUID
-    root_session_id: uuid.UUID | None
-    root_preset_id: uuid.UUID | None
-    credential_id: uuid.UUID | None
-    call_id: uuid.UUID
-    created_at: datetime
-
-    @property
-    def tenant_key(self) -> str:
-        return f"{self.organization_id}:{self.workspace_id}"
-
-    @classmethod
-    def for_attribution(
-        cls,
-        attribution: LLMUsageAttribution,
-        *,
-        credential_id: uuid.UUID | None,
-        call_id: uuid.UUID,
-        created_at: datetime,
-    ) -> BudgetCall:
-        """Charge the ledger's root session and preset; the DB resolves missing ones."""
-        root_session_id = attribution.root_session_id
-        root_preset_id = attribution.root_preset_id
-        if root_session_id is None:
-            root_preset_id = None
-        elif root_session_id == attribution.session_id:
-            root_preset_id = root_preset_id or attribution.agent_preset_id
-        return cls(
-            organization_id=attribution.organization_id,
-            workspace_id=attribution.workspace_id,
-            session_id=attribution.session_id,
-            root_session_id=root_session_id,
-            root_preset_id=root_preset_id,
-            credential_id=credential_id,
-            call_id=call_id,
-            created_at=created_at,
-        )
-
-
 def _request_int(data: Mapping[str, Any] | None, keys: tuple[str, ...]) -> int | None:
     """The first positive integer a request body sets under ``keys``, if any."""
     for key in keys:
@@ -187,10 +133,21 @@ def estimate_llm_call(
         or facts.max_output_tokens
         or _UNKNOWN_MAX_OUTPUT_TOKENS
     ) * (_request_int(request, _COMPLETION_COUNT_KEYS) or 1)
-    usage = LLMUsage(input_tokens=input_tokens, output_tokens=output_tokens)
     rates = facts.price_rates if priced else None
-    cost = cost_at_catalog_rates(usage, rates) if rates else None
-    return BudgetEstimate(usd=cost or Decimal(0), tokens=input_tokens + output_tokens)
+    # Each token may bill at its dearest rate: cache writes or reasoning can cost more.
+    worst_cases = [
+        LLMUsage(
+            input_tokens=input_tokens - written,
+            cache_write_tokens=written,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning,
+        )
+        for written in (0, input_tokens)
+        for reasoning in (0, output_tokens)
+    ]
+    costs = [cost_at_catalog_rates(usage, rates) for usage in worst_cases if rates]
+    usd = max((cost for cost in costs if cost is not None), default=Decimal(0))
+    return BudgetEstimate(usd=usd, tokens=input_tokens + output_tokens)
 
 
 async def _model_facts(

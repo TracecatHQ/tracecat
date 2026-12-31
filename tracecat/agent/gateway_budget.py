@@ -15,11 +15,10 @@ from litellm.proxy._types import ProxyException
 from tracecat.agent.common.exceptions import AgentBudgetError
 from tracecat.agent.usage.budget import (
     RESERVATION_TTL_SECONDS,
-    BudgetCall,
     BudgetHold,
     hold_llm_call,
 )
-from tracecat.agent.usage.types import LLMUsage
+from tracecat.agent.usage.types import BudgetCall, LLMUsage
 
 # Prompt content a request sends; the rest of the body adds little.
 _PROMPT_KEYS = ("system", "messages", "input", "instructions", "prompt", "tools")

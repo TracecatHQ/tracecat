@@ -93,10 +93,14 @@ from tracecat.agent.provider_key import resolution
 from tracecat.agent.provider_key.resolution import provider_credentials_role
 from tracecat.agent.provider_key.types import CredentialChecks
 from tracecat.agent.tokens import verify_llm_token
-from tracecat.agent.usage.budget import BudgetCall
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
+from tracecat.agent.usage.types import (
+    BudgetCall,
+    LLMCallTarget,
+    LLMUsageClaim,
+    LLMUsageRoute,
+)
 from tracecat.auth.types import Role
 from tracecat.concurrency import KeyedSingleFlight
 from tracecat.contexts import ctx_role
