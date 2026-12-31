@@ -10,6 +10,8 @@ import pytest
 from asyncpg import (
     CharacterNotInRepertoireError,
     ConnectionDoesNotExistError,
+    InternalClientError,
+    OutdatedSchemaCacheError,
     UndefinedColumnError,
 )
 from fastapi import FastAPI, HTTPException
@@ -432,6 +434,16 @@ def _translated(orig: Exception) -> Exception:
             ),
             id="unwrapped-while-connecting",
         ),
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                _translated(
+                    InternalClientError("got result for unknown protocol state")
+                ),
+            ),
+            id="internal-client-error-as-cause",
+        ),
     ],
 )
 def test_lost_database_connection_returns_coded_503(exc: Exception) -> None:
@@ -448,6 +460,11 @@ def test_lost_database_connection_returns_coded_503(exc: Exception) -> None:
     [
         pytest.param(CharacterNotInRepertoireError("nul"), 422, id="data-error"),
         pytest.param(UndefinedColumnError("server bug"), 500, id="other-db-error"),
+        pytest.param(
+            _translated(OutdatedSchemaCacheError("schema changed")),
+            500,
+            id="outdated-schema-cache-not-connection-lost",
+        ),
     ],
 )
 def test_other_database_errors_are_unchanged(

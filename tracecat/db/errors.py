@@ -7,6 +7,7 @@ from asyncpg import (
     ConnectionFailureError,
     DataError,
     ForeignKeyViolationError,
+    InternalClientError,
     InvalidTextRepresentationError,
     StringDataRightTruncationError,
     UniqueViolationError,
@@ -117,5 +118,9 @@ def is_connection_lost(error: BaseException) -> bool:
     return any(
         (isinstance(item, DBAPIError) and item.connection_invalidated)
         or isinstance(item, CONNECTION_LOST_ERRORS)
+        # asyncpg raises bare InternalClientError when a mid-flight drop
+        # desyncs its protocol state; subclasses (OutdatedSchemaCacheError,
+        # ProtocolError, TargetServerAttributeNotMatched) are distinct errors.
+        or type(item) is InternalClientError
         for item in _exception_chain(error)
     )
