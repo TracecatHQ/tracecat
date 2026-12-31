@@ -78,10 +78,10 @@ def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, 
 
 
 class LLMUsageMeter:
-    """Observe one inference response body and report its usage once it completes.
+    """Observe one inference response body and report its usage.
 
-    Usage is returned only for a response that ended cleanly with usage
-    reported, so a dropped stream the runtime re-sends is never counted twice.
+    ``finish`` returns usage only for a body that ended cleanly with usage reported;
+    ``reported`` returns what a cut-off body reported before it stopped.
     """
 
     def __init__(self, route_path: str, *, streaming: bool) -> None:

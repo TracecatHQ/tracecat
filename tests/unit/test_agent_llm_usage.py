@@ -893,6 +893,63 @@ async def test_cancelled_stream_records_the_usage_reported_so_far_once(
 
 
 @pytest.mark.anyio
+async def test_stream_cancelled_mid_read_records_reported_usage_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded: list[LLMUsage] = []
+
+    async def record(*_args: object, usage: LLMUsage, **_kwargs: object) -> None:
+        recorded.append(usage)
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
+    )
+    recorder = LLMUsageRecorder(
+        LLMUsageAttribution(
+            session_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        subagent_presets={},
+    )
+    first_frame = _MESSAGES_STREAM.split(b"\n\n")[0] + b"\n\n"
+    read = asyncio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        yield first_frame
+        await asyncio.Event().wait()
+
+    relay = cast(
+        AsyncGenerator[bytes, None],
+        recorder.metered(
+            body(),
+            httpx.Response(200, headers={"content-type": "text/event-stream"}),
+            method="POST",
+            route_path="/v1/messages",
+            headers={},
+            request_model=None,
+            target=LLMCallTarget(model_provider="anthropic", model_name="m"),
+            call_id=uuid.uuid4(),
+            created_at=datetime.now(UTC),
+        ),
+    )
+
+    async def consume() -> None:
+        async for _ in relay:
+            read.set()
+
+    task = asyncio.create_task(consume())
+    await read.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await relay.aclose()
+    await asyncio.gather(*recorder._tasks)
+
+    assert [usage.output_tokens for usage in recorded] == [1]
+
+
+@pytest.mark.anyio
 async def test_stream_cut_off_before_usage_keeps_its_hold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

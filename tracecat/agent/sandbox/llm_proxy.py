@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import http.cookiejar
+import inspect
 import math
 import os
 import re
@@ -2510,6 +2511,11 @@ class LLMSocketProxy:
         finally:
             # A cut-off relay settles from reported usage before its hold ends.
             if isinstance(metered_chunks, AsyncGenerator):
+                if budget_hold is not None and (
+                    inspect.getasyncgenstate(metered_chunks) == inspect.AGEN_CREATED
+                ):
+                    # Headers arrived but no body was read: the call may have billed.
+                    budget_hold.keep_until_expiry()
                 await metered_chunks.aclose()
             if budget_hold is not None:
                 await budget_hold.end()
