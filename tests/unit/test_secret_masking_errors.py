@@ -476,7 +476,7 @@ async def _run_template(
         executor_token="parent-token",
     )
 
-    def load(action_name: str, *_args: Any) -> ActionImplementation:
+    def load(action_name: str, *_args: Any, **_kwargs: Any) -> ActionImplementation:
         return ActionImplementation(type="udf", action_name=action_name)
 
     async def execute(
