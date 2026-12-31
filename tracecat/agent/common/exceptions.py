@@ -13,7 +13,7 @@ class AgentSandboxValidationError(AgentSandboxError):
     """Raised when sandbox input validation fails."""
 
 
-class AgentBudgetError(AgentSandboxError):
+class AgentBudgetError(Exception):
     """Raised when budgets stop an LLM call; carries its wire error type and status."""
 
     error_type: ClassVar[str]

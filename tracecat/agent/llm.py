@@ -165,22 +165,19 @@ async def complete_with_target(
     try:
         if target.passthrough:
             # The gateway reserves managed calls. A budget wait is not an LLM timeout.
-            try:
-                budget_hold = await hold_llm_call(
-                    BudgetCall.for_attribution(
-                        attribution,
-                        credential_id=target.credential_id,
-                        call_id=call_id,
-                        created_at=call_created_at,
-                    ),
-                    catalog_id=target.catalog_id,
-                    model_provider=target.model_provider,
-                    model_name=target.model_name,
-                    input_bytes=len(orjson.dumps(messages)),
-                    max_output_tokens=max_tokens,
-                )
-            except AgentBudgetError as e:
-                raise LLMCompletionError(str(e)) from e
+            budget_hold = await hold_llm_call(
+                BudgetCall.for_attribution(
+                    attribution,
+                    credential_id=target.credential_id,
+                    call_id=call_id,
+                    created_at=call_created_at,
+                ),
+                catalog_id=target.catalog_id,
+                model_provider=target.model_provider,
+                model_name=target.model_name,
+                input_bytes=len(orjson.dumps(messages)),
+                max_output_tokens=max_tokens,
+            )
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:
                 resp, usage = await _call_passthrough(
@@ -215,6 +212,8 @@ async def complete_with_target(
                     max_tokens=max_tokens,
                     timeout_seconds=timeout_seconds,
                 )
+    except AgentBudgetError as e:
+        raise LLMCompletionError(str(e)) from e
     except TimeoutError as e:
         raise LLMCompletionError("Timed out while waiting for LLM completion") from e
     except httpx.HTTPStatusError as e:
