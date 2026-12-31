@@ -378,6 +378,18 @@ class TriageEvalTotals(Schema):
     accuracy_bps: Bps | None
     precision_bps: Bps | None
     recall_bps: Bps | None
+    escalated: int
+    """Reviewed cases the engine called true positive or suspicious."""
+    escalated_malicious: int
+    """Escalated cases whose final verdict is true positive."""
+    escalated_benign: int
+    """Escalated cases whose final verdict is benign."""
+    escalation_recall_bps: Bps | None
+    """``escalated_malicious`` over reviewed cases finally true positive."""
+    escalation_precision_bps: Bps | None
+    """``escalated_malicious`` over ``escalated``."""
+    escalated_benign_bps: Bps | None
+    """``escalated_benign`` over reviewed cases finally benign."""
     override_rate_bps: Bps | None
     auto_close_rate_bps: Bps | None
     mean_confidence_bps: Bps | None

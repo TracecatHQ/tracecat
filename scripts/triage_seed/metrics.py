@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from tracecat.cases.enums import CaseVerdict
 from tracecat.triage.constants import (
     BPS_SCALE,
+    ESCALATED_VERDICTS,
     MALICIOUS_THRESHOLD_BPS,
     SUSPICIOUS_THRESHOLD_BPS,
     VERDICT_BENIGN,
@@ -32,11 +33,6 @@ CALIBRATION_EDGES_BPS: tuple[int, ...] = (
     BPS_SCALE,
 )
 """Posterior bucket edges; the engine's thresholds are all on an edge."""
-
-ESCALATED_VERDICTS: frozenset[CaseVerdict] = frozenset(
-    {VERDICT_MALICIOUS, VERDICT_SUSPICIOUS}
-)
-"""Verdicts that hand the case to an analyst instead of closing or parking it."""
 
 
 @dataclass(frozen=True, slots=True)

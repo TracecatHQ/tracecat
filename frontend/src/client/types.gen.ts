@@ -17990,6 +17990,12 @@ export type TriageEvalBucket = {
   accuracy_bps: Bps | null
   precision_bps: Bps | null
   recall_bps: Bps | null
+  escalated: number
+  escalated_malicious: number
+  escalated_benign: number
+  escalation_recall_bps: Bps | null
+  escalation_precision_bps: Bps | null
+  escalated_benign_bps: Bps | null
   override_rate_bps: Bps | null
   auto_close_rate_bps: Bps | null
   mean_confidence_bps: Bps | null
@@ -18013,6 +18019,12 @@ export type TriageEvalMetricsRead = {
   accuracy_bps: Bps | null
   precision_bps: Bps | null
   recall_bps: Bps | null
+  escalated: number
+  escalated_malicious: number
+  escalated_benign: number
+  escalation_recall_bps: Bps | null
+  escalation_precision_bps: Bps | null
+  escalated_benign_bps: Bps | null
   override_rate_bps: Bps | null
   auto_close_rate_bps: Bps | null
   mean_confidence_bps: Bps | null
@@ -18087,6 +18099,12 @@ export type TriageEvalTotals = {
   accuracy_bps: Bps | null
   precision_bps: Bps | null
   recall_bps: Bps | null
+  escalated: number
+  escalated_malicious: number
+  escalated_benign: number
+  escalation_recall_bps: Bps | null
+  escalation_precision_bps: Bps | null
+  escalated_benign_bps: Bps | null
   override_rate_bps: Bps | null
   auto_close_rate_bps: Bps | null
   mean_confidence_bps: Bps | null

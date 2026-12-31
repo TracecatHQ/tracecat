@@ -56695,6 +56695,48 @@ export const $TriageEvalBucket = {
         },
       ],
     },
+    escalated: {
+      type: "integer",
+      title: "Escalated",
+    },
+    escalated_malicious: {
+      type: "integer",
+      title: "Escalated Malicious",
+    },
+    escalated_benign: {
+      type: "integer",
+      title: "Escalated Benign",
+    },
+    escalation_recall_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    escalation_precision_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    escalated_benign_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     override_rate_bps: {
       anyOf: [
         {
@@ -56774,6 +56816,12 @@ export const $TriageEvalBucket = {
     "accuracy_bps",
     "precision_bps",
     "recall_bps",
+    "escalated",
+    "escalated_malicious",
+    "escalated_benign",
+    "escalation_recall_bps",
+    "escalation_precision_bps",
+    "escalated_benign_bps",
     "override_rate_bps",
     "auto_close_rate_bps",
     "mean_confidence_bps",
@@ -56837,6 +56885,48 @@ export const $TriageEvalMetricsRead = {
       ],
     },
     recall_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    escalated: {
+      type: "integer",
+      title: "Escalated",
+    },
+    escalated_malicious: {
+      type: "integer",
+      title: "Escalated Malicious",
+    },
+    escalated_benign: {
+      type: "integer",
+      title: "Escalated Benign",
+    },
+    escalation_recall_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    escalation_precision_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    escalated_benign_bps: {
       anyOf: [
         {
           $ref: "#/components/schemas/Bps",
@@ -56937,6 +57027,12 @@ export const $TriageEvalMetricsRead = {
     "accuracy_bps",
     "precision_bps",
     "recall_bps",
+    "escalated",
+    "escalated_malicious",
+    "escalated_benign",
+    "escalation_recall_bps",
+    "escalation_precision_bps",
+    "escalated_benign_bps",
     "override_rate_bps",
     "auto_close_rate_bps",
     "mean_confidence_bps",
@@ -57218,6 +57314,48 @@ export const $TriageEvalTotals = {
         },
       ],
     },
+    escalated: {
+      type: "integer",
+      title: "Escalated",
+    },
+    escalated_malicious: {
+      type: "integer",
+      title: "Escalated Malicious",
+    },
+    escalated_benign: {
+      type: "integer",
+      title: "Escalated Benign",
+    },
+    escalation_recall_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    escalation_precision_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    escalated_benign_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     override_rate_bps: {
       anyOf: [
         {
@@ -57292,6 +57430,12 @@ export const $TriageEvalTotals = {
     "accuracy_bps",
     "precision_bps",
     "recall_bps",
+    "escalated",
+    "escalated_malicious",
+    "escalated_benign",
+    "escalation_recall_bps",
+    "escalation_precision_bps",
+    "escalated_benign_bps",
     "override_rate_bps",
     "auto_close_rate_bps",
     "mean_confidence_bps",

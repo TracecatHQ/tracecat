@@ -57,6 +57,10 @@ VERDICT_MALICIOUS: Final = CaseVerdict.TRUE_POSITIVE
 VERDICT_BENIGN: Final = CaseVerdict.BENIGN
 VERDICT_SUSPICIOUS: Final = CaseVerdict.SUSPICIOUS
 VERDICT_UNDECIDED: Final = CaseVerdict.UNKNOWN
+ESCALATED_VERDICTS: Final[frozenset[CaseVerdict]] = frozenset(
+    {VERDICT_MALICIOUS, VERDICT_SUSPICIOUS}
+)
+"""Verdicts that hand the case to an analyst instead of closing or parking it."""
 
 MITRE_TECHNIQUE_PATTERN: Final = r"^T\d{4}$"
 """Parent technique only; sub-techniques are truncated before storage."""

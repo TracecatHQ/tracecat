@@ -5,7 +5,8 @@ An override is a ``verdict_changed`` case event that a person made directly
 the case (``case_triage.first_scored_at``) and that is still the case's
 latest verdict change. The final verdict is
 the current ``case.verdict``; malicious (``TRUE_POSITIVE``) is the positive
-class.
+class. The escalation figures also count an engine verdict of ``SUSPICIOUS``
+as a positive call, over the same reviewed cases.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.constants import (
     BPS_SCALE,
+    ESCALATED_VERDICTS,
     TRIAGE_EVAL_ERROR_MAX_CHARS,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
@@ -53,6 +55,7 @@ from tracecat.triage.types import TriageEvalFilters
 _VERDICT_FIELD_KEY = "verdict"
 _DONE_STATUSES = (CaseStatus.CLOSED, CaseStatus.RESOLVED)
 _DECIDED_VERDICTS = (VERDICT_BENIGN.value, VERDICT_MALICIOUS.value)
+_ESCALATED_VERDICTS = tuple(sorted(verdict.value for verdict in ESCALATED_VERDICTS))
 
 
 def analyst_verdicts(
@@ -225,6 +228,8 @@ def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
     decided = CaseTriage.engine_verdict.in_(_DECIDED_VERDICTS)
     engine_positive = CaseTriage.engine_verdict == VERDICT_MALICIOUS.value
     final_positive = Case.verdict == VERDICT_MALICIOUS
+    final_benign = Case.verdict == VERDICT_BENIGN
+    escalated = sa.and_(reviewed, CaseTriage.engine_verdict.in_(_ESCALATED_VERDICTS))
     return [
         sa.func.count().label("triaged"),
         _count(reviewed).label("reviewed"),
@@ -235,6 +240,10 @@ def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
         _count(sa.and_(reviewed, engine_positive, final_positive)).label(
             "true_positive"
         ),
+        _count(sa.and_(reviewed, final_benign)).label("final_benign"),
+        _count(escalated).label("escalated"),
+        _count(sa.and_(escalated, final_positive)).label("escalated_malicious"),
+        _count(sa.and_(escalated, final_benign)).label("escalated_benign"),
         _count(CaseTriage.auto_closed.is_(True)).label("auto_closed"),
         _count(decided).label("agent_verdict"),
         _count(sa.and_(decided, overridden)).label("agent_verdict_overridden"),
@@ -257,6 +266,12 @@ def _eval_totals(row: sa.Row[Any]) -> TriageEvalTotals:
         accuracy_bps=ratio_bps(row.correct, row.reviewed),
         precision_bps=ratio_bps(row.true_positive, row.engine_positive),
         recall_bps=ratio_bps(row.true_positive, row.final_positive),
+        escalated=row.escalated,
+        escalated_malicious=row.escalated_malicious,
+        escalated_benign=row.escalated_benign,
+        escalation_recall_bps=ratio_bps(row.escalated_malicious, row.final_positive),
+        escalation_precision_bps=ratio_bps(row.escalated_malicious, row.escalated),
+        escalated_benign_bps=ratio_bps(row.escalated_benign, row.final_benign),
         override_rate_bps=ratio_bps(row.overridden, row.triaged),
         auto_close_rate_bps=ratio_bps(row.auto_closed, row.triaged),
         mean_confidence_bps=(

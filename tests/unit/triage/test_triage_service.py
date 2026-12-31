@@ -16,6 +16,9 @@ from tracecat_ee.cases.transfer.importer import CaseImporter
 from tracecat_ee.cases.transfer.schemas import CaseImportJobCreate, CaseImportReport
 from tracecat_ee.cases.transfer.types import BundleError
 
+from scripts.triage_seed.metrics import CaseResult
+from scripts.triage_seed.metrics import evaluate as evaluate_seeded
+from scripts.triage_seed.scenarios import GroundTruth
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.cases.enums import (
@@ -1244,6 +1247,102 @@ async def test_funnel_and_eval_metrics(
         .where(CaseFact.workspace_id == svc_role.workspace_id)
     )
     assert facts == 8
+
+
+async def _engine_called(
+    session: AsyncSession, case: Case, verdict: CaseVerdict
+) -> None:
+    await session.execute(
+        sa.update(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .values(engine_verdict=verdict.value)
+    )
+    await session.commit()
+
+
+async def test_eval_escalation_metrics_count_suspicious_and_match_the_eval_script(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    empty = await metrics.get_eval_metrics()
+    assert (empty.escalated, empty.escalated_benign) == (0, 0)
+    assert empty.escalation_recall_bps is None
+    assert empty.escalation_precision_bps is None
+    assert empty.escalated_benign_bps is None
+
+    # Engine true positive, confirmed on close.
+    await _scored(cases, triage, malicious=True, close=True)
+    # Engine suspicious, an analyst made it a true positive: escalated, yet
+    # not a strict true-positive call.
+    suspicious_hit = await _scored(
+        cases, triage, malicious=None, final=CaseVerdict.TRUE_POSITIVE
+    )
+    await _engine_called(session, suspicious_hit, CaseVerdict.SUSPICIOUS)
+    # Engine suspicious, finally benign: a benign case escalated.
+    suspicious_benign = await _scored(
+        cases, triage, malicious=None, final=CaseVerdict.BENIGN
+    )
+    await _engine_called(session, suspicious_benign, CaseVerdict.SUSPICIOUS)
+    # Engine benign, confirmed on close.
+    await _scored(cases, triage, malicious=False, close=True)
+    # Engine benign, finally a true positive: missed either way.
+    await _scored(cases, triage, malicious=False, final=CaseVerdict.TRUE_POSITIVE)
+    # Engine suspicious but nobody reviewed it: no ground truth, not counted.
+    unreviewed = await _scored(cases, triage, malicious=None)
+    await _engine_called(session, unreviewed, CaseVerdict.SUSPICIOUS)
+
+    evals = await metrics.get_eval_metrics()
+    assert (evals.triaged, evals.reviewed) == (6, 5)
+    assert evals.escalated == 3
+    assert evals.escalated_malicious == 2
+    assert evals.escalated_benign == 1
+    assert evals.escalation_recall_bps == 6667
+    assert evals.escalation_precision_bps == 6667
+    assert evals.escalated_benign_bps == 5000
+    # The strict figures count only the true-positive verdict.
+    assert evals.recall_bps == 3333
+    assert evals.precision_bps == 10_000
+    [bucket] = evals.series
+    assert bucket.escalation_recall_bps == 6667
+    assert bucket.escalated_benign == 1
+
+    # The seed/eval script scores the same reviewed cases the same way.
+    page = await metrics.list_eval_rows(
+        PageParams(limit=50),
+        filters=TriageEvalFilters(
+            outcome=(TriageEvalOutcome.CORRECT, TriageEvalOutcome.INCORRECT)
+        ),
+    )
+    truths: list[GroundTruth] = []
+    results: dict[str, CaseResult] = {}
+    for row in page.items:
+        assert row.final_verdict is not None
+        key = str(row.case_id)
+        truths.append(
+            GroundTruth(
+                key=key,
+                scenario_id=key,
+                archetype="reviewed",
+                label=row.final_verdict.value,
+                expected_verdict=row.final_verdict,
+                acceptable_verdicts=[row.final_verdict],
+                tactic_id="TA0003",
+            )
+        )
+        results[key] = CaseResult(
+            key=key, verdict=row.engine_verdict, status=TriageStatus.COMPLETED
+        )
+    report = evaluate_seeded(truths, results)
+    assert report.escalated == evals.escalated
+    assert report.escalated_malicious == evals.escalated_malicious
+    assert report.escalated_benign == evals.escalated_benign
+    assert report.escalation_recall_bps == evals.escalation_recall_bps
+    assert report.escalation_precision_bps == evals.escalation_precision_bps
+    assert report.escalated_benign_bps == evals.escalated_benign_bps
+    assert report.recall_bps == evals.recall_bps
 
 
 async def test_eval_series_previous_period_and_time_to_verdict(
