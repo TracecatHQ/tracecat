@@ -33,6 +33,7 @@ from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.schemas import (
     CaseTriageRead,
     CaseTriageSettingsRead,
+    HypothesisCreateRead,
     HypothesisRead,
     TriageEvalMetricsRead,
     TriageEvalPage,
@@ -282,7 +283,9 @@ async def test_create_hypothesis_is_the_analysts_and_queues_triage(
 ) -> None:
     with patch.object(triage_router, "CaseTriageService") as service_cls:
         service = AsyncMock()
-        service.create_hypothesis.return_value = _hypothesis_read()
+        service.create_hypothesis.return_value = HypothesisCreateRead(
+            **_hypothesis_read().model_dump(), triage_queued=False
+        )
         service_cls.return_value = service
         created = client.post(
             f"/cases/{CASE_ID}/hypotheses",
@@ -303,6 +306,8 @@ async def test_create_hypothesis_is_the_analysts_and_queues_triage(
         )
 
     assert created.status_code == status.HTTP_201_CREATED
+    # The service's decision is returned as is.
+    assert created.json()["triage_queued"] is False
     call = service.create_hypothesis.await_args_list[0]
     assert call.args[0] == CASE_ID
     assert call.kwargs == {

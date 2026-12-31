@@ -31070,6 +31070,156 @@ export const $HypothesisCreate = {
     "Body for an analyst-written hypothesis. Creating one re-runs triage.",
 } as const
 
+export const $HypothesisCreateRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    case_id: {
+      type: "string",
+      format: "uuid",
+      title: "Case Id",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+    },
+    card_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Card Id",
+    },
+    depth: {
+      type: "integer",
+      title: "Depth",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    statement: {
+      type: "string",
+      title: "Statement",
+    },
+    kind: {
+      $ref: "#/components/schemas/HypothesisKind",
+    },
+    status: {
+      $ref: "#/components/schemas/HypothesisStatus",
+    },
+    source: {
+      $ref: "#/components/schemas/HypothesisSource",
+    },
+    mitre_tactic: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MitreTactic",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    mitre_technique: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Mitre Technique",
+    },
+    entities: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Entities",
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+    evidence: {
+      items: {
+        $ref: "#/components/schemas/EvidenceRead",
+      },
+      type: "array",
+      title: "Evidence",
+    },
+    queries: {
+      items: {
+        $ref: "#/components/schemas/TriageQueryRead",
+      },
+      type: "array",
+      title: "Queries",
+    },
+    triage_queued: {
+      type: "boolean",
+      title: "Triage Queued",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "case_id",
+    "parent_id",
+    "card_id",
+    "depth",
+    "title",
+    "statement",
+    "kind",
+    "status",
+    "source",
+    "mitre_tactic",
+    "mitre_technique",
+    "entities",
+    "created_by",
+    "created_at",
+    "updated_at",
+    "triage_queued",
+  ],
+  title: "HypothesisCreateRead",
+  description: "A newly created hypothesis.",
+} as const
+
 export const $HypothesisKind = {
   type: "string",
   enum: ["malicious", "benign"],

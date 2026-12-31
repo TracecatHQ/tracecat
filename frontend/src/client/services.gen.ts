@@ -9112,7 +9112,7 @@ export const caseTriageGetCaseTriage = (
  * @param data.caseId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns HypothesisRead Successful Response
+ * @returns HypothesisCreateRead Successful Response
  * @throws ApiError
  */
 export const caseTriageCreateCaseHypothesis = (

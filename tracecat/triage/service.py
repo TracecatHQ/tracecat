@@ -72,6 +72,7 @@ from tracecat.triage.schemas import (
     FactCreate,
     FactRead,
     HypothesisCreate,
+    HypothesisCreateRead,
     HypothesisRead,
     IntentCreate,
     IntentRead,
@@ -464,7 +465,7 @@ class CaseTriageService(BaseWorkspaceService):
         source: HypothesisSource,
         created_by: uuid.UUID | None = None,
         enqueue_trigger: TriageTrigger | None = None,
-    ) -> HypothesisRead:
+    ) -> HypothesisCreateRead:
         """Add a hypothesis to a case's hypothesis graph.
 
         Args:
@@ -474,6 +475,10 @@ class CaseTriageService(BaseWorkspaceService):
             created_by: The analyst who wrote it; None for an agent.
             enqueue_trigger: Queue a triage run with this trigger in the same
                 transaction.
+
+        Returns:
+            The hypothesis, with ``triage_queued`` saying whether a run was
+            queued.
 
         Raises:
             TracecatNotFoundError: The case does not exist.
@@ -529,11 +534,15 @@ class CaseTriageService(BaseWorkspaceService):
         )
         self.session.add(hypothesis)
         await self.session.flush()
+        triage_queued = False
         if enqueue_trigger is not None:
-            await enqueue_triage(self.session, self.role, case.id, enqueue_trigger)
+            triage_queued = await enqueue_triage(
+                self.session, self.role, case.id, enqueue_trigger
+            )
         await self.session.commit()
         await self.session.refresh(hypothesis)
-        return _hypothesis_read(hypothesis, {}, evidence=())
+        read = _hypothesis_read(hypothesis, {}, evidence=())
+        return HypothesisCreateRead(**read.model_dump(), triage_queued=triage_queued)
 
     @require_scope("case:read")
     async def list_hypotheses(self, case_id: uuid.UUID) -> list[HypothesisRead]:

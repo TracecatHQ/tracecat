@@ -9884,6 +9884,31 @@ export type HypothesisCreate = {
 }
 
 /**
+ * A newly created hypothesis.
+ */
+export type HypothesisCreateRead = {
+  id: string
+  case_id: string
+  parent_id: string | null
+  card_id: string | null
+  depth: number
+  title: string
+  statement: string
+  kind: HypothesisKind
+  status: HypothesisStatus
+  source: HypothesisSource
+  mitre_tactic: MitreTactic | null
+  mitre_technique: string | null
+  entities: Array<string>
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  evidence?: Array<EvidenceRead>
+  queries?: Array<TriageQueryRead>
+  triage_queued: boolean
+}
+
+/**
  * Which side of the verdict a hypothesis argues for.
  */
 export type HypothesisKind = "malicious" | "benign"
@@ -23668,7 +23693,7 @@ export type CaseTriageCreateCaseHypothesisData = {
   workspaceId: string
 }
 
-export type CaseTriageCreateCaseHypothesisResponse = HypothesisRead
+export type CaseTriageCreateCaseHypothesisResponse = HypothesisCreateRead
 
 export type CaseViewsListCaseViewsData = {
   /**
@@ -32350,7 +32375,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        201: HypothesisRead
+        201: HypothesisCreateRead
         /**
          * Validation Error
          */

@@ -27,7 +27,7 @@ from tracecat.triage.schemas import (
     CaseTriageSettingsRead,
     CaseTriageSettingsUpdate,
     HypothesisCreate,
-    HypothesisRead,
+    HypothesisCreateRead,
     TriageEvalMetricsRead,
     TriageEvalPage,
     TriageFunnelRead,
@@ -173,7 +173,7 @@ async def create_case_hypothesis(
     session: AsyncDBSession,
     case_id: uuid.UUID,
     params: HypothesisCreate,
-) -> HypothesisRead:
+) -> HypothesisCreateRead:
     """Add an analyst's hypothesis to a case and queue a new triage run."""
     try:
         return await CaseTriageService(session, role=role).create_hypothesis(

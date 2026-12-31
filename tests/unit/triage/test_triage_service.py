@@ -536,6 +536,48 @@ async def test_no_triage_is_queued_without_a_preset(
     assert await triage.get_triage(case.id) is None
 
 
+async def test_analyst_hypothesis_reports_whether_triage_was_queued(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+    dispatched: list[tuple[uuid.UUID, str]],
+) -> None:
+    case = await _case(cases)
+    params = HypothesisCreate(title="Credential theft", kind=HypothesisKind.MALICIOUS)
+
+    without_preset = await triage.create_hypothesis(
+        case.id,
+        params,
+        source=HypothesisSource.ANALYST,
+        enqueue_trigger=TriageTrigger.ANALYST_HYPOTHESIS,
+    )
+    assert without_preset.triage_queued is False
+    assert dispatched == []
+    assert await triage.get_triage(case.id) is None
+
+    assert svc_role.workspace_id is not None
+    preset = await _preset(session, svc_role.workspace_id)
+    await settings.update_settings(CaseTriageSettingsUpdate(agent_preset_id=preset.id))
+
+    with_preset = await triage.create_hypothesis(
+        case.id,
+        params,
+        source=HypothesisSource.ANALYST,
+        enqueue_trigger=TriageTrigger.ANALYST_HYPOTHESIS,
+    )
+    assert with_preset.triage_queued is True
+    assert dispatched == [(case.id, "analyst_hypothesis")]
+
+    # Nothing was asked for, so nothing is queued.
+    not_requested = await triage.create_hypothesis(
+        case.id, params, source=HypothesisSource.AGENT
+    )
+    assert not_requested.triage_queued is False
+    assert len(dispatched) == 1
+
+
 async def test_case_create_and_payload_change_queue_triage(
     session: AsyncSession,
     svc_role: Role,

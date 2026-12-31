@@ -227,6 +227,14 @@ class HypothesisRead(Schema):
     """Queries the agent ran to test this hypothesis, oldest first."""
 
 
+class HypothesisCreateRead(HypothesisRead):
+    """A newly created hypothesis."""
+
+    triage_queued: bool
+    """Whether creating it queued a triage run; false when the workspace has
+    no triage agent preset or no run was requested."""
+
+
 class CaseTriageRead(Schema):
     case_id: uuid.UUID
     status: TriageStatus
