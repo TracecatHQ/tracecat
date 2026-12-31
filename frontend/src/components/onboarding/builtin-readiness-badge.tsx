@@ -17,7 +17,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
  * Readiness of a built-in row on the Agents, Skills or Workflows page, read
  * from the same content pack status as the Library page. The connect
  * action opens Getting started at the missing connection. Renders nothing for
- * other resources, detached copies, and multi-tenant deployments.
+ * other resources and detached copies.
  */
 export function BuiltinReadinessBadge({
   resourceType,

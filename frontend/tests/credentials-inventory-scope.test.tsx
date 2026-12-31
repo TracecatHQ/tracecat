@@ -6,18 +6,6 @@ import { WorkspaceCredentialsInventory } from "@/components/workspaces/workspace
 const mockOpenSetup = jest.fn()
 let mockConnections: ConnectionRead[] = []
 let mockScopes: Record<string, boolean> = {}
-let mockBuiltinFlagOn = true
-let mockMultiTenant = false
-
-// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
-jest.mock("@/hooks/use-feature-flags", () => ({
-  useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) =>
-      mockBuiltinFlagOn && flag === "builtin-content-pack",
-    isLoading: false,
-    hasFeatureData: true,
-  }),
-}))
 
 jest.mock("@/hooks/use-managed-resources", () => ({
   useManagedResources: () => ({ isManaged: () => false }),
@@ -37,7 +25,6 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "example-workspace",
 }))
 jest.mock("@/lib/hooks", () => ({
-  useAppInfo: () => ({ appInfo: { ee_multi_tenant: mockMultiTenant } }),
   useSecretDefinitions: () => ({
     secretDefinitions: [
       {

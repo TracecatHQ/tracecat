@@ -8,11 +8,9 @@ const mockInstallState: { error: Error | null } = { error: null }
 const mockSetWorkflowScheduleStatus = jest.fn()
 const mockUseContentPack = jest.fn()
 const mockUseManagedResources = jest.fn()
-const mockUseAppInfo = jest.fn()
 const mockUseScopeCheck = jest.fn()
 const mockUseWebhook = jest.fn()
 const mockIsManaged = jest.fn()
-let mockBuiltinFlagOn = true
 
 const mockWebhook: WebhookRead = {
   id: "webhook-1",
@@ -21,16 +19,6 @@ const mockWebhook: WebhookRead = {
   workflow_id: "wf-1",
   url: "https://example.test/webhook",
 }
-
-// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
-jest.mock("@/hooks/use-feature-flags", () => ({
-  useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) =>
-      mockBuiltinFlagOn && flag === "builtin-content-pack",
-    isLoading: false,
-    hasFeatureData: true,
-  }),
-}))
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
@@ -66,7 +54,6 @@ jest.mock("@/hooks/use-managed-resources", () => ({
 }))
 
 jest.mock("@/lib/hooks", () => ({
-  useAppInfo: () => mockUseAppInfo(),
   useWebhook: (...args: unknown[]) => mockUseWebhook(...args),
 }))
 
@@ -152,12 +139,7 @@ function baseBundle(
 describe("BuiltinResourcesPage", () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    mockBuiltinFlagOn = true
     mockInstallState.error = null
-    mockUseAppInfo.mockReturnValue({
-      appInfo: { ee_multi_tenant: false },
-      appInfoIsLoading: false,
-    })
     mockUseScopeCheck.mockReturnValue(true)
     mockIsManaged.mockReturnValue(false)
     mockUseWebhook.mockReturnValue({
@@ -222,83 +204,6 @@ describe("BuiltinResourcesPage", () => {
     )
     expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
   })
-
-  it.each([
-    { label: "multi-tenant", multiTenant: true, flagEnabled: true },
-    { label: "feature flag off", multiTenant: false, flagEnabled: false },
-  ])(
-    "hides pack actions on $label deployments",
-    ({ multiTenant, flagEnabled }) => {
-      mockBuiltinFlagOn = flagEnabled
-      mockUseAppInfo.mockReturnValue({
-        appInfo: { ee_multi_tenant: multiTenant },
-        appInfoIsLoading: false,
-      })
-      const base = baseBundle({
-        installed: false,
-        installed_version: null,
-        agent_ids: {},
-        skill_ids: {},
-        table_ids: {},
-      })
-      const bundle: ContentPackRead = {
-        ...base,
-        workflows: [
-          {
-            alias: "tc_placeholder",
-            title: "Placeholder workflow",
-            description: "A placeholder.",
-            installed: true,
-            active: true,
-            ready: true,
-            requires: ["crowdstrike"],
-            missing_connections: [],
-            writes_tables: [],
-            schedules: [
-              { id: "schedule-1", status: "offline", every_seconds: 3600 },
-            ],
-            online: false,
-          },
-        ],
-        install: {
-          ...base.install,
-          installed: false,
-          installed_version: null,
-          workflow_ids: { tc_placeholder: "workflow-1" },
-        },
-      }
-      mockUseContentPack.mockReturnValue({
-        contentPack: bundle,
-        contentPackLoading: false,
-        contentPackError: null,
-      })
-
-      render(<BuiltinResourcesPage workspaceId="ws-1" />)
-
-      expect(
-        screen.queryByRole("button", { name: "Install built-in resources" })
-      ).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole("button", { name: "Connect tools" })
-      ).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole("button", { name: "Connect CrowdStrike Falcon" })
-      ).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole("button", { name: /Detached copies/i })
-      ).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole("button", {
-          name: "Enable schedule for Placeholder workflow",
-        })
-      ).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole("button", {
-          name: "Webhook for Placeholder workflow",
-        })
-      ).not.toBeInTheDocument()
-    }
-  )
 
   it.each([
     "agent:create",

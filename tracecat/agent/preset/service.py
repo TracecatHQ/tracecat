@@ -180,19 +180,17 @@ _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 
 
 def ensure_model_inheritance_enabled() -> None:
-    """Refuse to start default-model inheritance while the feature is off.
+    """Refuse default-model inheritance when the pack is unavailable.
 
-    Inheritance ships with the ``builtin-content-pack`` flag, so nothing writes
-    an inheriting preset before every pod can run one. Presets that already
-    inherit keep working; only new inheritance is refused.
+    Presets that already inherit keep working; only new inheritance is refused.
 
     Raises:
-        TracecatValidationError: When the builtin content pack is disabled.
+        TracecatValidationError: When the built-in content pack is unavailable.
     """
     if not content_pack_enabled():
         raise TracecatValidationError(
-            "Inheriting the workspace default model requires the "
-            "builtin-content-pack feature flag",
+            "Inheriting the workspace default model requires the built-in "
+            "content pack to be available on this deployment",
             detail={"code": "inherit_default_model_disabled"},
         )
 

@@ -18769,7 +18769,7 @@ async def test_install_content_pack_disabled_in_multi_tenant(
     class _DisabledContentPackService:
         async def install(self) -> Any:
             raise ContentPackDisabledError(
-                "Built-in content pack installation is only available on single-tenant (OSS) deployments."
+                "Built-in content pack installation is not available on this deployment."
             )
 
     async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
@@ -18782,7 +18782,7 @@ async def test_install_content_pack_disabled_in_multi_tenant(
         lambda role: _AsyncContext(_DisabledContentPackService()),
     )
 
-    with pytest.raises(ToolError, match="single-tenant"):
+    with pytest.raises(ToolError, match="not available on this deployment"):
         await _tool(mcp_server.install_content_pack)(
             workspace_id=str(role.workspace_id)
         )

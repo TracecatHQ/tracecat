@@ -14,21 +14,8 @@ const mockScopeCheck = jest.fn<boolean, [string]>(() => true)
 const mockContentPack: { current: ContentPackRead | undefined } = {
   current: undefined,
 }
-let mockBuiltinFlagOn = true
-const mockAppInfo: { current: { ee_multi_tenant: boolean } | undefined } = {
-  current: undefined,
-}
 
 // No resource is managed by Tracecat in these tests.
-// The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
-jest.mock("@/hooks/use-feature-flags", () => ({
-  useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) =>
-      mockBuiltinFlagOn && flag === "builtin-content-pack",
-    isLoading: false,
-    hasFeatureData: true,
-  }),
-}))
 
 jest.mock("@/hooks/use-managed-resources", () => ({
   useManagedResources: () => ({
@@ -49,11 +36,6 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/hooks/use-content-pack", () => ({
   ...jest.requireActual("@/hooks/use-content-pack"),
   useContentPack: () => ({ contentPack: mockContentPack.current }),
-}))
-
-jest.mock("@/lib/hooks", () => ({
-  ...jest.requireActual("@/lib/hooks"),
-  useAppInfo: () => ({ appInfo: mockAppInfo.current }),
 }))
 
 jest.mock("@/providers/workspace-id", () => ({
@@ -166,9 +148,7 @@ function lastOptions(mock: jest.Mock): { enabled?: boolean } | undefined {
 
 describe("SkillsDashboard entitlement split", () => {
   beforeEach(() => {
-    mockBuiltinFlagOn = true
     mockContentPack.current = undefined
-    mockAppInfo.current = undefined
     mockRouterReplace.mockReset()
     mockScopeCheck.mockReset()
     mockScopeCheck.mockReturnValue(true)
@@ -256,67 +236,63 @@ describe("SkillsDashboard entitlement split", () => {
     expect(screen.getByText("important")).toBeInTheDocument()
   })
 
-  it.each([false, true])(
-    "keeps selection, links and trailing menus with readiness enabled: %s",
-    (readinessEnabled) => {
-      mockAppInfo.current = { ee_multi_tenant: !readinessEnabled }
-      mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
-      mockSearchParams.current = new URLSearchParams("view=folders")
-      mockUseSkillDirectoryItems.mockReturnValue({
-        directoryItems: [
-          {
-            ...SKILL,
-            id: "folder-1",
-            name: "Shared",
-            type: "folder",
-            path: "/shared/",
-            num_items: 1,
-            num_skills: 1,
-          },
-          { ...SKILL, type: "skill" },
-        ],
-        directoryItemsIsLoading: false,
-        directoryItemsError: null,
-      })
+  it("keeps selection, links and trailing menus with readiness enabled", () => {
+    mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
+    mockSearchParams.current = new URLSearchParams("view=folders")
+    mockUseSkillDirectoryItems.mockReturnValue({
+      directoryItems: [
+        {
+          ...SKILL,
+          id: "folder-1",
+          name: "Shared",
+          type: "folder",
+          path: "/shared/",
+          num_items: 1,
+          num_skills: 1,
+        },
+        { ...SKILL, type: "skill" },
+      ],
+      directoryItemsIsLoading: false,
+      directoryItemsError: null,
+    })
 
-      renderDashboard()
+    renderDashboard()
 
-      const rows = within(
-        screen.getByRole("list", { name: "Skills" })
-      ).getAllByRole("listitem")
-      expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
-      const selectAll = screen.getByRole("checkbox", {
-        name: "Select all visible skills",
-      })
-      const viewTrigger = screen.getByRole("combobox", { name: "View" })
-      expect(viewTrigger).toHaveClass("px-2")
-      expect(viewTrigger).not.toHaveClass("pl-0")
-      expect(selectAll.closest("fieldset")).toBeNull()
-      expect(selectAll.parentElement?.nextElementSibling).toHaveAttribute(
-        "data-has-selection",
-        "true"
+    const rows = within(
+      screen.getByRole("list", { name: "Skills" })
+    ).getAllByRole("listitem")
+    expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
+    const selectAll = screen.getByRole("checkbox", {
+      name: "Select all visible skills",
+    })
+    const viewTrigger = screen.getByRole("combobox", { name: "View" })
+    expect(viewTrigger).toHaveClass("px-2")
+    expect(viewTrigger).not.toHaveClass("pl-0")
+    expect(selectAll.closest("fieldset")).toBeNull()
+    expect(selectAll.parentElement?.nextElementSibling).toHaveAttribute(
+      "data-has-selection",
+      "true"
+    )
+    fireEvent.click(selectAll)
+    expect(within(rows[1]).getByRole("checkbox")).toBeChecked()
+    expect(within(rows[0]).queryByRole("checkbox")).not.toBeInTheDocument()
+    expect(rows).toHaveLength(2)
+    expect(rows[1]).toHaveClass("pr-4")
+    expect(
+      within(rows[0]).getByRole("link", { name: /Shared/ })
+    ).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/skills?view=folders&path=%2Fshared"
+    )
+    expect(
+      within(rows[1]).getByRole("link", { name: /Example skill/ })
+    ).toHaveAttribute("href", "/workspaces/workspace-1/skills/skill-1")
+    for (const row of rows) {
+      expect(row.lastElementChild).toBe(
+        within(row).getByRole("button", { name: "Open menu" })
       )
-      fireEvent.click(selectAll)
-      expect(within(rows[1]).getByRole("checkbox")).toBeChecked()
-      expect(within(rows[0]).queryByRole("checkbox")).not.toBeInTheDocument()
-      expect(rows).toHaveLength(2)
-      expect(rows[1]).toHaveClass("pr-4")
-      expect(
-        within(rows[0]).getByRole("link", { name: /Shared/ })
-      ).toHaveAttribute(
-        "href",
-        "/workspaces/workspace-1/skills?view=folders&path=%2Fshared"
-      )
-      expect(
-        within(rows[1]).getByRole("link", { name: /Example skill/ })
-      ).toHaveAttribute("href", "/workspaces/workspace-1/skills/skill-1")
-      for (const row of rows) {
-        expect(row.lastElementChild).toBe(
-          within(row).getByRole("button", { name: "Open menu" })
-        )
-      }
     }
-  )
+  })
 
   it("narrows the list to skills attached to the selected agents", () => {
     mockUseSkills.mockReturnValue({
@@ -360,7 +336,6 @@ describe("SkillsDashboard entitlement split", () => {
   })
 
   it("shows built-in readiness and opens Getting started at the missing connection", () => {
-    mockAppInfo.current = { ee_multi_tenant: false }
     mockContentPack.current = BUILTIN_SKILL_PACK
 
     renderDashboard()
@@ -374,7 +349,6 @@ describe("SkillsDashboard entitlement split", () => {
   })
 
   it("renders skill metadata without a column header band", () => {
-    mockAppInfo.current = { ee_multi_tenant: false }
     mockContentPack.current = BUILTIN_SKILL_PACK
     mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
     mockSearchParams.current = new URLSearchParams("view=list")
@@ -394,7 +368,6 @@ describe("SkillsDashboard entitlement split", () => {
   })
 
   it("keeps the missing connection reason in status accessibility text without connect scopes", () => {
-    mockAppInfo.current = { ee_multi_tenant: false }
     mockContentPack.current = BUILTIN_SKILL_PACK
     mockScopeCheck.mockImplementation((scope) => scope !== "secret:update")
 
@@ -406,33 +379,6 @@ describe("SkillsDashboard entitlement split", () => {
     expect(screen.queryByText("Connect Okta")).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Connect Okta" })
-    ).not.toBeInTheDocument()
-  })
-
-  it("shows no readiness on multi-tenant deployments", () => {
-    mockAppInfo.current = { ee_multi_tenant: true }
-    mockContentPack.current = BUILTIN_SKILL_PACK
-    renderDashboard()
-    expect(
-      screen.queryByRole("img", { name: "Inactive" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("columnheader", { name: "Readiness" })
-    ).not.toBeInTheDocument()
-  })
-
-  it("hides readiness columns when the built-in pack flag is off", () => {
-    mockBuiltinFlagOn = false
-    mockAppInfo.current = { ee_multi_tenant: false }
-    mockContentPack.current = BUILTIN_SKILL_PACK
-
-    renderDashboard()
-
-    expect(
-      screen.queryByRole("img", { name: "Inactive" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("columnheader", { name: "Readiness" })
     ).not.toBeInTheDocument()
   })
 })

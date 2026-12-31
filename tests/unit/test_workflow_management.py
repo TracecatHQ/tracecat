@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.db.models import Action, Workflow, WorkflowDefinition
 from tracecat.dsl.common import DSLInput
@@ -15,7 +14,6 @@ from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.expressions.expectations import ExpectedField
-from tracecat.feature_flags import FeatureFlag
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
 from tracecat.registry.lock.types import RegistryLock
@@ -857,10 +855,7 @@ async def test_validate_edit_document_alias_uniqueness(alias_taken: bool) -> Non
 async def test_validate_edit_document_rejects_reserved_alias_with_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
+    monkeypatch.setattr(management, "content_pack_enabled", lambda: True)
     session = SimpleNamespace(scalar=AsyncMock(return_value="customer-workflow"))
 
     with pytest.raises(WorkflowEditError) as exc_info:

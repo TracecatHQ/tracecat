@@ -52,6 +52,11 @@ def pack_dir() -> Path:
     return path
 
 
+def manifest_path() -> Path:
+    """Return the shipped content pack manifest path."""
+    return Path(config.TRACECAT__CONTENT_PACK_DIR) / MANIFEST_FILENAME
+
+
 def skill_markdown_path(skill: ContentPackSkill) -> Path:
     """Return the SKILL.md path for a builtin skill."""
     return pack_dir() / "skills" / skill.slug / SKILL_FILENAME
@@ -402,10 +407,10 @@ def load_manifest() -> ContentPackManifest:
     Raises:
         ContentPackManifestError: When the manifest is inconsistent.
     """
-    manifest_path = pack_dir() / MANIFEST_FILENAME
-    if not manifest_path.is_file():
-        raise ContentPackManifestError(f"missing {manifest_path}")
-    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    path = manifest_path()
+    if not path.is_file():
+        raise ContentPackManifestError(f"missing {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     manifest = ContentPackManifest.model_validate(raw)
     validate_manifest(manifest, check_skills=True, check_workflows=True)
     return manifest

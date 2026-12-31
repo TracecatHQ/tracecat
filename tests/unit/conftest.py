@@ -26,6 +26,7 @@ from tracecat.cases.durations.conversion import (
     MOVE_DONE_SETTING_KEY,
     record_move_done,
 )
+from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import PlatformSetting, ServiceAccount, User, Workspace
 from tracecat.db.tenant_rls import (
@@ -49,8 +50,10 @@ def fixture_content_pack_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     )
     monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(content_pack_dir))
     load_manifest.cache_clear()
+    content_pack_enabled.cache_clear()
     yield
     load_manifest.cache_clear()
+    content_pack_enabled.cache_clear()
 
 
 @pytest.fixture

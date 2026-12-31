@@ -263,7 +263,7 @@ describe("canSubmitAgentPresetForm", () => {
 })
 
 describe("canOfferWorkspaceDefaultModel", () => {
-  it("offers Workspace default when the builtin-content-pack flag is on", () => {
+  it("offers Workspace default when the built-in content pack is available", () => {
     expect(
       canOfferWorkspaceDefaultModel({
         builtinContentPackEnabled: true,
@@ -272,7 +272,7 @@ describe("canOfferWorkspaceDefaultModel", () => {
     ).toBe(true)
   })
 
-  it("hides it for pinned presets when the flag is off", () => {
+  it("hides it for pinned presets when the content pack is unavailable", () => {
     expect(
       canOfferWorkspaceDefaultModel({
         builtinContentPackEnabled: false,
@@ -281,7 +281,7 @@ describe("canOfferWorkspaceDefaultModel", () => {
     ).toBe(false)
   })
 
-  it("keeps it for a preset that already inherits when the flag is off", () => {
+  it("keeps it for a preset that already inherits when the pack is unavailable", () => {
     expect(
       canOfferWorkspaceDefaultModel({
         builtinContentPackEnabled: false,

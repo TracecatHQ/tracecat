@@ -36,7 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { TracecatApiError } from "@/lib/errors"
+import { getApiErrorDetail, type TracecatApiError } from "@/lib/errors"
 import { useCreateTable } from "@/lib/hooks"
 import { SqlTypeCreatableEnum } from "@/lib/tables"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -187,12 +187,13 @@ export function CreateTableDialog({
     } catch (error) {
       if (error instanceof ApiError) {
         const apiError = error as TracecatApiError
-        const detail =
-          typeof apiError.body?.detail === "string"
-            ? apiError.body.detail
-            : typeof apiError.body?.detail === "object"
-              ? JSON.stringify(apiError.body.detail)
-              : error.message
+        const detail = getApiErrorDetail(error)
+        const apiDetail = apiError.body?.detail
+        const hasReservedBuiltinPrefix =
+          typeof apiDetail === "object" &&
+          apiDetail !== null &&
+          "code" in apiDetail &&
+          apiDetail.code === "reserved_builtin_prefix"
         if (
           detail?.toLowerCase().includes("column") &&
           detail?.includes("already exists")
@@ -206,6 +207,11 @@ export function CreateTableDialog({
           form.setError("name", {
             type: "manual",
             message: "A table with this name already exists",
+          })
+        } else if (hasReservedBuiltinPrefix && detail) {
+          form.setError("name", {
+            type: "manual",
+            message: detail,
           })
         } else if (detail && error.status !== 500) {
           form.setError("root", { type: "manual", message: detail })
@@ -389,6 +395,11 @@ export function CreateTableDialog({
                   Add column
                 </Button>
               </div>
+              {form.formState.errors.root?.message && (
+                <p className="text-sm text-destructive">
+                  {form.formState.errors.root.message}
+                </p>
+              )}
             </DialogBody>
             <DialogFooter>
               <Button size="sm" type="submit" disabled={createTableIsPending}>

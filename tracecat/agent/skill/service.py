@@ -1559,7 +1559,9 @@ class SkillService(SkillBindingService):
             )
         await self._lock_projected_mcp_integrations(validation.tool_projection)
         manifest_name = validation.name
-        self._validate_reserved_builtin_skill_name(head_name or manifest_name)
+        published_name = head_name or manifest_name
+        if skill.current_version_id is None or published_name != skill.name:
+            self._validate_reserved_builtin_skill_name(published_name)
         await self.validate_publication_names({skill.id: manifest_name})
         dropped_resources = False
         previous_resources = await self._head_resources(skill)

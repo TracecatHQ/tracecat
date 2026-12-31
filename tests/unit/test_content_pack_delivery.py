@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import shutil
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -35,7 +36,7 @@ from tracecat.auth.types import PlatformRole, Role
 from tracecat.content_pack import manifest as pack_manifest_module
 from tracecat.content_pack import service as pack_service_module
 from tracecat.content_pack.manifest import load_manifest, read_skill_markdown
-from tracecat.content_pack.service import ContentPackDisabledError, ContentPackService
+from tracecat.content_pack.service import ContentPackService
 from tracecat.content_pack.types import (
     CONTENT_PACK_SOURCE_ID_PREFIX,
     ContentPackManifest,
@@ -53,13 +54,13 @@ from tracecat.db.models import (
     SkillVersion,
     SkillVersionFile,
     Table,
+    Tier,
     User,
     Workflow,
     Workspace,
     WorkspaceSyncResourceMapping,
 )
 from tracecat.exceptions import TracecatConflictError
-from tracecat.feature_flags import FeatureFlag
 from tracecat.managed_resources.guard import (
     ManagedResourceLockedError,
     managed_write_bypass,
@@ -71,6 +72,7 @@ from tracecat.managed_resources.source_setting import (
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableUpdate
 from tracecat.tables.service import TablesService
+from tracecat.tiers import defaults as tier_defaults
 from tracecat.workflow.management import management as workflow_management_module
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
@@ -92,12 +94,8 @@ def workflow_bucket() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def single_tenant_mode(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Run delivery tests in single-tenant OSS mode without requiring registry index sync."""
-    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
-    monkeypatch.setattr(
-        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
-    )
+def delivery_test_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run delivery tests without requiring registry index sync."""
 
     async def _no_missing_tools(self: Any, _tool_ids: Any) -> list[str]:
         return []
@@ -218,10 +216,113 @@ async def test_startup_apply_installs_only_untouched_workspaces(
     assert audited[0]["action"] == "apply"
     assert audited[0]["target_workspace_id"] == fresh_ws.id
 
-    # Multi-tenant deployments never apply the pack.
+    # Manual installation remains available on multi-tenant deployments.
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
-    with pytest.raises(ContentPackDisabledError):
-        await fresh_svc.install()
+    assert (await fresh_svc.install()).install.installed is True
+
+
+async def test_multi_tenant_startup_only_upgrades_installed_workspaces(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if (
+        await session.scalar(
+            select(Tier.id).where(Tier.is_default.is_(True), Tier.is_active.is_(True))
+        )
+        is None
+    ):
+        session.add(
+            Tier(
+                display_name="Content pack startup test tier",
+                entitlements=tier_defaults.DEFAULT_ENTITLEMENTS.model_dump(),
+                is_default=True,
+                is_active=True,
+            )
+        )
+        await session.flush()
+
+    untouched = await _new_workspace(
+        session, svc_organization, name="multitenant-untouched"
+    )
+    installed = await _new_workspace(
+        session, svc_organization, name="multitenant-installed"
+    )
+    current_manifest = load_manifest()
+    old_manifest = current_manifest.model_copy(update={"version": "0.0.1"})
+    original_manifest_property = ContentPackService.manifest
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _service: old_manifest)
+    )
+    await ContentPackService(session, role=_oss_role(installed)).install()
+    monkeypatch.setattr(ContentPackService, "manifest", original_manifest_property)
+
+    @asynccontextmanager
+    async def _session_context(
+        *, workspace_id: uuid.UUID | None = None
+    ) -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    monkeypatch.setattr(
+        pack_service_module,
+        "get_async_session_bypass_rls_context_manager",
+        _session_context,
+    )
+    monkeypatch.setattr(
+        pack_service_module,
+        "get_async_session_tenant_context_manager",
+        _session_context,
+    )
+
+    await pack_service_module.apply_content_pack_on_startup()
+
+    untouched_rows = await session.scalar(
+        select(func.count(ManagedResource.id)).where(
+            ManagedResource.workspace_id == untouched.id,
+            _IS_PACK_ROW,
+        )
+    )
+    assert untouched_rows == 0
+    installed_status = await ContentPackService(
+        session, role=_oss_role(installed)
+    ).get_status()
+    assert installed_status.install.installed is True
+    assert installed_status.install.installed_version == current_manifest.version
+
+
+async def test_single_tenant_startup_installs_an_untouched_workspace(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = await _new_workspace(
+        session, svc_organization, name="singletenant-untouched"
+    )
+
+    @asynccontextmanager
+    async def _session_context(
+        *, workspace_id: uuid.UUID | None = None
+    ) -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        pack_service_module,
+        "get_async_session_bypass_rls_context_manager",
+        _session_context,
+    )
+    monkeypatch.setattr(
+        pack_service_module,
+        "get_async_session_tenant_context_manager",
+        _session_context,
+    )
+
+    await pack_service_module.apply_content_pack_on_startup()
+
+    status = await ContentPackService(session, role=_oss_role(workspace)).get_status()
+    assert status.install.installed is True
+    assert status.install.installed_version == load_manifest().version
 
 
 async def test_install_restores_deleted_managed_workflow(

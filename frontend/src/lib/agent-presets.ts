@@ -68,9 +68,9 @@ export const AGENT_PRESET_PUBLISHING_FIELDS: ReadonlySet<string> = new Set([
 /**
  * Whether the agent builder offers "Workspace default" as a model choice.
  *
- * Default-model inheritance ships with the builtin-content-pack flag. With the
- * flag off, the option stays only for a preset that already inherits, so it
- * can still be shown and saved as it is.
+ * Default-model inheritance requires the built-in content pack. When the pack
+ * is unavailable, the option stays visible only for a preset that already
+ * inherits so it can still be shown and saved as it is.
  */
 export function canOfferWorkspaceDefaultModel({
   builtinContentPackEnabled,
