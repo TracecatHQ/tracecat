@@ -18,15 +18,11 @@ import type {
   FormReadMinimal,
   LockedTriggerCount,
   TriggerBindingRead,
+  TriggerKindCount,
   TriggerRead,
   TriggerStatus,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import {
-  CaseAddFilterMenu,
-  type CaseFilterProperty,
-  CaseMultiFilterChip,
-} from "@/components/cases/case-filter-chips"
 import { FilterResetButton } from "@/components/dashboard/list-controls"
 import {
   ExtensionBannersSlot,
@@ -34,13 +30,10 @@ import {
   findExtensionTriggerKind,
   getWorkspaceTriggersViews,
 } from "@/components/extensions/extension-slots"
-import type { FilterOption } from "@/components/filters/filter-multi-select"
 import {
-  createEmptyMultiFilter,
-  isMultiFilterActive,
-  type MultiFilterState,
-  matchesMultiFilter,
-} from "@/components/filters/multi-filter"
+  FilterMultiSelect,
+  type FilterOption,
+} from "@/components/filters/filter-multi-select"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import {
@@ -50,7 +43,6 @@ import {
 import { CenteredSpinner } from "@/components/loading/spinner"
 import {
   PAGE_LIST_ROW_TRAILING_GUTTER_CLASS,
-  PageFilterBar,
   PageToolbar,
   TablePage,
 } from "@/components/page-toolbar"
@@ -76,13 +68,7 @@ import {
   RowMenuItem,
   RowMenuTarget,
 } from "@/components/ui/row-menu"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useDebounce } from "@/hooks/use-debounce"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -101,9 +87,12 @@ const SEARCH_DEBOUNCE_MS = 300
 /** `GET /triggers` refuses a longer `search`. */
 const TRIGGER_SEARCH_MAX_LENGTH = 255
 
-type ListKind = ShownTriggerKind | "form"
+/** A kind tab: a trigger kind, or forms, which come from the Forms list. */
+type KindTab = ShownTriggerKind | "form"
+type ListTab = KindTab | "all" | (string & {})
 
-const LIST_KINDS: readonly ListKind[] = [
+/** Tabs in display order; a kind shows only when the workspace has one. */
+const KIND_TABS: readonly KindTab[] = [
   "schedule",
   "webhook",
   "case_trigger",
@@ -190,11 +179,67 @@ function sortForms(
 /** A Target filter value: `workflow:<short ID>` or `agent:<preset ID>`. */
 type TargetValue = `workflow:${string}` | `agent:${string}`
 
-function isListKind(value: string): value is ListKind {
-  return LIST_KINDS.some((kind) => kind === value)
+function isKindTab(value: string | null): value is KindTab {
+  return value !== null && KIND_TABS.some((kind) => kind === value)
 }
 
-const KIND_ICON = <ZapIcon className="size-3.5 text-muted-foreground" />
+function kindTabLabel(tab: KindTab): string {
+  return tab === "form" ? "Form" : TRIGGER_KINDS[tab].label
+}
+
+function KindTabIcon({ tab, className }: { tab: KindTab; className: string }) {
+  const Icon = tab === "form" ? ClipboardListIcon : TRIGGER_KINDS[tab].icon
+  return <Icon className={className} />
+}
+
+/**
+ * The tab row's entries: each kind the workspace has. `formCount` is null
+ * when the forms couldn't be read: then the Form tab stays only if it is the
+ * one asked for, so it can show the error, and has no count.
+ */
+function visibleKindTabs(
+  counts: TriggerKindCount[],
+  formCount: number | null,
+  requested: KindTab | null
+): { tab: KindTab; count?: number }[] {
+  const byKind = new Map(counts.map(({ kind, count }) => [kind, count]))
+  return KIND_TABS.flatMap((tab): { tab: KindTab; count?: number }[] => {
+    if (tab === "form" && formCount === null) {
+      return requested === "form" ? [{ tab }] : []
+    }
+    const count = tab === "form" ? (formCount ?? 0) : (byKind.get(tab) ?? 0)
+    return count > 0 ? [{ tab, count }] : []
+  })
+}
+
+/** The forms a filter row keeps; forms are filtered here, not by the API. */
+function filterForms(
+  forms: FormReadMinimal[],
+  {
+    search,
+    status,
+    target,
+  }: { search: string; status?: TriggerStatus; target?: TargetValue }
+): FormReadMinimal[] {
+  const needle = search.toLowerCase()
+  return forms.filter((form) => {
+    if (needle && !form.title.toLowerCase().includes(needle)) {
+      return false
+    }
+    if (status && form.status !== status) {
+      return false
+    }
+    if (target === undefined) {
+      return true
+    }
+    // A form starts one workflow, never an agent.
+    return (
+      target.startsWith("workflow:") &&
+      form.workflow_id != null &&
+      `workflow:${workflowUuidToShortId(form.workflow_id)}` === target
+    )
+  })
+}
 
 function targetFilters(
   target: TargetValue | undefined
@@ -208,7 +253,10 @@ function targetFilters(
   return {}
 }
 
-/** Lists workspace triggers and workflow-backed forms. */
+/**
+ * Lists workspace triggers and workflow-backed forms, with a tab per kind the
+ * workspace has (`?kind=`) and Search, Status, and Target filters.
+ */
 export function WorkspaceTriggers() {
   const workspaceId = useWorkspaceId()
   const router = useRouter()
@@ -216,50 +264,33 @@ export function WorkspaceTriggers() {
   const searchParams = useSearchParams()
   const canCreate = useScopeCheck("trigger:create")
   const { hasEntitlement } = useEntitlements()
+  // `hasEntitlement` is false while loading or on error, so gated views stay
+  // hidden until the plan is known, and `?kind=` for one falls back to All.
   const extraViews = getWorkspaceTriggersViews({ workspaceId }).filter(
     (view) => !view.entitlement || hasEntitlement(view.entitlement)
   )
-  const activeExtraView = extraViews.find(
-    (view) => view.id === searchParams?.get("kind")
-  )
-  const kindFilter: MultiFilterState<ListKind> = {
-    values: (searchParams?.getAll("kind") ?? []).filter(isListKind),
-    mode: searchParams?.get("kind_mode") === "exclude" ? "exclude" : "include",
-  }
+  const kindParam = searchParams?.get("kind") ?? null
+  const activeExtraView =
+    kindParam !== null
+      ? extraViews.find((view) => view.id === kindParam)
+      : undefined
+  const requested =
+    activeExtraView === undefined && isKindTab(kindParam) ? kindParam : null
   const listSort = parseSort(searchParams)
 
   const [searchInput, setSearchInput] = useState("")
   const [search] = useDebounce(searchInput.trim(), SEARCH_DEBOUNCE_MS)
-  const [statusFilter, setStatusFilter] = useState<
-    MultiFilterState<TriggerStatus>
-  >(createEmptyMultiFilter)
-  const [targetFilter, setTargetFilter] = useState<
-    MultiFilterState<TargetValue>
-  >(createEmptyMultiFilter)
-  const status =
-    statusFilter.mode === "include" && statusFilter.values.length === 1
-      ? statusFilter.values[0]
-      : undefined
-  const target =
-    targetFilter.mode === "include" && targetFilter.values.length === 1
-      ? targetFilter.values[0]
-      : undefined
-  const hasFilterChips =
-    isMultiFilterActive(kindFilter) ||
-    isMultiFilterActive(statusFilter) ||
-    isMultiFilterActive(targetFilter)
-  const filtered = Boolean(search || hasFilterChips)
+  const [statuses, setStatuses] = useState<TriggerStatus[]>([])
+  const [targets, setTargets] = useState<TargetValue[]>([])
+  // Both statuses selected is the same as none.
+  const status = statuses.length === 1 ? statuses[0] : undefined
+  const target = targets.at(0)
+  const filtered = Boolean(search || status || target)
 
   const forms = useFormTriggers(workspaceId)
-  const singleKind =
-    kindFilter.mode === "include" && kindFilter.values.length === 1
-      ? kindFilter.values[0]
-      : undefined
-  const showForms = matchesMultiFilter("form", kindFilter)
-  const showTriggers =
-    kindFilter.mode === "exclude" ||
-    kindFilter.values.some((kind) => kind !== "form") ||
-    kindFilter.values.length === 0
+  // The Form tab lists forms only; it reads the list as All does, for counts.
+  const queryKind =
+    requested !== null && requested !== "form" ? requested : undefined
   const defaultSort =
     listSort.field === "created_at" && listSort.direction === "desc"
   const {
@@ -274,7 +305,7 @@ export function WorkspaceTriggers() {
     fetchNextPage,
   } = useTriggers(workspaceId, {
     filters: {
-      kind: singleKind === "form" ? undefined : singleKind,
+      kind: queryKind,
       status,
       search,
       ...targetFilters(target),
@@ -284,43 +315,40 @@ export function WorkspaceTriggers() {
   })
   const targetOptions = useTargetOptions(workspaceId)
 
-  const countsByKind = new Map(counts?.map(({ kind, count }) => [kind, count]))
-  const kindOptions: FilterOption<ListKind>[] = LIST_KINDS.flatMap((kind) => {
-    const count =
-      kind === "form"
-        ? forms.error
-          ? undefined
-          : forms.forms.length
-        : countsByKind.get(kind)
-    if (!count && !kindFilter.values.includes(kind)) {
-      return []
-    }
-    const { label, icon } =
-      kind === "form"
-        ? { label: "Form", icon: ClipboardListIcon }
-        : TRIGGER_KINDS[kind]
-    return [
-      { value: kind, label, icon, iconClassName: "text-muted-foreground" },
-    ]
-  })
-  // Old deep links to a kind that no longer exists still fall back to the list.
-  const redirecting =
-    singleKind !== undefined &&
-    counts !== undefined &&
-    !forms.isLoading &&
-    (singleKind === "form"
-      ? !forms.error && forms.forms.length === 0
-      : !countsByKind.get(singleKind))
+  // Counts ignore the filters, so tabs never come and go while filtering.
+  const kindTabs = visibleKindTabs(
+    counts ?? [],
+    forms.error ? null : forms.forms.length,
+    requested
+  )
+  const showKindTabs = kindTabs.length >= 2
+  const showTabs = showKindTabs || extraViews.length > 0
+  const countsKnown = counts !== undefined && !forms.isLoading
+  const requestedShown =
+    requested !== null &&
+    showKindTabs &&
+    kindTabs.some((t) => t.tab === requested)
+  // An unknown, empty or hidden kind opens All.
+  const redirecting = requested !== null && countsKnown && !requestedShown
+  let tab: ListTab = "all"
+  if (activeExtraView) {
+    tab = activeExtraView.id
+  } else if (requestedShown && requested !== null) {
+    tab = requested
+  }
 
   useEffect(() => {
     if (redirecting) {
+      // Only the kind goes; the sort stays.
       const params = new URLSearchParams(searchParams?.toString())
       params.delete("kind")
+      params.delete("kind_mode")
       const query = params.toString()
       router.replace(query ? `${pathname}?${query}` : (pathname ?? ""))
     }
   }, [redirecting, router, pathname, searchParams])
 
+  // Tabs and sort share the URL; each change keeps the other's params.
   function replaceParams(update: (params: URLSearchParams) => void) {
     const params = new URLSearchParams(searchParams?.toString())
     update(params)
@@ -330,15 +358,13 @@ export function WorkspaceTriggers() {
     })
   }
 
-  function updateKindFilter(values: string[], mode = kindFilter.mode) {
+  function selectTab(next: string) {
     replaceParams((params) => {
-      params.delete("kind")
       params.delete("kind_mode")
-      for (const kind of values.filter(isListKind)) {
-        params.append("kind", kind)
-      }
-      if (values.length > 0 && mode === "exclude") {
-        params.set("kind_mode", mode)
+      if (next === "all") {
+        params.delete("kind")
+      } else {
+        params.set("kind", next)
       }
     })
   }
@@ -357,66 +383,47 @@ export function WorkspaceTriggers() {
 
   function clearFilters() {
     setSearchInput("")
-    setStatusFilter(createEmptyMultiFilter())
-    setTargetFilter(createEmptyMultiFilter())
-    if (isMultiFilterActive(kindFilter)) {
-      updateKindFilter([])
-    }
+    setStatuses([])
+    setTargets([])
   }
 
-  const shownForms = showForms
-    ? sortForms(
-        forms.forms.filter((form) => {
-          const formStatus = form.status === "online" ? "online" : "offline"
-          const formTargets: TargetValue[] = form.workflow_id
-            ? [`workflow:${workflowUuidToShortId(form.workflow_id)}`]
-            : []
-          return (
-            form.title.toLowerCase().includes(search.toLowerCase()) &&
-            matchesMultiFilter(formStatus, statusFilter) &&
-            matchesMultiFilter(formTargets, targetFilter)
-          )
-        }),
-        listSort
-      )
-    : []
-  const shownTriggers = showTriggers
-    ? triggers.filter((trigger) => {
-        const triggerTargets = trigger.bindings.flatMap(
-          (binding): TargetValue[] => {
-            if (binding.target_type === "workflow" && binding.target_id) {
-              return [`workflow:${binding.target_id}`]
-            }
-            if (binding.target_type === "agent" && binding.target_id) {
-              return [`agent:${binding.target_id}`]
-            }
-            return []
-          }
+  const shownForms =
+    tab === "all" || tab === "form"
+      ? sortForms(
+          filterForms(forms.forms, { search, status, target }),
+          listSort
         )
-        return (
-          matchesMultiFilter(trigger.kind, kindFilter) &&
-          matchesMultiFilter(trigger.status, statusFilter) &&
-          matchesMultiFilter(triggerTargets, targetFilter)
-        )
-      })
-    : []
-  const kindLoading = showTriggers && isPlaceholderData && triggers.length === 0
-  const showFormsError = showForms && forms.error
+      : []
+  const shownTriggers = tab === "form" ? [] : triggers
+  // A tab opened from another kind's tab keeps only the counts while its
+  // own rows load (see `useTriggers`): show the spinner, not an empty list.
+  // Within a tab, a filter change keeps its rows.
+  const kindTabLoading =
+    tab !== "form" && isPlaceholderData && triggers.length === 0
+  const showFormsError = (tab === "all" || tab === "form") && forms.error
   const noRows = shownTriggers.length === 0 && shownForms.length === 0
   const shownCount = shownTriggers.length + shownForms.length
-  const hasMoreTriggers = hasNextPage && showTriggers
+  const hasMoreTriggers = hasNextPage && tab !== "form"
+  // Nothing listed with no filter on: the workspace has no triggers yet.
   const workspaceEmpty =
-    !filtered && noRows && !hasNextPage && !error && !forms.error
+    tab === "all" &&
+    !filtered &&
+    triggers.length === 0 &&
+    !hasNextPage &&
+    forms.forms.length === 0 &&
+    !forms.isLoading &&
+    !error &&
+    !forms.error
 
   let body: React.ReactNode
   if (
     redirecting ||
-    (showTriggers && isLoading) ||
-    kindLoading ||
-    (showForms && shownTriggers.length === 0 && forms.isLoading)
+    isLoading ||
+    kindTabLoading ||
+    (shownTriggers.length === 0 && forms.isLoading)
   ) {
     body = <CenteredSpinner />
-  } else if (error && noRows && showTriggers) {
+  } else if (error && noRows && tab !== "form") {
     body = (
       <p className="p-6 text-xs text-destructive">
         Couldn't load triggers. {describeTriggerError(error)}
@@ -441,8 +448,7 @@ export function WorkspaceTriggers() {
   } else {
     body = (
       <>
-        {!isMultiFilterActive(kindFilter) &&
-        (locked.length > 0 || forms.locked) ? (
+        {tab === "all" && (locked.length > 0 || forms.locked) ? (
           <div className="border-b px-3 py-2">
             <LockedTriggersNote locked={locked} />
             <FormsLockedNote locked={forms.locked} />
@@ -458,7 +464,7 @@ export function WorkspaceTriggers() {
           ))}
           <FormTriggerRows workspaceId={workspaceId} forms={shownForms} />
         </ul>
-        {error && showTriggers ? (
+        {error && tab !== "form" ? (
           <p className="px-3 py-2 text-xs text-destructive">
             Couldn't load all triggers. {describeTriggerError(error)}
           </p>
@@ -470,52 +476,27 @@ export function WorkspaceTriggers() {
         ) : null}
         {noRows &&
         !hasMoreTriggers &&
-        !(error && showTriggers) &&
+        !(error && tab !== "form") &&
         !showFormsError ? (
           <ListEmptyState
             icon={ZapIcon}
             title="No triggers found"
             description="No triggers found matching your criteria."
           >
-            <Button variant="outline" size="sm" onClick={clearFilters}>
-              Reset
-            </Button>
+            {filtered ? (
+              <Button variant="outline" size="sm" onClick={clearFilters}>
+                Reset
+              </Button>
+            ) : null}
           </ListEmptyState>
         ) : null}
       </>
     )
   }
 
-  const viewSelect =
-    extraViews.length > 0 ? (
-      <Select
-        value={activeExtraView?.id ?? "all"}
-        onValueChange={(next) =>
-          replaceParams((params) => {
-            params.delete("kind")
-            params.delete("kind_mode")
-            if (next !== "all") {
-              params.set("kind", next)
-            }
-          })
-        }
-      >
-        <SelectTrigger
-          className="h-7 w-auto gap-2 text-xs"
-          aria-label="Trigger view"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">Triggers</SelectItem>
-          {extraViews.map((view) => (
-            <SelectItem key={view.id} value={view.id}>
-              {view.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    ) : null
+  const allCount =
+    (counts ?? []).reduce((sum, { count }) => sum + count, 0) +
+    forms.forms.length
 
   return (
     <TablePage>
@@ -523,19 +504,82 @@ export function WorkspaceTriggers() {
         placement="workspace-triggers"
         context={{ workspaceId }}
       />
+      {showTabs ? (
+        <Tabs value={tab} onValueChange={selectTab}>
+          <TabsList
+            aria-label="Trigger kinds"
+            className="flex h-10 w-full shrink-0 items-stretch justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0 px-2"
+          >
+            <KindTab value="all" label="All" count={allCount} />
+            {showKindTabs
+              ? kindTabs.map(({ tab: kindTab, count }) => (
+                  <KindTab
+                    key={kindTab}
+                    value={kindTab}
+                    label={kindTabLabel(kindTab)}
+                    count={count}
+                    icon={
+                      <KindTabIcon
+                        tab={kindTab}
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    }
+                  />
+                ))
+              : null}
+            {extraViews.map((view) => {
+              const ViewIcon = view.icon
+              return (
+                <KindTab
+                  key={view.id}
+                  value={view.id}
+                  label={view.label}
+                  icon={
+                    ViewIcon ? (
+                      <ViewIcon className="size-3.5 text-muted-foreground" />
+                    ) : undefined
+                  }
+                />
+              )
+            })}
+          </TabsList>
+        </Tabs>
+      ) : null}
       {activeExtraView ? (
-        <>
-          <PageToolbar actions={viewSelect} />
-          <div className="min-h-0 flex-1">
-            <activeExtraView.Component workspaceId={workspaceId} />
-          </div>
-        </>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <activeExtraView.Component workspaceId={workspaceId} />
+        </div>
       ) : (
         <>
           <PageToolbar
             actions={
               <>
-                {viewSelect}
+                <FilterMultiSelect
+                  placeholder="Status"
+                  icon={CircleDotIcon}
+                  value={statuses}
+                  options={STATUS_OPTIONS}
+                  onChange={setStatuses}
+                  mode="include"
+                  onModeChange={() => {}}
+                  allowExclude={false}
+                />
+                <FilterMultiSelect
+                  placeholder="Target"
+                  icon={WorkflowIcon}
+                  value={targets}
+                  options={targetOptions}
+                  // One target at a time: the last pick replaces the first.
+                  onChange={(values) => {
+                    const last = values.at(-1)
+                    setTargets(last ? [last] : [])
+                  }}
+                  mode="include"
+                  onModeChange={() => {}}
+                  allowExclude={false}
+                  emptyMessage="No workflows or agents."
+                />
+                {filtered ? <FilterResetButton onReset={clearFilters} /> : null}
                 <ListSortSelect
                   value={listSort}
                   onChange={sortBy}
@@ -569,137 +613,39 @@ export function WorkspaceTriggers() {
               onChange={(event) => setSearchInput(event.target.value)}
             />
           </PageToolbar>
-          <PageFilterBar
-            className="flex-nowrap items-start"
-            trailing={
-              filtered ? (
-                <FilterResetButton onReset={clearFilters} />
-              ) : undefined
-            }
-          >
-            <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              <legend className="sr-only">Trigger filters</legend>
-              {isMultiFilterActive(kindFilter) ? (
-                <CaseMultiFilterChip
-                  label="Kind"
-                  noun="kind"
-                  icon={KIND_ICON}
-                  options={kindOptions}
-                  value={kindFilter.values}
-                  onChange={updateKindFilter}
-                  mode={kindFilter.mode}
-                  onModeChange={(mode) =>
-                    updateKindFilter(kindFilter.values, mode)
-                  }
-                />
-              ) : null}
-              {isMultiFilterActive(statusFilter) ? (
-                <CaseMultiFilterChip
-                  label="Status"
-                  noun="status"
-                  icon={
-                    <CircleDotIcon className="size-3.5 text-muted-foreground" />
-                  }
-                  options={STATUS_OPTIONS}
-                  value={statusFilter.values}
-                  onChange={(values) =>
-                    setStatusFilter((prev) => ({
-                      ...prev,
-                      values: values.filter(
-                        (v): v is TriggerStatus =>
-                          v === "online" || v === "offline"
-                      ),
-                    }))
-                  }
-                  mode={statusFilter.mode}
-                  onModeChange={(mode) =>
-                    setStatusFilter((prev) => ({ ...prev, mode }))
-                  }
-                />
-              ) : null}
-              {isMultiFilterActive(targetFilter) ? (
-                <CaseMultiFilterChip
-                  label="Target"
-                  noun="target"
-                  icon={
-                    <WorkflowIcon className="size-3.5 text-muted-foreground" />
-                  }
-                  options={targetOptions}
-                  value={targetFilter.values}
-                  onChange={(values) =>
-                    setTargetFilter((prev) => ({
-                      ...prev,
-                      values: values.filter(
-                        (v): v is TargetValue =>
-                          v.startsWith("workflow:") || v.startsWith("agent:")
-                      ),
-                    }))
-                  }
-                  mode={targetFilter.mode}
-                  onModeChange={(mode) =>
-                    setTargetFilter((prev) => ({ ...prev, mode }))
-                  }
-                />
-              ) : null}
-              <CaseAddFilterMenu
-                properties={
-                  [
-                    {
-                      kind: "multi",
-                      key: "kind",
-                      label: "Kind",
-                      icon: KIND_ICON,
-                      options: kindOptions,
-                      value: kindFilter.values,
-                      onChange: updateKindFilter,
-                    },
-                    {
-                      kind: "multi",
-                      key: "status",
-                      label: "Status",
-                      icon: (
-                        <CircleDotIcon className="size-3.5 text-muted-foreground" />
-                      ),
-                      options: STATUS_OPTIONS,
-                      value: statusFilter.values,
-                      onChange: (values) =>
-                        setStatusFilter((prev) => ({
-                          ...prev,
-                          values: values.filter(
-                            (v): v is TriggerStatus =>
-                              v === "online" || v === "offline"
-                          ),
-                        })),
-                    },
-                    {
-                      kind: "multi",
-                      key: "target",
-                      label: "Target",
-                      icon: (
-                        <WorkflowIcon className="size-3.5 text-muted-foreground" />
-                      ),
-                      options: targetOptions,
-                      value: targetFilter.values,
-                      onChange: (values) =>
-                        setTargetFilter((prev) => ({
-                          ...prev,
-                          values: values.filter(
-                            (v): v is TargetValue =>
-                              v.startsWith("workflow:") ||
-                              v.startsWith("agent:")
-                          ),
-                        })),
-                    },
-                  ] satisfies CaseFilterProperty[]
-                }
-                showLabel={!hasFilterChips}
-              />
-            </fieldset>
-          </PageFilterBar>
           <div className="min-h-0 flex-1">{body}</div>
         </>
       )}
     </TablePage>
+  )
+}
+
+function KindTab({
+  value,
+  label,
+  count,
+  icon,
+}: {
+  value: ListTab
+  label: string
+  /** Left out when unknown. */
+  count?: number
+  icon?: React.ReactNode
+}) {
+  return (
+    <TabsTrigger
+      value={value}
+      disableUnderline
+      className="h-full shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-2.5 text-xs text-muted-foreground hover:text-foreground data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+    >
+      {icon}
+      {label}
+      {count !== undefined ? (
+        <span className="text-[10px] font-normal text-muted-foreground">
+          {count}
+        </span>
+      ) : null}
+    </TabsTrigger>
   )
 }
 
