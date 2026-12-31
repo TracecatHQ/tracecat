@@ -458,6 +458,8 @@ async def test_gateway_hook_installs_guard_for_custom_provider(
             metadata={
                 "workspace_id": str(uuid.uuid4()),
                 "organization_id": str(uuid.uuid4()),
+                "session_id": str(uuid.uuid4()),
+                "usage": {},
                 "model": "synthetic-model",
                 "provider": "custom-model-provider",
                 "model_settings": {},
@@ -615,6 +617,8 @@ async def test_gateway_credential_urls_use_guarded_transport(
             metadata={
                 "workspace_id": str(uuid.uuid4()),
                 "organization_id": str(uuid.uuid4()),
+                "session_id": str(uuid.uuid4()),
+                "usage": {},
                 "model": "synthetic-model",
                 "provider": provider,
                 "model_settings": {},
