@@ -785,6 +785,11 @@ const RegistryActionRow = memo(function RegistryActionRow({
 
   const badges = (
     <>
+      {action.replaces_builtin ? (
+        <Badge variant="secondary" className="h-5 px-2 text-[10px] font-normal">
+          Replaces built-in
+        </Badge>
+      ) : null}
       <Badge variant="secondary" className="h-5 px-2 text-[10px] font-normal">
         {typeLabel}
       </Badge>

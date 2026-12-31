@@ -5745,6 +5745,8 @@ async def list_actions(
     first page does not mean the action is absent, so page while `has_more`.
     `configured` is false when a required secret or OAuth integration is
     missing (see `missing_requirements`); `optional_secrets` never affect it.
+    `replaces_builtin` marks an organization's own action that is used instead
+    of the built-in one with the same name.
     """
 
     try:
@@ -5776,6 +5778,7 @@ async def list_actions(
                         configured=configured,
                         missing_requirements=missing,
                         optional_secrets=optional_secret_names(requirements),
+                        replaces_builtin=entry.replaces_builtin,
                     )
                 )
             return MCPPaginatedResponse(
@@ -5920,6 +5923,10 @@ class MCPActionDetail(BaseModel):
     configured: bool
     missing_requirements: list[str] = Field(default_factory=list)
     optional_secrets: list[str] = Field(default_factory=list)
+    replaces_builtin: bool = Field(
+        default=False,
+        description="Custom action used instead of the built-in one with this name.",
+    )
     parameters_json_schema: dict[str, Any]
     required_secrets: list[MCPActionRequirement] = Field(default_factory=list)
     examples: list[dict[str, Any]] = Field(default_factory=list)
@@ -5972,6 +5979,7 @@ async def get_action(
                 configured=configured,
                 missing_requirements=missing,
                 optional_secrets=optional_secret_names(requirements),
+                replaces_builtin=indexed.index_entry.replaces_builtin,
                 examples=[build_example_from_schema(schema)],
             )
     except ToolError:

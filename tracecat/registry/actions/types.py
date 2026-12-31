@@ -45,6 +45,8 @@ class IndexEntry:
     author: str | None = None
     deprecated: str | None = None
     missing_entitlements: tuple[str, ...] = ()
+    replaces_builtin: bool = False
+    """Whether this custom action is used instead of a built-in one."""
 
 
 @dataclass(slots=True)

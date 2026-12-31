@@ -235,6 +235,10 @@ class RegistryActionReadMinimal(BaseModel):
         default=False,
         description="Whether the action requires approval by default when used as an agent tool",
     )
+    replaces_builtin: bool = Field(
+        default=False,
+        description="Whether this custom action is used instead of the built-in action with the same name",
+    )
 
     @computed_field(return_type=str)
     @property
@@ -257,6 +261,7 @@ class RegistryActionReadMinimal(BaseModel):
             default_title=index.default_title,
             display_group=index.display_group,
             requires_approval=bool(index.options.get("requires_approval", False)),
+            replaces_builtin=index.replaces_builtin,
             availability=RegistryActionAvailability(
                 locked=bool(index.missing_entitlements),
                 missing_entitlements=list(index.missing_entitlements),

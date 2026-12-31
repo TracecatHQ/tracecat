@@ -165,6 +165,10 @@ Needs the `org:read` scope. There is no write tool: the platform sets limits.
 - `prepare_template_file_upload(workspace_id, relative_path)`
 - `validate_template_action(workspace_id, artifact_id, check_db=False)`
 
+An organization's own action is used instead of a built-in one with the same
+name, except in `core.*` and `ai.*`. `list_actions` and `get_action` mark it
+with `replaces_builtin: true`.
+
 ## Webhook and case trigger tools
 
 - `get_webhook(workspace_id, workflow_id)`

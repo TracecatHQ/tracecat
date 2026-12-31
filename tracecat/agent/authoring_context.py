@@ -73,6 +73,10 @@ class ActionDiscoveryResponse(BaseModel):
     configured: bool
     missing_requirements: list[str] = Field(default_factory=list)
     optional_secrets: list[str] = Field(default_factory=list)
+    replaces_builtin: bool = Field(
+        default=False,
+        description="Custom action used instead of the built-in one with this name.",
+    )
 
 
 class ActionContextResponse(ActionDiscoveryResponse):
@@ -322,6 +326,7 @@ async def build_action_contexts(
                     configured=configured,
                     missing_requirements=missing,
                     optional_secrets=optional_secret_names(requirements),
+                    replaces_builtin=indexed.index_entry.replaces_builtin,
                     examples=[build_example_from_schema(tool.parameters_json_schema)],
                 )
             )
