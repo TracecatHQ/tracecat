@@ -479,13 +479,13 @@ describe("WorkspaceTriggers", () => {
   })
 })
 
-describe("WorkspaceTriggers kind and other filters", () => {
+describe("WorkspaceTriggers kind tabs and filters", () => {
   const COUNTS = [
     { kind: "object_storage" as const, count: 3 },
     { kind: "schedule" as const, count: 1 },
   ]
 
-  it("offers workspace kinds in the add-filter menu instead of tabs", async () => {
+  it("shows a tab per kind the workspace has, with workspace counts", async () => {
     const user = userEvent.setup()
     jest.mocked(triggersListTriggers).mockResolvedValue({
       items: [TRIGGER, SCHEDULE_TRIGGER],
@@ -495,57 +495,38 @@ describe("WorkspaceTriggers kind and other filters", () => {
 
     renderWithClient(<WorkspaceTriggers />)
 
-    await screen.findByRole("link", { name: /New uploads/ })
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Add filter" }))
-    await user.click(await screen.findByRole("option", { name: "Kind" }))
-    expect(
-      await screen.findByRole("option", { name: "Object storage" })
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("option", { name: "Webhook" })
-    ).not.toBeInTheDocument()
-    await user.click(screen.getByRole("option", { name: "Schedule" }))
+    const tabs = await screen.findAllByRole("tab")
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "All4",
+      "Schedule1",
+      "Object storage3",
+    ])
+    expect(screen.getByRole("tab", { name: /All/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await user.click(screen.getByRole("tab", { name: /Schedule/ }))
     expect(replace).toHaveBeenLastCalledWith(
       "/workspaces/workspace-1/triggers?kind=schedule",
       { scroll: false }
     )
   })
 
-  it("can exclude a kind and reset the filter", async () => {
+  it("moves between kind tabs with the arrow keys", async () => {
     const user = userEvent.setup()
-    searchParams = new URLSearchParams("kind=schedule")
     jest.mocked(triggersListTriggers).mockResolvedValue({
       items: [TRIGGER, SCHEDULE_TRIGGER],
       has_more: false,
       counts: COUNTS,
     })
 
-    const { rerender } = renderWithClient(<WorkspaceTriggers />)
-    expect(
-      await screen.findByRole("link", { name: /Nightly report schedule/ })
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("link", { name: /New uploads/ })
-    ).not.toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Kind operator: is" }))
-    await user.click(await screen.findByRole("menuitem", { name: "is not" }))
-    expect(replace).toHaveBeenLastCalledWith(
-      "/workspaces/workspace-1/triggers?kind=schedule&kind_mode=exclude",
-      { scroll: false }
-    )
+    renderWithClient(<WorkspaceTriggers />)
 
-    searchParams = new URLSearchParams("kind=schedule&kind_mode=exclude")
-    rerender(<WorkspaceTriggers />)
-    expect(
-      await screen.findByRole("link", { name: /New uploads/ })
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("link", { name: /Nightly report schedule/ })
-    ).not.toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Reset" }))
+    await user.click(await screen.findByRole("tab", { name: /All/ }))
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getByRole("tab", { name: /Schedule/ })).toHaveFocus()
     expect(replace).toHaveBeenLastCalledWith(
-      "/workspaces/workspace-1/triggers",
+      "/workspaces/workspace-1/triggers?kind=schedule",
       { scroll: false }
     )
   })
@@ -582,7 +563,7 @@ describe("WorkspaceTriggers kind and other filters", () => {
     expect(screen.queryByRole("tab")).toBeNull()
   })
 
-  it("never shows another kind's rows under a kind filter while it loads", async () => {
+  it("never shows another kind's rows under a kind tab while it loads", async () => {
     jest.mocked(triggersListTriggers).mockResolvedValueOnce({
       items: [TRIGGER, SCHEDULE_TRIGGER],
       has_more: false,
@@ -594,7 +575,7 @@ describe("WorkspaceTriggers kind and other filters", () => {
     ).toBeInTheDocument()
 
     jest.mocked(triggersListTriggers).mockImplementationOnce(
-      // Never settles: the schedule list stays loading.
+      // Never settles: the Schedule tab's list stays loading.
       () =>
         new Promise(() => {}) as unknown as ReturnType<
           typeof triggersListTriggers
@@ -609,9 +590,8 @@ describe("WorkspaceTriggers kind and other filters", () => {
       )
     )
     expect(screen.queryByRole("link", { name: /New uploads/ })).toBeNull()
-    expect(
-      screen.getByRole("button", { name: "Kind values" })
-    ).toHaveTextContent("Schedule")
+    // The tab row stays, so keyboard focus on it isn't lost mid-load.
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
   it("shows the spinner, not an empty list, while an uncached kind loads", async () => {
@@ -627,7 +607,7 @@ describe("WorkspaceTriggers kind and other filters", () => {
     ).toBeInTheDocument()
 
     jest.mocked(triggersListTriggers).mockImplementationOnce(
-      // Never settles: the schedule list stays loading.
+      // Never settles: the Schedule tab's list stays loading.
       () =>
         new Promise(() => {}) as unknown as ReturnType<
           typeof triggersListTriggers
@@ -638,9 +618,7 @@ describe("WorkspaceTriggers kind and other filters", () => {
 
     expect(await screen.findByText("Loading")).toBeInTheDocument()
     expect(screen.queryByText("No triggers found")).toBeNull()
-    expect(
-      screen.getByRole("button", { name: "Kind values" })
-    ).toHaveTextContent("Schedule")
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
   it("shows the spinner, not another kind's rows, while All loads", async () => {
@@ -669,9 +647,7 @@ describe("WorkspaceTriggers kind and other filters", () => {
     expect(
       screen.queryByRole("link", { name: /Nightly report schedule/ })
     ).toBeNull()
-    expect(
-      screen.queryByRole("button", { name: "Kind values" })
-    ).not.toBeInTheDocument()
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
   it("caps the search at the API's limit", async () => {
@@ -686,8 +662,7 @@ describe("WorkspaceTriggers kind and other filters", () => {
     ).toHaveAttribute("maxLength", "255")
   })
 
-  it("offers the kind filter with one available kind", async () => {
-    const user = userEvent.setup()
+  it("hides the tab row with fewer than two kinds", async () => {
     jest.mocked(triggersListTriggers).mockResolvedValue({
       items: [SCHEDULE_TRIGGER],
       has_more: false,
@@ -699,14 +674,10 @@ describe("WorkspaceTriggers kind and other filters", () => {
     expect(
       await screen.findByRole("link", { name: /Nightly report schedule/ })
     ).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Add filter" }))
-    await user.click(await screen.findByRole("option", { name: "Kind" }))
-    expect(
-      await screen.findByRole("option", { name: "Schedule" })
-    ).toBeInTheDocument()
+    expect(screen.queryByRole("tab")).toBeNull()
   })
 
-  it("applies a kind deep link without adding a column header", async () => {
+  it("opens a kind's tab from the URL", async () => {
     searchParams = new URLSearchParams("kind=schedule")
     jest.mocked(triggersListTriggers).mockResolvedValue({
       items: [SCHEDULE_TRIGGER],
@@ -717,8 +688,8 @@ describe("WorkspaceTriggers kind and other filters", () => {
     renderWithClient(<WorkspaceTriggers />)
 
     expect(
-      await screen.findByRole("button", { name: "Kind values" })
-    ).toHaveTextContent("Schedule")
+      await screen.findByRole("tab", { name: /Schedule/ })
+    ).toHaveAttribute("aria-selected", "true")
     expect(triggersListTriggers).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "schedule" })
     )
@@ -741,7 +712,7 @@ describe("WorkspaceTriggers kind and other filters", () => {
     )
   })
 
-  it("sends search, status and target to the API and keeps the kind options", async () => {
+  it("sends search, status and target to the API, and keeps them across tabs", async () => {
     const user = userEvent.setup()
     workflows = [
       { id: "wf_3nF1fBrbY6AIX7Mr2qhEpR", title: "Nightly report", version: 1 },
@@ -758,15 +729,10 @@ describe("WorkspaceTriggers kind and other filters", () => {
       await screen.findByRole("textbox", { name: "Search triggers" }),
       "night"
     )
-    await user.click(screen.getByRole("button", { name: "Add filter" }))
-    await user.click(await screen.findByText("Status"))
-    await user.click(await screen.findByRole("option", { name: "Online" }))
-    await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "Add filter" }))
-    await user.click(await screen.findByText("Target"))
-    await user.click(
-      await screen.findByRole("option", { name: "Nightly report" })
-    )
+    await user.click(screen.getByRole("button", { name: "Status" }))
+    await user.click(await screen.findByText("Online"))
+    await user.click(screen.getByRole("button", { name: "Target" }))
+    await user.click(await screen.findByText("Nightly report"))
 
     await waitFor(() =>
       expect(triggersListTriggers).toHaveBeenLastCalledWith(
@@ -779,12 +745,8 @@ describe("WorkspaceTriggers kind and other filters", () => {
       )
     )
     expect(await screen.findByText("No triggers found")).toBeInTheDocument()
-    await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "Add filter" }))
-    await user.click(await screen.findByRole("option", { name: "Kind" }))
-    expect(
-      await screen.findByRole("option", { name: "Schedule" })
-    ).toBeInTheDocument()
+    // The tabs stay: their counts ignore the filters.
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 })
 
@@ -861,6 +823,44 @@ describe("WorkspaceTriggers sort", () => {
     )
   })
 
+  it("falls back to All for legacy exclude and multi-kind filter links", async () => {
+    searchParams = new URLSearchParams(
+      "kind=schedule&kind_mode=exclude&order_by=name&sort=desc"
+    )
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByRole("tab", { name: /All/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        "/workspaces/workspace-1/triggers?order_by=name&sort=desc"
+      )
+    )
+
+    replace.mockClear()
+    searchParams = new URLSearchParams("kind=schedule&kind=object_storage")
+    rerender(<WorkspaceTriggers />)
+
+    expect(await screen.findByRole("tab", { name: /All/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/workspaces/workspace-1/triggers")
+    )
+  })
+
+  it("renders a tabpanel linked to the active tab via aria-controls", async () => {
+    renderWithClient(<WorkspaceTriggers />)
+
+    const allTab = await screen.findByRole("tab", { name: /All/ })
+    const panel = screen.getByRole("tabpanel")
+    expect(panel).toHaveAttribute("id", allTab.getAttribute("aria-controls"))
+    expect(panel).toHaveAttribute("aria-labelledby", allTab.getAttribute("id"))
+  })
+
   it("ignores a sort the API doesn't take", async () => {
     searchParams = new URLSearchParams("order_by=targets&sort=desc")
     renderWithClient(<WorkspaceTriggers />)
@@ -873,7 +873,7 @@ describe("WorkspaceTriggers sort", () => {
     )
   })
 
-  it("sorts filtered results and keeps sort when removing the kind chip", async () => {
+  it("sorts inside a kind tab with filters on, and keeps the sort across tabs", async () => {
     const user = userEvent.setup()
     searchParams = new URLSearchParams(
       "kind=schedule&order_by=status&sort=desc"
@@ -897,7 +897,7 @@ describe("WorkspaceTriggers sort", () => {
     expect(screen.getByRole("combobox")).toHaveTextContent("Sort byStatus")
     expect(screen.queryByRole("columnheader")).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "Remove kind filter" }))
+    await user.click(screen.getByRole("tab", { name: /All/ }))
     expect(replace).toHaveBeenLastCalledWith(
       "/workspaces/workspace-1/triggers?order_by=status&sort=desc",
       { scroll: false }
