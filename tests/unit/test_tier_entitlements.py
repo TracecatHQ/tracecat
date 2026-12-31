@@ -220,6 +220,52 @@ async def test_org_override_turns_on_agent_channels_preview(
 
 
 @pytest.mark.anyio
+async def test_event_queue_is_off_on_a_default_tier_stored_without_it(
+    session: AsyncSession, test_org: Organization
+) -> None:
+    """A default tier saved before the key existed does not grant it."""
+    await _create_default_tier(session, entitlements={"trigger_targets": True})
+
+    effective = await TierService(session).get_effective_entitlements(test_org.id)
+
+    assert effective.trigger_targets is True
+    assert effective.event_queue is False
+    assert not await is_org_entitled(session, test_org.id, Entitlement.EVENT_QUEUE)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        pytest.param(None, False, id="no-overrides"),
+        pytest.param({"trigger_targets": True}, False, id="other-override"),
+        pytest.param({"event_queue": True}, True, id="override-on"),
+        pytest.param({"event_queue": False}, False, id="override-off"),
+    ],
+)
+async def test_event_queue_on_an_assigned_tier_stored_without_it(
+    session: AsyncSession,
+    test_org: Organization,
+    overrides: dict[str, bool] | None,
+    expected: bool,
+) -> None:
+    """Only the organization's own override grants a key its tier lacks."""
+    await _create_org_tier(
+        session,
+        test_org.id,
+        entitlements={"trigger_targets": True, "object_triggers": True},
+        entitlement_overrides=overrides,
+    )
+
+    effective = await TierService(session).get_effective_entitlements(test_org.id)
+
+    assert effective.event_queue is expected
+    assert (
+        await is_org_entitled(session, test_org.id, Entitlement.EVENT_QUEUE) is expected
+    )
+
+
+@pytest.mark.anyio
 async def test_entitlement_check_changes_when_tier_entitlement_is_updated(
     session: AsyncSession, test_org: Organization
 ) -> None:

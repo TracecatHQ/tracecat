@@ -25913,6 +25913,13 @@ export const $EffectiveEntitlements = {
         "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
       default: false,
     },
+    event_queue: {
+      type: "boolean",
+      title: "Event queue",
+      description:
+        "Whether the organization can group incoming events before starting workflows or agents",
+      default: false,
+    },
     table_triggers: {
       type: "boolean",
       title: "Table triggers",
@@ -26123,6 +26130,7 @@ export const $Entitlement = {
     "agent_channels_preview",
     "object_triggers",
     "trigger_targets",
+    "event_queue",
     "table_triggers",
     "custom_branding",
     "custom_views",
@@ -26235,6 +26243,12 @@ export const $EntitlementsDict = {
       title: "Trigger targets",
       description:
         "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
+    },
+    event_queue: {
+      type: "boolean",
+      title: "Event queue",
+      description:
+        "Whether the organization can group incoming events before starting workflows or agents",
     },
     table_triggers: {
       type: "boolean",

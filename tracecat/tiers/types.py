@@ -140,6 +140,14 @@ class EntitlementsDict(TypedDict, total=False):
             " targets other than its own workflow, and exist without one",
         ),
     ]
+    event_queue: Annotated[
+        bool,
+        Field(
+            title="Event queue",
+            description="Whether the organization can group incoming events"
+            " before starting workflows or agents",
+        ),
+    ]
     table_triggers: Annotated[
         bool,
         Field(
