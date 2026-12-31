@@ -483,6 +483,7 @@ async def test_estimate_holds_every_completion_the_provider_bills(
         # Providers may honour the larger limit or a Gemini candidate count.
         {"max_tokens": 1, "max_completion_tokens": 100, "candidate_count": 3},
         {"max_completion_tokens": 100.0, "candidateCount": 3},
+        {"max_tokens": 1, "maxOutputTokens": 100, "n": 3},
     ):
         hold = await _hold(tenant, request)
         assert hold is not None

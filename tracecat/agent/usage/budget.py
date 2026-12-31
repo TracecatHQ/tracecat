@@ -63,7 +63,12 @@ _DB_ATTEMPTS = 3
 _EMPTY_MEMORY_SECONDS = 60
 _BYTES_PER_TOKEN = 4
 _UNKNOWN_MAX_OUTPUT_TOKENS = 32_000
-_MAX_OUTPUT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+_MAX_OUTPUT_KEYS = (
+    "max_tokens",
+    "max_completion_tokens",
+    "max_output_tokens",
+    "maxOutputTokens",
+)
 # The provider bills every generated completion; best_of is at least n.
 _COMPLETION_COUNT_KEYS = ("best_of", "n", "candidate_count", "candidateCount")
 # Pool exhaustion raises sqlalchemy's TimeoutError, which is no DBAPIError.
@@ -120,7 +125,7 @@ def _request_int(data: Mapping[str, Any] | None, keys: tuple[str, ...]) -> int |
             for value in values
             if isinstance(value, int | float)
             and not isinstance(value, bool)
-            and math.isfinite(value)
+            and (isinstance(value, int) or math.isfinite(value))
             and value > 0
         ),
         default=None,

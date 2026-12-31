@@ -1907,6 +1907,31 @@ async def test_pre_call_hook_pins_federated_tokens_to_official_host(
 
 
 @pytest.mark.anyio
+async def test_pre_call_hook_drops_client_extra_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Budget holds read top-level limits, so extra_body cannot raise them unseen."""
+
+    async def mock_get_provider_credentials(**_: object) -> ResolvedProviderCredentials:
+        return _resolved_credentials({"OPENAI_API_KEY": "key"})
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+    data = await TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=_federation_hook_auth(None),
+        cache=cast(DualCache, object()),
+        data={"model": "gpt-5", "max_tokens": 10, "extra_body": {"n": 8}},
+        call_type="completion",
+    )
+
+    assert isinstance(data, dict)
+    assert "extra_body" not in data
+    assert data["max_tokens"] == 10
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("stored_base_url", "allowed"),
     [

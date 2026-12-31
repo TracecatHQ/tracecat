@@ -1011,6 +1011,8 @@ class TracecatCallbackHandler(CustomLogger):
         # The upstream endpoint comes only from the credentials or signed token.
         data.pop("api_base", None)
         data.pop("base_url", None)
+        # Budget holds read top-level fields; extra_body could raise output unseen.
+        data.pop("extra_body", None)
         _inject_provider_credentials(data, provider, creds)
 
         # Built-in gateway providers resolve api_base from their own
