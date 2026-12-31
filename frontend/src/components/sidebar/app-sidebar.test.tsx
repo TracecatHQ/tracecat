@@ -529,10 +529,10 @@ describe("AppSidebar rail and panel", () => {
     expect(labels).toEqual([
       "Organization",
       "Access",
+      "Agent",
       "General",
       "Security",
       "Custom registry",
-      "Agent",
     ])
     expect(screen.getByRole("link", { name: "Repository" })).toHaveAttribute(
       "href",

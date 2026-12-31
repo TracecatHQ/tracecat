@@ -457,7 +457,10 @@ const SidebarContent = React.forwardRef<
         viewport width instead.
       */}
       <ScrollArea className="h-full [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!w-full [&_[data-radix-scroll-area-viewport]>div]:!min-w-0 [&_[data-radix-scroll-area-viewport]>div]:!max-w-full">
-        <div data-sidebar="content-scroll" className="flex flex-col gap-2">
+        <div
+          data-sidebar="content-scroll"
+          className="flex flex-col gap-2 pb-10"
+        >
           {children}
         </div>
       </ScrollArea>
