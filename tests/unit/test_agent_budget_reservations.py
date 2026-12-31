@@ -457,7 +457,7 @@ async def test_estimate_holds_every_completion_the_provider_bills(
         hold = await _hold(tenant, request)
         assert hold is not None
         [(usd, tokens)] = (await _balances(tenant)).values()
-        assert (tokens, usd > Decimal("0.30")) == (400, True)
+        assert (tokens, usd) == (400, Decimal("0.70"))
         await hold.end()
     assert await _balances(tenant) == {org: (Decimal(0), 0)}
 
@@ -844,7 +844,7 @@ async def test_gateway_refusal_and_failure_release(
         original_exception=refused.value,
         user_api_key_dict=UserAPIKeyAuth(api_key="llm-token", metadata=metadata),
     )
-    assert "out of budget" in refused.value.message
+    assert orjson.loads(refused.value.message)["error"]["type"] == "budget_exceeded"
     assert len(await _reservations(tenant)) == 1
 
     await gateway_mod.TracecatCallbackHandler().async_post_call_failure_hook(
