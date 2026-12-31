@@ -77,6 +77,7 @@ import { cn, copyToClipboard, shortTimeAgo } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const BADGE_CLASS = "h-5 px-2 text-[10px] font-normal"
+const ROW_NAME_COLUMN_CLASS = "min-w-0 w-[340px] shrink-0"
 
 /**
  * Pick the workflow a new form starts (one form per workflow; an unpublished
@@ -329,32 +330,36 @@ export function FormsDashboard() {
                     <span className="flex size-7 flex-none items-center justify-center">
                       <ClipboardListIcon className="size-4 text-muted-foreground" />
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <Link
-                        href={`/workspaces/${workspaceId}/forms/${form.id}`}
-                        className="block truncate text-xs font-medium hover:underline focus-visible:underline focus-visible:outline-none"
-                      >
-                        {form.title}
-                      </Link>
-                      {form.workflow_id &&
-                        (canReadWorkflows ? (
-                          <Link
-                            href={`/workspaces/${workspaceId}/workflows/${form.workflow_id}`}
-                            className="flex w-fit max-w-full items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                          >
-                            <WorkflowIcon className="size-3 flex-none" />
-                            <span className="truncate">
-                              {form.workflow_title}
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className={ROW_NAME_COLUMN_CLASS}>
+                        <Link
+                          href={`/workspaces/${workspaceId}/forms/${form.id}`}
+                          className="block w-fit max-w-full truncate text-xs font-medium hover:underline focus-visible:underline focus-visible:outline-none"
+                        >
+                          {form.title}
+                        </Link>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        {form.workflow_id &&
+                          (canReadWorkflows ? (
+                            <Link
+                              href={`/workspaces/${workspaceId}/workflows/${form.workflow_id}`}
+                              className="flex w-fit max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                            >
+                              <WorkflowIcon className="size-3.5 flex-none" />
+                              <span className="truncate">
+                                {form.workflow_title}
+                              </span>
+                            </Link>
+                          ) : (
+                            <span className="flex w-fit max-w-full items-center gap-1 text-xs text-muted-foreground">
+                              <WorkflowIcon className="size-3.5 flex-none" />
+                              <span className="truncate">
+                                {form.workflow_title}
+                              </span>
                             </span>
-                          </Link>
-                        ) : (
-                          <span className="flex w-fit max-w-full items-center gap-1 text-[11px] text-muted-foreground">
-                            <WorkflowIcon className="size-3 flex-none" />
-                            <span className="truncate">
-                              {form.workflow_title}
-                            </span>
-                          </span>
-                        ))}
+                          ))}
+                      </div>
                     </div>
                     <div className="flex flex-none items-center gap-2">
                       <Badge
