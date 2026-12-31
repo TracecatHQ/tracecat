@@ -1,15 +1,28 @@
 import { act, renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { type ContentPackRead, contentPackGetContentPack } from "@/client"
-import { useContentPack } from "@/hooks/use-content-pack"
+import {
+  type ContentPackRead,
+  contentPackGetContentPack,
+  contentPackInstallContentPack,
+} from "@/client"
+import { useContentPack, useInstallContentPack } from "@/hooks/use-content-pack"
+import { responseActionsQueryKey } from "@/hooks/use-response-actions"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
+
+const mockUseAppInfo = jest.fn()
+
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => mockUseAppInfo(),
+}))
 
 jest.mock("@/client", () => ({
   ...jest.requireActual("@/client"),
   contentPackGetContentPack: jest.fn(),
+  contentPackInstallContentPack: jest.fn(),
 }))
 
 const mockGet = contentPackGetContentPack as jest.Mock
+const mockInstall = contentPackInstallContentPack as jest.Mock
 
 function pack(installed: boolean, hasManagedTarget = false): ContentPackRead {
   return {
@@ -39,6 +52,11 @@ describe("useContentPack install polling", () => {
   beforeEach(() => {
     jest.useFakeTimers()
     mockGet.mockReset()
+    mockInstall.mockReset()
+    mockUseAppInfo.mockReturnValue({
+      appInfo: { ee_multi_tenant: false },
+      appInfoIsLoading: false,
+    })
   })
 
   afterEach(() => {
@@ -84,5 +102,45 @@ describe("useContentPack install polling", () => {
 
     await advance(10_000)
     expect(mockGet).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not poll an uninstalled workspace on multi-tenant deployments", async () => {
+    mockUseAppInfo.mockReturnValue({
+      appInfo: { ee_multi_tenant: true },
+      appInfoIsLoading: false,
+    })
+    mockGet.mockResolvedValue(pack(false))
+
+    const { result } = renderContentPack()
+    await waitFor(() => expect(result.current.contentPack).toBeDefined())
+
+    await advance(120_000)
+    expect(mockGet).toHaveBeenCalledTimes(1)
+  })
+
+  it("invalidates response actions after installing the content pack", async () => {
+    mockInstall.mockResolvedValue(pack(true))
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const invalidateSpy = jest.spyOn(queryClient, "invalidateQueries")
+    function wrapper({ children }: { children: ReactNode }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      )
+    }
+
+    const { result } = renderHook(() => useInstallContentPack("workspace-1"), {
+      wrapper,
+    })
+    await act(async () => {
+      await result.current.installContentPack()
+    })
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: responseActionsQueryKey("workspace-1"),
+    })
   })
 })

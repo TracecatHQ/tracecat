@@ -21,7 +21,9 @@ import {
   variablesUpdateVariableById,
 } from "@/client"
 import { managedResourceKeys } from "@/hooks/use-managed-resources"
+import { responseActionsQueryKey } from "@/hooks/use-response-actions"
 import { triggersQueryKey } from "@/hooks/use-triggers"
+import { useAppInfo } from "@/lib/hooks"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 
 /** The wizard writes connections to the default environment. */
@@ -74,6 +76,9 @@ const INSTALL_POLL_INTERVAL_MS = 2_000
 /** Stop polling after this many fetches (~60 s), for workspaces startup apply skips. */
 const INSTALL_POLL_MAX_FETCHES = 30
 
+/** How long content-pack status stays fresh before background refetching. */
+const CONTENT_PACK_STALE_TIME_MS = 60_000
+
 /** Query key for the workspace's content pack status. */
 export function contentPackQueryKey(workspaceId: string) {
   return ["workspace", workspaceId, "content-pack"] as const
@@ -84,6 +89,8 @@ export function useContentPack(
   workspaceId: string,
   options?: { enabled?: boolean }
 ) {
+  const { appInfo } = useAppInfo()
+  const isSingleTenant = appInfo?.ee_multi_tenant === false
   const {
     data: contentPack,
     isLoading: contentPackLoading,
@@ -93,9 +100,13 @@ export function useContentPack(
     queryKey: contentPackQueryKey(workspaceId),
     queryFn: async () => await contentPackGetContentPack({ workspaceId }),
     enabled: !!workspaceId && (options?.enabled ?? true),
-    // A user can land before the startup apply finishes. Poll briefly until it
-    // reports installed; managed-rollout workspaces never install.
+    staleTime: CONTENT_PACK_STALE_TIME_MS,
+    // Single-tenant startup auto-installs into untouched workspaces; poll
+    // briefly until it reports installed. Multi-tenant never auto-installs.
     refetchInterval: (query) => {
+      if (!isSingleTenant) {
+        return false
+      }
       const install = query.state.data?.install
       if (!install || install.installed || install.has_managed_target) {
         return false
@@ -139,6 +150,9 @@ export function useInstallContentPack(workspaceId: string) {
       queryClient.invalidateQueries({ queryKey: ["skills"] })
       queryClient.invalidateQueries({ queryKey: ["skill-directory-items"] })
       queryClient.invalidateQueries({ queryKey: ["workflows"] })
+      queryClient.invalidateQueries({
+        queryKey: responseActionsQueryKey(workspaceId),
+      })
       queryClient.invalidateQueries({ queryKey: ["tables"] })
     },
   })
