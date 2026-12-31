@@ -1014,6 +1014,9 @@ class TracecatCallbackHandler(CustomLogger):
         # Budget holds read top-level limits; these could raise or drop them unseen.
         for key in ("extra_body", "additional_drop_params", "drop_params"):
             data.pop(key, None)
+        # A background response settles with no usage, outside its budget hold.
+        if data.get("background"):
+            data["background"] = False
         _inject_provider_credentials(data, provider, creds)
 
         # Built-in gateway providers resolve api_base from their own

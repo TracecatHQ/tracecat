@@ -1928,6 +1928,7 @@ async def test_pre_call_hook_drops_client_params_that_change_limits(
             "extra_body": {"n": 8},
             "additional_drop_params": ["max_tokens"],
             "drop_params": True,
+            "background": True,
         },
         call_type="completion",
     )
@@ -1935,6 +1936,7 @@ async def test_pre_call_hook_drops_client_params_that_change_limits(
     assert isinstance(data, dict)
     assert not {"extra_body", "additional_drop_params", "drop_params"} & data.keys()
     assert data["max_tokens"] == 10
+    assert data["background"] is False
 
 
 @pytest.mark.anyio
