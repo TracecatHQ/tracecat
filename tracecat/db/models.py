@@ -2795,6 +2795,12 @@ class TriggerEmissionReceipt(Base):
             "created_at",
         ),
         Index(
+            "ix_trigger_emission_receipt_workspace_trigger_created_at",
+            "workspace_id",
+            "trigger_id",
+            "created_at",
+        ),
+        Index(
             "ix_trigger_emission_receipt_created_at",
             "created_at",
         ),
