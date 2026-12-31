@@ -29,6 +29,7 @@ from tracecat.db.models import CaseTriage
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.agent.context import load_case_context
+from tracecat.triage.agent.eval_arm import EVAL_ARM, EvalArm
 from tracecat.triage.agent.prompt import build_triage_prompt
 from tracecat.triage.agent.tools import DUCKDB_ACTION, TRIAGE_TOOL_NAMES
 from tracecat.triage.enums import TriageStatus, TriageTrigger
@@ -77,6 +78,9 @@ class TriagePass:
 
 def narrow_actions(actions: list[str] | None) -> list[str]:
     """The run's registry actions: the preset's, minus denied, plus forced."""
+    if EVAL_ARM is EvalArm.PLAIN:
+        # Eval-only: the SQL tool needs its action; nothing else is granted.
+        return [DUCKDB_ACTION]
     kept = [action for action in actions or [] if action not in DENIED_ACTIONS]
     return list(dict.fromkeys([*kept, *FORCED_ACTIONS]))
 

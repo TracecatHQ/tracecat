@@ -1,0 +1,13 @@
+# Eval-only: passes the triage eval arm to the services that run the agent.
+# Use: TRACECAT__TRIAGE_EVAL_ARM=plain|hypotheses|engine just cluster up -d \
+#        --compose-override scripts/triage_seed/docker-compose.eval-arm.yml ...
+x-eval-arm: &eval-arm
+  environment:
+    TRACECAT__TRIAGE_EVAL_ARM: ${TRACECAT__TRIAGE_EVAL_ARM:-}
+
+services:
+  api: *eval-arm
+  worker: *eval-arm
+  executor: *eval-arm
+  agent-worker: *eval-arm
+  agent-executor: *eval-arm

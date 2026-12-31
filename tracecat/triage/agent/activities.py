@@ -24,6 +24,7 @@ from tracecat.exceptions import (
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.triage.agent.eval_arm import EVAL_ARM, FINAL_ANSWER_SCHEMA
 from tracecat.triage.agent.prompt import build_system_prompt
 from tracecat.triage.agent.runner import (
     TriageRunError,
@@ -69,6 +70,10 @@ async def prepare_triage_pass_activity(
                 config = replace(
                     preset_config,
                     instructions=build_system_prompt(preset_config.instructions),
+                    # Eval-only: every arm ends with the same structured answer.
+                    output_type=FINAL_ANSWER_SCHEMA
+                    if EVAL_ARM is not None
+                    else preset_config.output_type,
                     actions=narrow_actions(preset_config.actions),
                     resource_bindings=narrow_resource_bindings(
                         preset_config.resource_bindings
