@@ -608,6 +608,16 @@ def test_prepare_metered_request_asks_only_chat_streams_for_usage(
     assert body == original
 
 
+def test_prepare_metered_request_runs_responses_in_the_foreground() -> None:
+    body = {"model": "m", "input": "hi", "background": True}
+
+    assert prepare_metered_request("/v1/responses", body) == {
+        **body,
+        "background": False,
+    }
+    assert body["background"] is True
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("model", "path", "attributed", "expected"),

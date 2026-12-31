@@ -63,6 +63,9 @@ def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, 
     Chat and legacy completions stream usage only in a final chunk on request.
     Callers cannot turn it off: budgets and the ledger settle on that usage.
     """
+    if route_path == RESPONSES_PATH and data.get("background"):
+        # A background response reports usage only to a poll this proxy never forwards.
+        return {**data, "background": False}
     if route_path not in _STREAM_USAGE_ON_REQUEST or data.get("stream") is not True:
         return data
     match data.get("stream_options"):
