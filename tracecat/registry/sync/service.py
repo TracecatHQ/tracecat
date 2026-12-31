@@ -15,7 +15,7 @@ from tracecat.db.models import (
     RegistryVersion,
 )
 from tracecat.exceptions import RegistryError, TracecatAuthorizationError
-from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
+from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN, is_protected_action
 from tracecat.registry.sync.base_service import BaseRegistrySyncService, BaseSyncResult
 from tracecat.registry.versions.schemas import RegistryVersionManifest
 from tracecat.registry.versions.service import RegistryVersionsService
@@ -26,16 +26,16 @@ class RegistrySyncError(RegistryError):
 
 
 class RegistryActionShadowsBuiltinError(RegistrySyncError):
-    """Raised when a custom registry defines actions that already exist builtin.
+    """Raised when a custom registry redefines a protected builtin action.
 
-    Every action name must resolve to exactly one registry, so a custom
-    registry cannot redefine a platform action under the same namespace.name.
+    A custom action may replace a builtin one with the same name, except in the
+    protected namespaces (see ``is_protected_action``).
     """
 
     def __init__(self, origin: str, shadowed_actions: list[str]):
         message = (
             f"Registry {origin} defines {len(shadowed_actions)} action(s) that "
-            f"already exist in the builtin registry: {shadowed_actions}. Rename "
+            f"can't replace the builtin ones: {shadowed_actions}. Rename "
             "them under a distinct namespace (for example tools.<vendor>_custom) "
             "or remove them, then sync again."
         )
@@ -79,7 +79,12 @@ class RegistrySyncService(BaseRegistrySyncService[RegistryRepository, RegistryVe
     async def _reject_shadowed_platform_actions(
         self, *, origin: str, manifest: RegistryVersionManifest
     ) -> None:
-        if origin == DEFAULT_REGISTRY_ORIGIN or not manifest.actions:
+        protected_actions = [
+            action_name
+            for action_name in manifest.actions
+            if is_protected_action(action_name)
+        ]
+        if origin == DEFAULT_REGISTRY_ORIGIN or not protected_actions:
             return
 
         platform_action_names = (
@@ -97,9 +102,7 @@ class RegistrySyncService(BaseRegistrySyncService[RegistryRepository, RegistryVe
         )
         statement = (
             select(platform_action_names.c.action_name)
-            .where(
-                platform_action_names.c.action_name.in_(list(manifest.actions.keys()))
-            )
+            .where(platform_action_names.c.action_name.in_(protected_actions))
             .order_by(platform_action_names.c.action_name)
         )
         result = await self.session.execute(statement)

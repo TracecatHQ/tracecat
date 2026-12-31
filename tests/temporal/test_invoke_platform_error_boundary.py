@@ -217,7 +217,10 @@ def _patch_prepare_context(
     )
 
     async def fake_resolve_action(
-        action_name: str, _lock: RegistryLock, _org_id: OrganizationID
+        action_name: str,
+        _lock: RegistryLock,
+        _org_id: OrganizationID,
+        **_kwargs: Any,
     ) -> ActionImplementation:
         return impl_map.get(action_name, default_impl)
 
@@ -410,11 +413,17 @@ async def test_registry_resolver_db_outage_in_template_step_is_platform(
     real_resolve = registry_resolver.resolve_action
 
     async def resolve_template_then_real_leaf(
-        action_name: str, lock: RegistryLock, org_id: OrganizationID
+        action_name: str,
+        lock: RegistryLock,
+        org_id: OrganizationID,
+        *,
+        template_origin: str | None = None,
     ) -> ActionImplementation:
         if action_name == "testing.wrapper":
             return template_impl
-        return await real_resolve(action_name, lock, org_id)
+        return await real_resolve(
+            action_name, lock, org_id, template_origin=template_origin
+        )
 
     @asynccontextmanager
     async def failing_session() -> AsyncGenerator[Any, None]:

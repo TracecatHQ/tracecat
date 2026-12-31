@@ -18,11 +18,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.db.models import (
+    Organization,
     PlatformRegistryRepository,
     PlatformRegistryVersion,
     RegistryRepository,
@@ -243,6 +244,13 @@ def _record_statements(
 @pytest.fixture(autouse=True)
 async def seed_builtin_platform_registry(session: AsyncSession) -> None:
     """Seed the builtin platform registry unless a test explicitly clears it."""
+    # registry_version_with_manifest commits an org-level builtin repository, which
+    # would hide the platform versions these tests add. Production has no such rows.
+    await session.execute(
+        update(RegistryRepository)
+        .where(RegistryRepository.origin == DEFAULT_REGISTRY_ORIGIN)
+        .values(current_version_id=None)
+    )
     platform_repo = await session.scalar(
         select(PlatformRegistryRepository).where(
             PlatformRegistryRepository.origin == DEFAULT_REGISTRY_ORIGIN,
@@ -327,30 +335,168 @@ async def test_resolve_lock_queries_platform_registry(
     )
 
 
+CUSTOM_ORIGIN = "git+ssh://git@example.com/acme/custom-registry.git"
+OTHER_CUSTOM_ORIGIN = "git+ssh://git@example.com/acme/other-registry.git"
+
+
 @pytest.mark.anyio
-async def test_resolve_lock_raises_ambiguous_error_for_shadowed_builtin_action(
+async def test_resolve_lock_keeps_custom_action_when_builtin_adds_same_name(
     svc_role: Role,
     session: AsyncSession,
 ) -> None:
-    """A custom registry redefining a builtin action name is a typed collision."""
-    custom_origin = "git+ssh://git@example.com/acme/custom-registry.git"
+    """A release that adds a builtin action with a custom action's name changes
+    nothing for the org that owns the custom one."""
+    action_name = "tools.acme.lookup"
     await _add_org_version(
-        session,
-        svc_role,
-        custom_origin,
-        "1.0.0",
-        _make_manifest(["core.transform.reshape"]),
+        session, svc_role, CUSTOM_ORIGIN, "1.0.0", _make_manifest([action_name])
     )
+    await session.commit()
+    service = RegistryLockService(session, role=svc_role)
+    before = await service.resolve_lock_with_bindings({action_name})
+
+    await _add_platform_version(
+        session, DEFAULT_REGISTRY_ORIGIN, "builtin-2", _make_manifest([action_name])
+    )
+    await session.commit()
+    after = await service.resolve_lock_with_bindings({action_name})
+
+    assert before.actions == after.actions == {action_name: CUSTOM_ORIGIN}
+    assert after.origins == {
+        CUSTOM_ORIGIN: "1.0.0",
+        DEFAULT_REGISTRY_ORIGIN: "builtin-2",
+    }
+
+
+@pytest.mark.anyio
+async def test_resolve_lock_custom_action_does_not_affect_another_org(
+    svc_role: Role,
+    session: AsyncSession,
+) -> None:
+    """Another org keeps the builtin action."""
+    action_name = "tools.acme.lookup"
+    other_org = Organization(
+        id=uuid.uuid4(), name="Other org", slug=f"other-{uuid.uuid4().hex[:8]}"
+    )
+    session.add(other_org)
+    await session.flush()
+    await _add_org_version(
+        session, svc_role, CUSTOM_ORIGIN, "1.0.0", _make_manifest([action_name])
+    )
+    await _add_platform_version(
+        session, DEFAULT_REGISTRY_ORIGIN, "builtin-2", _make_manifest([action_name])
+    )
+    await session.commit()
+
+    other_role = svc_role.model_copy(update={"organization_id": other_org.id})
+    lock = await RegistryLockService(
+        session, role=other_role
+    ).resolve_lock_with_bindings({action_name})
+
+    assert lock.actions == {action_name: DEFAULT_REGISTRY_ORIGIN}
+    assert set(lock.origins) == {DEFAULT_REGISTRY_ORIGIN}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("action_name", ["core.transform.reshape", "ai.agent.ask"])
+async def test_resolve_lock_custom_registry_cannot_replace_protected_action(
+    svc_role: Role,
+    session: AsyncSession,
+    action_name: str,
+) -> None:
+    """The builtin action wins in protected namespaces."""
+    manifest = _make_manifest([action_name])
+    await _add_org_version(session, svc_role, CUSTOM_ORIGIN, "1.0.0", manifest)
+    await _add_platform_version(session, DEFAULT_REGISTRY_ORIGIN, "builtin-2", manifest)
+    await session.commit()
+
+    lock = await RegistryLockService(session, role=svc_role).resolve_lock_with_bindings(
+        {action_name}
+    )
+
+    assert lock.actions == {action_name: DEFAULT_REGISTRY_ORIGIN}
+    assert set(lock.origins) == {DEFAULT_REGISTRY_ORIGIN}
+
+
+@pytest.mark.anyio
+async def test_resolve_lock_raises_ambiguous_error_for_two_custom_registries(
+    svc_role: Role,
+    session: AsyncSession,
+) -> None:
+    """Two custom registries with the same action name are a typed collision."""
+    action_name = "tools.acme.lookup"
+    manifest = _make_manifest([action_name])
+    await _add_org_version(session, svc_role, CUSTOM_ORIGIN, "1.0.0", manifest)
+    await _add_org_version(session, svc_role, OTHER_CUSTOM_ORIGIN, "1.0.0", manifest)
+    await _add_platform_version(session, DEFAULT_REGISTRY_ORIGIN, "builtin-2", manifest)
     await session.commit()
 
     service = RegistryLockService(session, role=svc_role)
     with pytest.raises(RegistryLockAmbiguousActionError) as exc_info:
-        await service.resolve_lock_with_bindings({"core.transform.reshape"})
+        await service.resolve_lock_with_bindings({action_name})
 
-    assert exc_info.value.action_name == "core.transform.reshape"
-    assert set(exc_info.value.origins) == {custom_origin, DEFAULT_REGISTRY_ORIGIN}
+    assert exc_info.value.action_name == action_name
+    assert set(exc_info.value.origins) == {CUSTOM_ORIGIN, OTHER_CUSTOM_ORIGIN}
     assert "defined in multiple registries" in str(exc_info.value)
     assert isinstance(exc_info.value, RegistryLockInvalidDataError)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("used", "expected_origin"),
+    [
+        pytest.param(
+            {"tools.acme.report"}, DEFAULT_REGISTRY_ORIGIN, id="builtin_template"
+        ),
+        pytest.param({"tools.custom.report"}, CUSTOM_ORIGIN, id="custom_template"),
+        pytest.param(
+            {"tools.acme.report", "tools.acme.lookup"},
+            CUSTOM_ORIGIN,
+            id="direct_and_builtin_template",
+        ),
+        pytest.param(
+            {"tools.acme.report", "tools.custom.report"},
+            CUSTOM_ORIGIN,
+            id="both_templates",
+        ),
+    ],
+)
+async def test_resolve_lock_template_steps_with_replaced_action(
+    svc_role: Role,
+    session: AsyncSession,
+    used: set[str],
+    expected_origin: str,
+) -> None:
+    """Only a builtin template's step stays builtin; any other use binds custom."""
+    step = "tools.acme.lookup"
+    await _add_platform_version(
+        session,
+        DEFAULT_REGISTRY_ORIGIN,
+        "builtin-2",
+        _make_template_manifest(
+            template_action="tools.acme.report",
+            step_action=step,
+            include_step_action=True,
+        ),
+    )
+    await _add_org_version(
+        session,
+        svc_role,
+        CUSTOM_ORIGIN,
+        "1.0.0",
+        _make_template_manifest(
+            template_action="tools.custom.report",
+            step_action=step,
+            include_step_action=True,
+        ),
+    )
+    await session.commit()
+
+    lock = await RegistryLockService(session, role=svc_role).resolve_lock_with_bindings(
+        used
+    )
+
+    assert set(lock.actions) == used | {step}
+    assert lock.actions[step] == expected_origin
 
 
 @pytest.mark.anyio

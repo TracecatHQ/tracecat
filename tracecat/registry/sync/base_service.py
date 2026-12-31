@@ -183,10 +183,10 @@ class BaseRegistrySyncService[
     async def _reject_shadowed_platform_actions(
         self, *, origin: str, manifest: RegistryVersionManifest
     ) -> None:
-        """Reject manifests whose action names collide with platform registries.
+        """Reject manifests that redefine protected platform actions.
 
         The base implementation accepts every manifest; org-scoped services
-        override this so a custom registry cannot shadow a builtin action.
+        override this so a custom registry cannot replace a protected action.
         """
         return None
 

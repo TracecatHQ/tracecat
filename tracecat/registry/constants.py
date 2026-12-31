@@ -19,6 +19,14 @@ PLATFORM_REGISTRY_NAMESPACE: str = "platform"
 RESOURCE_TOOL_NAMESPACE: str = "resource"
 """Action namespace agents route to generated resource tools; never synced."""
 
+PROTECTED_ACTION_NAMESPACES: frozenset[str] = frozenset({"ai", "core"})
+"""Top-level namespaces where the built-in action always wins."""
+
+
+def is_protected_action(action_name: str) -> bool:
+    """Return whether a custom registry can't replace this built-in action."""
+    return action_name.partition(".")[0] in PROTECTED_ACTION_NAMESPACES
+
 
 REGISTRY_MCP_SERVER_NAME = "tracecat-registry"
 LEGACY_REGISTRY_MCP_SERVER_NAME = "tracecat_registry"

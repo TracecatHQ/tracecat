@@ -494,7 +494,10 @@ async def _prepare_step_context(
 
     # Resolve action implementation via registry resolver (O(1) manifest-based lookup)
     action_impl = await registry_resolver.resolve_action(
-        step_action, input.registry_lock, role.organization_id
+        step_action,
+        input.registry_lock,
+        role.organization_id,
+        template_origin=parent_resolved.action_impl.origin,
     )
 
     # Mint a fresh step token while retaining the root action's provenance.

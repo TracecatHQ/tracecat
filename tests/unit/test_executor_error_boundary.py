@@ -145,7 +145,7 @@ def prepared(
     monkeypatch.setattr(
         service.registry_resolver,
         "resolve_action",
-        AsyncMock(side_effect=lambda name, *_args: implementations[name]),
+        AsyncMock(side_effect=lambda name, *_args, **_kwargs: implementations[name]),
     )
     monkeypatch.setattr(
         service.registry_resolver,
