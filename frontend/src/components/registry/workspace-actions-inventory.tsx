@@ -23,11 +23,7 @@ import type {
 } from "@/client"
 import { adminRegistryListRegistryVersions } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import {
-  CaseAddFilterMenu,
-  type CaseFilterProperty,
-  CaseMultiFilterChip,
-} from "@/components/cases/case-filter-chips"
+import { CaseMultiFilterChip } from "@/components/cases/case-filter-chips"
 import {
   FilterResetButton,
   ListCount,
@@ -574,36 +570,6 @@ export function WorkspaceActionsInventory() {
     isMultiFilterActive(originFilter)
   const hasFilters = searchQuery.trim().length > 0 || hasFilterChips
 
-  const actionFilterProperties: CaseFilterProperty[] = [
-    {
-      kind: "multi",
-      key: "namespace",
-      label: "Namespace",
-      icon: <FolderTreeIcon className="size-3.5 text-muted-foreground" />,
-      options: namespaceOptions,
-      value: namespaceFilter.values,
-      onChange: (values) => setNamespaceFilter((prev) => ({ ...prev, values })),
-    },
-    {
-      kind: "multi",
-      key: "type",
-      label: "Type",
-      icon: <ShapesIcon className="size-3.5 text-muted-foreground" />,
-      options: ACTION_TYPE_OPTIONS,
-      value: typeFilter.values,
-      onChange: (values) => setTypeFilter((prev) => ({ ...prev, values })),
-    },
-    {
-      kind: "multi",
-      key: "origin",
-      label: "Origin",
-      icon: <BoxesIcon className="size-3.5 text-muted-foreground" />,
-      options: originOptions,
-      value: originFilter.values,
-      onChange: (values) => setOriginFilter((prev) => ({ ...prev, values })),
-    },
-  ]
-
   function resetFilters() {
     setSearchQuery("")
     setNamespaceFilter(createEmptyMultiFilter())
@@ -668,59 +634,50 @@ export function WorkspaceActionsInventory() {
       >
         <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <legend className="sr-only">Action filters</legend>
-          {isMultiFilterActive(namespaceFilter) ? (
-            <CaseMultiFilterChip
-              label="Namespace"
-              noun="namespace"
-              icon={
-                <FolderTreeIcon className="size-3.5 text-muted-foreground" />
-              }
-              options={namespaceOptions}
-              value={namespaceFilter.values}
-              onChange={(values) =>
-                setNamespaceFilter((prev) => ({ ...prev, values }))
-              }
-              mode={namespaceFilter.mode}
-              onModeChange={(mode) =>
-                setNamespaceFilter((prev) => ({ ...prev, mode }))
-              }
-            />
-          ) : null}
-          {isMultiFilterActive(typeFilter) ? (
-            <CaseMultiFilterChip
-              label="Type"
-              noun="type"
-              icon={<ShapesIcon className="size-3.5 text-muted-foreground" />}
-              options={ACTION_TYPE_OPTIONS}
-              value={typeFilter.values}
-              onChange={(values) =>
-                setTypeFilter((prev) => ({ ...prev, values }))
-              }
-              mode={typeFilter.mode}
-              onModeChange={(mode) =>
-                setTypeFilter((prev) => ({ ...prev, mode }))
-              }
-            />
-          ) : null}
-          {isMultiFilterActive(originFilter) ? (
-            <CaseMultiFilterChip
-              label="Origin"
-              noun="origin"
-              icon={<BoxesIcon className="size-3.5 text-muted-foreground" />}
-              options={originOptions}
-              value={originFilter.values}
-              onChange={(values) =>
-                setOriginFilter((prev) => ({ ...prev, values }))
-              }
-              mode={originFilter.mode}
-              onModeChange={(mode) =>
-                setOriginFilter((prev) => ({ ...prev, mode }))
-              }
-            />
-          ) : null}
-          <CaseAddFilterMenu
-            properties={actionFilterProperties}
-            showLabel={!hasFilterChips}
+          <CaseMultiFilterChip
+            pinned
+            label="Namespace"
+            noun="namespace"
+            icon={<FolderTreeIcon className="size-3.5 text-muted-foreground" />}
+            options={namespaceOptions}
+            value={namespaceFilter.values}
+            onChange={(values) =>
+              setNamespaceFilter((prev) => ({ ...prev, values }))
+            }
+            mode={namespaceFilter.mode}
+            onModeChange={(mode) =>
+              setNamespaceFilter((prev) => ({ ...prev, mode }))
+            }
+          />
+          <CaseMultiFilterChip
+            pinned
+            label="Type"
+            noun="type"
+            icon={<ShapesIcon className="size-3.5 text-muted-foreground" />}
+            options={ACTION_TYPE_OPTIONS}
+            value={typeFilter.values}
+            onChange={(values) =>
+              setTypeFilter((prev) => ({ ...prev, values }))
+            }
+            mode={typeFilter.mode}
+            onModeChange={(mode) =>
+              setTypeFilter((prev) => ({ ...prev, mode }))
+            }
+          />
+          <CaseMultiFilterChip
+            pinned
+            label="Origin"
+            noun="origin"
+            icon={<BoxesIcon className="size-3.5 text-muted-foreground" />}
+            options={originOptions}
+            value={originFilter.values}
+            onChange={(values) =>
+              setOriginFilter((prev) => ({ ...prev, values }))
+            }
+            mode={originFilter.mode}
+            onModeChange={(mode) =>
+              setOriginFilter((prev) => ({ ...prev, mode }))
+            }
           />
         </fieldset>
       </PageFilterBar>
