@@ -1055,6 +1055,47 @@ async def test_passthrough_completion_refused_before_the_provider_call(
     provider.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("failure", "held"),
+    [
+        pytest.param(None, True, id="timed-out"),
+        pytest.param(httpx.ReadError("dropped"), True, id="read-dropped"),
+        pytest.param(httpx.ConnectError("refused"), False, id="never-sent"),
+    ],
+)
+async def test_passthrough_completion_left_unanswered_keeps_its_hold(
+    tenant: SeededUsageTenant,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception | None,
+    held: bool,
+) -> None:
+    await _add_budget(tenant, AgentUsageScope.WORKSPACE, cap_tokens=100_000)
+
+    async def provider(**_: object) -> None:
+        if failure is not None:
+            raise failure
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(llm_mod, "_call_passthrough", provider)
+
+    with pytest.raises(llm_mod.LLMCompletionError):
+        await llm_mod.complete_with_target(
+            target=llm_mod.ResolvedCompletionTarget(
+                model_name="local-model",
+                model_provider="ollama",
+                catalog_id=None,
+                passthrough=True,
+                base_url="http://upstream.test",
+            ),
+            prompt="Title this",
+            system_prompt="Be brief",
+            role=tenant.org_admin,
+            agent_session_id=tenant.root_session_id,
+            timeout_seconds=0.05,
+        )
+    assert len(await _reservations(tenant)) == int(held)
+
+
 async def test_gateway_hold_waits_for_the_success_log_even_after_a_disconnect(
     tenant: SeededUsageTenant, monkeypatch: pytest.MonkeyPatch
 ) -> None:

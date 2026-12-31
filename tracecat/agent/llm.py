@@ -128,6 +128,10 @@ async def resolve_default_model_target(
     )
 
 
+# Transport failures before the request reached the provider.
+_UNSENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
 async def complete_with_target(
     *,
     target: ResolvedCompletionTarget,
@@ -186,14 +190,20 @@ async def complete_with_target(
             )
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:
-                resp, usage = await _call_passthrough(
-                    messages=messages,
-                    model_name=target.model_name,
-                    base_url=target.base_url,
-                    api_key=target.api_key,
-                    max_tokens=max_tokens,
-                    timeout_seconds=timeout_seconds,
-                )
+                try:
+                    resp, usage = await _call_passthrough(
+                        messages=messages,
+                        model_name=target.model_name,
+                        base_url=target.base_url,
+                        api_key=target.api_key,
+                        max_tokens=max_tokens,
+                        timeout_seconds=timeout_seconds,
+                    )
+                except (asyncio.CancelledError, httpx.TransportError) as exc:
+                    # A sent call left unanswered may still bill; let its hold lapse.
+                    if budget_hold is not None and not isinstance(exc, _UNSENT_ERRORS):
+                        budget_hold.keep_until_expiry()
+                    raise
                 if budget_hold is not None:
                     budget_hold.keep_for_usage(usage)
             else:
