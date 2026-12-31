@@ -71,9 +71,11 @@ _MAX_OUTPUT_KEYS = (
     "maxOutputTokens",
     "maxTokens",
     "num_predict",
+    "maxTokenCount",
+    "max_gen_len",
 )
 # Each endpoint's own output limit, the only key that may lower a call's hold.
-ENDPOINT_OUTPUT_LIMIT_KEYS = {
+_ENDPOINT_OUTPUT_LIMIT_KEYS = {
     "/v1/chat/completions": ("max_tokens", "max_completion_tokens"),
     "/v1/completions": ("max_tokens",),
     "/v1/responses": ("max_output_tokens",),
@@ -160,9 +162,9 @@ def estimate_llm_call(
     if facts.max_input_tokens is not None:
         input_tokens = min(input_tokens, facts.max_input_tokens)
     fallback = facts.max_output_tokens or _UNKNOWN_MAX_OUTPUT_TOKENS
-    # Other providers' keys may only raise the hold; an unbounded one (Ollama's -1)
+    # Other endpoints' keys may only raise the hold; an unbounded one (Ollama's -1)
     # lifts it to the model's maximum.
-    own = _request_numbers(request, ENDPOINT_OUTPUT_LIMIT_KEYS.get(endpoint, ()))
+    own = _request_numbers(request, _ENDPOINT_OUTPUT_LIMIT_KEYS.get(endpoint, ()))
     limit = max(own) if own and all(map(_is_bounded, own)) else fallback
     for value in _request_numbers(request, _MAX_OUTPUT_KEYS):
         limit = max(limit, value if _is_bounded(value) else fallback)

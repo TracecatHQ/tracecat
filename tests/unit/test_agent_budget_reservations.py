@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import httpx
@@ -28,6 +28,7 @@ import sqlalchemy as sa
 from aiocache import Cache
 from litellm.litellm_core_utils.litellm_logging import Logging
 from litellm.proxy._types import ProxyException, UserAPIKeyAuth
+from litellm.types.utils import CallTypesLiteral
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from tests.unit.agent_usage_fixtures import SeededUsageTenant, seed_usage_tenant
@@ -489,6 +490,8 @@ def test_estimate_prices_each_token_at_its_dearest_rate() -> None:
         ({"maxTokens": 1}, 500),
         ({"max_output_tokens": 1}, 500),
         ({"max_tokens": 1, "maxTokens": 100}, 100),
+        ({"max_tokens": 1, "maxTokenCount": 100}, 100),
+        ({"max_tokens": 1, "max_gen_len": 100}, 100),
         ({"max_tokens": "1"}, 500),
         ({"max_tokens": 10, "n": "16"}, 160),
         ({"max_tokens": 10, "n": "many"}, 10),
@@ -924,6 +927,36 @@ async def _gateway_hold(
         model_provider="anthropic",
         model_name=f"claude-priced-{tenant.org_id.hex[:8]}",
     )
+
+
+@pytest.mark.parametrize(
+    ("call_type", "endpoint"),
+    [
+        ("acompletion", "/v1/chat/completions"),
+        ("atext_completion", "/v1/completions"),
+        ("aresponses", "/v1/responses"),
+        ("anthropic_messages", "/v1/messages"),
+        ("acompact_responses", ""),
+    ],
+)
+async def test_gateway_hold_names_the_endpoint_of_its_call_type(
+    monkeypatch: pytest.MonkeyPatch, call_type: CallTypesLiteral, endpoint: str
+) -> None:
+    endpoints: list[str] = []
+
+    async def hold(*_: object, endpoint: str, **__: object) -> None:
+        endpoints.append(endpoint)
+
+    monkeypatch.setattr(gateway_budget_mod, "hold_llm_call", hold)
+    await gateway_budget_mod.hold_gateway_call(
+        cast(BudgetCall, None),
+        {"messages": []},
+        call_type,
+        catalog_id=None,
+        model_provider="anthropic",
+        model_name="m",
+    )
+    assert endpoints == [endpoint]
 
 
 async def test_gateway_refusal_and_failure_release(
