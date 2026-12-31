@@ -108,7 +108,6 @@ from tracecat.agent.usage.budget import (
     BudgetCall,
     BudgetHold,
     hold_llm_call,
-    requested_max_output,
 )
 from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
@@ -2228,7 +2227,7 @@ class LLMSocketProxy:
                     model_provider=route.model_provider,
                     model_name=route.upstream_model_name or str(request_model),
                     input_bytes=len(body),
-                    max_output_tokens=requested_max_output(data),
+                    request=data,
                 )
             except AgentBudgetError as exc:
                 await self._write_budget_refusal(

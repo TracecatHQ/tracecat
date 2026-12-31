@@ -24,6 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from tenacity import (
     AsyncRetrying,
     retry_if_exception,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
 )
@@ -64,6 +65,8 @@ _EMPTY_MEMORY_SECONDS = 60
 _BYTES_PER_TOKEN = 4
 _UNKNOWN_MAX_OUTPUT_TOKENS = 32_000
 _MAX_OUTPUT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+# The provider bills every generated completion; best_of is at least n.
+_COMPLETION_COUNT_KEYS = ("best_of", "n")
 # Pool exhaustion raises sqlalchemy's TimeoutError, which is no DBAPIError.
 _DB_ERRORS = (SQLAlchemyError, OSError)
 
@@ -165,9 +168,9 @@ class BudgetCall:
         )
 
 
-def requested_max_output(data: Mapping[str, Any] | None) -> int | None:
-    """The output token limit a request body sets, if any."""
-    for key in _MAX_OUTPUT_KEYS:
+def _request_int(data: Mapping[str, Any] | None, keys: tuple[str, ...]) -> int | None:
+    """The first positive integer a request body sets under ``keys``, if any."""
+    for key in keys:
         value = (data or {}).get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
             return value
@@ -179,15 +182,17 @@ def estimate_llm_call(
     *,
     priced: bool,
     input_bytes: int,
-    max_output_tokens: int | None,
+    request: Mapping[str, Any] | None,
 ) -> BudgetEstimate:
     """Estimate a call at the ledger's catalog rates; unpriced calls cost nothing."""
     input_tokens = math.ceil(input_bytes / _BYTES_PER_TOKEN)
     if facts.max_input_tokens is not None:
         input_tokens = min(input_tokens, facts.max_input_tokens)
     output_tokens = (
-        max_output_tokens or facts.max_output_tokens or _UNKNOWN_MAX_OUTPUT_TOKENS
-    )
+        _request_int(request, _MAX_OUTPUT_KEYS)
+        or facts.max_output_tokens
+        or _UNKNOWN_MAX_OUTPUT_TOKENS
+    ) * (_request_int(request, _COMPLETION_COUNT_KEYS) or 1)
     usage = LLMUsage(input_tokens=input_tokens, output_tokens=output_tokens)
     cost = (
         cost_at_catalog_rates(usage, facts.price_rates)
@@ -210,10 +215,6 @@ async def _model_facts(
     return facts
 
 
-def _is_retryable(exc: BaseException) -> bool:
-    return isinstance(exc, OSError) or _is_transient_usage_write_error(exc)
-
-
 async def _tenant_scalar(
     statement: sa.TextClause, call: BudgetCall, **extras: object
 ) -> object:
@@ -224,7 +225,8 @@ async def _tenant_scalar(
     async for attempt in AsyncRetrying(
         stop=stop_after_attempt(_DB_ATTEMPTS),
         wait=wait_exponential(multiplier=0.1, max=1),
-        retry=retry_if_exception(_is_retryable),
+        retry=retry_if_exception_type(OSError)
+        | retry_if_exception(_is_transient_usage_write_error),
         reraise=True,
     ):
         with attempt:
@@ -346,7 +348,7 @@ async def hold_llm_call(
     model_provider: str,
     model_name: str,
     input_bytes: int,
-    max_output_tokens: int | None,
+    request: Mapping[str, Any] | None,
 ) -> BudgetHold | None:
     """Reserve ``call`` and extend its holds while this task runs; None when unbudgeted.
 
@@ -362,7 +364,7 @@ async def hold_llm_call(
         facts,
         priced=catalog_id is not None,
         input_bytes=input_bytes,
-        max_output_tokens=max_output_tokens,
+        request=request,
     )
     if not await reserve_llm_call(call, estimate):
         return None

@@ -1114,8 +1114,8 @@ class TracecatCallbackHandler(CustomLogger):
         call = BudgetCall.for_attribution(
             LLMUsageClaim.model_validate(metadata["usage"]).attribution(
                 session_id=uuid.UUID(metadata["session_id"]),
-                workspace_id=WorkspaceID(metadata["workspace_id"]),
-                organization_id=OrganizationID(metadata["organization_id"]),
+                workspace_id=workspace_id,
+                organization_id=organization_id,
             ),
             credential_id=resolved.key_id,
             call_id=uuid.uuid4(),
@@ -1198,7 +1198,8 @@ class TracecatCallbackHandler(CustomLogger):
                     await settle_gateway_hold(call_id, None)
                 return
         usage = usage_from_chat_completions(usage_object)
-        await settle_gateway_hold(uuid.UUID(raw_call_id), usage)
+        call_id = uuid.UUID(raw_call_id)
+        await settle_gateway_hold(call_id, usage)
         claim = LLMUsageClaim.model_validate(token_metadata["usage"])
         agent_preset = usage_route.get("agent_preset")
         # The token verifier and the pre-call hook stringified these UUIDs.
@@ -1219,7 +1220,7 @@ class TracecatCallbackHandler(CustomLogger):
                 credential_id=uuid.UUID(credential_id) if credential_id else None,
             ),
             usage=usage,
-            call_id=uuid.UUID(raw_call_id),
+            call_id=call_id,
             created_at=datetime.fromisoformat(raw_created_at),
         )
 

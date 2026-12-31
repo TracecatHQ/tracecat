@@ -133,7 +133,9 @@ def _estimate(usd: str, tokens: int = 200) -> BudgetEstimate:
     return BudgetEstimate(usd=Decimal(usd), tokens=tokens)
 
 
-async def _hold(tenant: SeededUsageTenant) -> BudgetHold | None:
+async def _hold(
+    tenant: SeededUsageTenant, request: dict[str, int] | None = None
+) -> BudgetHold | None:
     """Hold a priced call: 400 prompt bytes and 100 output tokens are $0.30 and 200 tokens."""
     return await hold_llm_call(
         _call(tenant),
@@ -141,7 +143,7 @@ async def _hold(tenant: SeededUsageTenant) -> BudgetHold | None:
         model_provider="anthropic",
         model_name=f"claude-priced-{tenant.org_id.hex[:8]}",
         input_bytes=400,
-        max_output_tokens=100,
+        request=request or {"max_tokens": 100},
     )
 
 
@@ -442,6 +444,22 @@ async def test_hold_released_on_end_unless_usage_will_settle_it(
     await _spend(tenant, succeeded.call)
     await drain_usage_pending()
     assert await _reservations(tenant) == []
+
+
+async def test_estimate_holds_every_completion_the_provider_bills(
+    tenant: SeededUsageTenant,
+) -> None:
+    org = await _add_budget(tenant, AgentUsageScope.ORGANIZATION, cap_tokens=10_000)
+    for request in (
+        {"max_tokens": 100, "n": 3},
+        {"max_tokens": 100, "best_of": 3, "n": 1},
+    ):
+        hold = await _hold(tenant, request)
+        assert hold is not None
+        [(usd, tokens)] = (await _balances(tenant)).values()
+        assert (tokens, usd > Decimal("0.30")) == (400, True)
+        await hold.end()
+    assert await _balances(tenant) == {org: (Decimal(0), 0)}
 
 
 async def test_settle_during_cap_edit_neither_misses_nor_double_counts(

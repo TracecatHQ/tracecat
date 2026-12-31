@@ -176,7 +176,7 @@ async def complete_with_target(
                 model_provider=target.model_provider,
                 model_name=target.model_name,
                 input_bytes=len(orjson.dumps(messages)),
-                max_output_tokens=max_tokens,
+                request={"max_tokens": max_tokens},
             )
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:

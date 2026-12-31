@@ -18,7 +18,6 @@ from tracecat.agent.usage.budget import (
     BudgetCall,
     BudgetHold,
     hold_llm_call,
-    requested_max_output,
 )
 from tracecat.agent.usage.types import LLMUsage
 
@@ -46,7 +45,7 @@ async def hold_gateway_call(
             model_provider=model_provider,
             model_name=model_name,
             input_bytes=len(orjson.dumps(prompt, default=str)),
-            max_output_tokens=requested_max_output(data),
+            request=data,
         )
     except AgentBudgetError as exc:
         raise ProxyException(

@@ -13,27 +13,6 @@ class AgentSandboxValidationError(AgentSandboxError):
     """Raised when sandbox input validation fails."""
 
 
-class AgentBudgetError(Exception):
-    """Raised when budgets stop an LLM call; carries its wire error type and status."""
-
-    error_type: ClassVar[str]
-    status_code: ClassVar[int]
-
-
-class AgentBudgetExceededError(AgentBudgetError):
-    """Raised when a hard budget refuses an LLM call: spent, or held by calls in flight."""
-
-    error_type = "budget_exceeded"
-    status_code = 429
-
-
-class AgentBudgetUnavailableError(AgentBudgetError):
-    """Raised when budgets could not be checked before an LLM call; retryable."""
-
-    error_type = "tracecat_llm_budget_unavailable"
-    status_code = 503
-
-
 class AgentSandboxTimeoutError(AgentSandboxError):
     """Raised when agent execution times out."""
 
@@ -58,6 +37,27 @@ class AgentSandboxProcessExitError(AgentSandboxExecutionError):
     def __init__(self, exit_code: int) -> None:
         super().__init__(f"Agent sandbox process exited with code {exit_code}")
         self.exit_code = exit_code
+
+
+class AgentBudgetError(Exception):
+    """Raised when budgets stop an LLM call; carries its wire error type and status."""
+
+    error_type: ClassVar[str]
+    status_code: ClassVar[int]
+
+
+class AgentBudgetExceededError(AgentBudgetError):
+    """Raised when a hard budget refuses an LLM call: spent, or held by calls in flight."""
+
+    error_type = "budget_exceeded"
+    status_code = 429
+
+
+class AgentBudgetUnavailableError(AgentBudgetError):
+    """Raised when budgets could not be checked before an LLM call; retryable."""
+
+    error_type = "tracecat_llm_budget_unavailable"
+    status_code = 503
 
 
 class AgentToolResolutionError(ValueError):
