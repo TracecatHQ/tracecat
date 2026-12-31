@@ -228,7 +228,7 @@ describe("EvalsView", () => {
     expect(widget.getByText("95%")).toBeInTheDocument()
     expect(widget.getByText("+5 pts")).toBeInTheDocument()
     expect(widget.getByText("Precision 86%")).toBeInTheDocument()
-    expect(widget.getByText("1 benign escalated (25%)")).toBeInTheDocument()
+    expect(widget.getByText("1 benign (25%)")).toBeInTheDocument()
   })
 
   it("shows the empty state for escalation recall alone when it has no value", () => {
@@ -388,11 +388,11 @@ describe("eval chart helpers", () => {
   it("leaves out escalation figures that have no value", () => {
     expect(escalationDetail(TOTALS)).toEqual([
       "Precision 86%",
-      "1 benign escalated (25%)",
+      "1 benign (25%)",
     ])
     expect(
       escalationDetail({ ...TOTALS, escalation_precision_bps: null })
-    ).toEqual(["1 benign escalated (25%)"])
+    ).toEqual(["1 benign (25%)"])
     expect(escalationDetail({ ...TOTALS, escalated_benign_bps: null })).toEqual(
       ["Precision 86%"]
     )

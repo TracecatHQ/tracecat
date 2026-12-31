@@ -46,7 +46,10 @@ export interface AddHypothesisDialogProps {
   cards: readonly HypothesisCardRead[]
 }
 
-/** Lets an analyst add a hypothesis to a case. Saving re-runs triage. */
+/**
+ * Lets an analyst add a hypothesis to a case. Saving re-runs triage when the
+ * workspace has a triage agent.
+ */
 export function AddHypothesisDialog({
   open,
   onOpenChange,
@@ -110,7 +113,7 @@ function AddHypothesisForm({
     }
     setError(undefined)
     try {
-      await createHypothesis({
+      const created = await createHypothesis({
         title: trimmedTitle,
         statement: statement.trim(),
         kind,
@@ -121,7 +124,9 @@ function AddHypothesisForm({
       })
       toast({
         title: "Hypothesis added",
-        description: "Triage is re-running with your hypothesis.",
+        description: created.triage_queued
+          ? "Triage is re-running with your hypothesis."
+          : "No triage agent is set, so triage did not run.",
       })
       onDone()
     } catch (submitError) {

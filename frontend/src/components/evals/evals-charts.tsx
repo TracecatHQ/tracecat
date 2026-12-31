@@ -139,7 +139,7 @@ const REVIEWED_DEFINITION =
 export const EVAL_DEFINITIONS = {
   accuracy: `Share of reviewed cases where the agent's verdict matched the final verdict. ${REVIEWED_DEFINITION}`,
   recall: `Share of real attacks the agent caught: reviewed cases where the agent and the final verdict are both true positive, out of reviewed cases whose final verdict is true positive. ${REVIEWED_DEFINITION}`,
-  escalationRecall: `Share of cases finally judged malicious that the engine called true positive or suspicious. ${REVIEWED_DEFINITION}`,
+  escalationRecall: `Share of cases finally judged malicious that the engine called true positive or suspicious. Precision is the share of those calls that were finally judged malicious. Benign is the number and share of finally benign cases the engine escalated. ${REVIEWED_DEFINITION}`,
   verdict:
     "Share of triaged cases where the agent reached a benign or true positive verdict, rather than unknown or suspicious. Bars split each day into verdicts that stood, verdicts an analyst overrode, and cases with no agent verdict.",
   time: "Median time from the start of a case's first triage run to its first score. Later re-runs do not count.",
@@ -222,9 +222,7 @@ function Widget({
             {detail && detail.length > 0 ? (
               <span className="flex min-w-0 flex-col text-[11px] leading-[14px] tabular-nums text-muted-foreground">
                 {detail.map((line) => (
-                  <span key={line} className="truncate" title={line}>
-                    {line}
-                  </span>
+                  <span key={line}>{line}</span>
                 ))}
               </span>
             ) : null}
@@ -357,7 +355,7 @@ export function escalationDetail(
   }
   if (totals.escalated_benign_bps !== null) {
     parts.push(
-      `${totals.escalated_benign.toLocaleString()} benign escalated (${formatBps(totals.escalated_benign_bps, 0)})`
+      `${totals.escalated_benign.toLocaleString()} benign (${formatBps(totals.escalated_benign_bps, 0)})`
     )
   }
   return parts

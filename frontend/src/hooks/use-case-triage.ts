@@ -14,7 +14,7 @@ import {
   caseTriageListCaseTriageEvals,
   caseTriageUpdateCaseTriageSettings,
   type HypothesisCreate,
-  type HypothesisRead,
+  type HypothesisCreateRead,
   type TriageEvalMetricsRead,
   type TriageEvalOutcome,
   type TriageEvalPage,
@@ -113,7 +113,10 @@ export function useCaseTriage({
   return { caseTriage, caseTriageIsLoading, caseTriageError }
 }
 
-/** Adds an analyst hypothesis to a case, which re-runs triage. */
+/**
+ * Adds an analyst hypothesis to a case. The result's `triage_queued` says
+ * whether that queued a triage run.
+ */
 export function useCreateCaseHypothesis({
   workspaceId,
   caseId,
@@ -123,18 +126,20 @@ export function useCreateCaseHypothesis({
 }) {
   const queryClient = useQueryClient()
   const { mutateAsync: createHypothesis, isPending: isCreating } = useMutation<
-    HypothesisRead,
+    HypothesisCreateRead,
     TracecatApiError,
     HypothesisCreate
   >({
     mutationFn: (requestBody) =>
       caseTriageCreateCaseHypothesis({ workspaceId, caseId, requestBody }),
-    onSuccess: async () => {
-      // The run is queued server-side; mark it so polling starts at once.
-      queryClient.setQueryData<CaseTriageRead | null>(
-        caseTriageQueryKey(workspaceId, caseId),
-        (current) => (current ? { ...current, status: "pending" } : current)
-      )
+    onSuccess: async (created) => {
+      if (created.triage_queued) {
+        // The run is queued server-side; mark it so polling starts at once.
+        queryClient.setQueryData<CaseTriageRead | null>(
+          caseTriageQueryKey(workspaceId, caseId),
+          (current) => (current ? { ...current, status: "pending" } : current)
+        )
+      }
       await queryClient.invalidateQueries({
         queryKey: caseTriageQueryKey(workspaceId, caseId),
       })
