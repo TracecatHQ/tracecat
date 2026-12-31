@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -244,6 +244,13 @@ def _record_statements(
 @pytest.fixture(autouse=True)
 async def seed_builtin_platform_registry(session: AsyncSession) -> None:
     """Seed the builtin platform registry unless a test explicitly clears it."""
+    # registry_version_with_manifest commits an org-level builtin repository, which
+    # would hide the platform versions these tests add. Production has no such rows.
+    await session.execute(
+        update(RegistryRepository)
+        .where(RegistryRepository.origin == DEFAULT_REGISTRY_ORIGIN)
+        .values(current_version_id=None)
+    )
     platform_repo = await session.scalar(
         select(PlatformRegistryRepository).where(
             PlatformRegistryRepository.origin == DEFAULT_REGISTRY_ORIGIN,
