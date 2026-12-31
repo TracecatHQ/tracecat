@@ -68,7 +68,11 @@ _MAX_OUTPUT_KEYS = (
     "max_completion_tokens",
     "max_output_tokens",
     "maxOutputTokens",
+    "maxTokens",
+    "num_predict",
 )
+# Keeps limit × count inside Postgres bigint; providers cap far below this.
+_MAX_REQUEST_INT = 2**31 - 1
 # The provider bills every generated completion; best_of is at least n.
 _COMPLETION_COUNT_KEYS = ("best_of", "n", "candidate_count", "candidateCount")
 # Pool exhaustion raises sqlalchemy's TimeoutError, which is no DBAPIError.
@@ -114,22 +118,22 @@ class _Verdict(StrEnum):
 
 
 def _request_int(data: Mapping[str, Any] | None, keys: tuple[str, ...]) -> int | None:
-    """The largest positive number a request body sets under ``keys``, if any.
+    """The largest number a request body sets under ``keys``; None if unset or unbounded.
 
-    Providers differ in which of several keys they honour, so the largest counts.
+    Providers differ in which key they honour; a non-positive one (Ollama's -1) is no limit.
     """
-    values = [(data or {}).get(key) for key in keys]
-    return max(
-        (
-            math.ceil(value)
-            for value in values
-            if isinstance(value, int | float)
-            and not isinstance(value, bool)
-            and (isinstance(value, int) or math.isfinite(value))
-            and value > 0
-        ),
-        default=None,
-    )
+    values = [
+        value
+        for key in keys
+        if isinstance(value := (data or {}).get(key), int | float)
+        and not isinstance(value, bool)
+    ]
+    if not values or any(
+        value <= 0 or not (isinstance(value, int) or math.isfinite(value))
+        for value in values
+    ):
+        return None
+    return min(math.ceil(max(values)), _MAX_REQUEST_INT)
 
 
 def estimate_llm_call(

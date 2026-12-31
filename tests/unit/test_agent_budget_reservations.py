@@ -473,6 +473,27 @@ def test_estimate_prices_each_token_at_its_dearest_rate() -> None:
     assert estimate == BudgetEstimate(usd=Decimal("1.8"), tokens=200)
 
 
+@pytest.mark.parametrize(
+    ("request_body", "output_tokens"),
+    [
+        # Ollama's -1 lifts the limit, so the model's own maximum counts.
+        ({"max_tokens": 1, "num_predict": -1}, 500),
+        ({"max_tokens": float("inf")}, 500),
+        ({"max_tokens": 10**400, "n": 10**400}, (2**31 - 1) ** 2),
+    ],
+)
+def test_estimate_treats_unbounded_or_huge_limits_safely(
+    request_body: dict[str, float], output_tokens: int
+) -> None:
+    estimate = budget_mod.estimate_llm_call(
+        CatalogModelFacts(max_output_tokens=500),
+        priced=False,
+        input_bytes=400,
+        request=request_body,
+    )
+    assert estimate == BudgetEstimate(usd=Decimal(0), tokens=100 + output_tokens)
+
+
 async def test_estimate_holds_every_completion_the_provider_bills(
     tenant: SeededUsageTenant,
 ) -> None:
@@ -484,6 +505,7 @@ async def test_estimate_holds_every_completion_the_provider_bills(
         {"max_tokens": 1, "max_completion_tokens": 100, "candidate_count": 3},
         {"max_completion_tokens": 100.0, "candidateCount": 3},
         {"max_tokens": 1, "maxOutputTokens": 100, "n": 3},
+        {"max_tokens": 1, "maxTokens": 100, "n": 3},
     ):
         hold = await _hold(tenant, request)
         assert hold is not None
