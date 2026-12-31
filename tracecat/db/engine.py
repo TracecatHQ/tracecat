@@ -2,7 +2,7 @@ import base64
 import contextlib
 import json
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextvars import ContextVar
 from typing import Any, Literal, Protocol
 
@@ -22,6 +22,7 @@ from tracecat.db import (
     session_events,  # noqa: F401  # side effect import to register listeners
     soft_delete,  # noqa: F401  # side effect import to register listeners
 )
+from tracecat.db.errors import is_connection_lost
 from tracecat.db.exceptions import (
     AuthPoolExhaustedError,
     DatabasePoolAcquisitionOrderError,
@@ -450,6 +451,39 @@ def reset_async_engine() -> None:
     _async_cancel_engine = None
 
 
+@contextlib.asynccontextmanager
+async def _open_session_with_rls_retry(
+    bind: AsyncEngine,
+    setup: Callable[[AsyncSession], Awaitable[None]],
+    *,
+    session_kind: str,
+) -> AsyncGenerator[AsyncSession, None]:
+    """Open a session and run its initial RLS setup, retrying once if the connection died.
+
+    Only setup before ``yield`` is retried: nothing has been written yet, so a
+    fresh connection cannot duplicate work. The ``yield`` stays outside the
+    ``try`` block so caller exceptions thrown into the generator never retry.
+    """
+    for attempt in range(2):
+        async with AsyncSession(bind, expire_on_commit=False) as session:
+            try:
+                await setup(session)
+            except Exception as exc:
+                if not is_connection_lost(exc):
+                    raise
+                await session.invalidate()
+                if attempt > 0:
+                    raise
+                logger.warning(
+                    "Database connection lost during session RLS setup; retrying once",
+                    session_kind=session_kind,
+                    error_type=type(exc).__name__,
+                )
+                continue
+            yield session
+            return
+
+
 async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     """Get an async SQLAlchemy database session with RLS context.
 
@@ -459,8 +493,11 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     - enforce: role-derived context with deny-default fallback
     """
     _assert_main_pool_checkout_allowed()
-    async with AsyncSession(get_async_engine(), expire_on_commit=False) as session:
-        await _initialize_session_rls_context(session)
+    async with _open_session_with_rls_retry(
+        get_async_engine(),
+        _initialize_session_rls_context,
+        session_kind="request",
+    ) as session:
         yield session
 
 
@@ -476,7 +513,8 @@ async def get_async_session_bypass_rls() -> AsyncGenerator[AsyncSession, None]:
     with proper role context for most operations.
     """
     _assert_main_pool_checkout_allowed()
-    async with AsyncSession(get_async_engine(), expire_on_commit=False) as session:
+
+    async def _setup(session: AsyncSession) -> None:
         await set_rls_context(
             session,
             org_id=None,
@@ -484,6 +522,12 @@ async def get_async_session_bypass_rls() -> AsyncGenerator[AsyncSession, None]:
             user_id=None,
             bypass=True,
         )
+
+    async with _open_session_with_rls_retry(
+        get_async_engine(),
+        _setup,
+        session_kind="bypass",
+    ) as session:
         yield session
 
 
@@ -498,21 +542,30 @@ async def get_async_session_auth() -> AsyncGenerator[AuthSession, None]:
             "Cannot acquire a nested auth-pool session"
         )
 
-    async with AsyncSession(get_async_auth_engine(), expire_on_commit=False) as session:
+    async def _setup(session: AsyncSession) -> None:
         token = _ctx_auth_pool_session.set(session)
         try:
-            try:
-                await set_rls_context(
-                    session,
-                    org_id=None,
-                    workspace_id=None,
-                    user_id=None,
-                    bypass=True,
-                )
-            except SQLAlchemyTimeoutError as exc:
-                raise AuthPoolExhaustedError(
-                    "Authentication database pool checkout timed out"
-                ) from exc
+            await set_rls_context(
+                session,
+                org_id=None,
+                workspace_id=None,
+                user_id=None,
+                bypass=True,
+            )
+        except SQLAlchemyTimeoutError as exc:
+            raise AuthPoolExhaustedError(
+                "Authentication database pool checkout timed out"
+            ) from exc
+        finally:
+            _ctx_auth_pool_session.reset(token)
+
+    async with _open_session_with_rls_retry(
+        get_async_auth_engine(),
+        _setup,
+        session_kind="auth",
+    ) as session:
+        token = _ctx_auth_pool_session.set(session)
+        try:
             yield AuthSession(session)
         finally:
             _ctx_auth_pool_session.reset(token)
@@ -582,18 +635,26 @@ async def get_async_session_tenant_context_manager(
             "A tenant session needs exactly one of an organization or workspace ID"
         )
     _assert_main_pool_checkout_allowed()
-    async with AsyncSession(get_async_engine(), expire_on_commit=False) as session:
+
+    async def _setup(session: AsyncSession) -> None:
         if config.TRACECAT__RLS_MODE != config.RLSMode.ENFORCE:
             await _initialize_session_rls_context(session)
-        else:
-            if workspace_id is not None:
-                await set_rls_context(session, org_id=None, workspace_id=workspace_id)
-                organization_id = await session.scalar(
-                    _WORKSPACE_ORGANIZATION_SQL, {"workspace_id": workspace_id}
-                )
-            await set_rls_context(
-                session, org_id=organization_id, workspace_id=workspace_id
+            return
+        resolved_org_id = organization_id
+        if workspace_id is not None:
+            await set_rls_context(session, org_id=None, workspace_id=workspace_id)
+            resolved_org_id = await session.scalar(
+                _WORKSPACE_ORGANIZATION_SQL, {"workspace_id": workspace_id}
             )
+        await set_rls_context(
+            session, org_id=resolved_org_id, workspace_id=workspace_id
+        )
+
+    async with _open_session_with_rls_retry(
+        get_async_engine(),
+        _setup,
+        session_kind="tenant",
+    ) as session:
         yield session
 
 
