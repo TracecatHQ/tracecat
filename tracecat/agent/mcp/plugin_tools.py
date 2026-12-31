@@ -45,6 +45,8 @@ class PluginInternalTool:
     """Default approval policy; an agent's explicit `tool_approvals` rule wins."""
     title: str
     """Display name in the agent builder."""
+    always_load: bool = False
+    """List the tool's schema up front even when tool search defers the rest."""
 
     @property
     def name(self) -> str:
@@ -250,10 +252,6 @@ def plugin_internal_tool_handler(name: str) -> InternalToolHandler | None:
     if (tool := plugin_internal_tools().get(name)) is None:
         return None
     return tool.handler
-
-
-def plugin_internal_tool_definitions() -> dict[str, MCPToolDefinition]:
-    return {name: tool.definition for name, tool in plugin_internal_tools().items()}
 
 
 _PEER_TOOL_TITLES = {

@@ -57,8 +57,8 @@ from tracecat.agent.mcp.metadata import (
     extract_proxy_tool_call_id,
 )
 from tracecat.agent.mcp.plugin_tools import (
-    plugin_internal_tool_definitions,
     plugin_internal_tool_handler,
+    plugin_internal_tools,
 )
 from tracecat.agent.mcp.stdio_runner import (
     StdioMCPCallUnsupportedError,
@@ -1044,19 +1044,22 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
             )
             registry_tool_count += 1
 
+    plugin_tools = plugin_internal_tools()
     internal_definitions = {
         **get_builder_internal_tool_definitions(),
-        **plugin_internal_tool_definitions(),
+        **{name: tool.definition for name, tool in plugin_tools.items()},
     }
     internal_tool_names = _internal_tool_names(claims)
     for tool_name in internal_tool_names:
         if definition := internal_definitions.get(tool_name):
+            plugin_tool = plugin_tools.get(tool_name)
             tools.append(
                 _build_scoped_tool(
                     tool_name=action_name_to_mcp_tool_name(tool_name),
                     description=definition.description,
                     parameters_json_schema=definition.parameters_json_schema,
-                    always_load=canonical_mcp_tool_name(tool_name) in always_load_set,
+                    always_load=canonical_mcp_tool_name(tool_name) in always_load_set
+                    or (plugin_tool is not None and plugin_tool.always_load),
                     claims=claims,
                 )
             )

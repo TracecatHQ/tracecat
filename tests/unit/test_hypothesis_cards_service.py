@@ -1,7 +1,9 @@
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
@@ -15,7 +17,10 @@ from tracecat.exceptions import (
 from tracecat.feature_flags.enums import FeatureFlag
 from tracecat.pagination import PageParams
 from tracecat.triage.cards import service as cards_service_module
-from tracecat.triage.cards.service import HypothesisCardService
+from tracecat.triage.cards.service import (
+    HypothesisCardService,
+    card_search_words,
+)
 from tracecat.triage.enums import (
     EvidenceLevel,
     HypothesisCardSource,
@@ -314,3 +319,86 @@ async def test_delete_custom_card(service: HypothesisCardService) -> None:
         await service.get_card(card.id)
     with pytest.raises(TracecatNotFoundError):
         await service.delete_card(card.id)
+
+
+_BUILTIN_CARDS_DIR = (
+    Path(__file__).resolve().parents[2] / "content" / "builtin" / "hypothesis_cards"
+)
+# Queries a triage agent sent in a live run, with a card each should surface.
+_AGENT_QUERIES: tuple[tuple[str, str], ...] = (
+    ("port scan", "tc_t1590_proxy_pua_advanced_ip_scanner"),
+    ("C2 beacon periodic", "tc_t1071_net_dns_mal_cobaltstrike"),
+    ("data exfiltration large upload", "tc_t1567_proc_creation_win_pua_rclone"),
+    ("nmap network service discovery", "tc_t1046_proc_creation_win_pua_nmap_zenmap"),
+    ("vulnerability scanner authorised", "tc_benign_approved_vulnerability_scanner"),
+)
+
+
+async def _install_builtin_cards(session: AsyncSession, role: Role) -> int:
+    documents = [
+        yaml.safe_load(path.read_text())
+        for path in sorted(_BUILTIN_CARDS_DIR.glob("*.yml"))
+    ]
+    session.add_all(
+        HypothesisCard(
+            workspace_id=role.workspace_id,
+            slug=document["slug"],
+            title=document["title"],
+            description=document.get("description") or "",
+            kind=document["kind"],
+            mitre_tactic=document.get("mitre_tactic"),
+            mitre_technique=document.get("mitre_technique"),
+            level=document["level"],
+            source=HypothesisCardSource.BUILTIN.value,
+        )
+        for document in documents
+    )
+    await session.commit()
+    return len(documents)
+
+
+async def test_agent_search_matches_any_word_and_ranks(
+    service: HypothesisCardService, session: AsyncSession, svc_role: Role
+) -> None:
+    assert await _install_builtin_cards(session, svc_role) > 60
+
+    for query, expected in _AGENT_QUERIES:
+        # The listing search needs every word verbatim, so it finds nothing.
+        listed = await service.list_cards(page=PageParams(limit=25), search=query)
+        assert listed.items == [], query
+
+        found = [card.slug for card in await service.search_cards(query=query)]
+        assert found, query
+        assert any(slug.startswith(expected) for slug in found[:5]), (query, found)
+
+    # More matching words rank higher; a word inside "IP/Port" is found.
+    ranked = await service.search_cards(query="port scanner")
+    assert ranked[0].slug.startswith("tc_t1590_")
+    # A partial word matches, and only enabled cards come back.
+    beacons = await service.search_cards(query="beacon")
+    assert [card.title for card in beacons] == ["Cobalt Strike DNS Beaconing"]
+    await service.update_card(beacons[0].id, HypothesisCardUpdate(enabled=False))
+    assert await service.search_cards(query="beacon") == []
+    # The MITRE filters narrow a word search.
+    discovery = await service.search_cards(
+        query="scan", mitre_tactic=MitreTactic.RECONNAISSANCE
+    )
+    assert discovery and all(
+        card.mitre_tactic == MitreTactic.RECONNAISSANCE for card in discovery
+    )
+    assert await service.search_cards(query="zzzqqq") == []
+    # Query syntax and filler words are data, not operators.
+    by_slug = await service.search_cards()
+    assert await service.search_cards(query="the & | ! :* ( of") == by_slug
+    assert len(await service.search_cards(limit=7)) == 7
+
+
+def test_card_search_words_are_plain_and_capped() -> None:
+    assert card_search_words("C2 beacon, the PERIODIC beacon!") == [
+        "c2",
+        "beacon",
+        "periodic",
+    ]
+    assert card_search_words("a:* | b' -- x") == []
+    assert len(card_search_words(" ".join(f"word{i}" for i in range(40)))) == 12
+    assert card_search_words(None) == []

@@ -63,6 +63,7 @@ class UntrustedTag(StrEnum):
     QUERY_RESULT = "query_result"
     PAST_HYPOTHESES = "past_hypotheses"
     KNOWN_HYPOTHESES = "known_hypotheses"
+    TELEMETRY_SCHEMA = "telemetry_schema"
 
 
 class InjectionSignal(StrEnum):

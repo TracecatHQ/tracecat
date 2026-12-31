@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Sequence
 
@@ -30,7 +31,7 @@ from tracecat.triage.enums import (
     HypothesisCardSource,
     MitreTactic,
 )
-from tracecat.triage.mitre import validate_mitre
+from tracecat.triage.mitre import get_mitre_catalog, validate_mitre
 from tracecat.triage.schemas import (
     HypothesisCardCreate,
     HypothesisCardPage,
@@ -44,6 +45,45 @@ BUILTIN_CARD_EDITABLE_FIELDS = frozenset({"enabled"})
 ``level`` may also change, but only to or from ``decisive``: a person decides
 which cards are decisive, and the content pack owns the other levels.
 """
+
+MAX_CARD_SEARCH_WORDS = 12
+MAX_CARD_SEARCH_RESULTS = 25
+_SEARCH_WORD_RE = re.compile(r"[^\W_]+")
+_SEARCH_STOPWORDS = frozenset(
+    {"a", "an", "and", "by", "for", "from", "in", "of", "on", "or", "the", "to"}
+    | {"via", "with"}
+)
+_TACTIC_ALIASES: dict[str, MitreTactic] = {
+    "c2": MitreTactic.COMMAND_AND_CONTROL,
+    "cnc": MitreTactic.COMMAND_AND_CONTROL,
+}
+_MIN_TECHNIQUE_NAME_WORD_CHARS = 4
+
+
+def card_search_words(query: str | None) -> list[str]:
+    """The distinct words of a card search, lowercased, without filler words.
+
+    Only letters and digits survive, so a word is safe inside a ``tsquery``.
+    """
+    if not query:
+        return []
+    words = dict.fromkeys(_SEARCH_WORD_RE.findall(query.lower()))
+    kept = [w for w in words if len(w) > 1 and w not in _SEARCH_STOPWORDS]
+    return kept[:MAX_CARD_SEARCH_WORDS]
+
+
+def _techniques_named(word: str) -> list[str]:
+    """IDs of the MITRE techniques whose name has a word starting with ``word``."""
+    if len(word) < _MIN_TECHNIQUE_NAME_WORD_CHARS:
+        return []
+    return [
+        technique.id
+        for technique in get_mitre_catalog().techniques.values()
+        if any(
+            part.startswith(word)
+            for part in _SEARCH_WORD_RE.findall(technique.name.lower())
+        )
+    ]
 
 
 class HypothesisCardService(BaseWorkspaceService):
@@ -105,6 +145,73 @@ class HypothesisCardService(BaseWorkspaceService):
             prev_cursor=rows.prev_cursor,
             total=total or 0,
         )
+
+    async def search_cards(
+        self,
+        *,
+        query: str | None = None,
+        mitre_tactic: MitreTactic | None = None,
+        mitre_technique: str | None = None,
+        limit: int = 10,
+    ) -> list[HypothesisCardRead]:
+        """Find enabled cards for the triage agent, best match first.
+
+        A card matches when any word of ``query`` starts a word of its title,
+        description, slug or MITRE tactic, or of its technique's name. Cards
+        matching more of the words come first. Unlike ``list_cards``, the text
+        is split on every punctuation mark, so "port" finds "IP/Port Scanner"
+        and "net" finds "Net.EXE". ``mitre_tactic`` and ``mitre_technique``
+        narrow the result. Without usable words the cards come back by slug.
+        """
+        statement = select(HypothesisCard).where(
+            HypothesisCard.workspace_id == self.workspace_id,
+            HypothesisCard.enabled.is_(True),
+        )
+        if mitre_tactic is not None:
+            statement = statement.where(
+                HypothesisCard.mitre_tactic == mitre_tactic.value
+            )
+        if mitre_technique is not None:
+            statement = statement.where(
+                HypothesisCard.mitre_technique == mitre_technique
+            )
+        order_by: list[sa.ColumnElement[object]] = []
+        if words := card_search_words(query):
+            config = sa.literal_column("'pg_catalog.simple'::regconfig")
+            text = sa.func.concat_ws(
+                " ",
+                HypothesisCard.title,
+                HypothesisCard.description,
+                HypothesisCard.slug,
+                HypothesisCard.mitre_tactic,
+            )
+            document = sa.func.to_tsvector(
+                config, sa.func.regexp_replace(text, "[^[:alnum:]]+", " ", "g")
+            )
+            hits: list[sa.ColumnElement[bool]] = []
+            for word in words:
+                hit = document.op("@@")(sa.func.to_tsquery(config, f"{word}:*"))
+                if techniques := _techniques_named(word):
+                    hit = sa.or_(hit, HypothesisCard.mitre_technique.in_(techniques))
+                if tactic := _TACTIC_ALIASES.get(word):
+                    hit = sa.or_(hit, HypothesisCard.mitre_tactic == tactic.value)
+                hits.append(hit)
+            words_matched = sa.func.coalesce(
+                sum((sa.case((hit, 1), else_=0) for hit in hits), sa.literal(0)), 0
+            )
+            any_word = sa.func.to_tsquery(
+                config, " | ".join(f"{word}:*" for word in words)
+            )
+            statement = statement.where(sa.or_(*hits))
+            order_by = [
+                words_matched.desc(),
+                sa.func.ts_rank(document, any_word).desc(),
+            ]
+        statement = statement.order_by(
+            *order_by, HypothesisCard.slug.asc(), HypothesisCard.id.asc()
+        ).limit(max(1, min(limit, MAX_CARD_SEARCH_RESULTS)))
+        cards = (await self.session.scalars(statement)).all()
+        return [HypothesisCardRead.model_validate(card) for card in cards]
 
     async def get_card(self, identifier: uuid.UUID | str) -> HypothesisCard:
         """Get a card by ID or slug.
