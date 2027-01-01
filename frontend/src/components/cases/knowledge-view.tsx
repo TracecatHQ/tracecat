@@ -10,6 +10,7 @@ import {
 import { useSearchParams } from "next/navigation"
 import { type ReactNode, useEffect, useState } from "react"
 import type {
+  KnowledgeEntity,
   KnowledgeEntryRead,
   KnowledgeKind,
   KnowledgeSignal,
@@ -70,6 +71,8 @@ import {
 } from "@/hooks/use-knowledge"
 import { getApiErrorDetail } from "@/lib/errors"
 import {
+  describeEntities,
+  KNOWLEDGE_ENTITY_TYPES,
   KNOWLEDGE_KIND_LABELS,
   KNOWLEDGE_SIGNAL_LABELS,
   KNOWLEDGE_SOURCE_LABELS,
@@ -462,6 +465,24 @@ export function KnowledgeView() {
   )
 }
 
+/** The type of the first entity and how many more there are. */
+function EntitiesLabel({ entities }: { entities: readonly KnowledgeEntity[] }) {
+  const [first, ...rest] = entities
+  if (!first) {
+    return EMPTY_VALUE
+  }
+  return (
+    <span className="flex items-center gap-1">
+      {KNOWLEDGE_ENTITY_TYPES[first.type].label}
+      {rest.length > 0 ? (
+        <span className="text-[11px] tabular-nums text-muted-foreground">
+          +{rest.length}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
 /** Props for a {@link KnowledgeEntryRow}. */
 interface KnowledgeEntryRowProps {
   entry: KnowledgeEntryRead
@@ -534,10 +555,10 @@ function KnowledgeEntryRow({
           )}
         </TableCell>
         <TableCell
-          className={cn(cellClass, "tabular-nums")}
-          title={entities.map((entity) => entity.value).join(", ") || undefined}
+          className={cellClass}
+          title={describeEntities(entities) || undefined}
         >
-          {entities.length > 0 ? entities.length : EMPTY_VALUE}
+          <EntitiesLabel entities={entities} />
         </TableCell>
         <TableCell className={cellClass}>
           {KNOWLEDGE_SOURCE_LABELS[entry.source]}

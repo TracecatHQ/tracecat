@@ -202,9 +202,6 @@ function KnowledgeEntryForm({
   const [slugEdited, setSlugEdited] = useState(false)
   const [iconOpen, setIconOpen] = useState(false)
   const [errors, setErrors] = useState<KnowledgeSaveErrors>(NO_ERRORS)
-  const [entityErrors, setEntityErrors] = useState<
-    Partial<Record<string, string>>
-  >({})
   const [warnings, setWarnings] = useState<readonly string[]>([])
   const isPending = isCreating || isUpdating
   const {
@@ -219,7 +216,6 @@ function KnowledgeEntryForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setEntityErrors({})
     setWarnings([])
     const title = draft.title.trim()
     const slug = draft.slug.trim()
@@ -237,6 +233,10 @@ function KnowledgeEntryForm({
       return
     }
     setErrors(NO_ERRORS)
+    setDraft((current) => ({
+      ...current,
+      entities: current.entities.map((row) => ({ ...row, error: undefined })),
+    }))
     const rows = draft.entities.filter((row) => row.value.trim() !== "")
     const savedValidUntil = entry?.valid_until ?? null
     const fields = {
@@ -282,11 +282,16 @@ function KnowledgeEntryForm({
     } catch (error) {
       const next = knowledgeSaveErrors(error)
       setErrors(next)
-      setEntityErrors(
-        Object.fromEntries(
-          rows.map((row, index) => [row.key, next.entities[index]])
-        )
+      const refused = new Map(
+        rows.map((row, index) => [row.key, next.entities[index]])
       )
+      setDraft((current) => ({
+        ...current,
+        entities: current.entities.map((row) => ({
+          ...row,
+          error: refused.get(row.key),
+        })),
+      }))
     }
   }
 
@@ -425,13 +430,12 @@ function KnowledgeEntryForm({
           </div>
           <FormField
             label="Entities"
-            hint="Matched exactly, except IP ranges and *. wildcards."
+            hint="Exact match, except subnets and * wildcards in names and cloud resources."
             error={fieldErrors.entities}
           >
             <KnowledgeEntityRows
               rows={draft.entities}
               onRowsChange={(rows) => set("entities", rows)}
-              errors={entityErrors}
             />
           </FormField>
           <FormField
@@ -553,7 +557,11 @@ function KnowledgeEntryForm({
           </FormField>
         </form>
       </DialogBody>
-      <SaveNotice errors={errors} warnings={warnings} />
+      <SaveNotice
+        errors={errors}
+        hasEntityErrors={draft.entities.some((row) => row.error)}
+        warnings={warnings}
+      />
       <DialogFooter>
         {warnings.length > 0 ? (
           <Button type="button" size="sm" variant="outline" onClick={onDone}>
@@ -579,14 +587,15 @@ function KnowledgeEntryForm({
  */
 function SaveNotice({
   errors,
+  hasEntityErrors,
   warnings,
 }: {
   errors: KnowledgeSaveErrors
+  hasEntityErrors: boolean
   warnings: readonly string[]
 }) {
   const hasFieldErrors =
-    Object.keys(errors.fields).length > 0 ||
-    Object.keys(errors.entities).length > 0
+    Object.keys(errors.fields).length > 0 || hasEntityErrors
   const message =
     errors.form ?? (hasFieldErrors ? "Fix the marked fields to save." : null)
   if (warnings.length > 0) {

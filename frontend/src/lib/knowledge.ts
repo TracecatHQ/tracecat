@@ -1,5 +1,6 @@
 import { endOfDay, format, isValid, parse } from "date-fns"
 import type {
+  KnowledgeEntity,
   KnowledgeEntityType,
   KnowledgeKind,
   KnowledgeLevel,
@@ -42,30 +43,155 @@ export const KNOWLEDGE_LEVEL_LABELS: Record<KnowledgeLevel, string> = {
   critical: "Critical",
 }
 
-/** Display labels for the types of value an entry can match on. */
-export const KNOWLEDGE_ENTITY_TYPE_LABELS: Record<KnowledgeEntityType, string> =
-  {
-    hostname: "Hostname",
-    ip_address: "IP address",
-    subnet: "Subnet",
-    mac_address: "MAC address",
-    user_name: "User name",
-    email_address: "Email address",
-    url_string: "URL",
-    file_name: "File name",
-    hash: "Hash",
-    process_name: "Process name",
-    command_line: "Command line",
-    resource_uid: "Cloud resource",
-    account_uid: "Cloud account",
-    group_name: "Group",
-    http_user_agent: "User agent",
-    registry_key_path: "Registry key",
-    fingerprint: "Fingerprint",
-    message_uid: "Email message ID",
-    domain: "Domain",
-    other: "Other",
+/** The sections of the entity type picker, in order. */
+export const KNOWLEDGE_ENTITY_GROUPS = [
+  "Endpoint",
+  "Network",
+  "Identity",
+  "Cloud",
+  "Email",
+  "Other",
+] as const
+
+/** How a type of value an entry can match on is shown. */
+export interface KnowledgeEntityTypeInfo {
+  label: string
+  /** What the type covers, added to the label in the picker. */
+  detail?: string
+  group: (typeof KNOWLEDGE_ENTITY_GROUPS)[number]
+  /** A value the API accepts for the type. */
+  placeholder: string
+}
+
+/** The types of value an entry can match on, in picker order. */
+export const KNOWLEDGE_ENTITY_TYPES: Record<
+  KnowledgeEntityType,
+  KnowledgeEntityTypeInfo
+> = {
+  hostname: {
+    label: "Hostname",
+    group: "Endpoint",
+    placeholder: "web-01.corp.example",
+  },
+  process_name: {
+    label: "Process name",
+    group: "Endpoint",
+    placeholder: "backup-agent.exe",
+  },
+  command_line: {
+    label: "Command line",
+    group: "Endpoint",
+    placeholder: "powershell.exe -File backup.ps1",
+  },
+  file_name: {
+    label: "File name",
+    group: "Endpoint",
+    placeholder: "backup.ps1",
+  },
+  hash: {
+    label: "Hash",
+    detail: "MD5 / SHA-1 / SHA-256",
+    group: "Endpoint",
+    placeholder: "d41d8cd98f00b204e9800998ecf8427e",
+  },
+  registry_key_path: {
+    label: "Registry key",
+    group: "Endpoint",
+    placeholder: "HKLM\\Software\\Example\\Run",
+  },
+  ip_address: {
+    label: "IP address",
+    group: "Network",
+    placeholder: "203.0.113.10",
+  },
+  subnet: {
+    label: "Subnet",
+    detail: "CIDR",
+    group: "Network",
+    placeholder: "203.0.113.0/24",
+  },
+  domain: {
+    label: "Domain",
+    group: "Network",
+    placeholder: "*.example.com",
+  },
+  url_string: {
+    label: "URL",
+    group: "Network",
+    placeholder: "https://example.com/health",
+  },
+  mac_address: {
+    label: "MAC address",
+    group: "Network",
+    placeholder: "00:00:5e:00:53:af",
+  },
+  http_user_agent: {
+    label: "User agent",
+    group: "Network",
+    placeholder: "curl/8.5.0",
+  },
+  fingerprint: {
+    label: "Fingerprint",
+    detail: "JA3 / JA4 / certificate",
+    group: "Network",
+    placeholder: "t13d1516h2_8daaf6152771_b186095e22b6",
+  },
+  user_name: {
+    label: "Username",
+    group: "Identity",
+    placeholder: "svc-backup",
+  },
+  group_name: {
+    label: "Group",
+    group: "Identity",
+    placeholder: "Domain Admins",
+  },
+  resource_uid: {
+    label: "Cloud resource",
+    detail: "ARN / Azure / GCP",
+    group: "Cloud",
+    placeholder: "arn:aws:iam::123456789012:role/ci-*",
+  },
+  account_uid: {
+    label: "Cloud account",
+    detail: "AWS / Azure / GCP",
+    group: "Cloud",
+    placeholder: "123456789012",
+  },
+  email_address: {
+    label: "Email address",
+    group: "Email",
+    placeholder: "alerts@example.com",
+  },
+  message_uid: {
+    label: "Message ID",
+    group: "Email",
+    placeholder: "<20260101.1234@mail.example.com>",
+  },
+  other: {
+    label: "Other",
+    group: "Other",
+    placeholder: "Any exact value",
+  },
+}
+
+/** An entry's entities as one line of text each, such as `Subnet: 10.0.0.0/24`. */
+export function describeEntities(entities: readonly KnowledgeEntity[]): string {
+  return entities
+    .map(({ type, value }) => `${KNOWLEDGE_ENTITY_TYPES[type].label}: ${value}`)
+    .join("\n")
+}
+
+/** An entry's values by type, in the order the types first appear. */
+export function entitiesByType(
+  entities: readonly KnowledgeEntity[]
+): [KnowledgeEntityType, string[]][] {
+  const byType = new Map<KnowledgeEntityType, string[]>()
+  for (const { type, value } of entities) {
+    byType.set(type, [...(byType.get(type) ?? []), value])
   }
+  return [...byType]
+}
 
 /** The tool triage searches knowledge with. */
 export const SEARCH_KNOWLEDGE_TOOL = "internal.triage.search_knowledge"

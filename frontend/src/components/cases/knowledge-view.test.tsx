@@ -200,6 +200,31 @@ describe("KnowledgeView", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("names the types of an entry's entities in the list and the drawer", async () => {
+    const several = entry({
+      entities: [
+        { type: "account_uid", value: "123456789012" },
+        { type: "user_name", value: "svc-ci" },
+        { type: "account_uid", value: "ci-sandbox-01" },
+      ],
+    })
+    jest.mocked(useKnowledgeEntries).mockReturnValue({
+      entriesPage: { items: [several], total: 1 },
+      entriesIsLoading: false,
+      entriesError: null,
+    })
+    render(<KnowledgeView />)
+
+    expect(
+      within(row("Authorized edge scanner")).getByText("Cloud account")
+    ).toHaveTextContent("Cloud account+2")
+    await userEvent.click(row("Authorized edge scanner"))
+    const drawer = within(await screen.findByRole("dialog"))
+    expect(drawer.getAllByText("Cloud account")).toHaveLength(1)
+    expect(drawer.getByText("ci-sandbox-01")).toBeInTheDocument()
+    expect(drawer.getByText("Username")).toBeInTheDocument()
+  })
+
   it("shows when an entry applies and the cases that used it", async () => {
     render(<KnowledgeView />)
 
@@ -302,6 +327,47 @@ describe("KnowledgeEntryDialog", () => {
       "false"
     )
     expect(onOpenChange).not.toHaveBeenCalled()
+
+    await userEvent.type(screen.getByLabelText("Entity 2 value"), "{Backspace}")
+    expect(message).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Fix the marked fields to save.")
+    ).not.toBeInTheDocument()
+  })
+
+  it("groups the entity types and shows an example of the chosen one", async () => {
+    createEntry.mockResolvedValue(CUSTOM)
+    render(<KnowledgeEntryDialog open onOpenChange={jest.fn()} />)
+    await userEvent.type(screen.getByLabelText("Title"), "CI roles")
+    await userEvent.click(screen.getByRole("button", { name: "Add entity" }))
+
+    screen.getByLabelText("Entity 1 type").focus()
+    await userEvent.keyboard("{Enter}")
+    expect(
+      screen
+        .getAllByRole("group")
+        .map((group) => group.firstElementChild?.textContent)
+    ).toEqual(["Endpoint", "Network", "Identity", "Cloud", "Email", "Other"])
+    expect(
+      within(screen.getByRole("group", { name: "Cloud" })).getByRole("option", {
+        name: "Cloud resource (ARN / Azure / GCP)",
+      })
+    ).toBeInTheDocument()
+    await userEvent.keyboard("Cloud resource{Enter}")
+
+    expect(screen.getByLabelText("Entity 1 type")).toHaveTextContent(
+      /^Cloud resource$/
+    )
+    const role = "arn:aws:iam::123456789012:role/ci-*"
+    const value = screen.getByLabelText("Entity 1 value")
+    expect(value).toHaveAttribute("placeholder", role)
+    await userEvent.type(value, role)
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+    expect(createEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entities: [{ type: "resource_uid", value: role }],
+      })
+    )
   })
 
   it("keeps the dialog open on an injection warning and then edits the saved entry", async () => {

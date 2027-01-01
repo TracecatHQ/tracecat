@@ -7,35 +7,17 @@ import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { KNOWLEDGE_ENTITY_TYPE_LABELS } from "@/lib/knowledge"
+import {
+  KNOWLEDGE_ENTITY_GROUPS,
+  KNOWLEDGE_ENTITY_TYPES,
+} from "@/lib/knowledge"
 import { isKeyOf } from "@/lib/triage"
-
-const PLACEHOLDERS: Record<KnowledgeEntityType, string> = {
-  hostname: "web-01.corp.example",
-  ip_address: "203.0.113.10",
-  subnet: "203.0.113.0/24",
-  mac_address: "00:00:5e:00:53:af",
-  user_name: "svc-backup",
-  email_address: "ops@example.com",
-  url_string: "https://example.com/health",
-  file_name: "backup.ps1",
-  hash: "SHA-256, SHA-1 or MD5",
-  process_name: "veeam.exe",
-  command_line: "backup.ps1 -Full",
-  resource_uid: "arn:aws:iam::123456789012:role/ci-*",
-  account_uid: "123456789012",
-  group_name: "Domain Admins",
-  http_user_agent: "curl/8.5.0",
-  registry_key_path: "HKLM\\Software\\Example\\Run",
-  fingerprint: "JA3 or JA4",
-  message_uid: "id@mail.example.com",
-  domain: "*.example.com",
-  other: "Exact value",
-}
 
 /** One entity being edited. */
 export interface EntityDraft {
@@ -43,6 +25,8 @@ export interface EntityDraft {
   key: string
   type: KnowledgeEntityType
   value: string
+  /** Why the API refused the row, until it is edited. */
+  error?: string
 }
 
 /** Start an empty entity row. */
@@ -54,25 +38,28 @@ export function newEntityDraft(): EntityDraft {
 export interface KnowledgeEntityRowsProps {
   rows: EntityDraft[]
   onRowsChange: (rows: EntityDraft[]) => void
-  /** Why the API refused a row, by row key. */
-  errors: Partial<Record<string, string>>
 }
 
 /** The typed values an entry matches on, one per row. */
 export function KnowledgeEntityRows({
   rows,
   onRowsChange,
-  errors,
 }: KnowledgeEntityRowsProps) {
-  function change(key: string, patch: Partial<EntityDraft>) {
+  function change(
+    key: string,
+    patch: Pick<Partial<EntityDraft>, "type" | "value">
+  ) {
     onRowsChange(
-      rows.map((row) => (row.key === key ? { ...row, ...patch } : row))
+      rows.map((row) =>
+        row.key === key ? { ...row, ...patch, error: undefined } : row
+      )
     )
   }
   return (
     <div className="flex flex-col gap-1.5">
       {rows.map((row, index) => {
-        const error = errors[row.key]
+        const { error } = row
+        const type = KNOWLEDGE_ENTITY_TYPES[row.type]
         const errorId = `entity-${row.key}-error`
         return (
           <div key={row.key} className="flex flex-col gap-1">
@@ -80,25 +67,32 @@ export function KnowledgeEntityRows({
               <Select
                 value={row.type}
                 onValueChange={(value) => {
-                  if (isKeyOf(KNOWLEDGE_ENTITY_TYPE_LABELS, value)) {
+                  if (isKeyOf(KNOWLEDGE_ENTITY_TYPES, value)) {
                     change(row.key, { type: value })
                   }
                 }}
               >
                 <SelectTrigger
                   aria-label={`Entity ${index + 1} type`}
-                  className="h-8 w-32 shrink-0 text-xs"
+                  className="h-8 w-36 shrink-0 text-xs"
                 >
-                  <SelectValue />
+                  <SelectValue>{type.label}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {Object.entries(KNOWLEDGE_ENTITY_TYPE_LABELS).map(
-                    ([type, label]) => (
-                      <SelectItem key={type} value={type}>
-                        {label}
-                      </SelectItem>
-                    )
-                  )}
+                  {KNOWLEDGE_ENTITY_GROUPS.map((group) => (
+                    <SelectGroup key={group}>
+                      <SelectLabel className="font-normal text-muted-foreground">
+                        {group}
+                      </SelectLabel>
+                      {Object.entries(KNOWLEDGE_ENTITY_TYPES)
+                        .filter(([, info]) => info.group === group)
+                        .map(([value, { label, detail }]) => (
+                          <SelectItem key={value} value={value}>
+                            {detail ? `${label} (${detail})` : label}
+                          </SelectItem>
+                        ))}
+                    </SelectGroup>
+                  ))}
                 </SelectContent>
               </Select>
               <Input
@@ -106,8 +100,7 @@ export function KnowledgeEntityRows({
                 aria-invalid={Boolean(error)}
                 aria-describedby={error ? errorId : undefined}
                 value={row.value}
-                maxLength={256}
-                placeholder={PLACEHOLDERS[row.type]}
+                placeholder={type.placeholder}
                 onChange={(event) =>
                   change(row.key, { value: event.target.value })
                 }
@@ -130,7 +123,7 @@ export function KnowledgeEntityRows({
               <p
                 id={errorId}
                 role="alert"
-                className="pl-[134px] text-xs text-destructive"
+                className="pl-[150px] text-xs text-destructive"
               >
                 {error}
               </p>

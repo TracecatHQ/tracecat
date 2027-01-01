@@ -20,7 +20,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { useKnowledgeEntryCases } from "@/hooks/use-knowledge"
 import {
-  KNOWLEDGE_ENTITY_TYPE_LABELS,
+  entitiesByType,
+  KNOWLEDGE_ENTITY_TYPES,
   KNOWLEDGE_KIND_LABELS,
   KNOWLEDGE_LEVEL_LABELS,
   KNOWLEDGE_SIGNAL_LABELS,
@@ -216,16 +217,23 @@ function Applicability({ entry }: { entry: KnowledgeEntryRead }) {
         <Field label="Entities">
           {entities.length > 0 ? (
             <ul className="flex flex-col gap-1">
-              {entities.map((entity) => (
+              {entitiesByType(entities).map(([type, values]) => (
                 <li
-                  key={`${entity.type}:${entity.value}`}
-                  className="grid grid-cols-[80px_minmax(0,1fr)] gap-2"
+                  key={type}
+                  className="grid grid-cols-[88px_minmax(0,1fr)] gap-2"
                 >
                   <span className="text-muted-foreground">
-                    {KNOWLEDGE_ENTITY_TYPE_LABELS[entity.type]}
+                    {KNOWLEDGE_ENTITY_TYPES[type].label}
                   </span>
-                  <span className="break-all font-mono text-[11px] leading-4">
-                    {entity.value}
+                  <span className="flex flex-col gap-0.5">
+                    {values.map((value) => (
+                      <span
+                        key={value}
+                        className="break-all font-mono text-[11px] leading-4"
+                      >
+                        {value}
+                      </span>
+                    ))}
                   </span>
                 </li>
               ))}
