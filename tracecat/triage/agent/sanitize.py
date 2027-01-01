@@ -281,6 +281,27 @@ def detect_injection(text: str) -> tuple[InjectionSignal, ...]:
     return tuple(signal for signal in InjectionSignal if signal in found)
 
 
+_TAG_NAMES = "|".join(tag.value for tag in UntrustedTag)
+_OWN_WRAPPER_RE = re.compile(
+    rf"<(?:{_TAG_NAMES})\s+trust=\\?\"untrusted\\?\"[^>]*>|</(?:{_TAG_NAMES})>"
+)
+_FLAGGED_RE = re.compile(r"suspected_prompt_injection=\\?\"([a-z_,]+)\\?\"")
+
+
+def detect_injection_in_wrapped(text: str) -> tuple[InjectionSignal, ...]:
+    """Injection patterns in output that ``wrap_untrusted`` already delimited.
+
+    The delimiting tags are the server's own, so they are not tag spoofing.
+    A tag inside a wrapped body is escaped; what was found there before
+    escaping is read back from the opening tag.
+    """
+    found = set(detect_injection(_OWN_WRAPPER_RE.sub(" ", text)))
+    known = {signal.value for signal in InjectionSignal}
+    for names in _FLAGGED_RE.findall(text):
+        found |= {InjectionSignal(name) for name in names.split(",") if name in known}
+    return tuple(signal for signal in InjectionSignal if signal in found)
+
+
 def to_text(value: object) -> str:
     """Render a value as text: strings as they are, anything else as compact JSON.
 

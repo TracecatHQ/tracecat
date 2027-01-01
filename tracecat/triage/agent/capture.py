@@ -35,6 +35,7 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.triage.agent.sanitize import (
     UntrustedTag,
     detect_injection,
+    detect_injection_in_wrapped,
     drop_nulls,
     neutralise_call_tags,
     to_text,
@@ -381,6 +382,7 @@ async def record_tool_call(
     started = time.monotonic()
     error: str | None = None
     stored: object = None
+    wrapped = False
     try:
         output = await call()
         # The agent is shown the same value that is stored, so a path it
@@ -391,7 +393,8 @@ async def record_tool_call(
         else:
             stored = redact_stored(drop_nulls(parse_tool_output(output)))
             # Triage's own tools wrap the untrusted parts of their output.
-            shown = output if is_triage_tool(tool_name) else render_result(stored)
+            wrapped = is_triage_tool(tool_name)
+            shown = output if wrapped else render_result(stored)
         return f"{neutralise_call_tags(shown)}\n\n{tag}"
     except ToolError as e:
         error = str(e) or "Tool call failed"
@@ -410,7 +413,9 @@ async def record_tool_call(
             duration_ms=int((time.monotonic() - started) * 1000),
             signals=[
                 signal.value
-                for signal in detect_injection(to_text(error or stored or ""))
+                for signal in (
+                    detect_injection_in_wrapped if wrapped else detect_injection
+                )(to_text(error or stored or ""))
             ],
         )
 
