@@ -47,6 +47,9 @@ class PluginInternalTool:
     """Display name in the agent builder."""
     always_load: bool = False
     """List the tool's schema up front even when tool search defers the rest."""
+    hidden: bool = False
+    """Callable by a session granted it but never listed, so the model cannot
+    see or call it. For tools the runtime itself calls."""
 
     @property
     def name(self) -> str:

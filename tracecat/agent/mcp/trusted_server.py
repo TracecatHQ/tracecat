@@ -314,7 +314,9 @@ class TokenScopedFastMCP(FastMCP[None]):
         build = await _build_token_scoped_tools(claims)
         stripped = tuple(_strip_claims(tool) for tool in build.tools)
         catalog = CachedToolCatalog(
-            tools=stripped,
+            tools=tuple(
+                tool for tool in stripped if tool.name not in build.hidden_tool_names
+            ),
             by_name={tool.name: tool for tool in stripped},
             expires_at=_tool_cache_expires_at(claims),
         )
@@ -1001,6 +1003,8 @@ class _TokenScopedToolBuild(NamedTuple):
     tools: list[Tool]
     failed_user_mcp_servers: dict[str, str]
     cacheable: bool = True
+    hidden_tool_names: frozenset[str] = frozenset()
+    """Tools the session may call that are left out of the listing."""
 
 
 async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolBuild:
@@ -1052,9 +1056,12 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
         **{name: tool.definition for name, tool in plugin_tools.items()},
     }
     internal_tool_names = _internal_tool_names(claims)
+    hidden_tool_names: set[str] = set()
     for tool_name in internal_tool_names:
         if definition := internal_definitions.get(tool_name):
             plugin_tool = plugin_tools.get(tool_name)
+            if plugin_tool is not None and plugin_tool.hidden:
+                hidden_tool_names.add(action_name_to_mcp_tool_name(tool_name))
             tools.append(
                 _build_scoped_tool(
                     tool_name=action_name_to_mcp_tool_name(tool_name),
@@ -1131,6 +1138,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     return _TokenScopedToolBuild(
         tools=tools,
         failed_user_mcp_servers=failed_user_mcp_servers,
+        hidden_tool_names=frozenset(hidden_tool_names),
         # Missing registry, internal, resource, or user-MCP definitions must
         # not be pinned in the shared scope cache.
         cacheable=not unavailable_user_mcp_tool_names

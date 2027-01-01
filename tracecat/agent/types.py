@@ -161,6 +161,12 @@ class AgentConfig:
     """
     resource_bindings: list[ResourceBinding] | None = None
     """Tables and cases the agent may use through generated, pinned tools."""
+    disabled_builtin_tools: list[str] | None = None
+    """Harness built-in tools, such as ``Agent`` or ``Skill``, switched off
+    for this run on top of the ones that are always off."""
+    builtin_tool_recorder: str | None = None
+    """Internal tool every built-in tool call is reported to after it runs.
+    Its reply is shown to the agent with the call's result."""
 
     @model_validator(mode="before")
     @classmethod
