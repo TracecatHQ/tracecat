@@ -18,6 +18,7 @@ import type {
 } from "@/client"
 import {
   getCategoryTextClass,
+  SEVERITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
 import { CopyButton } from "@/components/copy-button"
@@ -235,8 +236,13 @@ function ToolResult({ call }: { call: ToolCallRead }) {
   }
   if (call.status === "failed") {
     return (
-      <p className="flex min-w-0 items-start gap-1.5 font-mono text-[11px] leading-5 text-destructive">
-        <CircleAlertIcon className="mt-1 size-3 shrink-0" />
+      <p className="flex min-w-0 items-start gap-1.5 font-mono text-[11px] font-medium leading-5">
+        <CircleAlertIcon
+          className={cn(
+            "mt-1 size-3 shrink-0",
+            getCategoryTextClass(SEVERITIES.high.color)
+          )}
+        />
         <span className="line-clamp-4 min-w-0 break-words">
           Failed: {call.error || "no error message"}
         </span>
