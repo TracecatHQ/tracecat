@@ -24,7 +24,7 @@ import {
   type CaseFilterProperty,
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
-import { TriageNeedsReviewBadge } from "@/components/cases/triage-needs-review-badge"
+import { TriageReviewBadge } from "@/components/cases/triage-review-badge"
 import {
   TriageStatusIcon,
   TriageVerdictIcon,
@@ -581,7 +581,9 @@ function EvalRow({
       <TableCell className={cellClass}>
         <span className="flex items-center gap-2">
           <VerdictLabel verdict={failed ? null : row.triage_verdict} />
-          {!failed && row.needs_review ? <TriageNeedsReviewBadge /> : null}
+          {failed ? null : (
+            <TriageReviewBadge workspaceId={workspaceId} triage={row} />
+          )}
         </span>
       </TableCell>
       <TableCell className={cellClass}>

@@ -65,19 +65,26 @@ _STATUS_FIELD_KEY = "status"
 _PICKS = (TriageClass.BENIGN.value, TriageClass.MALICIOUS.value)
 
 
-def human_decisions(workspace_id: uuid.UUID) -> sa.Subquery:
-    """When a person first decided each triaged case, after triage's verdict.
+def human_decisions(
+    workspace_id: uuid.UUID, case_ids: Sequence[uuid.UUID] | None = None
+) -> sa.Subquery:
+    """Who first decided each triaged case after triage's verdict, and when.
 
-    One row per such case: ``case_id`` and ``decided_at``, the earliest time
-    a person directly changed the verdict, or closed or resolved the case.
-    Changes made through a workflow or an MCP client, by an agent, or by an
-    auto-close rule do not count.
+    One row per such case: ``case_id``, ``user_id`` and ``decided_at``, the
+    earliest time a person directly changed the verdict, or closed or resolved
+    the case. Changes made through a workflow or an MCP client, by an agent,
+    or by an auto-close rule do not count.
+
+    Args:
+        workspace_id: The workspace.
+        case_ids: Only look at these cases.
     """
     closing = [sa.cast(sa.literal(f'"{s.value}"'), JSONB) for s in _DONE_STATUSES]
-    return (
+    decisions = (
         sa.select(
             CaseEventChange.case_id,
-            sa.func.min(CaseEventChange.created_at).label("decided_at"),
+            ChangeSet.actor_id.label("user_id"),
+            CaseEventChange.created_at.label("decided_at"),
         )
         .join(ChangeSet, ChangeSet.id == CaseEventChange.change_set_id)
         .join(CaseTriage, CaseTriage.case_id == CaseEventChange.case_id)
@@ -94,9 +101,16 @@ def human_decisions(workspace_id: uuid.UUID) -> sa.Subquery:
                 ),
             ),
         )
-        .group_by(CaseEventChange.case_id)
-        .subquery("human_decision")
+        .distinct(CaseEventChange.case_id)
+        .order_by(
+            CaseEventChange.case_id,
+            CaseEventChange.created_at,
+            CaseEventChange.id,
+        )
     )
+    if case_ids is not None:
+        decisions = decisions.where(CaseEventChange.case_id.in_(case_ids))
+    return decisions.subquery("human_decision")
 
 
 def _time_to_human_verdict_seconds(
@@ -581,6 +595,7 @@ class TriageMetricsService(BaseWorkspaceService):
                 analyst.c.changed_at,
                 hypothesis_count,
                 tool_call_count,
+                human.c.user_id,
                 human.c.decided_at,
             )
             .join(CaseTriage, CaseTriage.case_id == Case.id)
@@ -624,6 +639,7 @@ def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
         changed_at,
         hypothesis_count,
         tool_call_count,
+        decided_by,
         decided_at,
     ) = row
     if decided_at is not None and not isinstance(decided_at, datetime):
@@ -645,6 +661,8 @@ def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
             "time_to_human_verdict_seconds": _seconds_between(
                 triage.first_verdict_at, decided_at
             ),
+            "human_decided_by": decided_by,
+            "human_decided_at": decided_at,
             "p_malicious_bps": triage.p_malicious_bps,
             "confidence_bps": triage.confidence_bps,
             "final_verdict": case.verdict,

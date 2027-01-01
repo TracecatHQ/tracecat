@@ -152,6 +152,7 @@ export function CaseHypothesesPanel({
   return (
     <div className="flex min-w-0 max-w-5xl flex-col">
       <CaseTriageHeader
+        workspaceId={workspaceId}
         caseTriage={caseTriage}
         verdict={verdict}
         onVerdictChange={onVerdictChange}

@@ -14,6 +14,18 @@ jest.mock("@/components/json-viewer", () => ({
   ),
 }))
 
+jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceMembers: () => ({
+    members: [
+      {
+        user_id: "user-1",
+        first_name: "Test",
+        last_name: "Analyst",
+        email: "analyst@example.com",
+      },
+    ],
+  }),
+}))
 jest.mock("@/hooks/use-case-triage", () => ({
   useCaseTriage: jest.fn(),
   useCaseTriageToolCall: jest.fn(),
@@ -547,6 +559,37 @@ describe("CaseHypothesesPanel", () => {
     expect(result.getByText(/Cut-offs for this run/)).toHaveTextContent(
       "Cut-offs for this run: malicious 90%, benign 85.5%. Verdicts that need review: Suspicious, Unknown."
     )
+  })
+
+  it("says who reviewed the case and when once a person has decided", () => {
+    setTriage({
+      ...TRIAGE,
+      triage_verdict: "suspicious",
+      needs_review: true,
+      human_decided_by: "user-1",
+      human_decided_at: "2026-01-02T10:00:00Z",
+    })
+    renderPanel("true_positive")
+
+    const result = within(region("Triage result"))
+    expect(result.queryByText("Needs review")).not.toBeInTheDocument()
+    expect(
+      result.getByTitle(/^Reviewed by Test Analyst on Jan 2, 2026/)
+    ).toBeInTheDocument()
+  })
+
+  it("does not say reviewed for a run that never asked for review", () => {
+    setTriage({
+      ...TRIAGE,
+      needs_review: false,
+      human_decided_by: "user-1",
+      human_decided_at: "2026-01-02T10:00:00Z",
+    })
+    renderPanel()
+
+    expect(
+      within(region("Triage result")).queryByText(/Reviewed/)
+    ).not.toBeInTheDocument()
   })
 
   it("takes needs review from the API, never from the verdict", () => {

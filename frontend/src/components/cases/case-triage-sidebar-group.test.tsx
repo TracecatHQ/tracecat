@@ -2,6 +2,9 @@ import { render, screen } from "@testing-library/react"
 import { CaseTriageSidebarGroup } from "@/components/cases/case-triage-sidebar-group"
 import { useCaseTriage } from "@/hooks/use-case-triage"
 
+jest.mock("@/hooks/use-workspace", () => ({
+  useWorkspaceMembers: () => ({ members: [] }),
+}))
 jest.mock("@/hooks/use-case-triage", () => ({
   useCaseTriage: jest.fn(),
 }))
@@ -71,6 +74,14 @@ describe("CaseTriageSidebarGroup", () => {
     )
     expect(screen.getByText("Needs review")).toBeInTheDocument()
     unmount()
+
+    const reviewed = renderGroup({
+      ...triage,
+      human_decided_at: "2026-01-02T10:00:00Z",
+    })
+    expect(screen.queryByText("Needs review")).not.toBeInTheDocument()
+    expect(screen.getByTitle(/^Reviewed by an analyst on/)).toBeInTheDocument()
+    reviewed.unmount()
 
     renderGroup(triage, true)
     expect(screen.getByText("Suspicious")).toBeInTheDocument()

@@ -17,7 +17,7 @@ import {
   VERDICTS,
 } from "@/components/cases/case-categories"
 import { VerdictSelect } from "@/components/cases/case-panel-selectors"
-import { TriageNeedsReviewBadge } from "@/components/cases/triage-needs-review-badge"
+import { TriageReviewBadge } from "@/components/cases/triage-review-badge"
 import {
   TriageStatusIcon,
   TriageVerdictIcon,
@@ -43,6 +43,7 @@ const CASE_WRITE_LABELS: Record<CaseWriteRead["field"], string> = {
 
 /** Props for {@link CaseTriageHeader}. */
 export interface CaseTriageHeaderProps {
+  workspaceId: string
   caseTriage: CaseTriageRead
   /** The case's current verdict, which an analyst may have changed. */
   verdict: CaseVerdict | null | undefined
@@ -58,6 +59,7 @@ export interface CaseTriageHeaderProps {
  * involved. The verdict select changes the case verdict over the saved one.
  */
 export function CaseTriageHeader({
+  workspaceId,
   caseTriage,
   verdict,
   onVerdictChange,
@@ -83,9 +85,9 @@ export function CaseTriageHeader({
         <div className="flex items-center gap-2">
           <TriageVerdictIcon verdict={savedVerdict} className="size-4" />
           <h3 className="text-sm font-medium">{title}</h3>
-          {!failed && caseTriage.needs_review ? (
-            <TriageNeedsReviewBadge />
-          ) : null}
+          {failed ? null : (
+            <TriageReviewBadge workspaceId={workspaceId} triage={caseTriage} />
+          )}
         </div>
         {failed ? null : <AgentPick caseTriage={caseTriage} />}
         <RunStatus caseTriage={caseTriage} />

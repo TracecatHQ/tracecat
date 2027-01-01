@@ -151,6 +151,8 @@ const ROW = {
   completed_at: "2026-01-01T10:00:00Z",
   time_to_verdict_seconds: 102,
   time_to_human_verdict_seconds: 720,
+  human_decided_by: "user-1",
+  human_decided_at: "2026-01-02T10:00:00Z",
 }
 
 beforeEach(() => {
@@ -360,9 +362,18 @@ describe("EvalsView", () => {
     expect(table.getByText("12m 0s")).toBeInTheDocument()
     expect(table.getByText("Benign")).toBeInTheDocument()
     expect(table.getByText("Unknown")).toBeInTheDocument()
-    expect(table.getByText("Needs review")).toBeInTheDocument()
+    expect(table.queryByText("Needs review")).not.toBeInTheDocument()
+    expect(table.getByTitle(/^Reviewed by Test Analyst on/)).toBeInTheDocument()
     expect(table.getByText("True positive")).toBeInTheDocument()
     expect(screen.getByText(/Changed by Test Analyst/)).toBeInTheDocument()
+  })
+
+  it("asks for review until a person has decided", () => {
+    mockEvalRows([{ ...ROW, human_decided_by: null, human_decided_at: null }])
+    render(<EvalsView />)
+    const table = within(screen.getByRole("table"))
+    expect(table.getByText("Needs review")).toBeInTheDocument()
+    expect(table.queryByTitle(/^Reviewed by/)).not.toBeInTheDocument()
   })
 
   it("shows a failed run without its verdict, confidence or timing", () => {

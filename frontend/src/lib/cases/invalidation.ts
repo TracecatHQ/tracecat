@@ -93,6 +93,10 @@ export async function invalidateAfterCaseUpdate(
   workspaceId: string,
   update: Pick<CaseUpdate, "status">
 ): Promise<void> {
+  // The triage run says whether and when a person decided the case.
+  void queryClient.invalidateQueries({
+    queryKey: ["case-triage", workspaceId, caseId],
+  })
   if (update.status === "closed" || update.status === "resolved") {
     await invalidateCaseListAndDetails(queryClient)
     return

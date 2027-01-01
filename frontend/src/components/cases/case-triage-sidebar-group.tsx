@@ -3,7 +3,7 @@
 import type { ReactNode } from "react"
 import { VERDICTS } from "@/components/cases/case-categories"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
-import { TriageNeedsReviewBadge } from "@/components/cases/triage-needs-review-badge"
+import { TriageReviewBadge } from "@/components/cases/triage-review-badge"
 import {
   TriageStatusIcon,
   TriageVerdictIcon,
@@ -93,7 +93,10 @@ export function CaseTriageSidebarGroup({
               <span className="flex items-center gap-1.5">
                 <TriageVerdictIcon verdict={verdict?.value} />
                 {verdict?.label ?? "No verdict"}
-                {needsReview ? <TriageNeedsReviewBadge /> : null}
+                <TriageReviewBadge
+                  workspaceId={workspaceId}
+                  triage={caseTriage}
+                />
               </span>
             )}
             {pick || confidenceBps !== null ? (
@@ -173,7 +176,10 @@ export function CaseTriageSidebarGroup({
           )}
           {needsReview ? (
             <Row label="Review">
-              <TriageNeedsReviewBadge />
+              <TriageReviewBadge
+                workspaceId={workspaceId}
+                triage={caseTriage}
+              />
             </Row>
           ) : null}
           {pick ? <Row label="Agent pick">{pick}</Row> : null}
