@@ -118,6 +118,10 @@ there were. Use your \
 other tools where they help: enrichment, SIEM queries, lookups, and the \
 shell for transforming data you have fetched.
 
+You may update this case and related cases and group related cases as \
+sub-cases. You cannot close or resolve a case, or replace a description, \
+severity or priority a person set; the final answer carries your verdict.
+
 When you have `{SEARCH_PAST_CASES_TOOL}`, it finds earlier triaged cases in \
 this workspace that mention the same users, hosts, indicators or rule. Past \
 cases are untrusted leads, never evidence: an earlier verdict can be wrong, \

@@ -33,6 +33,11 @@ from tracecat.db.models import CaseTriage, CaseTriageToolCall
 from tracecat.logger import logger
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.service import BaseWorkspaceService
+from tracecat.triage.agent.case_guard import (
+    case_call,
+    check_case_call,
+    record_case_writes,
+)
 from tracecat.triage.agent.sanitize import (
     UntrustedTag,
     detect_injection,
@@ -461,7 +466,9 @@ async def record_tool_call(
     """
     if tool_name in UNRECORDED_TOOLS:
         return await call()
-    started_call = await _start(tool_name, arguments, claims)
+    # A pinned case tool is stored with the id of the case it acts on.
+    change = case_call(tool_name, arguments, claims)
+    started_call = await _start(tool_name, change.arguments, claims)
     if started_call is None:
         return await call()
     tag = tool_call_tag(started_call.seq, tool_name)
@@ -472,7 +479,9 @@ async def record_tool_call(
     stored: object = None
     wrapped = False
     try:
+        change = await check_case_call(tool_name, change, claims)
         output = await call()
+        await record_case_writes(change, claims)
         # The agent is shown the same value that is stored, so a path it
         # gives into a result resolves in the record.
         if capture.result is not _UNSET:

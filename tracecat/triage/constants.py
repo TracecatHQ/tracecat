@@ -130,3 +130,7 @@ CORRECTION_TOOL_REFUSAL: Final = (
     "No tool calls in this turn. Reply only with the corrected final answer."
 )
 """Why every tool call is refused in the turn that corrects a rejected answer."""
+
+UPDATE_CASE_ACTION: Final = "core.cases.update_case"
+ADD_SUB_CASES_ACTION: Final = "core.cases.add_sub_cases"
+REMOVE_SUB_CASES_ACTION: Final = "core.cases.remove_sub_cases"

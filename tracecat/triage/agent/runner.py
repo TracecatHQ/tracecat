@@ -17,8 +17,6 @@ import sqlalchemy as sa
 
 from tracecat.agent.mcp.plugin_tools import plugin_internal_tools
 from tracecat.agent.preset.service import AgentPresetService
-from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
-from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
@@ -48,6 +46,11 @@ from tracecat.triage.answer import (
     ValidatedAnswer,
     validate_answer,
 )
+from tracecat.triage.constants import (
+    ADD_SUB_CASES_ACTION,
+    REMOVE_SUB_CASES_ACTION,
+    UPDATE_CASE_ACTION,
+)
 from tracecat.triage.enums import (
     ToolCallStatus,
     ToolResultKind,
@@ -66,21 +69,16 @@ FORCED_ACTIONS: tuple[str, ...] = (
     "core.cases.add_case_tag",
     "core.cases.link_row",
     "core.cases.get_linked_case_rows",
+    UPDATE_CASE_ACTION,
+    ADD_SUB_CASES_ACTION,
+    REMOVE_SUB_CASES_ACTION,
 )
-"""Registry actions every triage run has, whatever the preset allows."""
+"""Registry actions every triage run has, whatever the preset allows. A run
+may edit its case and related cases and group them as sub-cases; the case
+guard refuses a call that closes a case or replaces a person's edit."""
 
-DENIED_ACTIONS: frozenset[str] = frozenset(
-    {
-        "core.cases.update_case",
-        "core.cases.delete_case",
-        "core.cases.add_sub_cases",
-        "core.cases.remove_sub_cases",
-    }
-)
-"""Actions stripped from the run: they can close the case, change its verdict,
-status or severity, or trigger automatic sub-case closure. The run's verdict,
-and the description, severity and priority it proposes, reach the case only
-through its validated final answer."""
+DENIED_ACTIONS: frozenset[str] = frozenset({"core.cases.delete_case"})
+"""Actions stripped from the run."""
 
 
 class TriageRunError(TracecatValidationError):
@@ -112,20 +110,6 @@ def narrow_actions(actions: list[str] | None) -> list[str]:
     """The run's registry actions: the preset's, minus denied, plus forced."""
     kept = [action for action in actions or [] if action not in DENIED_ACTIONS]
     return list(dict.fromkeys([*kept, *FORCED_ACTIONS]))
-
-
-def narrow_resource_bindings(
-    bindings: list[ResourceBinding] | None,
-) -> list[ResourceBinding] | None:
-    """Make case bindings read-only: a writable case tool could close a case."""
-    if bindings is None:
-        return None
-    return [
-        binding.model_copy(update={"access": ResourceAccess.READ})
-        if binding.kind is ResourceKind.CASE
-        else binding
-        for binding in bindings
-    ]
 
 
 def require_triage_tools() -> None:

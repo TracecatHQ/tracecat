@@ -41,6 +41,7 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.triage.agent.context import case_context_signals, load_case_context
 from tracecat.triage.answer import ValidatedAnswer
 from tracecat.triage.constants import (
+    ADD_SUB_CASES_ACTION,
     ESCALATED_VERDICTS,
     MAX_PAST_CASE_INPUT_CHARS,
     MAX_PAST_CASES,
@@ -871,10 +872,48 @@ class CaseTriageService(BaseWorkspaceService):
             and not reopen
             and answer.verdict_supported
             and not signals
+            # Closing a parent closes its sub-cases: never the ones this run
+            # put there itself.
+            and not await self._grouped_sub_cases(agent_session_id)
             and case.status not in _DONE_STATUSES
             and _auto_closes(rules, answer.verdict, answer.confidence_bps)
         ):
             await self._auto_close(case)
+
+    async def record_agent_case_writes(
+        self, agent_session_id: uuid.UUID, writes: Mapping[CaseWriteField, str]
+    ) -> None:
+        """Record fields the running agent set on its case with a case tool."""
+        triage = await self.session.scalar(
+            sa.select(CaseTriage)
+            .where(
+                CaseTriage.workspace_id == self.workspace_id,
+                CaseTriage.agent_session_id == agent_session_id,
+                CaseTriage.status == TriageStatus.RUNNING.value,
+            )
+            .with_for_update()
+        )
+        if triage is None:
+            return
+        record = dict(triage.case_writes)
+        for name, value in writes.items():
+            record[name.value] = {"value": value, "written": value, "skipped": False}
+        triage.case_writes = record
+        await self.session.commit()
+
+    async def _grouped_sub_cases(self, agent_session_id: uuid.UUID) -> bool:
+        """Whether the run put cases under a parent with a case tool."""
+        return bool(
+            await self.session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        CaseTriageToolCall.workspace_id == self.workspace_id,
+                        CaseTriageToolCall.agent_session_id == agent_session_id,
+                        CaseTriageToolCall.tool_name == ADD_SUB_CASES_ACTION,
+                    )
+                )
+            )
+        )
 
     async def _run_injection_signals(
         self, case_id: uuid.UUID, agent_session_id: uuid.UUID
@@ -1110,6 +1149,26 @@ def _case_updates(
         else:
             record[field] = {"value": value, "written": last, "skipped": True}
     return updates, record
+
+
+def person_held_fields(case: Case, written: Mapping[str, Any]) -> set[CaseWriteField]:
+    """Fields of a case a person set: not unset, and not what triage last wrote."""
+    current: dict[CaseWriteField, tuple[str | None, bool]] = {
+        CaseWriteField.DESCRIPTION: (case.description or None, not case.description),
+        CaseWriteField.SEVERITY: (
+            case.severity.value,
+            case.severity in _UNSET_SEVERITIES,
+        ),
+        CaseWriteField.PRIORITY: (
+            case.priority.value,
+            case.priority in _UNSET_PRIORITIES,
+        ),
+    }
+    return {
+        name
+        for name, (value, unset) in current.items()
+        if not unset and value != _last_written(written.get(name))
+    }
 
 
 def _last_written(entry: object) -> str | None:

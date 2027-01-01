@@ -1614,3 +1614,133 @@ def test_the_row_note_counts_the_rows_that_fit_not_the_row_cap() -> None:
     assert render_result([{"n": 1}, {"n": 2}]).startswith(
         "Each row starts with its index.\n"
     )
+
+
+# === Case tools ===
+
+UPDATE_CASE_TOOL = "core__cases__update_case"
+ADD_SUB_CASES_TOOL = "core__cases__add_sub_cases"
+
+
+def _with_case_actions(claims: MCPTokenClaims) -> MCPTokenClaims:
+    actions = ["core.cases.update_case", "core.cases.add_sub_cases"]
+    assert claims.registry_lock is not None
+    return claims.model_copy(
+        update={
+            "allowed_actions": [*claims.allowed_actions, *actions],
+            "registry_lock": RegistryLock(
+                origins=claims.registry_lock.origins,
+                actions={
+                    **claims.registry_lock.actions,
+                    **dict.fromkeys(actions, "tracecat_registry"),
+                },
+            ),
+        }
+    )
+
+
+def test_every_run_has_the_case_edit_tools_but_not_delete() -> None:
+    actions = narrow_actions(["core.cases.delete_case"])
+
+    assert {
+        "core.cases.update_case",
+        "core.cases.add_sub_cases",
+        "core.cases.remove_sub_cases",
+    } <= set(actions)
+    assert "core.cases.delete_case" not in actions
+    assert "cannot close or resolve a case" in " ".join(TRIAGE_SYSTEM_PROMPT.split())
+
+
+@pytest.mark.parametrize("status", ["closed", "resolved", "CLOSED"])
+@pytest.mark.parametrize("own_case", [True, False])
+async def test_a_run_cannot_close_its_case_or_another(
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    own_case: bool,
+) -> None:
+    case = await _case(session, svc_role)
+    claims = _with_case_actions(await _running_triage(session, svc_role, case))
+    ran = AsyncMock(return_value="{}")
+    monkeypatch.setattr(trusted_server, "_execute_registry_action", ran)
+    target = str(case.id) if own_case else str(uuid.uuid4())
+
+    with pytest.raises(ToolError, match="cannot close or resolve a case"):
+        await trusted_server.call_token_scoped_tool(
+            UPDATE_CASE_TOOL, {"case_id": target, "status": status}, claims
+        )
+
+    ran.assert_not_awaited()
+    (call,) = await _calls(session, case)
+    # The refused call is on record, naming the case it aimed at, and is
+    # not evidence.
+    assert call.status == "failed"
+    assert call.arguments["case_id"] == target
+    assert not is_citable(call.tool_name)
+
+
+async def test_a_run_edits_its_case_but_not_over_a_person(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The case was created with a description and a priority a person set.
+    case = await _case(session, svc_role, severity=CaseSeverity.UNKNOWN)
+    claims = _with_case_actions(await _running_triage(session, svc_role, case))
+    ran = AsyncMock(return_value="{}")
+    monkeypatch.setattr(trusted_server, "_execute_registry_action", ran)
+    case_id = str(case.id)
+
+    with pytest.raises(ToolError, match="A person set this case's description"):
+        await trusted_server.call_token_scoped_tool(
+            UPDATE_CASE_TOOL, {"case_id": case_id, "description": "Mine"}, claims
+        )
+    ran.assert_not_awaited()
+
+    await trusted_server.call_token_scoped_tool(
+        UPDATE_CASE_TOOL,
+        {"case_id": case_id, "severity": "high", "status": "in_progress"},
+        claims,
+    )
+    ran.assert_awaited_once()
+    triage = await session.scalar(
+        sa.select(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .execution_options(populate_existing=True)
+    )
+    assert triage is not None
+    assert triage.case_writes == {
+        "severity": {"value": "high", "written": "high", "skipped": False}
+    }
+
+    # Another case has no such rule: its fields are not this run's to track.
+    await trusted_server.call_token_scoped_tool(
+        UPDATE_CASE_TOOL,
+        {"case_id": str(uuid.uuid4()), "description": "Related to the first"},
+        claims,
+    )
+    assert ran.await_count == 2
+
+
+async def test_grouping_sub_cases_is_recorded_and_stops_auto_close(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _case(session, svc_role)
+    claims = _with_case_actions(await _running_triage(session, svc_role, case))
+    monkeypatch.setattr(
+        trusted_server, "_execute_registry_action", AsyncMock(return_value="{}")
+    )
+    triage = CaseTriageService(session=session, role=svc_role)
+    assert not await triage._grouped_sub_cases(claims.session_id)
+
+    await trusted_server.call_token_scoped_tool(
+        ADD_SUB_CASES_TOOL,
+        {"parent_case_id": str(case.id), "case_ids": [str(uuid.uuid4())]},
+        claims,
+    )
+
+    (call,) = await _calls(session, case)
+    assert call.status == "completed"
+    assert not is_citable(call.tool_name)
+    # Closing a parent closes its sub-cases, so a rule never closes a case
+    # whose run put sub-cases under a parent.
+    assert await triage._grouped_sub_cases(claims.session_id)

@@ -30,7 +30,6 @@ from tracecat.triage.agent.runner import (
     TriageRunError,
     TriageRunService,
     narrow_actions,
-    narrow_resource_bindings,
     require_triage_tools,
 )
 from tracecat.triage.agent.schemas import (
@@ -85,9 +84,6 @@ async def prepare_triage_pass_activity(
                     # Every run ends with the same forced structured answer.
                     output_type=FINAL_ANSWER_SCHEMA,
                     actions=narrow_actions(preset_config.actions),
-                    resource_bindings=narrow_resource_bindings(
-                        preset_config.resource_bindings
-                    ),
                     # The correction turn only rewrites the answer. Its tools
                     # stay listed, so the cached prefix still matches.
                     refuse_tool_calls=CORRECTION_TOOL_REFUSAL if correcting else None,
