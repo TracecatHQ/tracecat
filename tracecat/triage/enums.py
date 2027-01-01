@@ -165,3 +165,11 @@ class ToolCallPart(StrEnum):
 
     ARGUMENTS = "arguments"
     RESULT = "result"
+
+
+class CaseWriteField(StrEnum):
+    """A case field triage fills in from the final answer."""
+
+    DESCRIPTION = "description"
+    SEVERITY = "severity"
+    PRIORITY = "priority"

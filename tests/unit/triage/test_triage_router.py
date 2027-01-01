@@ -247,6 +247,9 @@ async def test_settings_routes(
         "require_payload",
         "retriage_on_payload_change",
         "search_past_cases",
+        "prompt_template",
+        "default_prompt_template",
+        "prompt_expressions",
         "auto_close_rules",
     }
     assert patched.status_code == status.HTTP_200_OK
@@ -349,6 +352,8 @@ async def test_get_case_triage_returns_cards_and_every_call(
         "citable",
         "tool_kind",
         "display_name",
+        "subagent_type",
+        "parent_ref",
         "integration",
         "status",
         "error",

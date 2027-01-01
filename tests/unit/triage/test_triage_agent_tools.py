@@ -84,6 +84,7 @@ from tracecat.triage.tool_calls import (
     hinted_input,
     is_citable,
     result_kind,
+    result_preview,
 )
 
 _TOOL_RESULT_RE = re.compile(
@@ -720,7 +721,7 @@ async def test_first_started_at_is_set_by_the_first_pass_only(
         runner.CaseAgentSessionInteractionService, "record", AsyncMock()
     )
     monkeypatch.setattr(runner, "load_case_context", AsyncMock())
-    monkeypatch.setattr(runner, "build_triage_prompt", lambda *_: "prompt")
+    monkeypatch.setattr(runner, "build_triage_prompt", lambda *_, **__: "prompt")
     service = TriageRunService(session, svc_role)
 
     async def run_times() -> tuple[Any, Any]:
@@ -1195,17 +1196,28 @@ async def test_a_long_result_says_how_many_rows_it_shows(
 ) -> None:
     case = await _case(session, svc_role)
     claims = await _running_triage(session, svc_role, case)
-    rows = [{"zeta": n, "alpha": "x"} for n in range(60)]
-    monkeypatch.setattr(triage_tools, "execute_action", AsyncMock(return_value=rows))
+    # The executor hands rows back with their keys sorted.
+    rows = [{"alpha": "x", "zeta": n} for n in range(60)]
+
+    async def run_action(_action: str, args: dict[str, Any], *_: object) -> object:
+        if args["sql"].startswith("DESCRIBE "):
+            assert args["sql"] == "DESCRIBE select zeta, alpha from t"
+            return [
+                {"column_name": "zeta", "column_type": "BIGINT"},
+                {"column_name": "alpha", "column_type": "VARCHAR"},
+            ]
+        return rows
+
+    monkeypatch.setattr(triage_tools, "execute_action", run_action)
 
     shown = await trusted_server.call_token_scoped_tool(
-        EXECUTE_SQL_TOOL, {"sql": "select zeta, alpha from t"}, claims
+        EXECUTE_SQL_TOOL, {"sql": "select zeta, alpha from t;"}, claims
     )
 
     assert shown.startswith(f"Rows 1-{MAX_MODEL_RESULT_ROWS} of 60 shown.")
     assert shown.count('{"zeta"') == MAX_MODEL_RESULT_ROWS
     (call,) = await _calls(session, case)
-    # Stored rows keep the tool's column order, which the database would lose.
+    # Stored rows follow the SELECT, which the executor and the database lose.
     assert call.result_size == 60
     assert call.result_columns == ["zeta", "alpha"]
     read = await CaseTriageService(session, svc_role).get_tool_call(case.id, call.id)
@@ -1585,3 +1597,24 @@ def test_input_rules_cover_odd_keys_and_calls_without_a_scalar() -> None:
     assert (fallback.path, fallback.label) == ("$", "Arguments")
     assert json.loads(fallback.value) == {"options": {"deep": True}, "dry": False}
     assert fallback_input("tools.x.run", {}) is None
+
+
+def test_a_failed_call_previews_the_first_line_of_its_own_error() -> None:
+    error = (
+        "There was an error in the executor when calling action "
+        "'core.duckdb.execute_sql'.\n\n\nBinderException: Binder Error: "
+        'Referenced column "usr" not found\nCandidate bindings: "user"'
+    )
+
+    def preview(text: str | None) -> str | None:
+        return result_preview(
+            ToolCallStatus.FAILED, ToolResultKind.EMPTY, None, None, text
+        )
+
+    assert preview(error) == (
+        'BinderException: Binder Error: Referenced column "usr" not found'
+    )
+    assert preview("Connection refused\nretry later") == "Connection refused"
+    assert preview(None) == "Failed"
+    long = preview("x" * 5000)
+    assert long is not None and len(long) < 400

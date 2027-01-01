@@ -5163,6 +5163,7 @@ export type CaseTriageRead = {
   confidence_bps: Bps | null
   summary: string | null
   auto_closed: boolean
+  case_writes?: Array<CaseWriteRead>
   reopened?: boolean
   verdict_supported?: boolean
   injection_signals?: Array<string>
@@ -5525,6 +5526,17 @@ export type CaseViewedEventRead = {
    * A person's direct change that replaced a value an agent or a workflow set.
    */
   is_override?: boolean
+}
+
+/**
+ * A case field triage fills in from the final answer.
+ */
+export type CaseWriteField = "description" | "severity" | "priority"
+
+export type CaseWriteRead = {
+  field: CaseWriteField
+  value: string
+  skipped_person_edit: boolean
 }
 
 export type CatalogMappingAffectedPreset = {

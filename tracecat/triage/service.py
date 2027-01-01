@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
@@ -46,6 +46,7 @@ from tracecat.triage.constants import (
     MAX_PAST_CASES,
 )
 from tracecat.triage.enums import (
+    CaseWriteField,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
@@ -65,6 +66,7 @@ from tracecat.triage.schemas import (
     CaseTriageRead,
     CaseTriageSettingsRead,
     CaseTriageSettingsUpdate,
+    CaseWriteRead,
     HypothesisCreate,
     HypothesisCreateRead,
     HypothesisRead,
@@ -490,6 +492,7 @@ class CaseTriageService(BaseWorkspaceService):
             confidence_bps=triage.confidence_bps,
             summary=triage.summary,
             auto_closed=triage.auto_closed,
+            case_writes=_case_writes(triage.case_writes),
             reopened=triage.reopened,
             verdict_supported=triage.verdict_supported,
             injection_signals=list(triage.injection_signals),
@@ -1066,34 +1069,66 @@ def _case_updates(
     """Case fields the answer fills in, and the new record of triage's writes.
 
     A field is written when it is still unset or still holds what triage
-    last wrote there. Anything a person has set or changed is left alone.
-    The updates are keyed by ``CaseUpdate`` field name, whose value types
-    differ per field.
+    last wrote there. Anything a person has set or changed is left alone and
+    recorded as skipped. The updates are keyed by ``CaseUpdate`` field name,
+    whose value types differ per field.
     """
     updates: dict[str, Any] = {}
     record = dict(written)
-    description = answer.description
-    if description and case.description != description:
-        digest = hashlib.sha256((case.description or "").encode()).hexdigest()
-        if not case.description or record.get("description") == digest:
-            updates["description"] = description
-    if description and (updates.get("description") or case.description == description):
-        record["description"] = hashlib.sha256(description.encode()).hexdigest()
-    if (severity := answer.severity) is not None and case.severity != severity:
-        if (
-            case.severity in _UNSET_SEVERITIES
-            or record.get("severity") == case.severity
-        ):
-            updates["severity"] = severity
-            record["severity"] = severity.value
-    if (priority := answer.priority) is not None and case.priority != priority:
-        if (
-            case.priority in _UNSET_PRIORITIES
-            or record.get("priority") == case.priority
-        ):
-            updates["priority"] = priority
-            record["priority"] = priority.value
+    proposals: list[tuple[CaseWriteField, Any, str | None, bool]] = [
+        (
+            CaseWriteField.DESCRIPTION,
+            answer.description or None,
+            case.description or None,
+            not case.description,
+        ),
+        (
+            CaseWriteField.SEVERITY,
+            answer.severity,
+            case.severity.value,
+            case.severity in _UNSET_SEVERITIES,
+        ),
+        (
+            CaseWriteField.PRIORITY,
+            answer.priority,
+            case.priority.value,
+            case.priority in _UNSET_PRIORITIES,
+        ),
+    ]
+    for field, proposed, current, unset in proposals:
+        if proposed is None:
+            continue
+        value = str(proposed.value) if isinstance(proposed, Enum) else str(proposed)
+        last = _last_written(record.get(field))
+        if current == value:
+            # Nothing to write. An unchanged description stays triage's own.
+            owned = value if field is CaseWriteField.DESCRIPTION else last
+            record[field] = {"value": value, "written": owned, "skipped": False}
+        elif unset or current == last:
+            updates[field] = proposed
+            record[field] = {"value": value, "written": value, "skipped": False}
+        else:
+            record[field] = {"value": value, "written": last, "skipped": True}
     return updates, record
+
+
+def _last_written(entry: object) -> str | None:
+    """The value triage last wrote to a field, from its stored record."""
+    match entry:
+        case {"written": str(value)}:
+            return value
+    return None
+
+
+def _case_writes(record: Mapping[str, Any]) -> list[CaseWriteRead]:
+    writes: list[CaseWriteRead] = []
+    for field in CaseWriteField:
+        match record.get(field):
+            case {"value": str(value), "skipped": bool(skipped)}:
+                writes.append(
+                    CaseWriteRead(field=field, value=value, skipped_person_edit=skipped)
+                )
+    return writes
 
 
 def _auto_closes(

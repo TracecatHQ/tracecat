@@ -47,6 +47,7 @@ from tracecat.pagination import PageParams
 from tracecat.triage import dispatch
 from tracecat.triage.answer import StoredToolCall, ValidatedAnswer, validate_answer
 from tracecat.triage.enums import (
+    CaseWriteField,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
@@ -1163,6 +1164,20 @@ async def test_answer_fills_case_fields_a_person_has_not_set(
     await session.refresh(blank)
     assert blank.description == "Analyst notes."
     assert blank.severity == CaseSeverity.LOW
+    read = await triage.get_triage(blank.id)
+    assert read is not None
+    assert [(w.field, w.value, w.skipped_person_edit) for w in read.case_writes] == [
+        (CaseWriteField.DESCRIPTION, "Third pass.", True),
+        (CaseWriteField.SEVERITY, "low", False),
+        (CaseWriteField.PRIORITY, "low", False),
+    ]
+    kept = await triage.get_triage(written.id)
+    assert kept is not None
+    assert [(w.field, w.skipped_person_edit) for w in kept.case_writes] == [
+        (CaseWriteField.DESCRIPTION, True),
+        (CaseWriteField.SEVERITY, True),
+        (CaseWriteField.PRIORITY, True),
+    ]
 
 
 # === Who may queue a run ===

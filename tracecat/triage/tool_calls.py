@@ -7,6 +7,7 @@ stored and shown the same way as a built-in one.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -387,6 +388,13 @@ def hinted_input(
     )
 
 
+_EXECUTOR_PREAMBLE = re.compile(
+    r"\AThere was an error in the executor when calling action '[^']*'\.\s*"
+)
+"""What the executor puts before the action's own error; it says nothing
+about the failure, so a preview skips it."""
+
+
 def result_preview(
     status: ToolCallStatus,
     kind: ToolResultKind,
@@ -399,7 +407,9 @@ def result_preview(
         case ToolCallStatus.RUNNING:
             return None
         case ToolCallStatus.FAILED:
-            line = (error or "Failed").strip().splitlines()[0] if error else "Failed"
+            # The stored error is already masked.
+            cause = _EXECUTOR_PREAMBLE.sub("", error or "").strip()
+            line = cause.splitlines()[0] if cause else "Failed"
             return _cut(line, _PREVIEW_CHARS)[0]
     match kind:
         case ToolResultKind.EMPTY:

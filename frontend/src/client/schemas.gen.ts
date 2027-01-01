@@ -17675,6 +17675,13 @@ export const $CaseTriageRead = {
       type: "boolean",
       title: "Auto Closed",
     },
+    case_writes: {
+      items: {
+        $ref: "#/components/schemas/CaseWriteRead",
+      },
+      type: "array",
+      title: "Case Writes",
+    },
     reopened: {
       type: "boolean",
       title: "Reopened",
@@ -19018,6 +19025,32 @@ export const $CaseViewedEventRead = {
   required: ["created_at", "actor"],
   title: "CaseViewedEventRead",
   description: "Event for when a case is viewed.",
+} as const
+
+export const $CaseWriteField = {
+  type: "string",
+  enum: ["description", "severity", "priority"],
+  title: "CaseWriteField",
+  description: "A case field triage fills in from the final answer.",
+} as const
+
+export const $CaseWriteRead = {
+  properties: {
+    field: {
+      $ref: "#/components/schemas/CaseWriteField",
+    },
+    value: {
+      type: "string",
+      title: "Value",
+    },
+    skipped_person_edit: {
+      type: "boolean",
+      title: "Skipped Person Edit",
+    },
+  },
+  type: "object",
+  required: ["field", "value", "skipped_person_edit"],
+  title: "CaseWriteRead",
 } as const
 
 export const $CatalogMappingAffectedPreset = {

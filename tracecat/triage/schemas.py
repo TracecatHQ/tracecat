@@ -18,6 +18,7 @@ from tracecat.core.schemas import Schema
 from tracecat.pagination import Page
 from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
 from tracecat.triage.enums import (
+    CaseWriteField,
     EntityRole,
     EntitySource,
     EntityType,
@@ -313,6 +314,14 @@ class TriageUsageRead(Schema):
     cost_usd: Decimal | None = Field(default=None)
 
 
+class CaseWriteRead(Schema):
+    field: CaseWriteField
+    value: str
+    """What triage's latest answer gave for the field."""
+    skipped_person_edit: bool
+    """True when the case kept a person's value instead of ``value``."""
+
+
 class CaseTriageRead(Schema):
     case_id: uuid.UUID
     status: TriageStatus
@@ -332,6 +341,9 @@ class CaseTriageRead(Schema):
     """Probability the triage verdict is right."""
     summary: str | None
     auto_closed: bool
+    case_writes: list[CaseWriteRead] = Field(default_factory=list)
+    """The case fields triage's latest answer gave a value for, and whether
+    each was written or left as a person set it."""
     reopened: bool = Field(default=False)
     """Triage had closed the case as benign, a later run found it malicious,
     and the case was opened again."""
