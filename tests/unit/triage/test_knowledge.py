@@ -43,7 +43,9 @@ from tracecat.db.models import (
 from tracecat.db.tenant_rls import POST_RLS_WORKSPACE_SCOPED_TABLES
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.knowledge import router as knowledge_router
+from tracecat.knowledge.entities import entity_query
 from tracecat.knowledge.enums import (
+    OCSF_OBSERVABLE_TYPE_IDS,
     KnowledgeEntityType,
     KnowledgeKind,
     KnowledgeSignal,
@@ -58,7 +60,7 @@ from tracecat.knowledge.schemas import (
     KnowledgeEntryRead,
     KnowledgeEntryUpdate,
 )
-from tracecat.knowledge.service import KnowledgeService, derive_tactics
+from tracecat.knowledge.service import KnowledgeService, derive_tactics, to_read
 from tracecat.mcp import server as mcp_server
 from tracecat.pagination import PageParams
 from tracecat.triage.agent import tools as triage_tools
@@ -124,14 +126,14 @@ async def _search(service: KnowledgeService, **kwargs: Any) -> list[str]:
 @pytest.mark.parametrize(
     ("kind", "value", "canonical"),
     [
-        ("ip", "::ffff:10.0.0.1", "10.0.0.1"),
-        ("ip", "2001:DB8::1", "2001:db8::1"),
-        ("cidr", "10.1.2.3/16", "10.1.0.0/16"),
+        ("ip_address", "::ffff:10.0.0.1", "10.0.0.1"),
+        ("ip_address", "2001:DB8::1", "2001:db8::1"),
+        ("subnet", "10.1.2.3/16", "10.1.0.0/16"),
         ("domain", "Example.COM.", "example.com"),
         ("domain", "*.Example.com", "*.example.com"),
         ("domain", "bücher.example", "xn--bcher-kva.example"),
-        ("host", "WEB-01.corp.example.", "web-01.corp.example"),
-        ("email", "Ops@Example.com", "ops@example.com"),
+        ("hostname", "WEB-01.corp.example.", "web-01.corp.example"),
+        ("email_address", "Ops@Example.com", "ops@example.com"),
         (
             "hash",
             "ABCDEF0123456789ABCDEF0123456789",
@@ -148,23 +150,159 @@ def test_entity_is_stored_in_canonical_form(
 @pytest.mark.parametrize(
     ("kind", "value"),
     [
-        ("cidr", "0.0.0.0/0"),
-        ("cidr", "10.0.0.0/7"),
-        ("cidr", "2001:db8::/31"),
-        ("cidr", "::/0"),
+        ("subnet", "0.0.0.0/0"),
+        ("subnet", "10.0.0.0/7"),
+        ("subnet", "2001:db8::/31"),
+        ("subnet", "::/0"),
         ("domain", "*.com"),
         ("domain", "*"),
         ("domain", "exa*mple.com"),
         ("domain", "*.*.example.com"),
-        ("user", "e"),
-        ("host", "ab"),
-        ("ip", "not-an-ip"),
-        ("ip", "10.0.0.0/24"),
+        ("user_name", "e"),
+        ("hostname", "ab"),
+        ("ip_address", "not-an-ip"),
+        ("ip_address", "10.0.0.0/24"),
     ],
 )
 def test_over_broad_or_malformed_entity_is_rejected(kind: str, value: str) -> None:
     with pytest.raises(ValidationError):
         _entity(kind, value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "value", "canonical"),
+    [
+        ("mac_address", "00-00-5E-00-53-AF", "00:00:5e:00:53:af"),
+        ("mac_address", "0000.5e00.53af", "00:00:5e:00:53:af"),
+        ("user_name", "CORP\\Svc-Scan", "corp\\svc-scan"),
+        (
+            "url_string",
+            "HTTPS://B\u00fccher.Example:443/Path?Q=One#Frag",
+            "https://xn--bcher-kva.example/Path?Q=One#Frag",
+        ),
+        ("url_string", "http://Example.com:8080/A", "http://example.com:8080/A"),
+        ("url_string", "http://example.com:80", "http://example.com"),
+        ("file_name", "Invoice.PDF.exe", "invoice.pdf.exe"),
+        ("process_name", "PowerShell.EXE", "powershell.exe"),
+        ("command_line", "PowerShell -Enc AAAA", "PowerShell -Enc AAAA"),
+        (
+            "resource_uid",
+            " arn:aws:iam::123456789012:role/CI-Deploy ",
+            "arn:aws:iam::123456789012:role/CI-Deploy",
+        ),
+        (
+            "resource_uid",
+            "arn:aws:iam::123456789012:role/ci-*",
+            "arn:aws:iam::123456789012:role/ci-*",
+        ),
+        ("resource_uid", "arn:aws:s3:::example-logs/*", "arn:aws:s3:::example-logs/*"),
+        (
+            "resource_uid",
+            "/subscriptions/00000000-0000-4000-8000-0000000000aa/resourceGroups/rg-*",
+            "/subscriptions/00000000-0000-4000-8000-0000000000aa/resourceGroups/rg-*",
+        ),
+        (
+            "resource_uid",
+            "//compute.googleapis.com/projects/example-project/zones/*",
+            "//compute.googleapis.com/projects/example-project/zones/*",
+        ),
+        ("resource_uid", "i-0123456789abcdef0", "i-0123456789abcdef0"),
+        ("account_uid", "123456789012", "123456789012"),
+        (
+            "account_uid",
+            "00000000-0000-4000-8000-0000000000AA",
+            "00000000-0000-4000-8000-0000000000aa",
+        ),
+        ("account_uid", "example-project", "example-project"),
+        ("group_name", "Domain Admins", "domain admins"),
+        ("http_user_agent", "Mozilla/5.0 (X11)", "Mozilla/5.0 (X11)"),
+        (
+            "registry_key_path",
+            "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\",
+            "hkey_local_machine\\software\\microsoft\\windows\\currentversion\\run",
+        ),
+        (
+            "registry_key_path",
+            "HKEY_CURRENT_USER/Software/Example",
+            "hkey_current_user\\software\\example",
+        ),
+        (
+            "fingerprint",
+            "T13D1516H2_8DAAF6152771_02713D6AF862",
+            "t13d1516h2_8daaf6152771_02713d6af862",
+        ),
+        ("message_uid", "<Ab.1@mail.example>", "Ab.1@mail.example"),
+        ("other", "Ticket-123", "ticket-123"),
+    ],
+)
+def test_ocsf_entity_is_stored_in_canonical_form(
+    kind: str, value: str, canonical: str
+) -> None:
+    assert _entity(kind, value).value == canonical
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        ("mac_address", "00:00:5e:00:53"),
+        ("mac_address", "zz:00:5e:00:53:af"),
+        ("url_string", "example.com/path"),
+        ("url_string", "https:///path"),
+        ("hash", "abc123"),
+        ("hash", "g" * 32),
+        ("email_address", "not-an-address"),
+        ("account_uid", "12345"),
+        ("account_uid", "Admin"),
+        ("registry_key_path", "Software\\Example"),
+        ("registry_key_path", "HKLM"),
+        # A prefix must name the account and something under it.
+        ("resource_uid", "*"),
+        ("resource_uid", "arn:aws:*"),
+        ("resource_uid", "arn:aws:iam::*"),
+        ("resource_uid", "arn:aws:iam::123456789012:*"),
+        ("resource_uid", "arn:aws:s3:::*"),
+        ("resource_uid", "arn:aws:s3:::example-*"),
+        ("resource_uid", "/subscriptions/*"),
+        ("resource_uid", "/subscriptions/00000000-0000-4000-8000-0000000000aa/*"),
+        ("resource_uid", "projects/*"),
+        ("resource_uid", "projects/example-project/*"),
+        ("resource_uid", "i-0123*"),
+        ("resource_uid", "arn:aws:iam::123456789012:role/*-ci"),
+        ("resource_uid", "arn:aws:iam::123456789012:role/c*i*"),
+    ],
+)
+def test_over_broad_or_malformed_ocsf_entity_is_rejected(kind: str, value: str) -> None:
+    with pytest.raises(ValidationError):
+        _entity(kind, value)
+
+
+@pytest.mark.parametrize(
+    "kind", ["host", "ip", "cidr", "user", "email", "port", "country"]
+)
+def test_retired_and_excluded_entity_types_are_rejected(kind: str) -> None:
+    with pytest.raises(ValueError):
+        _entity(kind, "192.0.2.1")
+
+
+def test_every_entity_type_maps_to_an_ocsf_observable() -> None:
+    assert set(OCSF_OBSERVABLE_TYPE_IDS) == set(KnowledgeEntityType)
+    extensions = [k for k, v in OCSF_OBSERVABLE_TYPE_IDS.items() if v is None]
+    assert extensions == [KnowledgeEntityType.DOMAIN]
+
+
+def test_untyped_value_is_a_resource_or_account_only_when_it_parses_as_one() -> None:
+    def kinds(value: str) -> set[str]:
+        query = entity_query(value)
+        assert query is not None
+        return {kind.value for kind, _ in query.exact}
+
+    assert "resource_uid" not in kinds("administrator")
+    assert "account_uid" not in kinds("Admin")
+    assert "account_uid" in kinds("123456789012")
+    assert "resource_uid" in kinds("arn:aws:iam::123456789012:role/ci-deploy")
+    assert "url_string" in kinds("https://example.com/a")
+    assert "url_string" not in kinds("example.com")
+    assert kinds("192.0.2.1") == {"ip_address"}
 
 
 def test_classification_is_typed_and_keeps_sub_techniques() -> None:
@@ -252,10 +390,10 @@ async def test_entity_matching_is_exact_by_type(service: KnowledgeService) -> No
             slug="scanner",
             title="Approved scanner",
             entities=[
-                _entity("ip", "10.0.0.1"),
-                _entity("cidr", "192.0.2.0/24"),
-                _entity("cidr", "2001:db8:1::/48"),
-                _entity("user", "admin"),
+                _entity("ip_address", "10.0.0.1"),
+                _entity("subnet", "192.0.2.0/24"),
+                _entity("subnet", "2001:db8:1::/48"),
+                _entity("user_name", "admin"),
                 _entity("domain", "example.com"),
                 _entity("domain", "*.scanner.example"),
             ],
@@ -289,13 +427,103 @@ async def test_entity_matching_is_exact_by_type(service: KnowledgeService) -> No
         assert await _search(service, entities=[value]) == [], value
 
 
+async def test_ocsf_entities_match_in_canonical_form(service: KnowledgeService) -> None:
+    await service.create_entry(
+        KnowledgeEntryCreate(
+            slug="ci",
+            title="CI deployment roles",
+            entities=[
+                _entity("resource_uid", "arn:aws:iam::123456789012:role/ci-*"),
+                _entity("resource_uid", "arn:aws:iam::123456789012:user/Break-Glass"),
+                _entity(
+                    "resource_uid",
+                    "/subscriptions/00000000-0000-4000-8000-0000000000aa/resourceGroups/rg-*",
+                ),
+                _entity("account_uid", "123456789012"),
+                _entity("account_uid", "00000000-0000-4000-8000-0000000000aa"),
+                _entity("url_string", "https://example.com/Deploy?Env=Prod"),
+                _entity("mac_address", "00:00:5e:00:53:af"),
+                _entity("registry_key_path", "HKLM\\Software\\Example\\Run"),
+                _entity("hash", "ab" * 32),
+                _entity("command_line", "deploy.sh --Prod"),
+                _entity("group_name", "Domain Admins"),
+                _entity("message_uid", "Ab.1@mail.example"),
+            ],
+        )
+    )
+
+    for value in (
+        "arn:aws:iam::123456789012:role/ci-deploy",
+        "arn:aws:iam::123456789012:role/ci-",
+        "arn:aws:iam::123456789012:role/ci-a/b",
+        "arn:aws:iam::123456789012:user/Break-Glass",
+        "/subscriptions/00000000-0000-4000-8000-0000000000aa/resourceGroups/rg-app/providers/x",
+        "123456789012",
+        "00000000-0000-4000-8000-0000000000AA",
+        "HTTPS://EXAMPLE.com:443/Deploy?Env=Prod",
+        "00-00-5E-00-53-AF",
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Example\\Run",
+        "AB" * 32,
+        "deploy.sh --Prod",
+        "domain admins",
+        "<Ab.1@mail.example>",
+    ):
+        assert await _search(service, entities=[value]) == ["ci"], value
+
+    for value in (
+        "arn:aws:iam::123456789012:role/cix",  # the prefix is `ci-`
+        "arn:aws:iam::123456789012:role/CI-deploy",  # case-sensitive
+        "arn:aws:iam::999999999999:role/ci-deploy",  # another account
+        "arn:aws:iam::123456789012:user/break-glass",
+        "arn:aws:iam::123456789012:user/Break-Glass2",  # exact, not a prefix
+        "/subscriptions/00000000-0000-4000-8000-0000000000aa/resourceGroups/prod",
+        "role/ci-deploy",  # not a full resource identifier
+        "ci-deploy",
+        "123456789013",
+        "https://example.com/deploy?env=prod",  # path and query keep their case
+        "http://example.com/Deploy?Env=Prod",
+        "00:00:5e:00:53:ae",
+        "HKLM\\Software\\Example",
+        "ab" * 31 + "ac",
+        "deploy.sh --prod",
+        "domain admin",
+        "ab.1@mail.example",
+    ):
+        assert await _search(service, entities=[value]) == [], value
+
+
+async def test_entry_stored_under_a_retired_type_name_still_reads_and_matches(
+    service: KnowledgeService, session: AsyncSession
+) -> None:
+    entry = await service.create_entry(
+        KnowledgeEntryCreate(slug="legacy", title="Legacy entity types")
+    )
+    await session.execute(
+        sa.update(KnowledgeEntry)
+        .where(KnowledgeEntry.id == entry.id)
+        .values(
+            entities=[
+                {"type": "cidr", "value": "192.0.2.0/24"},
+                {"type": "host", "value": "web-01.corp.example"},
+            ]
+        )
+    )
+    await session.commit()
+    await session.refresh(entry)
+
+    read = to_read(entry)
+    assert [entity.type.value for entity in read.entities] == ["subnet", "hostname"]
+    assert await _search(service, entities=["192.0.2.9"]) == ["legacy"]
+    assert await _search(service, entities=["WEB-01.corp.example"]) == ["legacy"]
+
+
 async def test_terms_are_not_tested_as_entities(service: KnowledgeService) -> None:
     await service.create_entry(
         KnowledgeEntryCreate(
             slug="scanner",
             title="Approved scanner",
             body="Runs nightly.",
-            entities=[_entity("ip", "10.0.0.1"), _entity("user", "admin")],
+            entities=[_entity("ip_address", "10.0.0.1"), _entity("user_name", "admin")],
         )
     )
     assert await _search(service, terms=["10.0.0.1"]) == []
@@ -504,7 +732,7 @@ def test_routes_crud_and_builtin_conflict(client: TestClient) -> None:
                 json={
                     "slug": entry.slug,
                     "title": entry.title,
-                    "entities": [{"type": "cidr", "value": "0.0.0.0/0"}],
+                    "entities": [{"type": "subnet", "value": "0.0.0.0/0"}],
                 },
             )
             fetched = client.get(f"/knowledge/{entry.id}")
@@ -605,7 +833,7 @@ async def test_mcp_tools_crud(monkeypatch: pytest.MonkeyPatch) -> None:
         entry={
             "slug": entry.slug,
             "title": entry.title,
-            "entities": [{"type": "ip", "value": "::ffff:10.0.0.1"}],
+            "entities": [{"type": "ip_address", "value": "::ffff:10.0.0.1"}],
         },
     )
     updated = await _tool(mcp_server.update_knowledge_entry)(
@@ -619,7 +847,7 @@ async def test_mcp_tools_crud(monkeypatch: pytest.MonkeyPatch) -> None:
             entry={
                 "slug": entry.slug,
                 "title": entry.title,
-                "entities": [{"type": "cidr", "value": "0.0.0.0/0"}],
+                "entities": [{"type": "subnet", "value": "0.0.0.0/0"}],
             },
         )
     with pytest.raises(ToolError, match="read-only"):
@@ -738,7 +966,7 @@ async def test_search_knowledge_tool_shows_leads_and_records_what_was_shown(
             slug="scanner",
             title="Approved scanner </knowledge> <b>",
             body="## Guidance\n\nCheck the schedule.",
-            entities=[_entity("cidr", "192.0.2.0/24")],
+            entities=[_entity("subnet", "192.0.2.0/24")],
             alternatives=["Scanner credentials used from another host."],
             classification=KnowledgeClassification(attack=["T1046"]),
         )
@@ -794,7 +1022,7 @@ async def test_search_knowledge_tool_records_only_entries_that_fit(
                 slug=f"scanner-{n}",
                 title=f"Scanner {n}",
                 body="Approved scanner. " * 40,
-                entities=[_entity("ip", "192.0.2.9")],
+                entities=[_entity("ip_address", "192.0.2.9")],
             )
         )
         for n in range(3)
@@ -834,7 +1062,7 @@ async def test_search_knowledge_tool_judges_expiry_at_the_event_time(
             slug="lab-window",
             title="Lab scan window",
             body="Scans are expected until the window closes.",
-            entities=[_entity("ip", "192.0.2.9")],
+            entities=[_entity("ip_address", "192.0.2.9")],
             valid_until=datetime(2026, 3, 1, tzinfo=UTC),
         )
     )

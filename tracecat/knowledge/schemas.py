@@ -71,9 +71,12 @@ _VALID_UNTIL_DESCRIPTION = (
 class KnowledgeEntity(Schema):
     """A value an entry is about, matched exactly in its canonical form.
 
-    An `ip` also matches a `cidr` of the same family that contains it, and a
-    `domain` or `host` also matches a stored `*.` wildcard above it
-    (`*.example.com` matches `a.example.com`, not `example.com`).
+    Types are named after OCSF observable types; `domain` is a Tracecat
+    extension. An `ip_address` also matches a `subnet` of the same family that
+    contains it, a `domain` or `hostname` also matches a stored `*.` wildcard
+    above it (`*.example.com` matches `a.example.com`, not `example.com`), and
+    a `resource_uid` also matches a stored prefix ending in `*` that names the
+    account, subscription or project.
     """
 
     type: KnowledgeEntityType

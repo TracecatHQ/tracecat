@@ -15,16 +15,25 @@ import { KNOWLEDGE_ENTITY_TYPE_LABELS } from "@/lib/knowledge"
 import { isKeyOf } from "@/lib/triage"
 
 const PLACEHOLDERS: Record<KnowledgeEntityType, string> = {
-  host: "web-01.corp.example",
-  user: "svc-backup",
-  ip: "203.0.113.10",
-  cidr: "203.0.113.0/24",
-  domain: "*.example.com",
-  url: "https://example.com/health",
-  email: "ops@example.com",
+  hostname: "web-01.corp.example",
+  ip_address: "203.0.113.10",
+  subnet: "203.0.113.0/24",
+  mac_address: "00:00:5e:00:53:af",
+  user_name: "svc-backup",
+  email_address: "ops@example.com",
+  url_string: "https://example.com/health",
+  file_name: "backup.ps1",
   hash: "SHA-256, SHA-1 or MD5",
-  file: "backup.ps1",
-  process: "veeam.exe",
+  process_name: "veeam.exe",
+  command_line: "backup.ps1 -Full",
+  resource_uid: "arn:aws:iam::123456789012:role/ci-*",
+  account_uid: "123456789012",
+  group_name: "Domain Admins",
+  http_user_agent: "curl/8.5.0",
+  registry_key_path: "HKLM\\Software\\Example\\Run",
+  fingerprint: "JA3 or JA4",
+  message_uid: "id@mail.example.com",
+  domain: "*.example.com",
   other: "Exact value",
 }
 
@@ -38,7 +47,7 @@ export interface EntityDraft {
 
 /** Start an empty entity row. */
 export function newEntityDraft(): EntityDraft {
-  return { key: crypto.randomUUID(), type: "host", value: "" }
+  return { key: crypto.randomUUID(), type: "hostname", value: "" }
 }
 
 /** Props for {@link KnowledgeEntityRows}. */

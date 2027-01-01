@@ -32208,27 +32208,43 @@ export const $KnowledgeEntity = {
   title: "KnowledgeEntity",
   description: `A value an entry is about, matched exactly in its canonical form.
 
-An \`ip\` also matches a \`cidr\` of the same family that contains it, and a
-\`domain\` or \`host\` also matches a stored \`*.\` wildcard above it
-(\`*.example.com\` matches \`a.example.com\`, not \`example.com\`).`,
+Types are named after OCSF observable types; \`domain\` is a Tracecat
+extension. An \`ip_address\` also matches a \`subnet\` of the same family that
+contains it, a \`domain\` or \`hostname\` also matches a stored \`*.\` wildcard
+above it (\`*.example.com\` matches \`a.example.com\`, not \`example.com\`), and
+a \`resource_uid\` also matches a stored prefix ending in \`*\` that names the
+account, subscription or project.`,
 } as const
 
 export const $KnowledgeEntityType = {
   type: "string",
   enum: [
-    "host",
-    "user",
-    "ip",
-    "cidr",
-    "domain",
-    "url",
-    "email",
+    "hostname",
+    "ip_address",
+    "mac_address",
+    "user_name",
+    "email_address",
+    "url_string",
+    "file_name",
     "hash",
-    "file",
-    "process",
+    "process_name",
+    "resource_uid",
+    "subnet",
+    "command_line",
+    "http_user_agent",
+    "fingerprint",
+    "group_name",
+    "account_uid",
+    "message_uid",
+    "registry_key_path",
+    "domain",
     "other",
   ],
   title: "KnowledgeEntityType",
+  description: `Entity types, named after OCSF observable types (\`\`type_id\`\` in comments).
+
+\`\`domain\`\` is the one Tracecat extension: OCSF has no observable for a
+DNS domain, and a hostname names one device.`,
 } as const
 
 export const $KnowledgeEntryCasePage = {

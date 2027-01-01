@@ -10429,9 +10429,14 @@ async def create_knowledge_entry(
 
     `entry` keys: `slug` (`tc_` prefix reserved), `title`, `body` (Markdown),
     `kind` (fact|pattern), `signal` (expected|concerning), `entities`
-    ([{type, value}]; type: host|user|ip|cidr|domain|url|email|hash|file|
-    process|other; matched exactly, an ip also inside a cidr, a name also under
-    a `*.` wildcard; over-broad values are rejected), `alternatives` ([str]),
+    ([{type, value}]; type, after OCSF observables: hostname|ip_address|subnet|
+    mac_address|user_name|email_address|url_string|file_name|hash|process_name|
+    command_line|resource_uid|account_uid|group_name|http_user_agent|
+    registry_key_path|fingerprint|message_uid|domain|other; matched exactly in
+    canonical form, an ip_address also inside a subnet, a hostname or domain
+    also under a `*.` wildcard, a resource_uid (ARN, Azure resource ID, GCP
+    resource name; case-sensitive) also under a trailing-`*` prefix that names
+    the account; over-broad values are rejected), `alternatives` ([str]),
     `classification` ({attack: [T1059.001], d3fend: [D3-NI], cve: [CVE-...]}),
     `log_source`, `level` (informational|low|medium|high|critical),
     `valid_until` (compared with the case's time, not now), `reference`,

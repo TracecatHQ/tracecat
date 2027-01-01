@@ -64,7 +64,7 @@ function entry(overrides: Partial<KnowledgeEntryRead>): KnowledgeEntryRead {
     body: "Scans the edge every night.",
     kind: "fact",
     signal: "expected",
-    entities: [{ type: "cidr", value: "203.0.113.0/24" }],
+    entities: [{ type: "subnet", value: "203.0.113.0/24" }],
     alternatives: ["A scanner spoofing this range"],
     classification: { attack: [], d3fend: [], cve: [] },
     tactics: [],

@@ -31,6 +31,7 @@ from tracecat.knowledge.constants import (
     MAX_SEARCH_TERMS,
 )
 from tracecat.knowledge.entities import (
+    LEGACY_ENTITY_TYPES,
     EntityQuery,
     containing_networks,
     entity_query,
@@ -150,6 +151,17 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+def _stored_entities(entry: KnowledgeEntry) -> list[dict[str, str]]:
+    """An entry's entities, with a type name from before the OCSF set renamed."""
+    return [
+        {
+            "type": LEGACY_ENTITY_TYPES.get(item["type"], item["type"]),
+            "value": item["value"],
+        }
+        for item in entry.entities or ()
+    ]
+
+
 def to_read(
     entry: KnowledgeEntry, *, usage: _Usage | None = None, now: datetime | None = None
 ) -> KnowledgeEntryRead:
@@ -163,7 +175,7 @@ def to_read(
         body=entry.body,
         kind=KnowledgeKind(entry.kind),
         signal=KnowledgeSignal(entry.signal),
-        entities=entry.entities or [],
+        entities=_stored_entities(entry),
         alternatives=entry.alternatives or [],
         classification=entry.classification or {},
         tactics=derive_tactics(attack),
@@ -188,9 +200,9 @@ def to_read(
 def _matched_entities(
     entry: KnowledgeEntry, queries: Sequence[EntityQuery]
 ) -> list[str]:
-    stored = {(item["type"], item["value"]) for item in entry.entities or ()}
+    stored = {(item["type"], item["value"]) for item in _stored_entities(entry)}
     networks = [
-        value for kind, value in stored if kind == KnowledgeEntityType.CIDR.value
+        value for kind, value in stored if kind == KnowledgeEntityType.SUBNET.value
     ]
     matched: list[str] = []
     for query in queries:

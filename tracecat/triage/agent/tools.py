@@ -214,9 +214,16 @@ class _SearchKnowledgeParams(_Params):
         default_factory=list,
         max_length=MAX_SEARCH_ENTITIES,
         description=(
-            "Exact values from the case: IP address, hostname, domain, user, "
-            "email, hash, file or process. Matched whole, never as a substring; "
-            "an IP also matches a stored network that contains it."
+            "Exact values from the case, each one whole as it appears: IP "
+            "address, hostname, domain, MAC address, user name, email address, "
+            "URL, file name, hash, process name, command line, cloud resource "
+            "(full AWS ARN, Azure resource ID or GCP resource name), cloud "
+            "account (AWS account ID, Azure subscription ID, GCP project ID), "
+            "group name, HTTP user agent, registry key path, fingerprint "
+            "(JA3/JA4) or email Message-ID. The type is worked out from the "
+            "value. Matched whole, never as a substring; an IP also matches a "
+            "stored subnet that contains it, a name a stored `*.` wildcard, "
+            "and a cloud resource a stored prefix."
         ),
     )
     technique: (
