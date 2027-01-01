@@ -8,7 +8,7 @@ import { completeEntityTypes } from "@/components/cases/knowledge-entities-edito
 function completeAt(text: string, type = "resource_uid", explicit = false) {
   const pos = text.indexOf("|")
   const state = EditorState.create({
-    doc: text.replace("|", ""),
+    doc: text.slice(0, pos) + text.slice(pos + 1),
     extensions: json(),
   })
   const result = completeEntityTypes(

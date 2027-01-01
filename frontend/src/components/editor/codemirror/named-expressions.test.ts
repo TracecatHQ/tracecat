@@ -8,7 +8,7 @@ const EXPRESSIONS = [{ name: "case.id", description: "The short id." }]
 /** Accept the first completion at "|" and return the text after. */
 function complete(text: string): string | null {
   const pos = text.indexOf("|")
-  const doc = text.replace("|", "")
+  const doc = text.slice(0, pos) + text.slice(pos + 1)
   const state = EditorState.create({ doc })
   const result = completeNamedExpression(
     new CompletionContext(state, pos, false),
