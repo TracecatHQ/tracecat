@@ -21,6 +21,7 @@ from claude_agent_sdk import CLIConnectionError
 from claude_agent_sdk.types import (
     AssistantMessage,
     HookContext,
+    HookInput,
     PreToolUseHookInput,
     ResultMessage,
     StopHookInput,
@@ -58,6 +59,7 @@ from tracecat.agent.mcp.metadata import (
     PROXY_TOOL_METADATA_KEY,
 )
 from tracecat.agent.mcp.utils import REGISTRY_MCP_SERVER_NAME
+from tracecat.agent.runtime.claude_code.builtin_recorder import BuiltinToolCall
 from tracecat.agent.runtime.claude_code.runtime import (
     CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
     TRUSTED_MCP_BRIDGE_URL,
@@ -1405,6 +1407,106 @@ class TestClaudeAgentRuntimeRun:
             "ListAgents",
         }
         assert options.agents is None
+        # No recorder, so built-in tool calls are not reported anywhere.
+        assert "PostToolUse" not in options.hooks
+
+    @pytest.mark.anyio
+    async def test_a_run_can_switch_off_built_ins_and_record_the_rest(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "disabled_builtin_tools": ["Agent", "Task", "Skill", "Edit"],
+                    "builtin_tool_recorder": "internal.example.record_call",
+                }
+            ),
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        options = captured_options[0]
+        assert {"Agent", "Task", "Skill", "Edit"} <= set(options.disallowed_tools)
+        assert not {"Agent", "Task"} & set(options.allowed_tools)
+        assert not {"Bash", "Read", "Grep"} & set(options.disallowed_tools)
+        assert {"PostToolUse", "PostToolUseFailure"} <= set(options.hooks)
+
+        recorded: list[BuiltinToolCall] = []
+
+        class Recorder:
+            async def record(self, call: BuiltinToolCall) -> str | None:
+                recorded.append(call)
+                return f"[tool_call_id: c{len(recorded)}]"
+
+        runtime._builtin_tool_recorder = Recorder()
+        base = {
+            "session_id": "s",
+            "transcript_path": "/tmp/t.jsonl",
+            "cwd": "/tmp",
+            "tool_use_id": "toolu_1",
+        }
+        ran = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "wc -l rows.json"},
+                    "tool_response": {"stdout": "3 rows.json", "stderr": ""},
+                    "duration_ms": 12,
+                },
+            ),
+            "toolu_1",
+            make_hook_context(),
+        )
+        failed = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUseFailure",
+                    "tool_name": "Read",
+                    "tool_input": {"file_path": "missing"},
+                    "error": "File does not exist",
+                },
+            ),
+            "toolu_2",
+            make_hook_context(),
+        )
+        # The trusted server already records MCP tools.
+        skipped = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "mcp__tracecat-registry__core__http_request",
+                    "tool_input": {},
+                    "tool_response": "ok",
+                },
+            ),
+            "toolu_3",
+            make_hook_context(),
+        )
+
+        assert get_hook_output(ran) == {
+            "hookEventName": "PostToolUse",
+            "additionalContext": "[tool_call_id: c1]",
+        }
+        assert get_hook_output(failed)["additionalContext"] == "[tool_call_id: c2]"
+        assert skipped == {}
+        assert [(c.tool_name, c.error, c.duration_ms) for c in recorded] == [
+            ("Bash", None, 12),
+            ("Read", "File does not exist", None),
+        ]
+        assert recorded[0].result == {"stdout": "3 rows.json", "stderr": ""}
 
     @pytest.mark.anyio
     async def test_explicit_subagents_get_root_style_agent_definitions(
