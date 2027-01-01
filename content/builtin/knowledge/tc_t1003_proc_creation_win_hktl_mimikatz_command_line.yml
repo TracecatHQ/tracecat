@@ -1,0 +1,24 @@
+slug: tc_t1003_proc_creation_win_hktl_mimikatz_command_line
+title: HackTool - Mimikatz Execution
+body: |
+  ## Description
+
+  Detection well-known mimikatz command line arguments
+
+  ## Guidance
+
+  Look for: selection_tools_name (CommandLine|contains: DumpCreds, mimikatz); selection_function_names (CommandLine|contains: ::aadcookie, ::detours, ::memssp, ::mflt, ::ncroutemon (+6 more)); selection_module_names (CommandLine|contains: rpc::, token::, crypto::, dpapi::, sekurlsa:: (+5 more)). Condition: 1 of selection_*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1003.001
+  - T1003.002
+  - T1003.004
+  - T1003.005
+  - T1003.006
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_hktl_mimikatz_command_line.yml
+icon: lucide:monitor

@@ -50,6 +50,8 @@ import {
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
+import { CaseTriageConfidence } from "@/components/cases/case-triage-confidence"
+import { CaseTriageSidebarGroup } from "@/components/cases/case-triage-sidebar-group"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
@@ -248,7 +250,10 @@ export function CasePanelView({
     !isPropertiesPanel &&
     activePanel !== "comments" &&
     panelShowsComments(activePanel, workspace?.settings?.case_comment_tabs)
-  const showDockedDetails = !embedded && canDock && !isSessionsPanel
+  // The hypotheses tab uses the full width: the details rail is hidden there.
+  const isHypothesesPanel = activePanel === "hypotheses"
+  const showDockedDetails =
+    !embedded && canDock && !isSessionsPanel && !isHypothesesPanel
   const showInlineDetails = !embedded && !canDock
   const showOutline =
     !embedded &&
@@ -316,7 +321,7 @@ export function CasePanelView({
   // side panel (`CaseSidePanel`). Chat artifacts keep it off so a case route
   // and a chat artifact mounted together never switch both on one keypress.
   useDigitShortcuts({
-    count: CASE_PANELS.length,
+    count: CASE_PANELS.filter((panel) => panel.shortcut !== undefined).length,
     includeZero: showPropertiesTab,
     onDigit: handleDigitShortcut,
     enabled: shortcutsEnabled,
@@ -472,6 +477,13 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
+  const triageGroup = (
+    <CaseTriageSidebarGroup
+      caseId={caseId}
+      workspaceId={workspaceId}
+      compact={showInlineDetails}
+    />
+  )
   const caseDetailsContent = (
     <>
       <SidebarGroup className="mb-4 pb-0">
@@ -507,6 +519,7 @@ export function CasePanelView({
           className="mb-4"
         />
       )}
+      {triageGroup}
       <SidebarGroup>
         <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
           Properties
@@ -568,7 +581,17 @@ export function CasePanelView({
               onClick={handlePanelFieldRowClick}
             >
               <span className={panelLabelClassName}>Verdict</span>
-              <div className={panelControlClassName}>
+              <div
+                className={cn(
+                  panelControlClassName,
+                  "flex items-center justify-end gap-2"
+                )}
+              >
+                <CaseTriageConfidence
+                  caseId={caseId}
+                  workspaceId={workspaceId}
+                  verdict={caseData.verdict}
+                />
                 <VerdictSelect
                   verdict={caseData.verdict}
                   onValueChange={handleVerdictChange}
@@ -661,8 +684,12 @@ export function CasePanelView({
     </>
   )
 
+  // The hypotheses tab lays out a list beside the evidence, so on the full
+  // page it takes the whole width.
+  const isWidePanel = isHypothesesPanel && !embedded
   const columnClassName = cn(
-    "mx-auto w-full min-w-0 max-w-4xl",
+    "mx-auto w-full min-w-0",
+    isWidePanel ? "max-w-none" : "max-w-4xl",
     embedded
       ? "px-4 pt-3 [@container(max-width:280px)]:px-3 [@container(max-width:360px)]:px-3.5"
       : "px-4 pt-8 lg:px-6"
@@ -801,11 +828,13 @@ export function CasePanelView({
                   primary metadata stays reachable rather than sitting below
                   the editor. Embedded/preview views put these details in their
                   own Properties (`0`) tab instead. */}
-                {showInlineDetails && !isSessionsPanel && (
-                  <div className="mb-4 border-b pt-12 pb-2 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
-                    {caseDetailsContent}
-                  </div>
-                )}
+                {showInlineDetails &&
+                  !isSessionsPanel &&
+                  !isHypothesesPanel && (
+                    <div className="mb-4 border-b pt-12 pb-2 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
+                      {caseDetailsContent}
+                    </div>
+                  )}
 
                 {/* Exactly one panel at a time; inactive panels unmount. The
                   description supplies its own top whitespace: a 60px sticky
@@ -821,8 +850,10 @@ export function CasePanelView({
                     aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
                     className={cn(
                       !isPropertiesPanel &&
+                        !isHypothesesPanel &&
                         activePanel !== "description" &&
                         "mt-16",
+                      isHypothesesPanel && "mt-6",
                       isPropertiesPanel &&
                         "mt-6 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0"
                     )}

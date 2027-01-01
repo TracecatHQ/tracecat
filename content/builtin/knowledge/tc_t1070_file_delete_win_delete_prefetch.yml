@@ -1,0 +1,20 @@
+slug: tc_t1070_file_delete_win_delete_prefetch
+title: Prefetch File Deleted
+body: |
+  ## Description
+
+  Detects the deletion of a prefetch file which may indicate an attempt to destroy forensic evidence
+
+  ## Guidance
+
+  Look for: selection (TargetFilename|contains: :\Windows\Prefetch\; TargetFilename|endswith: .pf). Exclude: filter_main_svchost (Image|endswith: :\windows\system32\svchost.exe; User|contains: AUTHORI, AUTORI). Condition: selection and not 1 of filter_main_*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1070.004
+log_source: windows / file_delete
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/file/file_delete/file_delete_win_delete_prefetch.yml
+icon: lucide:monitor

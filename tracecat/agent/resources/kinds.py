@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -108,6 +108,17 @@ def granted_operation(grant: ResourceToolGrant) -> ResourceOperation:
     raise ResourceToolError(
         f"Unknown {grant.kind.value} operation '{grant.operation}'",
         code=ResourceToolErrorCode.UNKNOWN_OPERATION,
+    )
+
+
+def tools_running(
+    grants: Mapping[str, ResourceToolGrant], actions: Collection[str]
+) -> list[str]:
+    """The pinned resource tools in ``grants`` that run one of ``actions``."""
+    return sorted(
+        name
+        for name, grant in grants.items()
+        if granted_operation(grant).action in actions
     )
 
 

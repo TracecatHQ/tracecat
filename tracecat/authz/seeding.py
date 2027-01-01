@@ -382,6 +382,16 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
     ScopeDefinition("tag:create", "tag", "create", "Create new tags"),
     ScopeDefinition("tag:update", "tag", "update", "Modify existing tags"),
     ScopeDefinition("tag:delete", "tag", "delete", "Delete tags"),
+    ScopeDefinition("knowledge:read", "knowledge", "read", "View knowledge entries"),
+    ScopeDefinition(
+        "knowledge:create", "knowledge", "create", "Create knowledge entries"
+    ),
+    ScopeDefinition(
+        "knowledge:update", "knowledge", "update", "Modify knowledge entries"
+    ),
+    ScopeDefinition(
+        "knowledge:delete", "knowledge", "delete", "Delete knowledge entries"
+    ),
     # Variable scopes
     ScopeDefinition("variable:read", "variable", "read", "View variables"),
     ScopeDefinition("variable:create", "variable", "create", "Create new variables"),

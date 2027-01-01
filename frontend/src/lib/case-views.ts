@@ -2,6 +2,7 @@ import type {
   CaseCriteria_Input,
   CaseCriteria_Output,
   CaseStatus,
+  CaseVerdict,
   CaseViewDetail,
   CaseViewEmptyRules,
   CaseViewSort,
@@ -16,6 +17,7 @@ import {
   ALL_CASE_PRIORITIES,
   ALL_CASE_SEVERITIES,
   ALL_CASE_STATUSES,
+  ALL_CASE_VERDICTS,
   type CaseDateFilterValue,
   type CaseDatePreset,
   type CaseTimeOfDayFilter,
@@ -107,6 +109,34 @@ function dateFilterToQuery(filter: CaseDateFilterValue): {
   }
 }
 
+/** The advanced filter the verdict filter is sent and stored as. */
+function verdictToQuery(verdicts: CaseVerdict[]): CaseViewQuery["filters"] {
+  return { field: "verdict", op: "in", value: verdicts }
+}
+
+/**
+ * The verdicts of an advanced filter that is only a verdict filter, or null
+ * for any other filter, which the filter bar cannot show.
+ */
+function verdictFromQuery(
+  filter: CaseCriteria_Output["filters"]
+): CaseVerdict[] | null {
+  if (
+    !filter ||
+    !("field" in filter) ||
+    filter.field !== "verdict" ||
+    filter.op !== "in" ||
+    !Array.isArray(filter.value)
+  ) {
+    return null
+  }
+  const values = filter.value
+  const verdicts = ALL_CASE_VERDICTS.filter((verdict) =>
+    values.includes(verdict)
+  )
+  return verdicts.length === values.length ? verdicts : null
+}
+
 /**
  * Turn the filter bar's state into the query a saved view stores.
  *
@@ -139,6 +169,9 @@ export function filtersToViewQuery(filters: UseCasesFilters): CaseViewQuery {
   if (status.values) query.status = status.values
   if (priority.values) query.priority = priority.values
   if (severity.values) query.severity = severity.values
+  if (filters.verdictFilter.length > 0) {
+    query.filters = verdictToQuery(filters.verdictFilter)
+  }
   if (filters.assigneeFilter.length > 0) {
     if (filters.assigneeMode === "exclude") {
       query.exclude_assignee_id = filters.assigneeFilter
@@ -299,8 +332,10 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
   const query: CaseCriteria_Output = view.query
   const extraQuery: Record<string, unknown> = {}
   const extraLabels: string[] = []
+  const verdictFilter = verdictFromQuery(query.filters)
   for (const [field, value] of Object.entries(query)) {
     if (!hasValue(value)) continue
+    if (field === "filters" && verdictFilter) continue
     if (!FILTER_BAR_FIELDS.has(field as keyof CaseCriteria_Output)) {
       extraQuery[field] = value
       extraLabels.push(extraLabel(field, query))
@@ -444,6 +479,7 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
     statusFilter: (query.status ?? []) as CaseStatus[],
     priorityFilter: query.priority ?? [],
     severityFilter: query.severity ?? [],
+    verdictFilter: verdictFilter ?? [],
     assigneeFilter,
     assigneeMode,
     tagFilter,
@@ -492,6 +528,9 @@ export function mergeViewQuery(
     if (extraValues?.length && barValues?.length) {
       merged[field] = Array.from(new Set([...extraValues, ...barValues]))
     }
+  }
+  if (extraQuery.filters && barQuery.filters) {
+    merged.filters = { and: [extraQuery.filters, barQuery.filters] }
   }
   const groups: (keyof CaseViewQuery)[][] = [
     ["created_within", "start_time", "end_time"],

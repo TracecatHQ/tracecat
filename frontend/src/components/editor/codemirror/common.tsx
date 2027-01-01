@@ -2101,16 +2101,19 @@ export const pillKeybinds: KeyBinding[] = [
   },
 ]
 
+const coreKeybinds: KeyBinding[] = [
+  ...closeBracketsKeymap,
+  ...standardKeymap,
+  ...historyKeymap,
+  ...completionKeymap,
+]
+
 export function createCoreKeymap(...extraKeymaps: KeyBinding[]) {
-  return keymap.of([
-    ...closeBracketsKeymap,
-    ...standardKeymap,
-    ...historyKeymap,
-    ...completionKeymap,
-    indentWithTab,
-    ...extraKeymaps,
-  ])
+  return keymap.of([...coreKeybinds, indentWithTab, ...extraKeymaps])
 }
+
+/** The core keys without Tab, which then moves to the next field. */
+export const proseKeymap = keymap.of(coreKeybinds)
 
 export function createAutocomplete({
   workspaceId,
@@ -2358,3 +2361,7 @@ export const EDITOR_STYLE = `
   [&_.cm-tooltip-autocomplete>ul>li]:py-2.5
   [&_.cm-function-info-tooltip]:shadow-md
 `
+
+/** Gives a plain text box the colors of the CodeMirror light and dark themes. */
+export const EDITOR_SURFACE_STYLE =
+  "border-[0.5px] border-border bg-white dark:bg-[#282c34] dark:text-[#abb2bf]"

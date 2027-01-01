@@ -219,6 +219,8 @@ function renderHeader(props: {
       onSeverityChange={jest.fn()}
       severityMode="include"
       onSeverityModeChange={jest.fn()}
+      verdictFilter={[]}
+      onVerdictChange={jest.fn()}
       assigneeFilter={props.assigneeFilter}
       onAssigneeChange={jest.fn()}
       assigneeMode="include"

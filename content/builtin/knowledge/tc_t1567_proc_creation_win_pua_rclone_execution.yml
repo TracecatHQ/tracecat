@@ -1,0 +1,20 @@
+slug: tc_t1567_proc_creation_win_pua_rclone_execution
+title: PUA - Rclone Execution
+body: |
+  ## Description
+
+  Detects execution of RClone utility for exfiltration as used by various ransomwares strains like REvil, Conti, FiveHands, etc
+
+  ## Guidance
+
+  Look for: selection_specific_options (CommandLine|contains|all: --config , --no-check-certificate ,  copy ); selection_rclone_img (Image|endswith: \rclone.exe OR Description: Rsync for cloud storage); selection_rclone_cli (CommandLine|contains: pass, user, copy, sync, config (+11 more)). Condition: selection_specific_options or all of selection_rclone_*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1567.002
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_pua_rclone_execution.yml
+icon: lucide:monitor

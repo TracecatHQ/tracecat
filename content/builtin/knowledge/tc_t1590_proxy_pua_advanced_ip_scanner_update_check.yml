@@ -1,0 +1,21 @@
+slug: tc_t1590_proxy_pua_advanced_ip_scanner_update_check
+title: PUA - Advanced IP/Port Scanner Update Check
+body: |
+  ## Description
+
+  Detect the update check performed by Advanced IP/Port Scanner utilities.
+
+  ## Guidance
+
+  Look for: selection (c-uri|contains: /checkupdate.php; c-uri-query|contains|all: lng=, ver=, beta=, type=, rmode= (+1 more)). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Expected if you legitimately use the Advanced IP or Port Scanner utilities in your environement.
+classification:
+  attack:
+  - T1590
+log_source: proxy
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/web/proxy_generic/proxy_pua_advanced_ip_scanner_update_check.yml
+icon: lucide:server

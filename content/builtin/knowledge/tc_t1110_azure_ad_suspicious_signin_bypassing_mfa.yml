@@ -1,0 +1,22 @@
+slug: tc_t1110_azure_ad_suspicious_signin_bypassing_mfa
+title: Potential MFA Bypass Using Legacy Client Authentication
+body: |
+  ## Description
+
+  Detects successful authentication from potential clients using legacy authentication via user agent strings. This could be a sign of MFA bypass using a password spray attack.
+
+  ## Guidance
+
+  Look for: selection (Status: Success; userAgent|contains: BAV2ROPC, CBAinPROD, CBAinTAR). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Known Legacy Accounts
+classification:
+  attack:
+  - T1078.004
+  - T1110
+log_source: azure / signinlogs
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/cloud/azure/signin_logs/azure_ad_suspicious_signin_bypassing_mfa.yml
+icon: logo:tools.microsoft_entra

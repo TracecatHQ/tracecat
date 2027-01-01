@@ -1,0 +1,20 @@
+slug: tc_t1090_proc_creation_win_browsers_tor_execution
+title: Tor Client/Browser Execution
+body: |
+  ## Description
+
+  Detects the use of Tor or Tor-Browser to connect to onion routing networks
+
+  ## Guidance
+
+  Look for: selection (Description: Tor Browser OR Product: Tor Browser (+1 more)). Condition: selection
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1090.003
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_browsers_tor_execution.yml
+icon: lucide:monitor

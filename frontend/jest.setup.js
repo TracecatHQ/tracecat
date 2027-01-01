@@ -26,6 +26,11 @@ if (typeof Element !== "undefined") {
   Element.prototype.scrollIntoView = jest.fn()
 }
 
+// jsdom does not measure text (used by CodeMirror, on a timer)
+if (typeof Range !== "undefined") {
+  Range.prototype.getClientRects = () => document.body.getClientRects()
+}
+
 // jsdom does not implement ResizeObserver (used by useOverflowBadges and other
 // layout-measuring hooks). Provide a no-op stub so components that observe
 // element size can mount under jsdom.

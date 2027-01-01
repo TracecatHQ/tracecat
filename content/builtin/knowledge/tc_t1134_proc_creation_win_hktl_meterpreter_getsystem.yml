@@ -1,0 +1,23 @@
+slug: tc_t1134_proc_creation_win_hktl_meterpreter_getsystem
+title: Potential Meterpreter/CobaltStrike Activity
+body: |
+  ## Description
+
+  Detects the use of getsystem Meterpreter/Cobalt Strike command by detecting a specific service starting
+
+  ## Guidance
+
+  Look for: selection_img (ParentImage|endswith: \services.exe); selection_technique_1 (CommandLine|contains|all: /c, echo, \pipe\; CommandLine|contains: cmd, %COMSPEC%); selection_technique_2 (CommandLine|contains|all: rundll32, .dll,a, /p:). Exclude: filter_defender (CommandLine|contains: MpCmdRun). Condition: selection_img and 1 of selection_technique_* and not 1 of filter_*
+kind: pattern
+signal: concerning
+alternatives:
+- Commandlines containing components like cmd accidentally
+- Jobs and services started with cmd
+classification:
+  attack:
+  - T1134.001
+  - T1134.002
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_hktl_meterpreter_getsystem.yml
+icon: lucide:monitor

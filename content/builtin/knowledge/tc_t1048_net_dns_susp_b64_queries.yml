@@ -1,0 +1,21 @@
+slug: tc_t1048_net_dns_susp_b64_queries
+title: Suspicious DNS Query with B64 Encoded String
+body: |
+  ## Description
+
+  Detects suspicious DNS queries using base64 encoding
+
+  ## Guidance
+
+  Look for: selection (query|contains: ==.). Condition: selection
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1048.003
+  - T1071.004
+log_source: dns
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/network/dns/net_dns_susp_b64_queries.yml
+icon: lucide:globe

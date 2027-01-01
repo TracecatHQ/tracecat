@@ -11,6 +11,7 @@ import {
   FileIcon,
   Flag,
   FlagIcon,
+  GaugeIcon,
   GitBranchIcon,
   HashIcon,
   InboxIcon,
@@ -530,6 +531,7 @@ export function AppSidebar({
   const canViewServiceAccounts = useScopeCheck("workspace:service_account:read")
   const canViewMcpAccess = useScopeCheck("workspace:read")
   const canViewCases = useScopeCheck("case:read")
+  const canViewKnowledge = useScopeCheck("knowledge:read")
   // The builder pages need one of these on top of `form:read`; a requester
   // who can only fill in forms has no use for the list.
   const canReadForms = useScopeCheck("form:read")
@@ -664,6 +666,8 @@ export function AppSidebar({
     "/cases/dropdowns",
     "/cases/closure-requirements",
     "/cases/durations",
+    "/cases/triage",
+    "/cases/knowledge",
   ]
   const chatLocked = entitlementsKnown && !workspaceChatEnabled
 
@@ -704,6 +708,20 @@ export function AppSidebar({
           items: caseViewItems.length > 0 ? caseViewItems : undefined,
         },
         {
+          title: "Evals",
+          url: `${basePath}/evals`,
+          icon: GaugeIcon,
+          isActive: under("/evals"),
+          visible: canViewCases === true,
+        },
+        {
+          title: "Knowledge",
+          url: `${basePath}/cases/knowledge`,
+          icon: LibraryIcon,
+          isActive: under("/cases/knowledge"),
+          visible: canViewCases === true && canViewKnowledge === true,
+        },
+        {
           title: "Fields",
           url: `${basePath}/cases/custom-fields`,
           icon: BracesIcon,
@@ -732,6 +750,14 @@ export function AppSidebar({
           url: `${basePath}/cases/durations`,
           icon: Timer,
           isActive: under("/cases/durations"),
+          visible: canViewCases === true,
+          heading: "Settings",
+        },
+        {
+          title: "Triage",
+          url: `${basePath}/cases/triage`,
+          icon: MousePointerClickIcon,
+          isActive: under("/cases/triage"),
           visible: canViewCases === true,
           heading: "Settings",
         },

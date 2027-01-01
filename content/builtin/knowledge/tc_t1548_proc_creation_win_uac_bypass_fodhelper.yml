@@ -1,0 +1,21 @@
+slug: tc_t1548_proc_creation_win_uac_bypass_fodhelper
+title: Bypass UAC via Fodhelper.exe
+body: |
+  ## Description
+
+  Identifies use of Fodhelper.exe to bypass User Account Control. Adversaries use this technique to execute privileged processes.
+
+  ## Guidance
+
+  Look for: selection (ParentImage|endswith: \fodhelper.exe). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Legitimate use of fodhelper.exe utility by legitimate user
+classification:
+  attack:
+  - T1548.002
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_uac_bypass_fodhelper.yml
+icon: lucide:monitor

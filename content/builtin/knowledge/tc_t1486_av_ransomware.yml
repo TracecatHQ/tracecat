@@ -1,0 +1,20 @@
+slug: tc_t1486_av_ransomware
+title: Antivirus - Ransomware Signature
+body: |
+  ## Description
+
+  Detects a highly relevant Antivirus alert that reports ransomware. This event must not be ignored just because the AV has blocked the malware but investigate, how it came there in the first place.
+
+  ## Guidance
+
+  Look for: selection (Signature|contains: Babuk, Babyk, BlackWorm, Chaos, Cobra (+28 more)). Condition: selection
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1486
+log_source: antivirus
+level: critical
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/category/antivirus/av_ransomware.yml
+icon: lucide:shield

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
     MCPServerConfig,
@@ -185,6 +187,11 @@ def agent_config_to_payload(config: AgentConfig) -> AgentConfigPayload:
         builtin_skills=config.builtin_skills,
         resource_bindings=config.resource_bindings,
         preset_id=config.preset_id,
+        refuse_tool_calls=config.refuse_tool_calls,
+        builtin_tool_recorder=config.builtin_tool_recorder,
+        subagent_internal_tools=config.subagent_internal_tools,
+        subagent_actions=config.subagent_actions,
+        subagent_denied_actions=config.subagent_denied_actions,
     )
 
 
@@ -220,4 +227,24 @@ def agent_config_from_payload(payload: AgentConfigPayload) -> AgentConfig:
         builtin_skills=payload.builtin_skills,
         resource_bindings=payload.resource_bindings,
         preset_id=payload.preset_id,
+        refuse_tool_calls=payload.refuse_tool_calls,
+        builtin_tool_recorder=payload.builtin_tool_recorder,
+        subagent_internal_tools=payload.subagent_internal_tools,
+        subagent_actions=payload.subagent_actions,
+        subagent_denied_actions=payload.subagent_denied_actions,
     )
+
+
+def with_root_subagent_tools(child: AgentConfig, root: AgentConfig) -> AgentConfig:
+    """A subagent's config with the registry actions its root adds and withholds.
+
+    Unchanged when the root sets neither, which is every run but one whose
+    caller asked for it. Actions a namespace selection pulls in are withheld
+    when the scope's tools are built.
+    """
+    added = root.subagent_actions or []
+    denied = frozenset(root.subagent_denied_actions or ())
+    if not added and not denied:
+        return child
+    kept = [action for action in child.actions or [] if action not in denied]
+    return replace(child, actions=list(dict.fromkeys([*kept, *added])))

@@ -232,6 +232,7 @@ function CasePanelTabButton({
           </span>
         )}
         {showShortcuts &&
+          definition.shortcut !== undefined &&
           parseShortcutKeys({
             shortcutKeys: String(definition.shortcut),
           }).map((shortcutKey) => <Kbd key={shortcutKey}>{shortcutKey}</Kbd>)}

@@ -1,0 +1,22 @@
+slug: tc_t1595_net_dns_external_service_interaction_domains
+title: DNS Query to External Service Interaction Domains
+body: |
+  ## Description
+
+  Detects suspicious DNS queries to external service interaction domains often used for out-of-band interactions after successful RCE
+
+  ## Guidance
+
+  Look for: selection (query|endswith: .burpcollaborator.net, .canarytokens.com, .ceye.io, .ddns.1443.eu.org, .ddns.bypass.eu.org (+22 more)). Exclude: filter_main_polling (query|contains: polling.oastify.com). Condition: selection and not 1 of filter_main_*
+kind: pattern
+signal: concerning
+alternatives:
+- Legitimate security scanning.
+classification:
+  attack:
+  - T1190
+  - T1595.002
+log_source: dns
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/network/dns/net_dns_external_service_interaction_domains.yml
+icon: lucide:globe

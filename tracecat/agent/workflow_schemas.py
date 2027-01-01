@@ -156,3 +156,8 @@ class AgentConfigPayload(BaseModel):
     preset_id: uuid.UUID | None = Field(default=None, exclude_if=lambda v: v is None)
     """Preset the config was built from, whose bound provider key its runs use.
     None in payloads recorded before named keys."""
+    refuse_tool_calls: str | None = Field(default=None)
+    builtin_tool_recorder: str | None = Field(default=None)
+    subagent_internal_tools: list[str] | None = Field(default=None)
+    subagent_actions: list[str] | None = Field(default=None)
+    subagent_denied_actions: list[str] | None = Field(default=None)

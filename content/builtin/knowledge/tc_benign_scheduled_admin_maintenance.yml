@@ -1,0 +1,19 @@
+slug: tc_benign_scheduled_admin_maintenance
+title: Scheduled administrative maintenance
+body: |
+  ## Description
+
+  The activity is planned maintenance by system administrators, such as patching, a configuration change, a backup job or a service restart, carried out in an approved change window from administrative accounts and hosts.
+
+  ## Guidance
+
+  Verify the acting account is an authorised administrator operating from a known admin workstation or jump host inside an approved change or maintenance window.
+kind: pattern
+signal: expected
+alternatives:
+- An attacker acting inside a real change window, or from a compromised administrator account.
+classification: {}
+log_source: null
+level: medium
+reference: null
+icon: lucide:circle-check

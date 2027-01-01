@@ -223,6 +223,8 @@ from tracecat.tables.service import (
     visible_column_clauses,
 )
 from tracecat.tiers.enums import Entitlement
+from tracecat.triage.enums import TriageTrigger
+from tracecat.triage.hooks import enqueue_triage, ensure_payload_allowed
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspaces.schemas import WorkspaceSettings
 
@@ -782,6 +784,9 @@ class CasesService(BaseWorkspaceService):
                 false. No case is created.
         """
         try:
+            await ensure_payload_allowed(
+                self.session, self.workspace_id, params.payload
+            )
             assignee_id = params.assignee_id
             if assignee_id is not None:
                 try:
@@ -883,6 +888,9 @@ class CasesService(BaseWorkspaceService):
             await self.agent_session_interactions.record_from_context(
                 case_id=case.id,
                 operation=CaseAgentSessionInteractionOperation.CREATE,
+            )
+            await enqueue_triage(
+                self.session, self.role, case.id, TriageTrigger.CASE_CREATED
             )
 
             # Commit once to persist case, fields, tags, and events atomically
@@ -1267,6 +1275,12 @@ class CasesService(BaseWorkspaceService):
                     # The ORM compares with ==, which takes 1 and true as equal.
                     flag_modified(case, "payload")
                     events.append(_payload_changed_event(old, value))
+                    await enqueue_triage(
+                        self.session,
+                        self.role,
+                        case.id,
+                        TriageTrigger.PAYLOAD_CHANGED,
+                    )
 
         # If there are any remaining changed fields, record a general update activity
         for event in events:

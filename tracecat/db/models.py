@@ -25,6 +25,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Computed,
     Enum,
     FetchedValue,
     Float,
@@ -4535,6 +4536,455 @@ class CaseTableRow(WorkspaceModel):
         "Case",
         back_populates="table_rows",
         lazy="selectin",
+    )
+
+
+class CaseTriageSettings(WorkspaceModel):
+    """Per-workspace settings for agentic case triage. One row per workspace."""
+
+    __tablename__ = "case_triage_settings"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", name="uq_case_triage_settings_workspace"),
+        CheckConstraint(
+            "malicious_min_confidence_bps BETWEEN 5000 AND 10000",
+            name="malicious_min_confidence_bps_range",
+        ),
+        CheckConstraint(
+            "benign_min_confidence_bps BETWEEN 5000 AND 10000",
+            name="benign_min_confidence_bps_range",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_preset.id", ondelete="SET NULL"), nullable=True
+    )
+    """Preset that triages new cases. Triage is off while this is null."""
+    require_payload: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    retriage_on_payload_change: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    search_past_cases: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    """Whether the agent may search the workspace's past triaged cases."""
+    search_knowledge_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    """Whether the agent may search the workspace's knowledge entries."""
+    auto_close_rules: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """``[{"verdict": ..., "min_confidence_bps": ...}]``; empty disables auto-close."""
+    prompt_template: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """Template of a run's opening message; null uses the default in code."""
+    malicious_min_confidence_bps: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=9000, server_default=text("9000")
+    )
+    """A malicious pick at this confidence or higher is saved as
+    ``true_positive``; below it, as ``suspicious``."""
+    benign_min_confidence_bps: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=9000, server_default=text("9000")
+    )
+    """A benign pick at this confidence or higher is saved as ``benign``;
+    below it, as ``unknown``."""
+    needs_review_verdicts: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=lambda: ["suspicious", "unknown"],
+        server_default=text("""'["suspicious", "unknown"]'::jsonb"""),
+    )
+    """Saved verdicts an analyst must look at; never auto-closed."""
+
+
+class CaseTriage(WorkspaceModel):
+    """Triage state and the agent's verdict for one case. One row per case."""
+
+    __tablename__ = "case_triage"
+    __table_args__ = (
+        UniqueConstraint("case_id", name="uq_case_triage_case"),
+        CheckConstraint(
+            "p_malicious_bps IS NULL OR p_malicious_bps BETWEEN 0 AND 10000",
+            name="p_malicious_bps_range",
+        ),
+        CheckConstraint(
+            "confidence_bps IS NULL OR confidence_bps BETWEEN 0 AND 10000",
+            name="confidence_bps_range",
+        ),
+        Index("ix_case_triage_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    trigger: Mapped[str] = mapped_column(String(32), nullable=False)
+    run_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_preset.id", ondelete="SET NULL"), nullable=True
+    )
+    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
+    )
+    """Agent session of the latest run."""
+    answer_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
+    )
+    """Agent session of the run whose final answer the verdict came from."""
+    triage_verdict: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """Case verdict the last accepted final answer was saved as, from the
+    agent's pick and the workspace's cut-offs at the time; ``case.verdict``
+    may differ after an analyst override. Null until a run gives a valid
+    answer."""
+    triage_class: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    """The agent's own pick in that answer: ``malicious`` or ``benign``.
+    Accuracy is scored on this, so a cut-off never changes it."""
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """Whether the saved verdict was in the workspace's needs-review set when
+    the run ended. Later settings changes do not rewrite it."""
+    verdict_mapping: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    """The settings the saved verdict was mapped with:
+    ``{"malicious_min_confidence_bps", "benign_min_confidence_bps",
+    "needs_review_verdicts"}``."""
+    closed_outside_auto_close: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """The case was closed or resolved while the answer's run was in flight,
+    not by a person directly and not by an auto-close rule."""
+    p_malicious_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """The agent's probability that the case is malicious, in basis points."""
+    confidence_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """Probability the triage verdict is right: ``p_malicious_bps``, or its
+    complement for a benign verdict."""
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """The agent's short summary of what it found."""
+    recommended_actions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """``[{"title": ..., "rationale": ...}]``: next steps the agent suggests.
+    Text only; nothing runs them."""
+    injection_signals: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Prompt-injection patterns seen in the case context or a tool result
+    of the run the answer comes from; empty when none fired."""
+    entities: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """``[{"type", "value", "role", "source", "tool_call_id", "part", "path"}]``:
+    the hosts, users, indicators and so on involved, each with where the
+    value was read from."""
+    verdict_supported: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """Whether a cited call that read an outside system backs the verdict."""
+    case_writes: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    """What triage last wrote to the case's description, severity and
+    priority, so a later run replaces its own text but never a person's."""
+    reopened: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """A later run found the case malicious after triage had closed it as
+    benign, and it was opened again."""
+    correction_turns: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    """Times the latest run was sent back to correct its final answer."""
+    answer_rejected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """The latest run failed because its final answer was missing or invalid."""
+    auto_closed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    """When the latest agent run started; every run overwrites it."""
+    completed_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    first_started_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    """When the first agent run started. Set once."""
+    first_verdict_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    """When the first final answer was accepted. Set once."""
+
+
+class CaseTriageToolCall(WorkspaceModel):
+    """One tool call the triage agent made, stored as it happened.
+
+    Written by the trusted MCP server around the call itself, for any tool,
+    with no model involvement. ``arguments`` and ``result`` are untrusted
+    data: they are shown to analysts and never put back into a model prompt
+    unescaped.
+    """
+
+    __tablename__ = "case_triage_tool_call"
+    __table_args__ = (
+        UniqueConstraint(
+            "agent_session_id", "seq", name="uq_case_triage_tool_call_session_seq"
+        ),
+        Index("ix_case_triage_tool_call_case", "workspace_id", "case_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="CASCADE"), nullable=False
+    )
+    """The run the call belongs to."""
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    """Order of the call within its run, from 1, by when it started. The
+    agent cites a call by this number."""
+    tool_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    """Canonical name: a registry action (``tools.x.y``), an internal tool
+    (``internal.x.y``) or a user MCP tool (``mcp__server__tool``)."""
+    arguments: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    arguments_truncated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    result: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    """The capped result: any JSON value, or a string for text."""
+    result_columns: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Column names of a table result in the order the tool returned them;
+    a stored JSON object does not keep its key order."""
+    result_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    result_truncated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    result_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """Rows of a table result, else characters of the result as returned."""
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    injection_signals: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Prompt-injection patterns seen in the call's result."""
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subagent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    """The harness's id of the subagent that made the call; null for the
+    run's own calls."""
+    subagent_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    parent_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """``seq`` of the call that started the subagent, once that call has
+    finished and named it."""
+
+
+class KnowledgeEntry(WorkspaceModel):
+    """Something the workspace knows that helps judge an alert or request.
+
+    A fact about the environment or a recurring pattern, read by agents as a
+    lead to verify. Built-in entries come from the content pack and are
+    read-only.
+    """
+
+    __tablename__ = "knowledge_entry"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_knowledge_entry_slug"),
+        Index("ix_knowledge_entry_search_tsv", "search_tsv", postgresql_using="gin"),
+        # Entity values alone, so a search is one indexed overlap test.
+        Index(
+            "ix_knowledge_entry_entity_values",
+            text("(jsonb_path_query_array(entities, '$[*].value'::jsonpath))"),
+            postgresql_using="gin",
+        ),
+        Index(
+            "ix_knowledge_entry_classification",
+            "classification",
+            postgresql_using="gin",
+            postgresql_ops={"classification": "jsonb_path_ops"},
+        ),
+        # Parent ATT&CK techniques, so a parent ID finds its sub-techniques.
+        Index(
+            "ix_knowledge_entry_attack_parents",
+            text(
+                "(regexp_replace(coalesce(classification -> 'attack', '[]'::jsonb)"
+                "::text, '\\.\\d{3}', '', 'g')::jsonb)"
+            ),
+            postgresql_using="gin",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''")
+    )
+    """Markdown."""
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    signal: Mapped[str] = mapped_column(String(32), nullable=False)
+    entities: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """``{type, value}`` objects in canonical form; see ``knowledge.entities``."""
+    alternatives: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Other explanations to rule out."""
+    classification: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    """Framework IDs by framework: ``attack``, ``d3fend``, ``cve``."""
+    log_source: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    level: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    valid_until: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default=text("'active'")
+    )
+    reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """Attribution for entries derived from external rules (for example SigmaHQ)."""
+    icon: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    icon_color: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    search_tsv = Column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('pg_catalog.simple', "
+            "coalesce(title, '') || ' ' || coalesce(body, '')) || "
+            "jsonb_to_tsvector('pg_catalog.simple', alternatives, '[\"string\"]')",
+            persisted=True,
+        ),
+    )
+
+
+class CaseHypothesis(WorkspaceModel):
+    """One hypothesis about a case: the agent's, or one an analyst asked about."""
+
+    __tablename__ = "case_hypothesis"
+    __table_args__ = (
+        Index("ix_case_hypothesis_case", "workspace_id", "case_id", "created_at"),
+        Index(
+            "ix_case_hypothesis_knowledge_entry", "workspace_id", "knowledge_entry_id"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
+    )
+    """The run whose final answer wrote or last answered it."""
+    position: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    """Order in the final answer."""
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    """An analyst's own wording of what would be true; empty for the agent's."""
+    explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    """The agent's one-line reason for the status."""
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    mitre_tactic: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    knowledge_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("knowledge_entry.id", ondelete="SET NULL"), nullable=True
+    )
+    """Optional knowledge entry this hypothesis follows."""
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    """The analyst who wrote it; null for agent hypotheses."""
+
+    tool_calls: Mapped[list[CaseHypothesisToolCall]] = relationship(
+        "CaseHypothesisToolCall",
+        back_populates="hypothesis",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="CaseHypothesisToolCall.position",
+    )
+
+
+class CaseHypothesisToolCall(WorkspaceModel):
+    """A tool call the agent's final answer cites for or against a hypothesis.
+
+    The display hints are the model's; every one was checked against the
+    stored call before it was saved.
+    """
+
+    __tablename__ = "case_hypothesis_tool_call"
+    __table_args__ = (
+        UniqueConstraint(
+            "hypothesis_id", "tool_call_id", name="uq_case_hypothesis_tool_call"
+        ),
+        Index("ix_case_hypothesis_tool_call_tool_call", "tool_call_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    hypothesis_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case_hypothesis.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_call_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case_triage_tool_call.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    stance: Mapped[str] = mapped_column(String(32), nullable=False)
+    input_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    """Path into the call's stored arguments of its query or input."""
+    input_label: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """Short name for that input, such as ``KQL`` or ``IOC``."""
+    result_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    question: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="", server_default=""
+    )
+    """What the call was run to find out, written by the agent with its
+    final answer, after the call, not before it."""
+    highlights: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Paths into the call's stored result of the rows or fields that mattered."""
+
+    hypothesis: Mapped[CaseHypothesis] = relationship(
+        "CaseHypothesis", back_populates="tool_calls"
     )
 
 

@@ -1,9 +1,6 @@
 import { render } from "@testing-library/react"
-import {
-  formatResponseActionIcon,
-  parseResponseActionIcon,
-  ResponseActionIcon,
-} from "@/components/response-actions/response-action-icon"
+import { formatCustomIcon, parseCustomIcon } from "@/components/custom-icon"
+import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 
 jest.mock("@/components/dynamic-lucide-icon", () => ({
   DynamicLucideIcon: ({ name }: { name: string }) => (
@@ -17,15 +14,15 @@ jest.mock("@/components/icons", () => ({
 
 describe("ResponseActionIcon", () => {
   it("round-trips lucide and logo values and rejects anything else", () => {
-    expect(parseResponseActionIcon("lucide:shield-check")).toEqual({
+    expect(parseCustomIcon("lucide:shield-check")).toEqual({
       kind: "lucide",
       name: "shield-check",
     })
-    expect(
-      formatResponseActionIcon({ kind: "logo", name: "tools.slack" })
-    ).toBe("logo:tools.slack")
-    expect(parseResponseActionIcon("shield")).toBeNull()
-    expect(parseResponseActionIcon(null)).toBeNull()
+    expect(formatCustomIcon({ kind: "logo", name: "tools.slack" })).toBe(
+      "logo:tools.slack"
+    )
+    expect(parseCustomIcon("shield")).toBeNull()
+    expect(parseCustomIcon(null)).toBeNull()
   })
 
   it("uses the registry icon for an action, whatever custom icon is stored", () => {

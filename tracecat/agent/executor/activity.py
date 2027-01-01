@@ -289,6 +289,9 @@ class AgentExecutorInput(BaseModel):
     timeout_seconds: int | None = None
     # Resolved tool definitions
     allowed_actions: dict[str, MCPToolDefinition] | None = None
+    # Root tools its native subagents may not call, besides what the config
+    # withholds: the pinned resource tools that run a withheld action.
+    subagent_denied_tools: list[str] = Field(default_factory=list)
     # Fully resolved subagent definitions, each with scoped tools/tokens/routes.
     subagents: list[SandboxSubagentConfig] = Field(default_factory=list)
     # Session resume data from previous runs
@@ -766,6 +769,8 @@ class SandboxedAgentExecutor:
             sandbox_config = sandbox_config.model_copy(
                 update={"enable_internet_access": True}
             )
+        config = self.input.config
+        shared_internal_tools = frozenset(config.subagent_internal_tools or ())
         return RuntimeInitPayload(
             session_id=self.input.session_id,
             mcp_auth_token=self.input.mcp_auth_token,
@@ -774,16 +779,24 @@ class SandboxedAgentExecutor:
             llm_gateway_auth_token=self.input.llm_gateway_auth_token,
             allowed_actions=self.input.allowed_actions,
             subagents=self.input.subagents,
-            # Plugin and peer tools are root-only; plugin tools are named without
-            # loading plugins so a broken one fails closed.
+            # Plugin and peer tools are root-only, unless the run shares one
+            # with its subagents; plugin tools are named without loading
+            # plugins so a broken one fails closed. Actions the run withholds
+            # from subagents are root-only too: a native child calls through
+            # the root's token, so only the runtime's hook stops it.
             root_only_actions=sorted(
-                name
-                for name in self.input.allowed_actions or {}
-                if name.startswith(INTERNAL_TOOL_PREFIX)
-                and (
-                    name not in INTERNAL_TOOL_HANDLERS
-                    or name in PEER_INTERNAL_TOOL_NAMES
-                )
+                {
+                    name
+                    for name in self.input.allowed_actions or {}
+                    if name.startswith(INTERNAL_TOOL_PREFIX)
+                    and name not in shared_internal_tools
+                    and (
+                        name not in INTERNAL_TOOL_HANDLERS
+                        or name in PEER_INTERNAL_TOOL_NAMES
+                    )
+                }
+                | set(config.subagent_denied_actions or ())
+                | set(self.input.subagent_denied_tools)
             ),
             sdk_session_id=self.input.sdk_session_id,
             sdk_session_data=self.input.sdk_session_data,

@@ -207,6 +207,7 @@ describe("AppSidebar rail and panel", () => {
       ["Dropdowns", "dropdowns"],
       ["Closure", "closure-requirements"],
       ["Durations", "durations"],
+      ["Triage", "triage"],
     ]) {
       expect(screen.getByRole("link", { name })).toHaveAttribute(
         "href",

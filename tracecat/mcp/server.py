@@ -301,6 +301,22 @@ from tracecat.integrations.enums import (
 from tracecat.integrations.mcp_headers import stored_header_names
 from tracecat.integrations.providers import all_providers
 from tracecat.integrations.service import IntegrationService
+from tracecat.knowledge.enums import (
+    KnowledgeKind,
+    KnowledgeLevel,
+    KnowledgeSignal,
+    KnowledgeSource,
+    KnowledgeStatus,
+)
+from tracecat.knowledge.schemas import (
+    AttackTechniqueID,
+    KnowledgeEntryCasePage,
+    KnowledgeEntryCreate,
+    KnowledgeEntryPage,
+    KnowledgeEntryRead,
+    KnowledgeEntryUpdate,
+)
+from tracecat.knowledge.service import KnowledgeService
 from tracecat.logger import logger
 from tracecat.managed_resources.guard import (
     LOCKED_MESSAGE,
@@ -452,6 +468,20 @@ from tracecat.tags.service import TagsService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.service import OrgLimitsService
+from tracecat.triage.enums import (
+    HypothesisKind,
+    MitreTactic,
+)
+from tracecat.triage.metrics import TriageMetricsService
+from tracecat.triage.schemas import (
+    CaseTriageRead,
+    CaseTriageSettingsRead,
+    CaseTriageSettingsUpdate,
+    HypothesisCreate,
+    ToolCallDetailRead,
+    TriageEvalMetricsRead,
+)
+from tracecat.triage.service import CaseTriageService, CaseTriageSettingsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
 from tracecat.triggers.enums import (
     EventSourceKind,
@@ -10030,6 +10060,11 @@ class MCPCaseRef(BaseModel):
     summary: str
 
 
+class MCPCaseHypothesisCreated(BaseModel):
+    id: uuid.UUID
+    triage_queued: bool
+
+
 class MCPCaseField(BaseModel):
     name: str
     type: str
@@ -10393,6 +10428,364 @@ async def get_case(
             )
     except Exception as e:
         raise _case_tool_error(e, "get case") from e
+
+
+# No output schema: a full triage read is over the per-tool size budget.
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def get_case_triage(
+    workspace_id: uuid.UUID,
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+) -> CaseTriageRead | None:
+    """Get a case's triage: status, verdict, `needs_review`, probability,
+    summary, hypotheses and the run's tool calls. Requires `case:read`.
+
+    Null when the case was never queued. Each hypothesis cites the calls
+    that support or refute it, with the stored query or input. `tool_calls`
+    lists every call in order; get_case_triage_tool_call returns one call's
+    raw arguments and result.
+
+    `needs_review` records what the run decided and stays true after a
+    review; `human_decided_by` and `human_decided_at` say who first decided
+    the case and when, and are null until a person has.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with CaseTriageService.with_session(role=role) as svc:
+            return await svc.get_triage(case_id)
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage") from e
+
+
+# No output schema: it keeps the tools list within its size budget.
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def get_case_triage_tool_call(
+    workspace_id: uuid.UUID,
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+    tool_call_id: Annotated[
+        uuid.UUID, Field(description="Tool call `id` from get_case_triage.")
+    ],
+) -> ToolCallDetailRead:
+    """Get one tool call of a case's triage with its stored arguments and
+    result, both capped. Requires `case:read`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with CaseTriageService.with_session(role=role) as svc:
+            return await svc.get_tool_call(case_id, tool_call_id)
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage tool call") from e
+
+
+@mcp.tool(annotations=_ADDITIVE)
+async def add_case_hypothesis(
+    workspace_id: uuid.UUID,
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+    title: Annotated[str, Field(min_length=1, max_length=255)],
+    kind: Annotated[HypothesisKind, Field(description="`malicious` or `benign`.")],
+    statement: Annotated[
+        str, Field(max_length=5000, description="The hypothesis in your own words.")
+    ] = "",
+    mitre_tactic: MitreTactic | None = None,
+    mitre_technique: Annotated[
+        str | None, Field(description="Parent technique ID such as `T1059`.")
+    ] = None,
+) -> MCPCaseHypothesisCreated:
+    """Add an analyst hypothesis to a case and queue a triage run that must
+    answer it. Requires `case:update`.
+
+    The run's final answer marks it supported, refuted or inconclusive; read
+    it back with get_case_triage. `triage_queued` is false when the workspace
+    has no triage agent or you lack `agent:execute`; the hypothesis is saved
+    either way and answered by the case's next run.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
+        params = HypothesisCreate.model_validate(
+            {
+                "title": title,
+                "statement": statement,
+                "kind": kind,
+                "mitre_tactic": mitre_tactic,
+                "mitre_technique": mitre_technique,
+            }
+        )
+        async with CaseTriageService.with_session(role=role) as svc:
+            created = await svc.create_hypothesis(
+                case_id, params, created_by=role.user_id
+            )
+        return MCPCaseHypothesisCreated(
+            id=created.id, triage_queued=created.triage_queued
+        )
+    except Exception as e:
+        raise _case_tool_error(e, "add case hypothesis") from e
+
+
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def get_case_triage_settings(
+    workspace_id: uuid.UUID,
+) -> CaseTriageSettingsRead:
+    """Get the workspace's case triage settings: the triage agent preset,
+    whether a case needs a payload, whether a payload change re-runs triage,
+    the auto-close rules, the prompt template (null means the default), the
+    verdict cut-offs and the needs-review verdicts. Requires `workspace:read`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:read")
+        async with CaseTriageSettingsService.with_session(role=role) as svc:
+            return await svc.get_settings()
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage settings") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT, output_schema=None)
+async def update_case_triage_settings(
+    workspace_id: uuid.UUID,
+    settings: Annotated[
+        CaseTriageSettingsUpdate,
+        Field(description="The settings to change; omitted fields keep their value."),
+    ],
+) -> CaseTriageSettingsRead:
+    """Update the workspace's case triage settings. Requires
+    `workspace:update`.
+
+    Auto-close rules close a case when the triage verdict and probability
+    match; `auto_close_rules` replaces the whole list.
+
+    `prompt_template` opens a triage run and may use only the `${{ name }}`
+    expressions in `prompt_expressions`; null resets it to the default.
+
+    The agent picks malicious or benign; the cut-offs
+    `malicious_min_confidence_bps` and `benign_min_confidence_bps`
+    (5000-10000, default 9000) decide the saved verdict: malicious is
+    `true_positive` at or above its cut-off, else `suspicious`; benign is
+    `benign` at or above its cut-off, else `unknown`; no evidence is
+    `unknown`. `needs_review_verdicts` (default `suspicious`, `unknown`)
+    must include `unknown`, hold only those four verdicts, and none an
+    auto-close rule targets. Saved verdicts are not rewritten.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:update")
+        async with CaseTriageSettingsService.with_session(role=role) as svc:
+            return await svc.update_settings(settings)
+    except Exception as e:
+        raise _case_tool_error(e, "update case triage settings") from e
+
+
+# No output schema: the totals repeat for the previous range and each day,
+# and the tools list has a size budget.
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def get_case_triage_eval_metrics(
+    workspace_id: uuid.UUID,
+    start: Annotated[
+        datetime | None,
+        Field(description="Only cases created at or after this time."),
+    ] = None,
+    end: Annotated[
+        datetime | None, Field(description="Only cases created before this time.")
+    ] = None,
+) -> TriageEvalMetricsRead:
+    """Compare the triage agent's malicious-or-benign picks with the
+    analysts' final verdicts: accuracy, precision, recall, escalation,
+    override and auto-close rates, Brier score, and median agent and analyst
+    time to verdict. Also counts saved verdicts: confirmed, needs review and
+    closed benign. Requires `case:read`.
+
+    Ratios are basis points and null when undefined.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with TriageMetricsService.with_session(role=role) as svc:
+            return await svc.get_eval_metrics(start=start, end=end)
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage eval metrics") from e
+
+
+def _knowledge_entry_identifier(knowledge_entry_id: str) -> uuid.UUID | str:
+    try:
+        return uuid.UUID(knowledge_entry_id)
+    except ValueError:
+        return knowledge_entry_id
+
+
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def list_knowledge_entries(
+    workspace_id: uuid.UUID,
+    search: str | None = None,
+    technique: str | None = None,
+    tactic: str | None = None,
+    kind: str | None = None,
+    signal: str | None = None,
+    level: str | None = None,
+    source: str | None = None,
+    status: str | None = None,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> KnowledgeEntryPage:
+    """List the workspace's knowledge entries by slug: facts and patterns agents read as leads.
+
+    `search` finds words in the title, body or alternatives, or an exact entity
+    value. `technique` is an ATT&CK ID in `classification.attack`; a parent ID
+    (`T1059`) also matches its sub-techniques. `kind`: fact|pattern, `signal`:
+    expected|concerning, `source`: builtin|custom, `status`: active|archived.
+    Each entry has `tactics` (derived), `expired`, `usage_count`, `last_used_at`
+    and `warnings`. Requires `knowledge:read`.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "knowledge:read")
+        async with KnowledgeService.with_session(role=role) as svc:
+            return await svc.list_entries(
+                page=_case_config_page_params(limit, cursor),
+                search=search,
+                technique=(_knowledge_technique(technique) if technique else None),
+                tactic=MitreTactic(tactic) if tactic else None,
+                kind=KnowledgeKind(kind) if kind else None,
+                signal=KnowledgeSignal(signal) if signal else None,
+                level=KnowledgeLevel(level) if level else None,
+                source=KnowledgeSource(source) if source else None,
+                status=KnowledgeStatus(status) if status else None,
+            )
+    except Exception as e:
+        raise _case_tool_error(e, "list knowledge entries") from e
+
+
+def _knowledge_technique(technique: str) -> str:
+    return TypeAdapter(AttackTechniqueID).validate_python(technique.strip().upper())
+
+
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def get_knowledge_entry(
+    workspace_id: uuid.UUID,
+    knowledge_entry_id: str,
+) -> KnowledgeEntryRead:
+    """Get a knowledge entry by slug or UUID. Requires `knowledge:read`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "knowledge:read")
+        async with KnowledgeService.with_session(role=role) as svc:
+            entry = await svc.get_entry(_knowledge_entry_identifier(knowledge_entry_id))
+            return await svc.read_entry(entry)
+    except Exception as e:
+        raise _case_tool_error(e, "get knowledge entry") from e
+
+
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def list_knowledge_entry_cases(
+    workspace_id: uuid.UUID,
+    knowledge_entry_id: str,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> KnowledgeEntryCasePage:
+    """List the cases whose triage followed a knowledge entry, newest case first.
+
+    Takes the entry's slug or UUID. Each case has `id`, `short_id`, `summary`
+    and `created_at`. Requires `knowledge:read` and `case:read`.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "knowledge:read", "case:read")
+        async with KnowledgeService.with_session(role=role) as svc:
+            return await svc.list_entry_cases(
+                _knowledge_entry_identifier(knowledge_entry_id),
+                page=_case_config_page_params(limit, cursor),
+            )
+    except Exception as e:
+        raise _case_tool_error(e, "list knowledge entry cases") from e
+
+
+@mcp.tool(annotations=_ADDITIVE, output_schema=None)
+async def create_knowledge_entry(
+    workspace_id: uuid.UUID,
+    # Validated immediately by KnowledgeEntryCreate.model_validate; kept as a
+    # mapping in the MCP signature so tools/list stays within the size budget.
+    entry: dict[str, Any],
+) -> KnowledgeEntryRead:
+    """Create a custom knowledge entry. Requires `knowledge:create`.
+
+    `entry` keys: `slug` (`tc_` prefix reserved), `title`, `body` (Markdown),
+    `kind` (fact|pattern), `signal` (expected|concerning), `entities`
+    ([{type, value}]; type, after OCSF observables: hostname|ip_address|subnet|
+    mac_address|user_name|email_address|url_string|file_name|hash|process_name|
+    command_line|resource_uid|account_uid|group_name|http_user_agent|
+    registry_key_path|fingerprint|message_uid|domain|other; matched exactly in
+    canonical form, an ip_address also inside a subnet, a hostname or domain
+    also under a `*.` wildcard, a resource_uid (ARN, Azure resource ID, GCP
+    resource name; case-sensitive) also under a trailing-`*` prefix that names
+    the account; over-broad values are rejected), `alternatives` ([str]),
+    `classification` ({attack: [T1059.001], d3fend: [D3-NI], cve: [CVE-...]}),
+    `log_source`, `level` (informational|low|medium|high|critical),
+    `valid_until` (compared with the case's time, not now), `reference`,
+    `icon` (`lucide:` or `logo:`), `icon_color` (Lucide only). The result's
+    `warnings` lists prompt-injection patterns found in the text; it is saved
+    either way.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "knowledge:create")
+        params = KnowledgeEntryCreate.model_validate(entry)
+        async with KnowledgeService.with_session(role=role) as svc:
+            created = await svc.create_entry(params)
+            return await svc.read_entry(created)
+    except Exception as e:
+        raise _case_tool_error(e, "create knowledge entry") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT, output_schema=None)
+async def update_knowledge_entry(
+    workspace_id: uuid.UUID,
+    knowledge_entry_id: str,
+    # Validated immediately by KnowledgeEntryUpdate.model_validate; kept as a
+    # mapping in the MCP signature so tools/list stays within the size budget.
+    updates: dict[str, Any],
+) -> KnowledgeEntryRead:
+    """Update a custom knowledge entry by slug or UUID; built-in entries are read-only. Requires `knowledge:update`.
+
+    `updates` takes the `create_knowledge_entry` keys except `slug`, plus
+    `status` (active|archived; an archived entry is never shown to an agent).
+    The result's `warnings` lists prompt-injection patterns found in the text.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "knowledge:update")
+        parsed = KnowledgeEntryUpdate.model_validate(updates)
+        async with KnowledgeService.with_session(role=role) as svc:
+            updated = await svc.update_entry(
+                _knowledge_entry_identifier(knowledge_entry_id), parsed
+            )
+            return await svc.read_entry(updated)
+    except Exception as e:
+        raise _case_tool_error(e, "update knowledge entry") from e
+
+
+@mcp.tool(annotations=_DESTRUCTIVE, output_schema=None)
+async def delete_knowledge_entry(
+    workspace_id: uuid.UUID,
+    knowledge_entry_id: str,
+) -> MCPMessageResponse:
+    """Delete a custom knowledge entry by slug or UUID; built-in entries are read-only. Requires `knowledge:delete`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "knowledge:delete")
+        async with KnowledgeService.with_session(role=role) as svc:
+            await svc.delete_entry(_knowledge_entry_identifier(knowledge_entry_id))
+            return MCPMessageResponse(
+                message=f"Knowledge entry {knowledge_entry_id} deleted successfully"
+            )
+    except Exception as e:
+        raise _case_tool_error(e, "delete knowledge entry") from e
 
 
 def _case_dropdown_inputs(
