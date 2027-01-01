@@ -4538,6 +4538,14 @@ class CaseTriageSettings(WorkspaceModel):
     __tablename__ = "case_triage_settings"
     __table_args__ = (
         UniqueConstraint("workspace_id", name="uq_case_triage_settings_workspace"),
+        CheckConstraint(
+            "malicious_min_confidence_bps BETWEEN 5000 AND 10000",
+            name="malicious_min_confidence_bps_range",
+        ),
+        CheckConstraint(
+            "benign_min_confidence_bps BETWEEN 5000 AND 10000",
+            name="benign_min_confidence_bps_range",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4567,6 +4575,23 @@ class CaseTriageSettings(WorkspaceModel):
     """``[{"verdict": ..., "min_confidence_bps": ...}]``; empty disables auto-close."""
     prompt_template: Mapped[str | None] = mapped_column(Text, nullable=True)
     """Template of a run's opening message; null uses the default in code."""
+    malicious_min_confidence_bps: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=9000, server_default=text("9000")
+    )
+    """A malicious pick at this confidence or higher is saved as
+    ``true_positive``; below it, as ``suspicious``."""
+    benign_min_confidence_bps: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=9000, server_default=text("9000")
+    )
+    """A benign pick at this confidence or higher is saved as ``benign``;
+    below it, as ``unknown``."""
+    needs_review_verdicts: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=lambda: ["suspicious", "unknown"],
+        server_default=text("""'["suspicious", "unknown"]'::jsonb"""),
+    )
+    """Saved verdicts an analyst must look at; never auto-closed."""
 
 
 class CaseTriage(WorkspaceModel):
@@ -4609,8 +4634,27 @@ class CaseTriage(WorkspaceModel):
     )
     """Agent session of the run whose final answer the verdict came from."""
     triage_verdict: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    """Verdict of the last accepted final answer; ``case.verdict`` may differ
-    after an analyst override. Null until a run gives a valid answer."""
+    """Case verdict the last accepted final answer was saved as, from the
+    agent's pick and the workspace's cut-offs at the time; ``case.verdict``
+    may differ after an analyst override. Null until a run gives a valid
+    answer."""
+    triage_class: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    """The agent's own pick in that answer: ``malicious`` or ``benign``.
+    Accuracy is scored on this, so a cut-off never changes it."""
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """Whether the saved verdict was in the workspace's needs-review set when
+    the run ended. Later settings changes do not rewrite it."""
+    verdict_mapping: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    """The settings the saved verdict was mapped with:
+    ``{"malicious_min_confidence_bps", "benign_min_confidence_bps",
+    "needs_review_verdicts"}``."""
+    closed_outside_auto_close: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """The case was closed or resolved while the answer's run was in flight,
+    not by a person directly and not by an auto-close rule."""
     p_malicious_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
     """The agent's probability that the case is malicious, in basis points."""
     confidence_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)

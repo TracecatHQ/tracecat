@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from tracecat.cases.enums import CaseSeverity, CaseVerdict
-from tracecat.triage.enums import TriageEvalOutcome, TriageStatus
+from tracecat.triage.enums import TriageClass, TriageEvalOutcome, TriageStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +22,8 @@ class TriageEvalFilters:
     severity: tuple[CaseSeverity, ...] = ()
     status: tuple[TriageStatus, ...] = ()
     auto_closed: bool | None = None
+    needs_review: bool | None = None
+    """Whether the saved triage verdict is ``suspicious`` or ``unknown``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +63,9 @@ class PastCase:
     short_id: str
     title: str
     triage_verdict: CaseVerdict
+    """The case verdict triage saved."""
+    triage_class: TriageClass | None
+    """The agent's own pick; None on a case triaged before picks were kept."""
     p_malicious_bps: int | None
     summary: str | None
     triaged_at: datetime | None

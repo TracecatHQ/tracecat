@@ -19,6 +19,8 @@ from tracecat.db.models import Base
 
 MIGRATION_REVISION = "a375fb7716e0"
 PREVIOUS_REVISION = "a4c81f7e2d96"
+CARDS_REVISION = "a3e10b19b847"
+CUT_OFFS_REVISION = "c41d7e5a9b02"
 TRIAGE_TABLES = frozenset(
     {
         "case_triage_settings",
@@ -169,7 +171,6 @@ def test_upgrade_matches_the_models_and_downgrade_removes_the_tables(
 
         _alembic(db_url, "upgrade", MIGRATION_REVISION)
         assert _triage_tables(engine) == TRIAGE_TABLES
-        assert _model_diffs(engine) == []
         with engine.connect() as conn:
             unprotected = conn.execute(
                 text(
@@ -200,5 +201,57 @@ def test_upgrade_matches_the_models_and_downgrade_removes_the_tables(
         assert _triage_tables(engine) == set()
         _alembic(db_url, "upgrade", MIGRATION_REVISION)
         assert _triage_tables(engine) == TRIAGE_TABLES
+    finally:
+        engine.dispose()
+
+
+def test_verdict_cut_offs_migration_backfills_the_pick_and_reverses(
+    db_url: str,
+) -> None:
+    engine = create_engine(db_url, poolclass=NullPool)
+    try:
+        _alembic(db_url, "upgrade", CARDS_REVISION)
+        ids = _seed_case(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO case_triage (id, workspace_id, case_id, status, "
+                    "trigger, triage_verdict) VALUES (:id, :workspace, :case, "
+                    "'completed', 'case_created', 'true_positive')"
+                ),
+                {**ids, "id": uuid.uuid4()},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO case_triage_settings (id, workspace_id) "
+                    "VALUES (:id, :workspace)"
+                ),
+                {**ids, "id": uuid.uuid4()},
+            )
+
+        _alembic(db_url, "upgrade", CUT_OFFS_REVISION)
+        assert _model_diffs(engine) == []
+        with engine.connect() as conn:
+            saved = conn.execute(
+                text("SELECT triage_class, needs_review FROM case_triage")
+            ).one()
+            settings = conn.execute(
+                text(
+                    "SELECT malicious_min_confidence_bps, benign_min_confidence_bps, "
+                    "needs_review_verdicts FROM case_triage_settings"
+                )
+            ).one()
+        # The verdict saved before was the pick itself.
+        assert tuple(saved) == ("malicious", False)
+        assert tuple(settings) == (9000, 9000, ["suspicious", "unknown"])
+        for column in ("malicious_min_confidence_bps", "benign_min_confidence_bps"):
+            with pytest.raises(Exception, match="_range"), engine.begin() as conn:
+                conn.execute(text(f"UPDATE case_triage_settings SET {column} = 4999"))
+
+        _alembic(db_url, "downgrade", CARDS_REVISION)
+        columns = {c["name"] for c in inspect(engine).get_columns("case_triage")}
+        assert "triage_class" not in columns
+        _alembic(db_url, "upgrade", CUT_OFFS_REVISION)
+        assert _model_diffs(engine) == []
     finally:
         engine.dispose()

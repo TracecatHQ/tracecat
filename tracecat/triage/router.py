@@ -128,6 +128,10 @@ async def list_case_triage_evals(
     severity: Annotated[list[CaseSeverity] | None, Query()] = None,
     triage_status: Annotated[list[TriageStatus] | None, Query()] = None,
     auto_closed: Annotated[bool | None, Query()] = None,
+    needs_review: Annotated[
+        bool | None,
+        Query(description="Saved triage verdict is suspicious or unknown."),
+    ] = None,
 ) -> TriageEvalPage:
     """List triaged cases, newest first, with the triage and final verdicts.
 
@@ -141,6 +145,7 @@ async def list_case_triage_evals(
         severity=tuple(severity or ()),
         status=tuple(triage_status or ()),
         auto_closed=auto_closed,
+        needs_review=needs_review,
     )
     try:
         return await TriageMetricsService(session, role=role).list_eval_rows(

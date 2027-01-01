@@ -13,6 +13,27 @@ VERDICT_MALICIOUS: Final = CaseVerdict.TRUE_POSITIVE
 VERDICT_BENIGN: Final = CaseVerdict.BENIGN
 ESCALATED_VERDICTS: Final[frozenset[CaseVerdict]] = frozenset({VERDICT_MALICIOUS})
 """Triage verdicts that hand the case to an analyst instead of closing it."""
+TRIAGE_VERDICTS: Final[tuple[CaseVerdict, ...]] = (
+    CaseVerdict.TRUE_POSITIVE,
+    CaseVerdict.SUSPICIOUS,
+    CaseVerdict.BENIGN,
+    CaseVerdict.UNKNOWN,
+)
+"""Case verdicts triage can save, in the order they are stored and listed.
+It never sets ``false_positive``, ``disregard`` or ``test``."""
+DEFAULT_NEEDS_REVIEW_VERDICTS: Final[tuple[CaseVerdict, ...]] = (
+    CaseVerdict.SUSPICIOUS,
+    CaseVerdict.UNKNOWN,
+)
+"""Saved verdicts an analyst must look at, unless the workspace sets its
+own. No auto-close rule closes a case with one."""
+ALWAYS_NEEDS_REVIEW_VERDICT: Final = CaseVerdict.UNKNOWN
+"""Always needs review: the run had no usable evidence, or picked benign
+below the cut-off."""
+DEFAULT_MIN_CONFIDENCE_BPS: Final = 9_000
+"""Default cut-off for saving a pick as ``true_positive`` or ``benign``."""
+MIN_CONFIDENCE_CUTOFF_BPS: Final = 5_000
+"""Lowest cut-off a workspace can set: the confidence of a coin flip."""
 
 MITRE_TECHNIQUE_PATTERN: Final = r"^T\d{4}$"
 """Parent technique only; sub-techniques are truncated before storage."""

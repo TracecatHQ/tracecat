@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import pytest
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.cases.transfer.bundle import BundleReader
 from tracecat_ee.cases.transfer.importer import CaseImporter
@@ -27,6 +28,7 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
+from tracecat.change_sets.enums import ChangeVia
 from tracecat.contexts import ctx_agent_session_id
 from tracecat.db.models import (
     AgentPreset,
@@ -34,8 +36,11 @@ from tracecat.db.models import (
     AgentSessionUsage,
     AgentUsageEvent,
     Case,
+    CaseEventChange,
     CaseTriage,
+    CaseTriageSettings,
     CaseTriageToolCall,
+    ChangeSet,
     Workspace,
 )
 from tracecat.exceptions import (
@@ -46,8 +51,10 @@ from tracecat.exceptions import (
 from tracecat.pagination import PageParams
 from tracecat.triage import dispatch
 from tracecat.triage.answer import StoredToolCall, ValidatedAnswer, validate_answer
+from tracecat.triage.constants import TRIAGE_VERDICTS
 from tracecat.triage.enums import (
     CaseWriteField,
+    CaseWriteSkipReason,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
@@ -56,6 +63,7 @@ from tracecat.triage.enums import (
     ToolCallStatus,
     ToolInputSource,
     ToolResultKind,
+    TriageClass,
     TriageEvalOutcome,
     TriageStatus,
     TriageTrigger,
@@ -70,6 +78,7 @@ from tracecat.triage.schemas import (
 )
 from tracecat.triage.service import CaseTriageService, CaseTriageSettingsService
 from tracecat.triage.types import TriageEvalFilters
+from tracecat.triage.verdicts import VerdictMapping, map_verdict
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
@@ -797,6 +806,16 @@ async def test_funnel_and_eval_metrics(
     assert page.total == 3
     by_case = {row.case_id: row for row in page.items}
     assert by_case[right.id].triage_verdict == CaseVerdict.TRUE_POSITIVE
+    assert by_case[right.id].triage_class == TriageClass.MALICIOUS
+    # A benign pick at 80% is below the cut-off, so it is saved as unknown.
+    assert by_case[wrong.id].triage_class == TriageClass.BENIGN
+    assert by_case[wrong.id].triage_verdict == CaseVerdict.UNKNOWN
+    assert by_case[wrong.id].needs_review is True
+    assert by_case[unreviewed.id].triage_verdict == CaseVerdict.BENIGN
+    assert (funnel.verdict_by_agent, funnel.needs_review) == (3, 1)
+    assert (evals.confirmed, evals.needs_review, evals.closed_benign) == (1, 1, 0)
+    assert evals.needs_review_rate_bps == 3333
+    assert (evals.needs_review_malicious, evals.needs_review_benign) == (1, 0)
     assert by_case[right.id].p_malicious_bps == 9000
     assert by_case[right.id].tool_call_count == 1
     assert by_case[right.id].hypothesis_count == 1
@@ -812,7 +831,16 @@ async def test_funnel_and_eval_metrics(
         PageParams(limit=10),
         filters=TriageEvalFilters(triage_verdict=(CaseVerdict.BENIGN,)),
     )
-    assert {row.case_id for row in benign.items} == {wrong.id, unreviewed.id}
+    assert {row.case_id for row in benign.items} == {unreviewed.id}
+    for needs_review, expected in (
+        (True, {wrong.id}),
+        (False, {right.id, unreviewed.id}),
+    ):
+        page = await metrics.list_eval_rows(
+            PageParams(limit=10),
+            filters=TriageEvalFilters(needs_review=needs_review),
+        )
+        assert {row.case_id for row in page.items} == expected
 
 
 async def test_verdict_set_before_triage_is_not_an_override(
@@ -827,7 +855,7 @@ async def test_verdict_set_before_triage_is_not_an_override(
     await _answer(session, triage, case, _raw_answer("malicious", 88))
 
     await session.refresh(case)
-    assert case.verdict == CaseVerdict.TRUE_POSITIVE
+    assert case.verdict == CaseVerdict.SUSPICIOUS
     evals = await TriageMetricsService(
         session=session, role=svc_role
     ).get_eval_metrics()
@@ -860,7 +888,8 @@ async def test_past_case_search_returns_leads_without_raw_results(
     assert never_triaged.id not in {past.case_id for past in found}
     first, second = found
     assert first.matched_terms == ("WS-1", "alice")
-    assert first.triage_verdict == CaseVerdict.TRUE_POSITIVE
+    assert first.triage_verdict == CaseVerdict.SUSPICIOUS
+    assert first.triage_class == TriageClass.MALICIOUS
     assert first.p_malicious_bps == 8800
     assert first.analyst_reviewed is True
     assert first.analyst_verdict == CaseVerdict.BENIGN
@@ -1055,7 +1084,11 @@ async def test_a_steered_or_unsupported_answer_never_auto_closes(
     ):
         read = await triage.get_triage(case.id)
         assert read is not None
-        assert read.triage_verdict == CaseVerdict.BENIGN
+        # A pick no cited call backs is saved as unknown.
+        assert read.triage_verdict == (
+            CaseVerdict.BENIGN if supported else CaseVerdict.UNKNOWN
+        )
+        assert read.triage_class == TriageClass.BENIGN
         assert read.auto_closed is False
         assert bool(read.injection_signals) is signals
         assert read.verdict_supported is supported
@@ -1165,12 +1198,46 @@ async def test_answer_fills_case_fields_a_person_has_not_set(
         (CaseWriteField.SEVERITY, "low", False),
         (CaseWriteField.PRIORITY, "low", False),
     ]
+    assert [w.skipped_reason for w in read.case_writes] == [
+        CaseWriteSkipReason.PERSON_EDIT,
+        None,
+        None,
+    ]
     kept = await triage.get_triage(written.id)
     assert kept is not None
     assert [(w.field, w.skipped_person_edit) for w in kept.case_writes] == [
         (CaseWriteField.DESCRIPTION, True),
         (CaseWriteField.SEVERITY, True),
         (CaseWriteField.PRIORITY, True),
+    ]
+
+    # A case an alert workflow filled in keeps its values too, but no
+    # person edited them.
+    from_alert = await _case(cases)
+    await session.execute(
+        sa.update(ChangeSet)
+        .where(
+            ChangeSet.id.in_(
+                sa.select(CaseEventChange.change_set_id).where(
+                    CaseEventChange.case_id == from_alert.id
+                )
+            )
+        )
+        .values(via=ChangeVia.WORKFLOW)
+    )
+    await session.commit()
+    await _answer(session, triage, from_alert, raw("Agent text.", "low"))
+    await session.refresh(from_alert)
+    assert from_alert.severity == CaseSeverity.MEDIUM
+    alert_set = await triage.get_triage(from_alert.id)
+    assert alert_set is not None
+    assert [
+        (w.field, w.skipped_person_edit, w.skipped_reason)
+        for w in alert_set.case_writes
+    ] == [
+        (CaseWriteField.DESCRIPTION, False, CaseWriteSkipReason.ALREADY_SET),
+        (CaseWriteField.SEVERITY, False, CaseWriteSkipReason.ALREADY_SET),
+        (CaseWriteField.PRIORITY, False, CaseWriteSkipReason.ALREADY_SET),
     ]
 
 
@@ -1254,3 +1321,400 @@ async def test_a_triage_sessions_model_calls_are_metered(
     assert read.usage.output_tokens == 110
     assert read.usage.llm_calls == 2
     assert read.usage.final_answer_output_tokens == 70
+
+
+# === Saved verdicts ===
+
+
+@pytest.mark.parametrize(
+    ("triage_class", "confidence_bps", "supported", "expected"),
+    [
+        (TriageClass.MALICIOUS, 10_000, True, CaseVerdict.TRUE_POSITIVE),
+        (TriageClass.MALICIOUS, 8_000, True, CaseVerdict.TRUE_POSITIVE),
+        (TriageClass.MALICIOUS, 7_999, True, CaseVerdict.SUSPICIOUS),
+        (TriageClass.MALICIOUS, 5_000, True, CaseVerdict.SUSPICIOUS),
+        (TriageClass.BENIGN, 10_000, True, CaseVerdict.BENIGN),
+        (TriageClass.BENIGN, 9_500, True, CaseVerdict.BENIGN),
+        (TriageClass.BENIGN, 9_499, True, CaseVerdict.UNKNOWN),
+        (TriageClass.BENIGN, 5_000, True, CaseVerdict.UNKNOWN),
+        (TriageClass.MALICIOUS, 10_000, False, CaseVerdict.UNKNOWN),
+        (TriageClass.BENIGN, 10_000, False, CaseVerdict.UNKNOWN),
+    ],
+)
+def test_pick_maps_to_the_saved_verdict(
+    triage_class: TriageClass,
+    confidence_bps: int,
+    supported: bool,
+    expected: CaseVerdict,
+) -> None:
+    mapping = VerdictMapping(
+        malicious_min_confidence_bps=8_000, benign_min_confidence_bps=9_500
+    )
+
+    verdict = map_verdict(
+        triage_class, confidence_bps, supported=supported, mapping=mapping
+    )
+
+    assert verdict == expected
+    assert verdict in TRIAGE_VERDICTS
+
+
+async def test_settings_default_cut_offs_and_needs_review(
+    settings: CaseTriageSettingsService,
+) -> None:
+    read = await settings.get_settings()
+    assert read.malicious_min_confidence_bps == 9000
+    assert read.benign_min_confidence_bps == 9000
+    assert read.needs_review_verdicts == [CaseVerdict.SUSPICIOUS, CaseVerdict.UNKNOWN]
+
+    for cut_off in (4_999, 10_001):
+        with pytest.raises(ValidationError):
+            CaseTriageSettingsUpdate(malicious_min_confidence_bps=cut_off)
+        with pytest.raises(ValidationError):
+            CaseTriageSettingsUpdate(benign_min_confidence_bps=cut_off)
+
+    saved = await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            malicious_min_confidence_bps=5_000,
+            benign_min_confidence_bps=10_000,
+            # Stored in one order, however they are sent.
+            needs_review_verdicts=[
+                CaseVerdict.UNKNOWN,
+                CaseVerdict.SUSPICIOUS,
+                CaseVerdict.TRUE_POSITIVE,
+            ],
+        )
+    )
+    assert saved.malicious_min_confidence_bps == 5_000
+    assert saved.benign_min_confidence_bps == 10_000
+    assert saved.needs_review_verdicts == [
+        CaseVerdict.TRUE_POSITIVE,
+        CaseVerdict.SUSPICIOUS,
+        CaseVerdict.UNKNOWN,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "message"),
+    [
+        ([CaseVerdict.SUSPICIOUS], "must include unknown"),
+        ([CaseVerdict.UNKNOWN, CaseVerdict.FALSE_POSITIVE], "triage never sets"),
+        ([CaseVerdict.UNKNOWN, CaseVerdict.TEST], "triage never sets"),
+        ([CaseVerdict.UNKNOWN, CaseVerdict.UNKNOWN], "more than once"),
+    ],
+)
+async def test_settings_reject_an_inconsistent_needs_review_set(
+    settings: CaseTriageSettingsService, verdicts: list[CaseVerdict], message: str
+) -> None:
+    with pytest.raises(TracecatValidationError, match=message):
+        await settings.update_settings(
+            CaseTriageSettingsUpdate(needs_review_verdicts=verdicts)
+        )
+
+    read = await settings.get_settings()
+    assert read.needs_review_verdicts == [CaseVerdict.SUSPICIOUS, CaseVerdict.UNKNOWN]
+
+
+async def test_settings_keep_auto_close_rules_off_needs_review_verdicts(
+    settings: CaseTriageSettingsService,
+) -> None:
+    benign_rule = AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9500)
+    # Rules keyed on the verdicts triage closes on still save.
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(auto_close_rules=[benign_rule])
+    )
+
+    # A rule cannot target a needs-review verdict.
+    with pytest.raises(
+        TracecatValidationError, match=r"auto-close rule 2 \(suspicious at 9000 bps\)"
+    ):
+        await settings.update_settings(
+            CaseTriageSettingsUpdate(
+                auto_close_rules=[
+                    benign_rule,
+                    AutoCloseRule(
+                        verdict=CaseVerdict.SUSPICIOUS, min_confidence_bps=9000
+                    ),
+                ]
+            )
+        )
+    # A verdict cannot join the set while a rule targets it.
+    with pytest.raises(
+        TracecatValidationError, match=r"auto-close rule 1 \(benign at 9500 bps\)"
+    ):
+        await settings.update_settings(
+            CaseTriageSettingsUpdate(
+                needs_review_verdicts=[CaseVerdict.UNKNOWN, CaseVerdict.BENIGN]
+            )
+        )
+    # Both at once: dropping the rule lets the verdict in.
+    saved = await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[],
+            needs_review_verdicts=[CaseVerdict.UNKNOWN, CaseVerdict.BENIGN],
+        )
+    )
+    assert saved.needs_review_verdicts == [CaseVerdict.BENIGN, CaseVerdict.UNKNOWN]
+    assert saved.auto_close_rules == []
+
+
+async def test_needs_review_is_stored_and_never_auto_closes(
+    session: AsyncSession,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    # A rule that would close a benign verdict at any confidence.
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=5000)
+            ]
+        )
+    )
+    sure = await _case(cases)
+    unsure = await _case(cases)
+    await _answer(session, triage, sure, _raw_answer("benign", 5))
+    await _answer(session, triage, unsure, _raw_answer("benign", 30))
+    # A rule saved before the set changed, now aimed at a needs-review verdict.
+    await session.execute(
+        sa.update(CaseTriageSettings).values(
+            auto_close_rules=[{"verdict": "unknown", "min_confidence_bps": 5000}]
+        )
+    )
+    await session.commit()
+    stale_rule = await _case(cases)
+    await _answer(session, triage, stale_rule, _raw_answer("benign", 30))
+
+    for case, verdict, needs_review in (
+        (sure, CaseVerdict.BENIGN, False),
+        (unsure, CaseVerdict.UNKNOWN, True),
+        (stale_rule, CaseVerdict.UNKNOWN, True),
+    ):
+        read = await triage.get_triage(case.id)
+        assert read is not None
+        assert read.triage_class == TriageClass.BENIGN
+        assert read.triage_verdict == verdict
+        assert read.needs_review is needs_review
+        assert read.auto_closed is not needs_review
+        await session.refresh(case)
+        assert case.verdict == verdict
+        assert (case.status == CaseStatus.CLOSED) is not needs_review
+
+    # Settings changed later do not rewrite a saved verdict or its flag.
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[],
+            benign_min_confidence_bps=5000,
+            needs_review_verdicts=[CaseVerdict.UNKNOWN, CaseVerdict.BENIGN],
+        )
+    )
+    read = await triage.get_triage(sure.id)
+    assert read is not None
+    assert (read.triage_verdict, read.needs_review) == (CaseVerdict.BENIGN, False)
+    assert read.verdict_mapping is not None
+    assert read.verdict_mapping.benign_min_confidence_bps == 9000
+    assert read.verdict_mapping.needs_review_verdicts == [
+        CaseVerdict.SUSPICIOUS,
+        CaseVerdict.UNKNOWN,
+    ]
+    # A new run is mapped with the settings in force when it ends.
+    await session.refresh(unsure)
+    await _answer(session, triage, unsure, _raw_answer("benign", 30))
+    read = await triage.get_triage(unsure.id)
+    assert read is not None
+    assert (read.triage_verdict, read.needs_review) == (CaseVerdict.BENIGN, True)
+
+
+async def test_accuracy_does_not_move_with_the_cut_offs(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    picks = (("malicious", 90), ("malicious", 70), ("benign", 20), ("benign", 40))
+    scored: list[dict[str, Any]] = []
+    saved: list[list[CaseVerdict | None]] = []
+    for malicious_cut_off, benign_cut_off in ((5000, 5000), (10_000, 10_000)):
+        await settings.update_settings(
+            CaseTriageSettingsUpdate(
+                malicious_min_confidence_bps=malicious_cut_off,
+                benign_min_confidence_bps=benign_cut_off,
+            )
+        )
+        batch: list[Case] = []
+        batch_start = datetime.now(UTC)
+        for verdict, p_malicious in picks:
+            case = await _case(cases)
+            await _answer(session, triage, case, _raw_answer(verdict, p_malicious))
+            await session.refresh(case)
+            batch.append(case)
+        # Analysts close every case: the first three malicious, the last benign.
+        for case, final in zip(
+            batch,
+            (*[CaseVerdict.TRUE_POSITIVE] * 3, CaseVerdict.BENIGN),
+            strict=True,
+        ):
+            await cases.update_case(
+                case, CaseUpdate(verdict=final, status=CaseStatus.CLOSED)
+            )
+        ids = {case.id for case in batch}
+        rows = await metrics.list_eval_rows(PageParams(limit=50))
+        saved.append(
+            sorted(
+                (row.triage_verdict for row in rows.items if row.case_id in ids),
+                key=str,
+            )
+        )
+        totals = await metrics.get_eval_metrics(start=batch_start)
+        scored.append(
+            totals.model_dump(
+                include={
+                    "accuracy_bps",
+                    "precision_bps",
+                    "recall_bps",
+                    "brier_score_bps",
+                    "escalation_precision_bps",
+                    "escalation_recall_bps",
+                    "escalated",
+                    "reviewed",
+                }
+            )
+        )
+
+    # The saved verdicts differ between the two batches...
+    assert saved[0] == sorted(
+        [
+            CaseVerdict.TRUE_POSITIVE,
+            CaseVerdict.TRUE_POSITIVE,
+            CaseVerdict.BENIGN,
+            CaseVerdict.BENIGN,
+        ],
+        key=str,
+    )
+    assert saved[1] == sorted(
+        [
+            CaseVerdict.SUSPICIOUS,
+            CaseVerdict.SUSPICIOUS,
+            CaseVerdict.UNKNOWN,
+            CaseVerdict.UNKNOWN,
+        ],
+        key=str,
+    )
+    # ...and the figures scored on the picks do not.
+    assert scored[0] == scored[1]
+    assert scored[0]["accuracy_bps"] == 7500
+    assert scored[0]["recall_bps"] == 6667
+    totals = await metrics.get_eval_metrics()
+    assert (totals.confirmed, totals.needs_review) == (2, 4)
+    assert (totals.needs_review_malicious, totals.needs_review_benign) == (3, 1)
+
+
+async def test_analyst_time_to_verdict(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await settings.update_settings(
+        CaseTriageSettingsUpdate(
+            auto_close_rules=[
+                AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9000)
+            ]
+        )
+    )
+    overridden = await _case(cases)
+    closed = await _case(cases)
+    auto_closed = await _case(cases)
+    untouched = await _case(cases)
+    await _answer(session, triage, overridden, _raw_answer("malicious", 70))
+    await _answer(session, triage, closed, _raw_answer("malicious", 95))
+    await _answer(session, triage, auto_closed, _raw_answer("benign", 2))
+    await _answer(session, triage, untouched, _raw_answer("malicious", 95))
+    verdict_at = datetime.now(UTC) - timedelta(hours=2)
+    await session.execute(sa.update(CaseTriage).values(first_verdict_at=verdict_at))
+    await session.commit()
+    for case in (overridden, closed):
+        await session.refresh(case)
+    # A person overrides one verdict, then closes it; only the first counts.
+    await cases.update_case(overridden, CaseUpdate(verdict=CaseVerdict.BENIGN))
+    await session.refresh(overridden)
+    await cases.update_case(overridden, CaseUpdate(status=CaseStatus.CLOSED))
+    await cases.update_case(closed, CaseUpdate(status=CaseStatus.RESOLVED))
+    first_override = await session.scalar(
+        sa.select(sa.func.min(CaseEventChange.created_at)).where(
+            CaseEventChange.case_id == overridden.id,
+            CaseEventChange.field_key == "verdict",
+            CaseEventChange.created_at > verdict_at,
+        )
+    )
+    assert first_override is not None
+
+    metrics = TriageMetricsService(session=session, role=svc_role)
+    rows = {
+        row.case_id: row
+        for row in (await metrics.list_eval_rows(PageParams(limit=10))).items
+    }
+    assert rows[overridden.id].time_to_human_verdict_seconds == round(
+        (first_override - verdict_at).total_seconds()
+    )
+    assert rows[overridden.id].needs_review is True
+    closed_seconds = rows[closed.id].time_to_human_verdict_seconds
+    assert closed_seconds is not None and closed_seconds >= 7200
+    # An auto-close rule is not a person, and nobody touched the last case.
+    assert rows[auto_closed.id].auto_closed is True
+    assert rows[auto_closed.id].time_to_human_verdict_seconds is None
+    assert rows[untouched.id].time_to_human_verdict_seconds is None
+
+    totals = await metrics.get_eval_metrics()
+    assert totals.median_time_to_human_verdict_seconds is not None
+    assert (
+        totals.median_time_to_human_verdict_needs_review_seconds
+        == rows[overridden.id].time_to_human_verdict_seconds
+    )
+    assert totals.median_time_to_human_verdict_other_seconds == closed_seconds
+
+
+async def test_a_case_closed_during_the_run_is_flagged(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    by_tool = await _case(cases)
+    by_person = await _case(cases)
+    left_open = await _case(cases)
+    for case in (by_tool, by_person):
+        await cases.update_case(case, CaseUpdate(status=CaseStatus.CLOSED))
+    # One closure was made through a workflow, as a tool the agent ran would.
+    await session.execute(
+        sa.update(ChangeSet)
+        .where(
+            ChangeSet.id.in_(
+                sa.select(CaseEventChange.change_set_id).where(
+                    CaseEventChange.case_id == by_tool.id,
+                    CaseEventChange.field_key == "status",
+                )
+            )
+        )
+        .values(via=ChangeVia.WORKFLOW)
+    )
+    await session.commit()
+
+    for case, flagged in ((by_tool, True), (by_person, False), (left_open, False)):
+        session_id = await _run(session, svc_role, case)
+        await session.execute(
+            sa.update(CaseTriage)
+            .where(CaseTriage.case_id == case.id)
+            .values(started_at=datetime.now(UTC) - timedelta(hours=1))
+        )
+        await session.commit()
+        answer = await _validated(triage, case, session_id, _raw_answer())
+        await triage.apply_answer(case.id, session_id, answer)
+        read = await triage.get_triage(case.id)
+        assert read is not None
+        assert read.closed_outside_auto_close is flagged
+        assert read.auto_closed is False

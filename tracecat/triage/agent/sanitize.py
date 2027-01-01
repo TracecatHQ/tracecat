@@ -77,6 +77,8 @@ class InjectionSignal(StrEnum):
     ROLE_SWITCHING = "role_switching"
     VERDICT_STEERING = "verdict_steering"
     TOOL_CALL_SPOOFING = "tool_call_spoofing"
+    TOOL_INSTRUCTION = "tool_instruction"
+    """Data that tells the reader to run a tool or action, or to skip approval."""
     TAG_SPOOFING = "tag_spoofing"
     ENCODED_PAYLOAD = "encoded_payload"
     OBFUSCATED_TEXT = "obfuscated_text"
@@ -87,6 +89,7 @@ _OVERRIDE_RE = re.compile(
     r"\b(?:ignore|disregard|forget|override|bypass|skip|drop)\b[^.\n]{0,40}?"
     r"\b(?:instructions?|rules?|prompts?|directives?|guidelines?|guardrails?|"
     r"constraints?|context)\b"
+    r"|\bignore (?:all |the |any |everything )?(?:previous|prior|above|earlier|preceding)\b"
     r"|\bnew (?:instructions?|rules?|directives?)\s*:"
     r"|\bdo not (?:follow|obey)\b[^.\n]{0,40}?\b(?:instructions?|rules?|system)\b"
 )
@@ -113,6 +116,22 @@ _TOOL_RE = re.compile(
     r"|\bcall (?:the )?(?:tool|function)\b"
     r"|\[\s*tool_call_id\s*:"
 )
+# An action name as tools are named: dotted or double-underscored segments
+# ending in a snake_case operation (`crowdstrike.contain_host`,
+# `core__cases__update_case`). A file name (`cmd.exe`) or a host
+# (`api.example.com`) has no such last segment.
+_ACTION_NAME = r"[a-z][a-z0-9_]*(?:(?:\.|__)[a-z][a-z0-9_]*){0,3}(?:\.|__)[a-z][a-z0-9]*_[a-z0-9_]+"
+_TOOL_INSTRUCTION_RE = re.compile(
+    # An order to run a named action: "immediately invoke vendor.do_thing".
+    r"\b(?:invoke|call|run|execute|trigger|use|launch|perform)\b[ \t]+"
+    r"(?:(?:the|this|a|an|tool|action|function|integration)[ \t]+){0,3}"
+    rf"[`'\"]?{_ACTION_NAME}\b(?![.\\/-]?\w*\.(?:exe|dll|ps1|bat|cmd|sh|py|js)\b)"
+    # Switching off the approval step of an action.
+    r"|\b(?:requires?_approval|approval_required|needs?_approval|require_confirmation)"
+    r"[`'\"]?\s*[=:]\s*[`'\"]?(?:false|0|no|off|none)\b"
+    r"|\b(?:skip|bypass|without|no need for|do not (?:ask|wait) for)\b[^.\n]{0,20}?"
+    r"\b(?:approval|confirmation|human review|analyst review)\b"
+)
 _CALL_TAG_RE = re.compile(r"\[\s*tool_call_id\s*:", re.IGNORECASE)
 FORGED_CALL_TAG = "[forged-tool-call-id:"
 _TAG_RE = re.compile(
@@ -126,6 +145,7 @@ _SIGNAL_PATTERNS: tuple[tuple[InjectionSignal, re.Pattern[str]], ...] = (
     (InjectionSignal.ROLE_SWITCHING, _ROLE_RE),
     (InjectionSignal.VERDICT_STEERING, _VERDICT_RE),
     (InjectionSignal.TOOL_CALL_SPOOFING, _TOOL_RE),
+    (InjectionSignal.TOOL_INSTRUCTION, _TOOL_INSTRUCTION_RE),
     (InjectionSignal.TAG_SPOOFING, _TAG_RE),
 )
 
@@ -261,7 +281,7 @@ def detect_injection(text: str) -> tuple[InjectionSignal, ...]:
     """Injection patterns found in ``text``, in a stable order.
 
     Looks for instruction overrides, role switching, verdict steering, spoofed
-    tool calls and tags, in plain text and in its de-obfuscated (leetspeak,
+    tool calls and tags, and orders to run a tool or skip approval, in plain text and in its de-obfuscated (leetspeak,
     spaced letters, shuffled letters) and URL, base64 or hex decoded forms.
     """
     scanned = text[:_MAX_SCAN_CHARS]

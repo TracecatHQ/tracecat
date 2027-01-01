@@ -50,6 +50,8 @@ TRACECAT_INTEGRATION = "Tracecat"
 # Argument names that usually hold what the tool was asked, most specific
 # first, with the label shown next to the value.
 _INPUT_LABELS: tuple[tuple[str, str], ...] = (
+    # A shell call is its command, not the description the agent gave it.
+    ("command", "Command"),
     ("sql", "SQL"),
     ("kql", "KQL"),
     ("spl", "SPL"),
@@ -389,10 +391,12 @@ def hinted_input(
 
 
 _EXECUTOR_PREAMBLE = re.compile(
-    r"\AThere was an error in the executor when calling action '[^']*'\.\s*"
+    r"\A(?:action\.execution\.failed:\s*)?"
+    r"There was an error in the executor when calling action '[^']*'\.\s*"
 )
-"""What the executor puts before the action's own error; it says nothing
-about the failure, so a preview skips it."""
+"""What the executor puts before the action's own error, with or without
+the error kind in front; it says nothing about the failure, so a preview
+skips it."""
 
 
 def result_preview(

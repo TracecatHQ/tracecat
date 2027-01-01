@@ -243,6 +243,9 @@ async def test_settings_routes(
     assert got.status_code == status.HTTP_200_OK
     assert got.json()["require_payload"] is True
     assert set(got.json()) == {
+        "malicious_min_confidence_bps",
+        "benign_min_confidence_bps",
+        "needs_review_verdicts",
         "agent_preset_id",
         "require_payload",
         "retriage_on_payload_change",
@@ -438,7 +441,12 @@ async def test_funnel_and_eval_routes(
     with patch.object(triage_router, "TriageMetricsService") as service_cls:
         service = AsyncMock()
         service.get_funnel.return_value = TriageFunnelRead(
-            cases=4, triaged=3, verdict_by_agent=2, auto_closed=1, verdict_upheld=1
+            cases=4,
+            triaged=3,
+            verdict_by_agent=2,
+            needs_review=1,
+            auto_closed=1,
+            verdict_upheld=1,
         )
         service.get_eval_metrics.return_value = TriageEvalMetricsRead(
             triaged=0,
@@ -636,6 +644,17 @@ async def test_mcp_create_case_reports_the_missing_payload(
         (
             "update_case_triage_settings",
             {"settings": {"require_payload": True}},
+            "workspace:update",
+            VIEWER_SCOPES,
+        ),
+        (
+            "update_case_triage_settings",
+            {
+                "settings": {
+                    "malicious_min_confidence_bps": 8000,
+                    "needs_review_verdicts": ["unknown"],
+                }
+            },
             "workspace:update",
             VIEWER_SCOPES,
         ),
