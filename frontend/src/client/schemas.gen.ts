@@ -17675,6 +17675,43 @@ export const $CaseTriageRead = {
       type: "boolean",
       title: "Auto Closed",
     },
+    reopened: {
+      type: "boolean",
+      title: "Reopened",
+      default: false,
+    },
+    verdict_supported: {
+      type: "boolean",
+      title: "Verdict Supported",
+      default: false,
+    },
+    injection_signals: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Injection Signals",
+    },
+    answer_stale: {
+      type: "boolean",
+      title: "Answer Stale",
+      default: false,
+    },
+    uncited_citable_calls: {
+      type: "integer",
+      title: "Uncited Citable Calls",
+      default: 0,
+    },
+    correction_turns: {
+      type: "integer",
+      title: "Correction Turns",
+      default: 0,
+    },
+    answer_rejected: {
+      type: "boolean",
+      title: "Answer Rejected",
+      default: false,
+    },
     error: {
       anyOf: [
         {
@@ -17720,8 +17757,20 @@ export const $CaseTriageRead = {
         },
       ],
       title: "Time To Verdict Seconds",
-      description:
-        "Seconds from the start of the first run to the first verdict.",
+    },
+    recommended_actions: {
+      items: {
+        $ref: "#/components/schemas/RecommendedActionRead",
+      },
+      type: "array",
+      title: "Recommended Actions",
+    },
+    entities: {
+      items: {
+        $ref: "#/components/schemas/TriageEntityRead",
+      },
+      type: "array",
+      title: "Entities",
     },
     usage: {
       anyOf: [
@@ -17732,7 +17781,6 @@ export const $CaseTriageRead = {
           type: "null",
         },
       ],
-      description: "Tokens of the latest run; null when none were metered.",
     },
     hypotheses: {
       items: {
@@ -26225,6 +26273,38 @@ export const $EntitlementsDict = {
 All keys are optional (total=False) to support partial overrides.`,
 } as const
 
+export const $EntityRole = {
+  type: "string",
+  enum: ["affected", "attacker", "related"],
+  title: "EntityRole",
+  description: "The part an entity plays in the case.",
+} as const
+
+export const $EntitySource = {
+  type: "string",
+  enum: ["payload", "tool_call"],
+  title: "EntitySource",
+  description: "Where an entity's value was read from.",
+} as const
+
+export const $EntityType = {
+  type: "string",
+  enum: [
+    "host",
+    "user",
+    "ip",
+    "domain",
+    "url",
+    "email",
+    "hash",
+    "file",
+    "process",
+    "other",
+  ],
+  title: "EntityType",
+  description: "What kind of thing an entity of a triaged case is.",
+} as const
+
 export const $ErrorModel = {
   properties: {
     detail: {
@@ -30730,6 +30810,10 @@ export const $HypothesisToolCallRead = {
     stance: {
       $ref: "#/components/schemas/ToolCallStance",
     },
+    question: {
+      type: "string",
+      title: "Question",
+    },
     input: {
       anyOf: [
         {
@@ -30753,10 +30837,8 @@ export const $HypothesisToolCallRead = {
     },
   },
   type: "object",
-  required: ["tool_call", "stance", "input", "result_summary"],
+  required: ["tool_call", "stance", "question", "input", "result_summary"],
   title: "HypothesisToolCallRead",
-  description:
-    "A tool call cited for or against a hypothesis, ready to show as a card.",
 } as const
 
 export const $IPAllowlist = {
@@ -40733,6 +40815,22 @@ export const $ReasoningUIPart = {
   required: ["type", "text"],
   title: "ReasoningUIPart",
   description: "A reasoning part of a message.",
+} as const
+
+export const $RecommendedActionRead = {
+  properties: {
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    rationale: {
+      type: "string",
+      title: "Rationale",
+    },
+  },
+  type: "object",
+  required: ["title", "rationale"],
+  title: "RecommendedActionRead",
 } as const
 
 export const $RecoveryCodeVerify = {
@@ -55942,15 +56040,20 @@ export const $ToolCallHighlightRead = {
   type: "object",
   required: ["path", "value"],
   title: "ToolCallHighlightRead",
-  description:
-    "A row or field of a tool result the agent marked as what mattered.",
 } as const
 
 export const $ToolCallKind = {
   type: "string",
-  enum: ["registry_action", "mcp_tool", "internal"],
+  enum: ["registry_action", "mcp_tool", "internal", "builtin"],
   title: "ToolCallKind",
   description: "Where a tool the agent called comes from.",
+} as const
+
+export const $ToolCallPart = {
+  type: "string",
+  enum: ["arguments", "result"],
+  title: "ToolCallPart",
+  description: "The stored half of a tool call an entity's value sits in.",
 } as const
 
 export const $ToolCallRead = {
@@ -56121,8 +56224,6 @@ export const $ToolCallRead = {
     "citable",
   ],
   title: "ToolCallRead",
-  description:
-    "One tool call of a triage run, without its raw arguments and result.",
 } as const
 
 export const $ToolCallStance = {
@@ -56205,7 +56306,6 @@ export const $ToolInputRead = {
   type: "object",
   required: ["path", "label", "value", "truncated", "source"],
   title: "ToolInputRead",
-  description: "The one argument of a tool call shown as its query or input.",
 } as const
 
 export const $ToolInputSource = {
@@ -56258,7 +56358,7 @@ export const $ToolResultBlock = {
 
 export const $ToolResultKind = {
   type: "string",
-  enum: ["table", "object", "text", "scalar", "empty"],
+  enum: ["table", "object", "text", "list", "scalar", "empty"],
   title: "ToolResultKind",
   description: "The shape of a stored tool result.",
 } as const
@@ -56508,6 +56608,60 @@ export const $TransferStatus = {
     "undone",
     "expired",
   ],
+} as const
+
+export const $TriageEntityRead = {
+  properties: {
+    type: {
+      $ref: "#/components/schemas/EntityType",
+    },
+    value: {
+      type: "string",
+      title: "Value",
+    },
+    role: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/EntityRole",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    source: {
+      $ref: "#/components/schemas/EntitySource",
+    },
+    tool_call_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Tool Call Id",
+    },
+    part: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ToolCallPart",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    path: {
+      type: "string",
+      title: "Path",
+    },
+  },
+  type: "object",
+  required: ["type", "value", "role", "source", "tool_call_id", "part", "path"],
+  title: "TriageEntityRead",
 } as const
 
 export const $TriageEvalBucket = {
@@ -57363,11 +57517,8 @@ export const $TriageEvalTotals = {
     "median_time_to_verdict_seconds",
   ],
   title: "TriageEvalTotals",
-  description: `Agent verdict against the analyst's final verdict over one period.
-
-Ratios are basis points and null when their denominator is zero. An
-triage verdict nobody overrode counts as analyst-confirmed only once the
-case is closed.`,
+  description:
+    "Agent verdict against the analyst's final verdict over one period.",
 } as const
 
 export const $TriageFunnelRead = {
@@ -57426,18 +57577,14 @@ export const $TriageUsageRead = {
     input_tokens: {
       type: "integer",
       title: "Input Tokens",
-      description:
-        "Input tokens at the input rate, excluding cache reads and writes.",
     },
     cached_input_tokens: {
       type: "integer",
       title: "Cached Input Tokens",
-      description: "Input tokens read from the cache.",
     },
     cache_write_tokens: {
       type: "integer",
       title: "Cache Write Tokens",
-      description: "Input tokens written to the cache.",
     },
     output_tokens: {
       type: "integer",
@@ -57453,8 +57600,6 @@ export const $TriageUsageRead = {
         },
       ],
       title: "Final Answer Output Tokens",
-      description:
-        "Output tokens of the run's last model call, the one that gave the final answer. Null when the per-call record is gone.",
     },
     llm_calls: {
       anyOf: [
@@ -57466,7 +57611,6 @@ export const $TriageUsageRead = {
         },
       ],
       title: "Llm Calls",
-      description: "Model calls of the run still on record.",
     },
     cost_usd: {
       anyOf: [
@@ -57489,7 +57633,6 @@ export const $TriageUsageRead = {
     "output_tokens",
   ],
   title: "TriageUsageRead",
-  description: "Model tokens the latest triage run used.",
 } as const
 
 export const $Trigger = {

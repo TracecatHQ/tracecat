@@ -48,6 +48,8 @@ def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseRe
             p_malicious_bps=triage.p_malicious_bps if triage else None,
             status=triage.status if triage else None,
             usage=_run_usage(triage) if triage else None,
+            correction_turns=triage.correction_turns if triage else 0,
+            answer_rejected=triage.answer_rejected if triage else False,
         )
     return results
 

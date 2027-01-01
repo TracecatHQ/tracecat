@@ -58,6 +58,7 @@ def redact_sensitive_text(
     *,
     sensitive_values: Iterable[str] = (),
     redact_emails: bool = False,
+    keep_url_parameters: bool = False,
 ) -> str:
     """Redact common credentials and optionally email addresses from text.
 
@@ -72,12 +73,20 @@ def redact_sensitive_text(
         sensitive_values: Known secret values to replace exactly. Values shorter
             than four characters are ignored to avoid destructive overmatching.
         redact_emails: Whether to replace email-shaped values as PII.
+        keep_url_parameters: Keep URL query strings and fragments, removing
+            only URL credentials. For text kept as evidence, where the URL
+            itself is the data.
 
     Returns:
         Sanitized text with recognized sensitive values replaced.
     """
 
-    sanitized = sanitize_urls_in_text(text)
+    if keep_url_parameters:
+        sanitized = _URL_PATTERN.sub(
+            lambda match: _URL_USERINFO_PATTERN.sub(r"\1", match.group(0)), text
+        )
+    else:
+        sanitized = sanitize_urls_in_text(text)
     sanitized = _PEM_BLOCK_PATTERN.sub("[redacted PEM block]", sanitized)
     for value in sensitive_values:
         if len(value) < 4:

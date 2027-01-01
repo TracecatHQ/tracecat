@@ -28,6 +28,7 @@ from tracecat.cases.agent_sessions.service import (
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.contexts import ctx_agent_session_id
 from tracecat.db.models import (
+    Case,
     CaseHypothesisToolCall,
     CaseTriage,
     CaseTriageToolCall,
@@ -46,10 +47,15 @@ from tracecat.triage.answer import (
     ValidatedAnswer,
     validate_answer,
 )
-from tracecat.triage.enums import ToolCallStatus, TriageStatus, TriageTrigger
+from tracecat.triage.enums import (
+    ToolCallStatus,
+    ToolResultKind,
+    TriageStatus,
+    TriageTrigger,
+)
 from tracecat.triage.hooks import get_settings_row
 from tracecat.triage.service import CaseTriageService
-from tracecat.triage.tool_calls import is_citable
+from tracecat.triage.tool_calls import is_builtin_tool, is_citable
 
 TRIAGE_SESSION_CONTEXT = {"session_origin": "case_triage"}
 MAX_STORED_ERROR_LENGTH = 2_000
@@ -71,9 +77,9 @@ DENIED_ACTIONS: frozenset[str] = frozenset(
     }
 )
 """Actions stripped from the run: they can close the case, change its verdict,
-status or severity, or trigger automatic sub-case closure. The run writes the
-description and custom fields through its own ``update_case`` tool instead,
-and its verdict only through its final answer."""
+status or severity, or trigger automatic sub-case closure. The run's verdict,
+and the description, severity and priority it proposes, reach the case only
+through its validated final answer."""
 
 
 class TriageRunError(TracecatValidationError):
@@ -199,6 +205,8 @@ class TriageRunService(BaseWorkspaceService):
                 triage.first_started_at = triage.started_at
             triage.completed_at = None
             triage.error = None
+            triage.correction_turns = 0
+            triage.answer_rejected = False
             # Hold the flush until create_session adds the row that
             # agent_session_id references; its commit persists both together.
             with self.session.no_autoflush:
@@ -288,8 +296,27 @@ class TriageRunService(BaseWorkspaceService):
             prompt=build_correction_prompt(problems, calls),
         )
 
+    async def _count_correction(
+        self, case_id: uuid.UUID, session_id: uuid.UUID
+    ) -> None:
+        await self.session.execute(
+            sa.update(CaseTriage)
+            .where(
+                CaseTriage.workspace_id == self.workspace_id,
+                CaseTriage.case_id == case_id,
+                CaseTriage.agent_session_id == session_id,
+            )
+            .values(correction_turns=CaseTriage.correction_turns + 1)
+        )
+        await self.session.commit()
+
     async def _validated_answer(
-        self, triage: CaseTriage, session_id: uuid.UUID, output: object
+        self,
+        triage: CaseTriage,
+        session_id: uuid.UUID,
+        output: object,
+        *,
+        correctable: bool,
     ) -> ValidatedAnswer:
         """Check the turn's output against the run's recorded tool calls.
 
@@ -310,6 +337,9 @@ class TriageRunService(BaseWorkspaceService):
                     arguments=call.arguments,
                     result=call.result,
                     citable=is_citable(call.tool_name),
+                    status=ToolCallStatus(call.status),
+                    result_kind=ToolResultKind(call.result_kind),
+                    fetched=not is_builtin_tool(call.tool_name),
                 )
                 for call in calls
             },
@@ -317,6 +347,15 @@ class TriageRunService(BaseWorkspaceService):
                 number: hypothesis.id
                 for number, hypothesis in enumerate(analyst_hypotheses, start=1)
             },
+            payload=await self.session.scalar(
+                sa.select(Case.payload).where(
+                    Case.workspace_id == self.workspace_id,
+                    Case.id == triage.case_id,
+                )
+            ),
+            # Only the first turn can be sent back, so only it may reject a
+            # display pointer; the correction turn drops one still wrong.
+            lenient=not correctable,
         )
 
     async def finish_pass(
@@ -356,15 +395,20 @@ class TriageRunService(BaseWorkspaceService):
         if triage is None:
             return None
         owns_row = triage.agent_session_id == session_id
+        answer_rejected = False
         await self.session.commit()
 
         if error is None and owns_row:
             try:
-                answer = await self._validated_answer(triage, session_id, output)
+                answer = await self._validated_answer(
+                    triage, session_id, output, correctable=correctable
+                )
             except AnswerError as e:
                 if correctable:
+                    await self._count_correction(case_id, session_id)
                     return PassOutcome(status=triage.status, problems=e.problems)
                 error = f"Final answer rejected: {e}"
+                answer_rejected = True
             else:
                 # Without a session the verdict would be credited to the person
                 # who triggered the run and read as an analyst override.
@@ -408,6 +452,7 @@ class TriageRunService(BaseWorkspaceService):
                 TriageStatus.FAILED.value if error else TriageStatus.COMPLETED.value
             )
             triage.error = error[:MAX_STORED_ERROR_LENGTH] if error else None
+            triage.answer_rejected = answer_rejected
             triage.completed_at = datetime.now(UTC)
         await self.session.commit()
         await self.session.refresh(triage)

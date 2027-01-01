@@ -18,11 +18,15 @@ from tracecat.core.schemas import Schema
 from tracecat.pagination import Page
 from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
 from tracecat.triage.enums import (
+    EntityRole,
+    EntitySource,
+    EntityType,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
     MitreTactic,
     ToolCallKind,
+    ToolCallPart,
     ToolCallStance,
     ToolCallStatus,
     ToolInputSource,
@@ -68,7 +72,9 @@ class CaseTriageSettingsUpdate(Schema):
 
 
 class ToolInputRead(Schema):
-    """The one argument of a tool call shown as its query or input."""
+    # No class docstrings on the models nested in a triage read: each is
+    # repeated in the MCP tool's schema, which has a size budget.
+    # The one argument of a tool call shown as its query or input.
 
     path: str
     """Where the value sits in the call's stored arguments, such as ``$.sql``."""
@@ -82,7 +88,7 @@ class ToolInputRead(Schema):
 
 
 class ToolCallRead(Schema):
-    """One tool call of a triage run, without its raw arguments and result."""
+    # One tool call of a triage run, without its raw arguments and result.
 
     id: uuid.UUID
     agent_session_id: uuid.UUID
@@ -133,7 +139,7 @@ class ToolCallDetailRead(ToolCallRead):
 
 
 class ToolCallHighlightRead(Schema):
-    """A row or field of a tool result the agent marked as what mattered."""
+    # A row or field of a tool result the agent marked as what mattered.
 
     path: str
     """Where the value sits in the stored result, such as ``$[0]`` or
@@ -143,10 +149,14 @@ class ToolCallHighlightRead(Schema):
 
 
 class HypothesisToolCallRead(Schema):
-    """A tool call cited for or against a hypothesis, ready to show as a card."""
+    # A tool call cited for or against a hypothesis, ready to show as a card.
 
     tool_call: ToolCallRead
     stance: ToolCallStance
+    question: str
+    """What the call was run to find out, in the agent's words. Written with
+    the final answer, after the call ran: a rationale in hindsight, not a
+    plan made beforehand. Empty when the agent gave none."""
     input: ToolInputRead | None
     """The argument the agent named as the query or input, with its stored
     value; the rule-picked one when the agent named none."""
@@ -201,25 +211,47 @@ class HypothesisCreateRead(HypothesisRead):
     no triage agent preset."""
 
 
-class TriageUsageRead(Schema):
-    """Model tokens the latest triage run used."""
+class RecommendedActionRead(Schema):
+    # A next step the agent suggests. Text only; nothing runs it.
 
-    input_tokens: int = Field(
-        description="Input tokens at the input rate, excluding cache reads and writes."
-    )
-    cached_input_tokens: int = Field(description="Input tokens read from the cache.")
-    cache_write_tokens: int = Field(description="Input tokens written to the cache.")
+    title: str
+    rationale: str
+
+
+class TriageEntityRead(Schema):
+    # A host, user, indicator or similar that the case involves.
+
+    type: EntityType
+    value: str
+    """The value as stored at the source, not as the agent typed it."""
+    role: EntityRole | None
+    source: EntitySource
+    """``payload`` for the case payload, ``tool_call`` for a stored call."""
+    tool_call_id: uuid.UUID | None
+    """The call the value was read from; null for a payload entity."""
+    part: ToolCallPart | None
+    """Whether the value is in the call's ``arguments`` or its ``result``."""
+    path: str
+    """Where the value sits at the source, such as ``$.device.hostname``."""
+
+
+class TriageUsageRead(Schema):
+    # Model tokens the latest triage run used.
+
+    # Described here rather than in the schema: the MCP tool that returns
+    # a triage has a size budget for its schema.
+    input_tokens: int
+    """Input tokens at the input rate, excluding cache reads and writes."""
+    cached_input_tokens: int
+    """Input tokens read from the cache."""
+    cache_write_tokens: int
+    """Input tokens written to the cache."""
     output_tokens: int
-    final_answer_output_tokens: int | None = Field(
-        default=None,
-        description=(
-            "Output tokens of the run's last model call, the one that gave the "
-            "final answer. Null when the per-call record is gone."
-        ),
-    )
-    llm_calls: int | None = Field(
-        default=None, description="Model calls of the run still on record."
-    )
+    final_answer_output_tokens: int | None = Field(default=None)
+    """Output tokens of the run's last model call, the one that gave the
+    final answer. Null when the per-call record is gone."""
+    llm_calls: int | None = Field(default=None)
+    """Model calls of the run still on record."""
     cost_usd: Decimal | None = Field(default=None)
 
 
@@ -242,17 +274,37 @@ class CaseTriageRead(Schema):
     """Probability the triage verdict is right."""
     summary: str | None
     auto_closed: bool
+    reopened: bool = Field(default=False)
+    """Triage had closed the case as benign, a later run found it malicious,
+    and the case was opened again."""
+    verdict_supported: bool = Field(default=False)
+    """Whether a cited call that read an outside system backs the verdict: it
+    supports a supported hypothesis of the verdict's kind, or refutes a
+    refuted hypothesis of the other kind. An answer without one never
+    auto-closes a case."""
+    injection_signals: list[str] = Field(default_factory=list)
+    """Prompt-injection patterns found in the case context or a tool result
+    of the run the answer comes from. Any signal stops auto-close."""
+    answer_stale: bool = Field(default=False)
+    """The latest run failed, so the verdict and hypotheses shown are those
+    of an earlier run."""
+    uncited_citable_calls: int = Field(default=0)
+    """Completed calls of the answer's run that could have been cited as
+    evidence and were not."""
+    correction_turns: int = Field(default=0)
+    """Times the latest run was sent back to correct its final answer: 0 or 1."""
+    answer_rejected: bool = Field(default=False)
+    """The latest run failed because its final answer was missing or invalid."""
     error: str | None
     started_at: datetime | None
     completed_at: datetime | None
-    time_to_verdict_seconds: int | None = Field(
-        default=None,
-        description="Seconds from the start of the first run to the first verdict.",
-    )
-    usage: TriageUsageRead | None = Field(
-        default=None,
-        description="Tokens of the latest run; null when none were metered.",
-    )
+    time_to_verdict_seconds: int | None = Field(default=None)
+    """Seconds from the start of the first run to the first verdict."""
+    recommended_actions: list[RecommendedActionRead] = Field(default_factory=list)
+    """Up to three next steps from the answer the verdict comes from."""
+    entities: list[TriageEntityRead] = Field(default_factory=list)
+    usage: TriageUsageRead | None = Field(default=None)
+    """Tokens of the latest run; null when none were metered."""
     hypotheses: list[HypothesisRead] = Field(default_factory=list)
     tool_calls: list[ToolCallRead] = Field(default_factory=list)
     """Every tool call of the latest run, in order, cited or not."""
@@ -305,12 +357,11 @@ class TriageFunnelRead(Schema):
 
 
 class TriageEvalTotals(Schema):
-    """Agent verdict against the analyst's final verdict over one period.
+    """Agent verdict against the analyst's final verdict over one period."""
 
-    Ratios are basis points and null when their denominator is zero. An
-    triage verdict nobody overrode counts as analyst-confirmed only once the
-    case is closed.
-    """
+    # Ratios are basis points and null when their denominator is zero. A
+    # triage verdict nobody overrode counts as analyst-confirmed only once
+    # the case is closed. Kept out of the docstring for the MCP size budget.
 
     triaged: int
     reviewed: int

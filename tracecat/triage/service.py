@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -14,8 +15,8 @@ from sqlalchemy.orm import QueryableAttribute, selectinload
 
 from tracecat.agent.mcp.plugin_tools import plugin_internal_tools
 from tracecat.auth.types import Role
-from tracecat.authz.controls import require_scope
-from tracecat.cases.enums import CaseStatus, CaseVerdict
+from tracecat.authz.controls import has_scope, require_scope
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus, CaseVerdict
 from tracecat.cases.schemas import CaseUpdate
 from tracecat.cases.service import CasesService
 from tracecat.db.models import (
@@ -37,8 +38,13 @@ from tracecat.db.models import (
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.service import BaseWorkspaceService
+from tracecat.triage.agent.context import case_context_signals, load_case_context
 from tracecat.triage.answer import ValidatedAnswer
-from tracecat.triage.constants import MAX_PAST_CASE_INPUT_CHARS, MAX_PAST_CASES
+from tracecat.triage.constants import (
+    ESCALATED_VERDICTS,
+    MAX_PAST_CASE_INPUT_CHARS,
+    MAX_PAST_CASES,
+)
 from tracecat.triage.enums import (
     HypothesisKind,
     HypothesisSource,
@@ -46,6 +52,7 @@ from tracecat.triage.enums import (
     ToolCallStatus,
     ToolInputSource,
     ToolResultKind,
+    TriageStatus,
     TriageTrigger,
 )
 from tracecat.triage.hooks import enqueue_triage, get_settings_row
@@ -61,10 +68,12 @@ from tracecat.triage.schemas import (
     HypothesisCreateRead,
     HypothesisRead,
     HypothesisToolCallRead,
+    RecommendedActionRead,
     ToolCallDetailRead,
     ToolCallHighlightRead,
     ToolCallRead,
     ToolInputRead,
+    TriageEntityRead,
     TriageUsageRead,
 )
 from tracecat.triage.tool_calls import (
@@ -74,14 +83,18 @@ from tracecat.triage.tool_calls import (
     fallback_input,
     hinted_input,
     is_citable,
+    ordered_row,
+    ordered_rows,
     result_columns,
     result_preview,
     tool_call_ref,
     tool_identity,
 )
-from tracecat.triage.types import PastCase, PastHypothesis, PastToolCall
+from tracecat.triage.types import PastCase, PastEntity, PastHypothesis, PastToolCall
 
 _DONE_STATUSES = (CaseStatus.CLOSED, CaseStatus.RESOLVED)
+_UNSET_SEVERITIES = (CaseSeverity.UNKNOWN,)
+_UNSET_PRIORITIES = (CasePriority.UNKNOWN,)
 
 type RegistryTitles = Mapping[str, tuple[str | None, str | None]]
 """Registry ``(default_title, display_group)`` by action name."""
@@ -224,7 +237,9 @@ class CaseTriageService(BaseWorkspaceService):
 
         Returns:
             The hypothesis, with ``triage_queued`` saying whether a run was
-            queued.
+            queued. None is queued when the caller lacks ``agent:execute``
+            or the workspace has no triage agent; the hypothesis then waits
+            for the case's next run.
 
         Raises:
             TracecatNotFoundError: The case does not exist.
@@ -245,7 +260,11 @@ class CaseTriageService(BaseWorkspaceService):
         )
         self.session.add(hypothesis)
         await self.session.flush()
-        triage_queued = await enqueue_triage(
+        # Queueing starts an agent run, so it needs what running an agent
+        # needs. Without it the hypothesis is saved for the next run.
+        triage_queued = has_scope(
+            self.role.scopes or frozenset(), "agent:execute"
+        ) and await enqueue_triage(
             self.session, self.role, case.id, TriageTrigger.ANALYST_HYPOTHESIS
         )
         await self.session.commit()
@@ -391,7 +410,9 @@ class CaseTriageService(BaseWorkspaceService):
         cited = call.id in await self._cited_tool_call_ids(case.id)
         read = _tool_call_read(call, titles, cited=cited)
         return ToolCallDetailRead(
-            **read.model_dump(), arguments=call.arguments, result=call.result
+            **read.model_dump(),
+            arguments=call.arguments,
+            result=ordered_rows(call.result, call.result_columns),
         )
 
     # === Triage state ===
@@ -458,10 +479,35 @@ class CaseTriageService(BaseWorkspaceService):
             confidence_bps=triage.confidence_bps,
             summary=triage.summary,
             auto_closed=triage.auto_closed,
+            reopened=triage.reopened,
+            verdict_supported=triage.verdict_supported,
+            injection_signals=list(triage.injection_signals),
+            answer_stale=(
+                triage.answer_session_id is not None
+                and triage.answer_session_id != triage.agent_session_id
+                and triage.status == TriageStatus.FAILED.value
+            ),
+            uncited_citable_calls=sum(
+                1
+                for call in calls
+                if call.agent_session_id == triage.answer_session_id
+                and call.id not in cited_ids
+                and call.status == ToolCallStatus.COMPLETED.value
+                and is_citable(call.tool_name)
+            ),
+            correction_turns=triage.correction_turns,
+            answer_rejected=triage.answer_rejected,
             error=triage.error,
             started_at=triage.started_at,
             completed_at=triage.completed_at,
             time_to_verdict_seconds=_time_to_verdict_seconds(triage),
+            recommended_actions=[
+                RecommendedActionRead.model_validate(action)
+                for action in triage.recommended_actions
+            ],
+            entities=[
+                TriageEntityRead.model_validate(entity) for entity in triage.entities
+            ],
             usage=usage,
             hypotheses=[
                 _hypothesis_read(hypothesis, by_id, cited=cited_ids, titles=titles)
@@ -534,7 +580,8 @@ class CaseTriageService(BaseWorkspaceService):
     ) -> list[PastCase]:
         """Find triaged cases in this workspace that mention any of ``terms``.
 
-        A term is matched, ignoring case, as a substring of the case title,
+        A term is matched, ignoring case, as a substring of an entity of the
+        case's answer, the case title,
         description and payload, the triage summary, the hypotheses, their
         result summaries and the arguments of the tool calls of the run that gave the verdict. Cases
         matching more terms come first, then the most recently triaged.
@@ -561,6 +608,8 @@ class CaseTriageService(BaseWorkspaceService):
                 Case.workspace_id == self.workspace_id,
                 CaseTriage.workspace_id == self.workspace_id,
                 CaseTriage.triage_verdict.is_not(None),
+                # A run something tried to steer is not a lead worth passing on.
+                sa.func.jsonb_array_length(CaseTriage.injection_signals) == 0,
                 sa.or_(*term_hits),
             )
             .order_by(
@@ -634,6 +683,14 @@ class CaseTriageService(BaseWorkspaceService):
                     analyst_verdict=case.verdict if analyst_reviewed else None,
                     analyst_overrode_verdict=analyst_reviewed
                     and case.verdict != triage_verdict,
+                    entities=tuple(
+                        PastEntity(
+                            type=str(entity.get("type", "")),
+                            value=str(entity.get("value", "")),
+                            role=entity.get("role"),
+                        )
+                        for entity in triage.entities
+                    ),
                     matched_terms=tuple(
                         term for term, hit in zip(wanted, hits, strict=True) if hit
                     ),
@@ -676,7 +733,16 @@ class CaseTriageService(BaseWorkspaceService):
             CaseTriageToolCall.agent_session_id == CaseTriage.answer_session_id,
             has(CaseTriageToolCall.arguments),
         )
+        entity = sa.func.jsonb_array_elements(CaseTriage.entities).table_valued(
+            "value", joins_implicitly=True
+        )
+        in_entity = sa.exists(
+            sa.select(sa.literal(1))
+            .select_from(entity)
+            .where(entity.c.value.op("->>")("value").ilike(pattern, escape="\\"))
+        )
         return sa.or_(
+            in_entity,
             has(Case.summary),
             has(Case.description),
             has(Case.payload),
@@ -722,6 +788,7 @@ class CaseTriageService(BaseWorkspaceService):
             and await self._analyst_holds_verdict(case.id)
         )
 
+        signals = await self._run_injection_signals(case.id, agent_session_id)
         await self._replace_hypotheses(case.id, agent_session_id, answer)
         await self.session.execute(
             sa.delete(CaseTriageToolCall).where(
@@ -734,7 +801,27 @@ class CaseTriageService(BaseWorkspaceService):
         triage.p_malicious_bps = answer.p_malicious_bps
         triage.confidence_bps = answer.confidence_bps
         triage.summary = answer.summary
+        triage.recommended_actions = [
+            {"title": action.title, "rationale": action.rationale}
+            for action in answer.recommended_actions
+        ]
+        triage.entities = [
+            TriageEntityRead(
+                type=entity.type,
+                value=entity.value,
+                role=entity.role,
+                source=entity.source,
+                tool_call_id=entity.tool_call_id,
+                part=entity.part,
+                path=entity.path,
+            ).model_dump(mode="json")
+            for entity in answer.entities
+        ]
+        triage.injection_signals = signals
+        triage.verdict_supported = answer.verdict_supported
         triage.answer_session_id = agent_session_id
+        was_auto_closed = triage.auto_closed
+        updates, triage.case_writes = _case_updates(case, triage.case_writes, answer)
         if triage.first_verdict_at is None:
             # Verdict changes are compared against this, so use the wall
             # clock like case events do, not the transaction start.
@@ -742,21 +829,56 @@ class CaseTriageService(BaseWorkspaceService):
         await self.session.flush()
 
         if not analyst_holds and case.verdict != answer.verdict:
-            # Commits the answer together with the verdict and its event.
-            case = await self.cases.update_case(
-                case, CaseUpdate(verdict=answer.verdict)
-            )
+            updates["verdict"] = answer.verdict
+        # Triage closed this case as benign and now finds it malicious: the
+        # closure no longer stands, so the case goes back to the queue.
+        reopen = (
+            was_auto_closed
+            and not analyst_holds
+            and answer.verdict in ESCALATED_VERDICTS
+            and case.status in _DONE_STATUSES
+        )
+        if reopen:
+            updates["status"] = CaseStatus.NEW
+            triage.auto_closed = False
+            triage.reopened = True
+        if updates:
+            # Commits the answer together with the case changes and their events.
+            case = await self.cases.update_case(case, CaseUpdate(**updates))
         else:
             await self.session.commit()
 
         await self._tag_supported_tactics(case.id, answer)
         rules = settings.auto_close_rules if settings else []
+        # A rule closes a case only on an answer a call to an outside system
+        # backs, from a run nothing tried to steer.
         if (
             not analyst_holds
+            and not reopen
+            and answer.verdict_supported
+            and not signals
             and case.status not in _DONE_STATUSES
             and _auto_closes(rules, answer.verdict, answer.confidence_bps)
         ):
             await self._auto_close(case)
+
+    async def _run_injection_signals(
+        self, case_id: uuid.UUID, agent_session_id: uuid.UUID
+    ) -> list[str]:
+        """Prompt-injection patterns in the case context or a result of the run."""
+        context = await load_case_context(self.cases, case_id)
+        found = set(case_context_signals(context))
+        rows = await self.session.scalars(
+            sa.select(CaseTriageToolCall.injection_signals).where(
+                CaseTriageToolCall.workspace_id == self.workspace_id,
+                CaseTriageToolCall.case_id == case_id,
+                CaseTriageToolCall.agent_session_id == agent_session_id,
+                sa.func.jsonb_array_length(CaseTriageToolCall.injection_signals) > 0,
+            )
+        )
+        for row in rows.all():
+            found.update(row)
+        return sorted(found)
 
     async def _replace_hypotheses(
         self, case_id: uuid.UUID, agent_session_id: uuid.UUID, answer: ValidatedAnswer
@@ -828,6 +950,7 @@ class CaseTriageService(BaseWorkspaceService):
                     input_path=citation.input_path,
                     input_label=citation.input_label,
                     result_summary=citation.result_summary,
+                    question=citation.question,
                     highlights=list(citation.highlights),
                 )
                 for index, citation in enumerate(hypothesis.tool_calls)
@@ -926,6 +1049,42 @@ def _past_hypothesis(
     )
 
 
+def _case_updates(
+    case: Case, written: Mapping[str, Any], answer: ValidatedAnswer
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Case fields the answer fills in, and the new record of triage's writes.
+
+    A field is written when it is still unset or still holds what triage
+    last wrote there. Anything a person has set or changed is left alone.
+    The updates are keyed by ``CaseUpdate`` field name, whose value types
+    differ per field.
+    """
+    updates: dict[str, Any] = {}
+    record = dict(written)
+    description = answer.description
+    if description and case.description != description:
+        digest = hashlib.sha256((case.description or "").encode()).hexdigest()
+        if not case.description or record.get("description") == digest:
+            updates["description"] = description
+    if description and (updates.get("description") or case.description == description):
+        record["description"] = hashlib.sha256(description.encode()).hexdigest()
+    if (severity := answer.severity) is not None and case.severity != severity:
+        if (
+            case.severity in _UNSET_SEVERITIES
+            or record.get("severity") == case.severity
+        ):
+            updates["severity"] = severity
+            record["severity"] = severity.value
+    if (priority := answer.priority) is not None and case.priority != priority:
+        if (
+            case.priority in _UNSET_PRIORITIES
+            or record.get("priority") == case.priority
+        ):
+            updates["priority"] = priority
+            record["priority"] = priority.value
+    return updates, record
+
+
 def _auto_closes(
     rules: Sequence[dict[str, object]], verdict: CaseVerdict, confidence_bps: int
 ) -> bool:
@@ -992,7 +1151,7 @@ def _tool_call_read(
             status, kind, call.result, call.result_size, call.error
         ),
         result_size=call.result_size,
-        result_columns=result_columns(kind, call.result),
+        result_columns=list(call.result_columns) or result_columns(kind, call.result),
         result_truncated=call.result_truncated,
         cited=cited,
         citable=is_citable(call.tool_name),
@@ -1012,10 +1171,14 @@ def _citation_read(
             value = resolve_path(call.result, path)
         except PathError:
             continue
+        if isinstance(value, Mapping):
+            # A highlighted row, in the tool's column order.
+            value = ordered_row(value, call.result_columns)
         highlights.append(ToolCallHighlightRead(path=path, value=value))
     return HypothesisToolCallRead(
         tool_call=read,
         stance=citation.stance,
+        question=citation.question,
         input=_input_read(hinted, ToolInputSource.MODEL) or read.input,
         result_summary=citation.result_summary or read.result_preview or "",
         highlights=highlights,

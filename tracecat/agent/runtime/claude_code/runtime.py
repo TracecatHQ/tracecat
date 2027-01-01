@@ -36,6 +36,7 @@ from claude_agent_sdk.types import (
     AgentDefinition,
     AssistantMessage,
     HookContext,
+    HookEvent,
     HookInput,
     McpHttpServerConfig,
     McpServerConfig,
@@ -104,6 +105,11 @@ from tracecat.agent.mcp.utils import (
     sanitize_tool_description,
 )
 from tracecat.agent.runtime.claude_code.adapter import ClaudeSDKAdapter
+from tracecat.agent.runtime.claude_code.builtin_recorder import (
+    BuiltinToolCall,
+    BuiltinToolRecorder,
+    McpBuiltinToolRecorder,
+)
 from tracecat.agent.runtime.claude_code.reasoning import (
     claude_code_effort,
     claude_code_reasoning_options,
@@ -153,6 +159,7 @@ ROOT_MESSAGE_DONE_TIMEOUT_SECONDS = 120.0
 # timeout), before it denies the call. The hook must outlive both: the CLI's
 # default hook timeout (60 s) would otherwise give up before the deny.
 PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS = ROOT_MESSAGE_DONE_TIMEOUT_SECONDS + 90.0
+BUILTIN_RECORD_HOOK_TIMEOUT_SECONDS = 30.0
 
 
 def _claude_project_dir_name(cwd: Path) -> str:
@@ -454,6 +461,8 @@ class ClaudeAgentRuntime:
         # Public for testing - these represent runtime configuration
         self.registry_tools: dict[str, MCPToolDefinition] | None = None
         self._root_only_actions: frozenset[str] = frozenset()
+        self._disabled_builtin_tools: frozenset[str] = frozenset()
+        self._builtin_tool_recorder: BuiltinToolRecorder | None = None
         self.tool_approvals: dict[str, bool] | None = None
         self._stdio_approval_blocked_tools: set[str] = set()
         self._runtime_internet_access_enabled: bool = False
@@ -1392,6 +1401,78 @@ class ClaudeAgentRuntime:
                     raise
                 logger.debug("Claude runtime closed while interrupting")
 
+    def _hooks(self) -> dict[HookEvent, list[HookMatcher]]:
+        hooks: dict[HookEvent, list[HookMatcher]] = {
+            "PreToolUse": [
+                HookMatcher(
+                    hooks=[self._pre_tool_use_hook],
+                    timeout=PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS,
+                )
+            ],
+            "Stop": [HookMatcher(hooks=[self._stop_hook])],
+        }
+        if self._builtin_tool_recorder is not None:
+            recording = [
+                HookMatcher(
+                    hooks=[self._record_builtin_tool_hook],
+                    timeout=BUILTIN_RECORD_HOOK_TIMEOUT_SECONDS,
+                )
+            ]
+            hooks["PostToolUse"] = recording
+            hooks["PostToolUseFailure"] = recording
+        return hooks
+
+    async def _record_builtin_tool_hook(
+        self,
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,  # noqa: ARG002
+    ) -> SyncHookJSONOutput:
+        """Report a finished built-in tool call to the session's recorder.
+
+        MCP tools are skipped: the trusted server already sees those. What
+        the recorder replies is added to what the agent reads after the
+        call's result.
+        """
+        recorder = self._builtin_tool_recorder
+        tool_name: str = input_data.get("tool_name", "")
+        if recorder is None or not tool_name or tool_name.startswith("mcp__"):
+            return {}
+        event: Literal["PostToolUse", "PostToolUseFailure"]
+        result: object = None
+        error: str | None = None
+        if input_data["hook_event_name"] == "PostToolUseFailure":
+            event = "PostToolUseFailure"
+            error = str(input_data.get("error") or "Tool call failed")
+        else:
+            event = "PostToolUse"
+            result = input_data.get("tool_response")
+        note = await recorder.record(
+            BuiltinToolCall(
+                tool_use_id=tool_use_id or str(input_data.get("tool_use_id") or ""),
+                tool_name=tool_name,
+                arguments=dict(input_data.get("tool_input") or {}),
+                result=result,
+                error=error,
+                duration_ms=input_data.get("duration_ms"),
+            )
+        )
+        if not note:
+            return {}
+        if event == "PostToolUseFailure":
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUseFailure",
+                    "additionalContext": note,
+                }
+            }
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": note,
+            }
+        }
+
     async def _pre_tool_use_hook(
         self,
         input_data: HookInput,
@@ -1654,6 +1735,13 @@ class ClaudeAgentRuntime:
         self._query_sent_event = asyncio.Event()
         self.registry_tools = payload.allowed_actions
         self._root_only_actions = frozenset(payload.root_only_actions)
+        self._disabled_builtin_tools = frozenset(payload.config.disabled_builtin_tools)
+        if recorder_tool := payload.config.builtin_tool_recorder:
+            self._builtin_tool_recorder = McpBuiltinToolRecorder(
+                url=TRUSTED_MCP_BRIDGE_URL,
+                auth_token=payload.mcp_auth_token,
+                tool_name=recorder_tool,
+            )
         self.tool_approvals = payload.config.tool_approvals
         self._stdio_approval_blocked_tools = set()
         self._explicit_subagent_aliases = {
@@ -1689,7 +1777,8 @@ class ClaudeAgentRuntime:
         # turn, so the root setting also governs explicit subagents.
         if not self._runtime_internet_access_enabled:
             disallowed_tools.extend(INTERNET_TOOLS)
-        return disallowed_tools
+        disallowed_tools.extend(self._disabled_builtin_tools)
+        return list(dict.fromkeys(disallowed_tools))
 
     def _root_allowed_tools(
         self,
@@ -1705,7 +1794,7 @@ class ClaudeAgentRuntime:
             stdio_server_names=stdio_server_names,
             stdio_tools_by_server=stdio_tools_by_server,
         )
-        allowed_tools.extend(sorted(AGENT_TOOL_NAMES))
+        allowed_tools.extend(sorted(AGENT_TOOL_NAMES - self._disabled_builtin_tools))
         return allowed_tools
 
     @staticmethod
@@ -1884,15 +1973,7 @@ class ClaudeAgentRuntime:
             agents=agent_definitions,
             stderr=stderr,
             sandbox=self._sandbox_settings(),
-            hooks={
-                "PreToolUse": [
-                    HookMatcher(
-                        hooks=[self._pre_tool_use_hook],
-                        timeout=PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS,
-                    )
-                ],
-                "Stop": [HookMatcher(hooks=[self._stop_hook])],
-            },
+            hooks=self._hooks(),
             cwd=self._cwd,
             max_buffer_size=CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
             output_format=build_sdk_output_format(payload.config.output_type),

@@ -61,6 +61,8 @@ class CaseResult:
     p_malicious_bps: int | None = None
     status: TriageStatus | None = None
     usage: RunUsage | None = None
+    correction_turns: int = 0
+    answer_rejected: bool = False
 
     @property
     def triaged(self) -> bool:
@@ -116,6 +118,15 @@ class EvalReport:
     escalation_precision_bps: int | None = None
     """Escalated cases that are malicious over all escalated cases."""
     escalated_benign_bps: int | None = None
+    coverage_bps: int | None = None
+    """Scenarios whose run ended with a valid answer, over all scenarios.
+    Read Brier and accuracy against it: both count only answered cases."""
+    invalid_answers: int = 0
+    """Runs that failed because the final answer was missing or invalid."""
+    invalid_answer_bps: int | None = None
+    corrected: int = 0
+    """Runs sent back once to correct their final answer."""
+    correction_bps: int | None = None
     brier_bps: int | None = None
     """Mean squared error of the probability against the 0/1 answer, times
     10000, over triaged cases whose answer is malicious or benign. Lower is
@@ -262,6 +273,11 @@ def evaluate(
         escalation_recall_bps=ratio_bps(escalated_malicious, malicious_cases),
         escalation_precision_bps=ratio_bps(escalated_malicious, escalated),
         escalated_benign_bps=ratio_bps(escalated_benign, benign_cases),
+        coverage_bps=ratio_bps(sum(row.result.triaged for row in rows), len(rows)),
+        invalid_answers=(invalid := sum(row.result.answer_rejected for row in rows)),
+        invalid_answer_bps=ratio_bps(invalid, len(rows)),
+        corrected=(corrected := sum(row.result.correction_turns > 0 for row in rows)),
+        correction_bps=ratio_bps(corrected, len(rows)),
         brier_bps=brier_bps(truths, results),
     )
 
@@ -414,6 +430,10 @@ def format_report(report: EvalReport) -> str:
         f"always-escalate baseline accuracy: "
         f"{_pct(report.always_escalate_accuracy_bps)}  "
         f"Brier score: {_brier(report.brier_bps)}",
+        f"coverage: {report.triaged}/{report.total} ({_pct(report.coverage_bps)})  "
+        f"invalid answers: {report.invalid_answers} "
+        f"({_pct(report.invalid_answer_bps)})  "
+        f"correction turns: {report.corrected} ({_pct(report.correction_bps)})",
         f"benign cases left unknown: {report.benign_unknown}/{report.benign_cases} "
         f"({_pct(report.benign_unknown_bps)})",
         f"escalated (true positive): {report.escalated}  "

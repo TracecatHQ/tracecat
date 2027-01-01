@@ -10,7 +10,7 @@ from tracecat.cases.enums import CaseSeverity
 from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.service import CasesService
 from tracecat.exceptions import TracecatNotFoundError
-from tracecat.triage.agent.sanitize import UntrustedTag, wrap_untrusted
+from tracecat.triage.agent.sanitize import Untrusted, UntrustedTag, wrap_untrusted
 
 MAX_TITLE_CHARS = 1_000
 MAX_DESCRIPTION_CHARS = 20_000
@@ -84,8 +84,7 @@ async def load_case_context(cases: CasesService, case_id: uuid.UUID) -> CaseCont
     )
 
 
-def render_case_context(context: CaseContext) -> str:
-    """The case as delimited, escaped, size-capped untrusted blocks."""
+def _case_context_blocks(context: CaseContext) -> tuple[Untrusted, ...]:
     rows = [
         {
             "link_id": str(row.link_id),
@@ -97,7 +96,7 @@ def render_case_context(context: CaseContext) -> str:
         for row in context.linked_rows
     ]
     fields = {"defined_fields": list(context.field_names), "values": context.fields}
-    blocks = (
+    return (
         wrap_untrusted(
             UntrustedTag.CASE_TITLE, context.title, max_chars=MAX_TITLE_CHARS
         ),
@@ -117,4 +116,18 @@ def render_case_context(context: CaseContext) -> str:
         wrap_untrusted(UntrustedTag.CASE_FIELDS, fields, max_chars=MAX_FIELDS_CHARS),
         wrap_untrusted(UntrustedTag.LINKED_ROWS, rows, max_chars=MAX_LINKED_ROWS_CHARS),
     )
-    return "\n".join(block.xml for block in blocks)
+
+
+def render_case_context(context: CaseContext) -> str:
+    """The case as delimited, escaped, size-capped untrusted blocks."""
+    return "\n".join(block.xml for block in _case_context_blocks(context))
+
+
+def case_context_signals(context: CaseContext) -> list[str]:
+    """Prompt-injection patterns found anywhere in the case context."""
+    found = {
+        signal.value
+        for block in _case_context_blocks(context)
+        for signal in block.signals
+    }
+    return sorted(found)

@@ -5163,16 +5163,19 @@ export type CaseTriageRead = {
   confidence_bps: Bps | null
   summary: string | null
   auto_closed: boolean
+  reopened?: boolean
+  verdict_supported?: boolean
+  injection_signals?: Array<string>
+  answer_stale?: boolean
+  uncited_citable_calls?: number
+  correction_turns?: number
+  answer_rejected?: boolean
   error: string | null
   started_at: string | null
   completed_at: string | null
-  /**
-   * Seconds from the start of the first run to the first verdict.
-   */
   time_to_verdict_seconds?: number | null
-  /**
-   * Tokens of the latest run; null when none were metered.
-   */
+  recommended_actions?: Array<RecommendedActionRead>
+  entities?: Array<TriageEntityRead>
   usage?: TriageUsageRead | null
   hypotheses?: Array<HypothesisRead>
   tool_calls?: Array<ToolCallRead>
@@ -8355,6 +8358,31 @@ export type EntitlementsDict = {
   case_import_export?: boolean
 }
 
+/**
+ * The part an entity plays in the case.
+ */
+export type EntityRole = "affected" | "attacker" | "related"
+
+/**
+ * Where an entity's value was read from.
+ */
+export type EntitySource = "payload" | "tool_call"
+
+/**
+ * What kind of thing an entity of a triaged case is.
+ */
+export type EntityType =
+  | "host"
+  | "user"
+  | "ip"
+  | "domain"
+  | "url"
+  | "email"
+  | "hash"
+  | "file"
+  | "process"
+  | "other"
+
 export type ErrorModel = {
   detail:
     | string
@@ -9796,12 +9824,10 @@ export type HypothesisSource = "agent" | "analyst"
 
 export type HypothesisStatus = "open" | "supported" | "refuted" | "inconclusive"
 
-/**
- * A tool call cited for or against a hypothesis, ready to show as a card.
- */
 export type HypothesisToolCallRead = {
   tool_call: ToolCallRead
   stance: ToolCallStance
+  question: string
   input: ToolInputRead | null
   result_summary: string
   highlights?: Array<ToolCallHighlightRead>
@@ -12912,6 +12938,11 @@ export type ReasoningUIPart = {
 }
 
 export type state2 = "streaming" | "done"
+
+export type RecommendedActionRead = {
+  title: string
+  rationale: string
+}
 
 export type RecoveryCodeVerify = {
   code: string
@@ -17764,9 +17795,6 @@ export type ToolCallDetailRead = {
   result: unknown | null
 }
 
-/**
- * A row or field of a tool result the agent marked as what mattered.
- */
 export type ToolCallHighlightRead = {
   path: string
   value: unknown | null
@@ -17775,11 +17803,17 @@ export type ToolCallHighlightRead = {
 /**
  * Where a tool the agent called comes from.
  */
-export type ToolCallKind = "registry_action" | "mcp_tool" | "internal"
+export type ToolCallKind =
+  | "registry_action"
+  | "mcp_tool"
+  | "internal"
+  | "builtin"
 
 /**
- * One tool call of a triage run, without its raw arguments and result.
+ * The stored half of a tool call an entity's value sits in.
  */
+export type ToolCallPart = "arguments" | "result"
+
 export type ToolCallRead = {
   id: string
   agent_session_id: string
@@ -17831,9 +17865,6 @@ export type ToolDeniedDecision = {
   }
 }
 
-/**
- * The one argument of a tool call shown as its query or input.
- */
 export type ToolInputRead = {
   path: string
   label: string
@@ -17861,7 +17892,13 @@ export type ToolResultBlock = {
 /**
  * The shape of a stored tool result.
  */
-export type ToolResultKind = "table" | "object" | "text" | "scalar" | "empty"
+export type ToolResultKind =
+  | "table"
+  | "object"
+  | "text"
+  | "list"
+  | "scalar"
+  | "empty"
 
 /**
  * Tunnel routing diff for a single tool.
@@ -17945,6 +17982,16 @@ export type TransferStatus =
   | "undoing"
   | "undone"
   | "expired"
+
+export type TriageEntityRead = {
+  type: EntityType
+  value: string
+  role: EntityRole | null
+  source: EntitySource
+  tool_call_id: string | null
+  part: ToolCallPart | null
+  path: string
+}
 
 /**
  * The totals of the cases created on one UTC day.
@@ -18056,10 +18103,6 @@ export type TriageEvalRowRead = {
 
 /**
  * Agent verdict against the analyst's final verdict over one period.
- *
- * Ratios are basis points and null when their denominator is zero. An
- * triage verdict nobody overrode counts as analyst-confirmed only once the
- * case is closed.
  */
 export type TriageEvalTotals = {
   triaged: number
@@ -18113,30 +18156,12 @@ export type TriageTrigger =
   | "payload_changed"
   | "analyst_hypothesis"
 
-/**
- * Model tokens the latest triage run used.
- */
 export type TriageUsageRead = {
-  /**
-   * Input tokens at the input rate, excluding cache reads and writes.
-   */
   input_tokens: number
-  /**
-   * Input tokens read from the cache.
-   */
   cached_input_tokens: number
-  /**
-   * Input tokens written to the cache.
-   */
   cache_write_tokens: number
   output_tokens: number
-  /**
-   * Output tokens of the run's last model call, the one that gave the final answer. Null when the per-call record is gone.
-   */
   final_answer_output_tokens?: number | null
-  /**
-   * Model calls of the run still on record.
-   */
   llm_calls?: number | null
   cost_usd?: string | null
 }

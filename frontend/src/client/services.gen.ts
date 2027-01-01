@@ -9156,6 +9156,9 @@ export const caseTriageListMitreAttack = (
 /**
  * Create Case Hypothesis
  * Add an analyst's hypothesis to a case and queue a triage run that answers it.
+ *
+ * The run is queued only for a caller with `agent:execute`; without it the
+ * hypothesis is saved and answered by the case's next run.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId

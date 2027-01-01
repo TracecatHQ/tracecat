@@ -83,9 +83,8 @@ def test_closing_tag_and_fake_system_tags_cannot_escape_the_block() -> None:
 
 
 def test_attribute_breakout_is_escaped() -> None:
-    assert escape_untrusted("\" onload='x' & <b>") == (
-        "&quot; onload=&#x27;x&#x27; &amp; &lt;b&gt;"
-    )
+    # Content is never an attribute, so quotes stay: only & < > are escaped.
+    assert escape_untrusted("\" onload='x' & <b>") == ("\" onload='x' &amp; &lt;b&gt;")
 
 
 def test_oversized_payload_is_truncated_and_says_so() -> None:

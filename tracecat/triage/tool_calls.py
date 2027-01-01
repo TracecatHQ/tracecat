@@ -14,8 +14,7 @@ from typing import Any
 import orjson
 
 from tracecat.triage.constants import (
-    CASE_ACTION_PREFIX,
-    CASE_WRITE_VERBS,
+    CITABLE_BUILTIN_TOOLS,
     HOUSEKEEPING_TOOLS,
     MAX_DISPLAY_VALUE_CHARS,
     MAX_TOOL_ARGUMENTS_BYTES,
@@ -23,14 +22,24 @@ from tracecat.triage.constants import (
     MAX_TOOL_RESULT_ROWS,
     MAX_TOOL_VALUE_CHARS,
     TOOL_CALL_ID_PREFIX,
+    WRITE_VERBS,
 )
 from tracecat.triage.enums import ToolCallKind, ToolCallStatus, ToolResultKind
-from tracecat.triage.paths import PathError, normalize_path, resolve_path
+from tracecat.triage.paths import PathError, normalize_path, parse_path, resolve_path
 
 _ELLIPSIS = "..."
 _MAX_DEPTH = 8
 _MAX_OBJECT_KEYS = 200
-_ARGUMENT_VALUE_CAPS = (MAX_TOOL_VALUE_CHARS, 1_000, 200, 40)
+# Each pass cuts strings and lists harder, until the value fits its budget.
+_SHRINK_PASSES: tuple[tuple[int, int], ...] = (
+    (MAX_TOOL_VALUE_CHARS, MAX_TOOL_RESULT_ROWS),
+    (1_000, MAX_TOOL_RESULT_ROWS),
+    (200, 20),
+    (40, 5),
+    (12, 2),
+)
+ARGUMENTS_PATH = "$"
+ARGUMENTS_LABEL = "Arguments"
 _PREVIEW_CHARS = 200
 
 USER_MCP_PREFIX = "mcp__"
@@ -125,8 +134,17 @@ def _cut(text: str, max_chars: int) -> tuple[str, bool]:
     return text[: max_chars - len(_ELLIPSIS)] + _ELLIPSIS, True
 
 
-def _shrink(value: object, max_chars: int, depth: int = 0) -> tuple[Any, bool]:
-    """A JSON-safe copy with long strings, long lists and deep nesting cut."""
+def _shrink(
+    value: object,
+    max_chars: int,
+    depth: int = 0,
+    max_items: int = MAX_TOOL_RESULT_ROWS,
+) -> tuple[Any, bool]:
+    """A JSON-safe copy with long strings, long lists and deep nesting cut.
+
+    Objects keep their keys and lists their leading items in order, so a
+    path into the copy names the same thing as in the original.
+    """
     if value is None or isinstance(value, bool | int | float):
         return value, False
     if isinstance(value, str):
@@ -137,18 +155,30 @@ def _shrink(value: object, max_chars: int, depth: int = 0) -> tuple[Any, bool]:
         truncated = len(value) > _MAX_OBJECT_KEYS
         shrunk: dict[str, Any] = {}
         for key in list(value)[:_MAX_OBJECT_KEYS]:
-            shrunk[str(key)], cut = _shrink(value[key], max_chars, depth + 1)
+            shrunk[str(key)], cut = _shrink(value[key], max_chars, depth + 1, max_items)
             truncated = truncated or cut
         return shrunk, truncated
     if isinstance(value, list | tuple):
-        truncated = len(value) > MAX_TOOL_RESULT_ROWS
+        truncated = len(value) > max_items
         items: list[Any] = []
-        for item in value[:MAX_TOOL_RESULT_ROWS]:
-            kept, cut = _shrink(item, max_chars, depth + 1)
+        for item in value[:max_items]:
+            kept, cut = _shrink(item, max_chars, depth + 1, max_items)
             items.append(kept)
             truncated = truncated or cut
         return items, truncated
     return _cut(str(value), max_chars)
+
+
+def _fit(value: object, max_bytes: int) -> tuple[Any, bool] | None:
+    """The least-cut structured copy of ``value`` within ``max_bytes``.
+
+    None when even the hardest cut does not fit.
+    """
+    for max_chars, max_items in _SHRINK_PASSES:
+        shrunk, truncated = _shrink(value, max_chars, max_items=max_items)
+        if _size(shrunk) <= max_bytes:
+            return shrunk, truncated
+    return None
 
 
 def _size(value: object) -> int:
@@ -156,18 +186,16 @@ def _size(value: object) -> int:
 
 
 def cap_arguments(arguments: Mapping[str, Any]) -> CappedArguments:
-    """Cut tool arguments to the stored size, keeping every top-level key.
+    """Cut tool arguments to the stored size, keeping their structure.
 
-    Keys survive so an argument path still resolves; only values are cut,
-    harder on each pass until the whole fits.
+    Keys and list positions survive so an argument path still resolves;
+    only values are cut, harder on each pass until the whole fits. As a
+    last resort only the top-level keys are kept.
     """
-    shrunk: dict[str, Any] = {}
-    truncated = False
-    for max_chars in _ARGUMENT_VALUE_CAPS:
-        shrunk, truncated = _shrink(dict(arguments), max_chars)
-        if _size(shrunk) <= MAX_TOOL_ARGUMENTS_BYTES:
-            return CappedArguments(value=shrunk, truncated=truncated)
-    return CappedArguments(value=dict.fromkeys(shrunk, _ELLIPSIS), truncated=True)
+    if (fitted := _fit(dict(arguments), MAX_TOOL_ARGUMENTS_BYTES)) is not None:
+        return CappedArguments(value=fitted[0], truncated=fitted[1])
+    keys = [str(key) for key in arguments][:_MAX_OBJECT_KEYS]
+    return CappedArguments(value=dict.fromkeys(keys, _ELLIPSIS), truncated=True)
 
 
 def result_kind(value: object) -> ToolResultKind:
@@ -181,6 +209,8 @@ def result_kind(value: object) -> ToolResultKind:
             return ToolResultKind.OBJECT
         case list() if all(isinstance(item, Mapping) for item in value):
             return ToolResultKind.TABLE
+        case list():
+            return ToolResultKind.LIST
         case _:
             return ToolResultKind.SCALAR
 
@@ -202,9 +232,11 @@ def parse_tool_output(output: object) -> object:
 def cap_result(output: object) -> CappedResult:
     """Cut a tool result to the stored size and classify its shape.
 
-    A list keeps its first rows in order, so a stored row's index is its
-    index in what the tool returned. An object or other value too large to
-    keep structured is stored as cut text.
+    Structure is kept so paths into the result still resolve. A list keeps
+    its first rows in order, so a stored row's index is its index in what
+    the tool returned; a row too wide to store whole is cut field by field
+    rather than dropped. Only a value that cannot be cut to size any other
+    way is stored as text.
     """
     value = parse_tool_output(output)
     kind = result_kind(value)
@@ -219,14 +251,20 @@ def cap_result(output: object) -> CappedResult:
         kept: list[Any] = []
         used = 2
         for item in shrunk:
-            used += _size(item) + 1
-            if used > MAX_TOOL_RESULT_BYTES:
+            room = MAX_TOOL_RESULT_BYTES - used
+            if _size(item) + 1 > room:
                 truncated = True
+                # Always keep the first row, cut to what is left.
+                if not kept and (fitted := _fit(item, room - 1)) is not None:
+                    kept.append(fitted[0])
                 break
+            used += _size(item) + 1
             kept.append(item)
         return CappedResult(value=kept, kind=kind, truncated=truncated, size=size)
     if _size(shrunk) <= MAX_TOOL_RESULT_BYTES:
         return CappedResult(value=shrunk, kind=kind, truncated=truncated, size=size)
+    if (fitted := _fit(value, MAX_TOOL_RESULT_BYTES)) is not None:
+        return CappedResult(value=fitted[0], kind=kind, truncated=True, size=size)
     text = shrunk if isinstance(shrunk, str) else orjson.dumps(shrunk).decode()
     return CappedResult(
         value=_cut(text, MAX_TOOL_RESULT_BYTES // 4)[0],
@@ -279,8 +317,9 @@ def fallback_input(tool_name: str, arguments: Mapping[str, Any]) -> ToolInput | 
     """Pick the argument to show as a call's input when the model named none.
 
     A well-known argument name wins (``sql``, ``query``, ``ioc``, ``ip``
-    ...), then the longest string argument, then any other scalar. None
-    when the call has no argument worth showing.
+    ...), then the longest string argument, then any other scalar. A call
+    with only objects or flags shows all its arguments on one line, at
+    path ``$``. None when the call has no arguments.
     """
     by_lowered = {key.lower(): key for key in arguments}
     chosen: str | None = None
@@ -298,7 +337,15 @@ def fallback_input(tool_name: str, arguments: Mapping[str, Any]) -> ToolInput | 
         elif others:
             chosen = others[0]
     if chosen is None:
-        return None
+        if not arguments:
+            return None
+        value, truncated = display_value(dict(arguments))
+        return ToolInput(
+            path=ARGUMENTS_PATH,
+            label=ARGUMENTS_LABEL,
+            value=value,
+            truncated=truncated,
+        )
     value, truncated = display_value(arguments[chosen])
     return ToolInput(
         path=normalize_path(f"['{_quote(chosen)}']"),
@@ -329,10 +376,12 @@ def hinted_input(
     if tokens_value is None or tokens_value == "":
         return None
     value, truncated = display_value(tokens_value)
-    last_key = normalized.rsplit(".", 1)[-1].split("[", 1)[0]
+    # The last key of the path, whatever its spelling: a.b, a['b.c'], a[0].
+    keys = [token for token in parse_path(normalized) if isinstance(token, str)]
+    last_key = keys[-1] if keys else ""
     return ToolInput(
         path=normalized,
-        label=label or input_label(last_key, tool_name),
+        label=label or input_label(last_key, tool_name) or ARGUMENTS_LABEL,
         value=value,
         truncated=truncated,
     )
@@ -361,13 +410,16 @@ def result_preview(
         case ToolResultKind.OBJECT:
             fields = len(result) if isinstance(result, Mapping) else 0
             return f"{fields} field" if fields == 1 else f"{fields} fields"
+        case ToolResultKind.LIST:
+            items = size if size is not None else 0
+            return f"{items} item" if items == 1 else f"{items} items"
         case ToolResultKind.TEXT | ToolResultKind.SCALAR:
             text = result if isinstance(result, str) else orjson.dumps(result).decode()
             return _cut(" ".join(text.split()), _PREVIEW_CHARS)[0]
 
 
 def result_columns(kind: ToolResultKind, result: object) -> list[str]:
-    """Column names of a table result, in first-seen order."""
+    """Column names of a table result, in the order the tool returned them."""
     if kind is not ToolResultKind.TABLE or not isinstance(result, list):
         return []
     columns: dict[str, None] = {}
@@ -375,6 +427,26 @@ def result_columns(kind: ToolResultKind, result: object) -> list[str]:
         if isinstance(row, Mapping):
             columns.update(dict.fromkeys(str(key) for key in row))
     return list(columns)
+
+
+def ordered_row(row: Mapping[str, Any], columns: Sequence[str]) -> dict[str, Any]:
+    """A stored row with its fields in the tool's column order."""
+    ordered = {column: row[column] for column in columns if column in row}
+    ordered.update({key: value for key, value in row.items() if key not in ordered})
+    return ordered
+
+
+def ordered_rows(result: object, columns: Sequence[str]) -> object:
+    """A stored table with each row's fields in the tool's column order.
+
+    The database does not keep the key order of a stored object, so the
+    order is stored apart and put back when the result is read.
+    """
+    if not columns or not isinstance(result, list):
+        return result
+    return [
+        ordered_row(row, columns) if isinstance(row, Mapping) else row for row in result
+    ]
 
 
 def tool_identity(
@@ -398,6 +470,10 @@ def tool_identity(
             kind=ToolCallKind.MCP_TOOL,
             display_name=humanize(tool),
             integration=server or None,
+        )
+    if is_builtin_tool(tool_name):
+        return ToolIdentity(
+            kind=ToolCallKind.BUILTIN, display_name=tool_name, integration=None
         )
     segments = tool_name.split(".")
     if tool_name.startswith(INTERNAL_PREFIX):
@@ -438,15 +514,40 @@ def parse_tool_call_ref(ref: object) -> int | None:
     return int(digits) or None
 
 
+def is_builtin_tool(tool_name: str) -> bool:
+    """Whether the name is a harness built-in such as ``Bash`` or ``Read``.
+
+    Registry actions and internal tools are dotted and user MCP tools
+    start with ``mcp__``; a built-in is neither.
+    """
+    return "." not in tool_name and not tool_name.startswith(USER_MCP_PREFIX)
+
+
+def _operation(tool_name: str) -> str:
+    """The last part of a tool's name: what it does, without where."""
+    return tool_name.rsplit("__", 1)[-1].rsplit(".", 1)[-1].lower()
+
+
 def is_citable(tool_name: str) -> bool:
     """Whether a call of this tool can be cited as evidence for a hypothesis.
 
-    Housekeeping is stored but never evidence: reading telemetry schemas,
-    listing the run's own calls, searching past cases (leads only), and any
-    action that changes the case, such as tagging it or linking a row.
+    Evidence is a read of something outside the case record. Not citable:
+
+    - triage housekeeping: the case context (its data is the alert itself;
+      an entity points at the payload instead), telemetry schemas, and the
+      past-case search, whose results are leads only;
+    - any tool whose operation name starts with a write verb, in any
+      namespace: ``core.cases.add_case_tag``, ``core.tables.insert_row``,
+      a pinned ``resource.*.update_case``, a user MCP ``create_ticket``;
+    - harness built-ins other than the transforms ``Bash`` and ``Grep``:
+      reading, listing and writing files and searching for tools only
+      move data around.
+
+    The rule reads the name because the registry does not say whether an
+    action reads or writes.
     """
     if tool_name in HOUSEKEEPING_TOOLS:
         return False
-    if not tool_name.startswith(CASE_ACTION_PREFIX):
-        return True
-    return not tool_name.removeprefix(CASE_ACTION_PREFIX).startswith(CASE_WRITE_VERBS)
+    if is_builtin_tool(tool_name):
+        return tool_name in CITABLE_BUILTIN_TOOLS
+    return not _operation(tool_name).startswith(WRITE_VERBS)

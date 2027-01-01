@@ -65,6 +65,10 @@ class ToolCallKind(StrEnum):
     REGISTRY_ACTION = "registry_action"
     MCP_TOOL = "mcp_tool"
     INTERNAL = "internal"
+    BUILTIN = "builtin"
+    """A tool of the agent harness itself, run in its sandbox: Bash, Read,
+    Grep and the like. Its result is the agent's own transform of data it
+    already fetched, not a read of an outside system."""
 
 
 class ToolResultKind(StrEnum):
@@ -75,9 +79,11 @@ class ToolResultKind(StrEnum):
     OBJECT = "object"
     """A single JSON object."""
     TEXT = "text"
-    """Plain text, or JSON too large to keep structured: ``result`` is a string."""
+    """Plain text: ``result`` is a string."""
+    LIST = "list"
+    """A list whose items are not all objects, such as a list of strings."""
     SCALAR = "scalar"
-    """A number, a boolean, or a list of non-objects."""
+    """A number or a boolean."""
     EMPTY = "empty"
     """Nothing: no result yet, a failed call, null, or an empty list."""
 
@@ -122,3 +128,40 @@ class TriageEvalOutcome(StrEnum):
     """An analyst changed the verdict after triage gave its verdict."""
     NOT_REVIEWED = "not_reviewed"
     """No analyst has overridden the verdict or closed the case."""
+
+
+class EntityType(StrEnum):
+    """What kind of thing an entity of a triaged case is."""
+
+    HOST = "host"
+    USER = "user"
+    IP = "ip"
+    DOMAIN = "domain"
+    URL = "url"
+    EMAIL = "email"
+    HASH = "hash"
+    FILE = "file"
+    PROCESS = "process"
+    OTHER = "other"
+
+
+class EntityRole(StrEnum):
+    """The part an entity plays in the case."""
+
+    AFFECTED = "affected"
+    ATTACKER = "attacker"
+    RELATED = "related"
+
+
+class EntitySource(StrEnum):
+    """Where an entity's value was read from."""
+
+    PAYLOAD = "payload"
+    TOOL_CALL = "tool_call"
+
+
+class ToolCallPart(StrEnum):
+    """The stored half of a tool call an entity's value sits in."""
+
+    ARGUMENTS = "arguments"
+    RESULT = "result"

@@ -176,6 +176,51 @@ def upgrade() -> None:
         sa.Column("confidence_bps", sa.Integer(), nullable=True),
         sa.Column("summary", sa.Text(), nullable=True),
         sa.Column(
+            "recommended_actions",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "injection_signals",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "entities",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "verdict_supported",
+            sa.Boolean(),
+            server_default=sa.text("false"),
+            nullable=False,
+        ),
+        sa.Column(
+            "case_writes",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "reopened", sa.Boolean(), server_default=sa.text("false"), nullable=False
+        ),
+        sa.Column(
+            "correction_turns",
+            sa.Integer(),
+            server_default=sa.text("0"),
+            nullable=False,
+        ),
+        sa.Column(
+            "answer_rejected",
+            sa.Boolean(),
+            server_default=sa.text("false"),
+            nullable=False,
+        ),
+        sa.Column(
             "auto_closed", sa.Boolean(), server_default=sa.text("false"), nullable=False
         ),
         sa.Column("error", sa.Text(), nullable=True),
@@ -266,6 +311,12 @@ def upgrade() -> None:
         ),
         sa.Column("status", sa.String(length=32), nullable=False),
         sa.Column("result", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column(
+            "result_columns",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
         sa.Column("result_kind", sa.String(length=32), nullable=False),
         sa.Column(
             "result_truncated",
@@ -277,6 +328,12 @@ def upgrade() -> None:
         sa.Column("error", sa.Text(), nullable=True),
         sa.Column("started_at", sa.TIMESTAMP(timezone=True), nullable=False),
         sa.Column("completed_at", sa.TIMESTAMP(timezone=True), nullable=True),
+        sa.Column(
+            "injection_signals",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
         sa.Column("duration_ms", sa.Integer(), nullable=True),
         sa.Column("workspace_id", sa.UUID(), nullable=False),
         sa.Column("surrogate_id", sa.Integer(), nullable=False),
@@ -339,6 +396,7 @@ def upgrade() -> None:
         sa.Column("input_path", sa.String(length=512), nullable=True),
         sa.Column("input_label", sa.String(length=32), nullable=True),
         sa.Column("result_summary", sa.Text(), nullable=False),
+        sa.Column("question", sa.String(length=200), server_default="", nullable=False),
         sa.Column(
             "highlights",
             postgresql.JSONB(astext_type=sa.Text()),

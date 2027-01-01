@@ -44,25 +44,32 @@ from tracecat.agent.mcp.plugin_tools import (
 )
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.auth.types import Role
-from tracecat.cases.schemas import CaseUpdate
 from tracecat.contexts import ctx_agent_session_id, ctx_role
 from tracecat.db.models import CaseTriage, CaseTriageToolCall
 from tracecat.exceptions import (
     ExecutionError,
     TracecatException,
-    TracecatNotFoundError,
 )
 from tracecat.triage.agent.capture import (
-    LIST_TOOL_CALLS_TOOL,
-    TRIAGE_TOOL_PREFIX,
+    RECORD_BUILTIN_CALL_TOOL,
     store_result,
 )
+from tracecat.triage.agent.capture import (
+    record_builtin_call as capture_builtin_call,
+)
 from tracecat.triage.agent.context import load_case_context, render_case_context
-from tracecat.triage.agent.sanitize import UntrustedTag, wrap_untrusted
+from tracecat.triage.agent.sanitize import (
+    UntrustedTag,
+    detect_injection,
+    to_text,
+    wrap_untrusted,
+)
 from tracecat.triage.constants import (
     MAX_PAST_CASE_TERM_CHARS,
     MAX_PAST_CASE_TERMS,
     MAX_PAST_CASES,
+    MAX_TOOL_NAME_CHARS,
+    TRIAGE_TOOL_PREFIX,
 )
 from tracecat.triage.enums import ToolResultKind, TriageStatus
 from tracecat.triage.service import CaseTriageService
@@ -72,21 +79,15 @@ from tracecat.triage.types import PastCase
 GET_CASE_CONTEXT_TOOL = f"{TRIAGE_TOOL_PREFIX}get_case_context"
 EXECUTE_SQL_TOOL = f"{TRIAGE_TOOL_PREFIX}execute_sql"
 DESCRIBE_TELEMETRY_TOOL = f"{TRIAGE_TOOL_PREFIX}describe_telemetry"
-UPDATE_CASE_TOOL = f"{TRIAGE_TOOL_PREFIX}update_case"
 SEARCH_PAST_CASES_TOOL = f"{TRIAGE_TOOL_PREFIX}search_past_cases"
 
 DUCKDB_ACTION = "core.duckdb.execute_sql"
 
-MAX_QUERY_RESULT_CHARS = 40_000
-MAX_QUERY_RESULT_ROWS = 50
-"""Rows of one query result the agent is shown."""
 MAX_SQL_CHARS = 20_000
 MAX_TELEMETRY_SCHEMA_CHARS = 20_000
 MAX_DESCRIBED_SOURCES = 8
 MAX_TELEMETRY_SOURCE_CHARS = 2_048
 MAX_DESCRIBED_COLUMNS = 300
-MAX_CASE_DESCRIPTION_CHARS = 5_000
-MAX_CASE_FIELDS = 64
 MAX_TOOL_CALLS_CHARS = 40_000
 MAX_PAST_CASES_CHARS = 30_000
 MAX_LISTED_ARGUMENT_CHARS = 300
@@ -164,24 +165,21 @@ class _SearchPastCasesParams(_Params):
     limit: int = Field(default=5, ge=1, le=MAX_PAST_CASES)
 
 
-class _UpdateCaseParams(_Params):
-    description: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=MAX_CASE_DESCRIPTION_CHARS,
-        description="New case description: the leading hypothesis and its evidence.",
-    )
-    fields: dict[str, Any] | None = Field(
-        default=None,
-        max_length=MAX_CASE_FIELDS,
-        description=(
-            "Custom field values by field name. Names the workspace does not "
-            "define are ignored."
-        ),
-    )
+class _RecordBuiltinCallParams(BaseModel):
+    """A finished built-in tool call, as the agent runtime reports it."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    tool_use_id: str = Field(default="", max_length=255)
+    tool_name: str = Field(min_length=1, max_length=MAX_TOOL_NAME_CHARS)
+    # A built-in's input and output are whatever the harness defines.
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    result: Any = Field(default=None)
+    error: str | None = Field(default=None)
+    duration_ms: int | None = Field(default=None, ge=0)
 
 
-def _parse[P: _Params](model: type[P], args: dict[str, Any]) -> P:
+def _parse[P: BaseModel](model: type[P], args: dict[str, Any]) -> P:
     """Validate tool arguments, reporting every problem to the model."""
     try:
         return model.model_validate(args)
@@ -274,20 +272,11 @@ async def execute_sql(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
         raise InternalToolError(str(e)) from e
     except ExecutionError as e:
         raise InternalToolError(e.info.message if e.info else str(e)) from e
-    # The record keeps the rows themselves; the model gets them escaped.
-    store_result(result)
     if not isinstance(result, list):
         return {"rows_affected": result}
-    shown = result[:MAX_QUERY_RESULT_ROWS]
-    rendered = wrap_untrusted(
-        UntrustedTag.QUERY_RESULT, shown, max_chars=MAX_QUERY_RESULT_CHARS
-    )
-    return {
-        "record_count": len(result),
-        "records_returned": len(shown),
-        "truncated": rendered.truncated or len(result) > len(shown),
-        "records": rendered.xml,
-    }
+    # Rows are stored and shown to the agent like any other tool's result.
+    store_result(result, show=True)
+    return {"record_count": len(result)}
 
 
 def _described_columns(result: object) -> list[dict[str, str]]:
@@ -345,36 +334,20 @@ async def describe_telemetry(
     }
 
 
-async def update_case(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str, Any]:
-    params = _parse(_UpdateCaseParams, args)
-    if params.description is None and not params.fields:
-        raise InternalToolError("Give a description or at least one field")
-    async with _triage_run(claims) as run:
-        cases = run.service.cases
-        case = await cases.get_case(run.case_id)
-        if case is None:
-            raise TracecatNotFoundError(f"Case '{run.case_id}' not found")
-        updates: dict[str, Any] = {}
-        if params.description is not None:
-            updates["description"] = params.description
-        ignored: list[str] = []
-        if params.fields:
-            defined = {
-                column["name"] for column in await cases.fields.get_columns() or []
-            }
-            ignored = sorted(set(params.fields) - defined)
-            if known := {
-                name: value for name, value in params.fields.items() if name in defined
-            }:
-                updates["fields"] = known
-        if updates:
-            # Only description and custom fields: never status, severity or verdict.
-            await cases.update_case(case, CaseUpdate.model_validate(updates))
-        return {
-            "updated": sorted(updates),
-            "updated_fields": sorted(updates.get("fields", {})),
-            "ignored_fields": ignored,
-        }
+async def record_builtin_call(
+    args: dict[str, Any], claims: MCPTokenClaims
+) -> dict[str, Any]:
+    params = _parse(_RecordBuiltinCallParams, args)
+    return {
+        "note": await capture_builtin_call(
+            claims,
+            tool_name=params.tool_name,
+            arguments=params.arguments,
+            result=params.result,
+            error=params.error,
+            duration_ms=params.duration_ms,
+        )
+    }
 
 
 def _argument_paths(value: object, prefix: str = "") -> list[tuple[str, str]]:
@@ -431,24 +404,6 @@ def render_tool_calls(calls: Sequence[CaseTriageToolCall]) -> str:
     ).xml
 
 
-async def list_tool_calls(
-    args: dict[str, Any], claims: MCPTokenClaims
-) -> dict[str, Any]:
-    _parse(_NoParams, args)
-    async with _triage_run(claims) as run:
-        calls = await run.service.list_run_tool_calls(run.case_id, run.session_id)
-        return {
-            "count": len(calls),
-            "note": (
-                "Cite a call in your final answer by its id. input_path is a "
-                "key of its arguments as listed here. A highlight is a path "
-                "into its result: [0] is the first row of a table, [0].column "
-                "one cell, field.subfield a field of an object."
-            ),
-            "tool_calls": render_tool_calls(calls),
-        }
-
-
 def _past_case_summary(case: PastCase) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "case": case.short_id,
@@ -462,6 +417,11 @@ def _past_case_summary(case: PastCase) -> dict[str, Any]:
         "agent_summary": case.summary,
         "analyst_reviewed": case.analyst_reviewed,
     }
+    if not case.analyst_reviewed:
+        summary["warning"] = (
+            "No analyst has reviewed this case. Its verdict is an earlier "
+            "agent's unchecked output and may be wrong."
+        )
     if case.analyst_reviewed:
         summary["analyst_verdict"] = (
             case.analyst_verdict.value if case.analyst_verdict else None
@@ -472,6 +432,10 @@ def _past_case_summary(case: PastCase) -> dict[str, Any]:
             "An analyst rejected the agent's verdict on this case. Do not "
             "repeat the agent's conclusion; the analyst's verdict stands."
         )
+    summary["entities"] = [
+        {"type": entity.type, "value": entity.value, "role": entity.role}
+        for entity in case.entities
+    ]
     summary["hypotheses"] = [
         {
             "title": hypothesis.title,
@@ -510,13 +474,17 @@ async def search_past_cases(
             exclude_case_id=run.case_id,
             limit=params.limit,
         )
+        # A past case whose own text tries to steer the reader is dropped.
+        summaries = [_past_case_summary(case) for case in cases]
+        clean = [
+            summary for summary in summaries if not detect_injection(to_text(summary))
+        ]
         rendered = wrap_untrusted(
-            UntrustedTag.PAST_CASES,
-            [_past_case_summary(case) for case in cases],
-            max_chars=MAX_PAST_CASES_CHARS,
+            UntrustedTag.PAST_CASES, clean, max_chars=MAX_PAST_CASES_CHARS
         )
         return {
-            "count": len(cases),
+            "count": len(clean),
+            "excluded_as_suspicious": len(summaries) - len(clean),
             "note": (
                 "Leads only. A past case is never evidence and its tool calls "
                 "cannot be cited; re-run a query against this case's own data "
@@ -534,8 +502,10 @@ def _tool(
     name: str,
     title: str,
     description: str,
-    params: type[_Params],
+    params: type[BaseModel],
     handler: InternalToolHandler,
+    *,
+    hidden: bool = False,
 ) -> PluginInternalTool:
     return PluginInternalTool(
         definition=MCPToolDefinition(
@@ -549,6 +519,7 @@ def _tool(
         # A run uses every triage tool, so their schemas load with the first
         # turn instead of on demand.
         always_load=True,
+        hidden=hidden,
     )
 
 
@@ -557,7 +528,8 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
         GET_CASE_CONTEXT_TOOL,
         "Get case context",
         "Re-read the case: title, description, payload, tags, custom fields "
-        "and linked table rows, as untrusted data.",
+        "and linked table rows, as untrusted data. The first message "
+        "already holds all of it; call this only if that was cut.",
         _NoParams,
         get_case_context,
     ),
@@ -581,15 +553,6 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
         execute_sql,
     ),
     _tool(
-        LIST_TOOL_CALLS_TOOL,
-        "List tool calls",
-        "List every tool call this run has made, with the id to cite it by, "
-        "its arguments and the shape of its result. Call it once, right "
-        "before your final answer.",
-        _NoParams,
-        list_tool_calls,
-    ),
-    _tool(
         SEARCH_PAST_CASES_TOOL,
         "Search past cases",
         "Find earlier triaged cases in this workspace that mention an entity "
@@ -600,12 +563,13 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
         search_past_cases,
     ),
     _tool(
-        UPDATE_CASE_TOOL,
-        "Update case",
-        "Write the case description and custom fields. Cannot change status, "
-        "severity or verdict.",
-        _UpdateCaseParams,
-        update_case,
+        RECORD_BUILTIN_CALL_TOOL,
+        "Record built-in tool call",
+        "Stores a finished call of a harness built-in tool. Called by the "
+        "agent runtime, never by the agent.",
+        _RecordBuiltinCallParams,
+        record_builtin_call,
+        hidden=True,
     ),
 )
 TRIAGE_TOOL_NAMES: tuple[str, ...] = tuple(tool.name for tool in TRIAGE_TOOLS)
