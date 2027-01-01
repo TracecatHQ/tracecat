@@ -1,11 +1,13 @@
 "use client"
 
 import {
+  type CaseRead,
   type CaseSeverity,
   type CaseTriageRead,
   type CaseTriageSettingsRead,
   type CaseTriageSettingsUpdate,
   type CaseVerdict,
+  casesGetCase,
   caseTriageCreateCaseHypothesis,
   caseTriageGetCaseTriage,
   caseTriageGetCaseTriageEvalMetrics,
@@ -314,4 +316,24 @@ export function useMitreCatalog(workspaceId: string, enabled = true) {
     meta: { suppressErrorToast: true },
   })
   return { mitreCatalog, mitreCatalogIsLoading, mitreCatalogError }
+}
+
+/** A case another case's triage run acted on, for its short ID and title. */
+export function useTriageTargetCase({
+  workspaceId,
+  caseId,
+  enabled,
+}: {
+  workspaceId: string
+  caseId: string
+  enabled: boolean
+}) {
+  const { data: targetCase } = useQuery<CaseRead, TracecatApiError>({
+    queryKey: ["case-triage-target", workspaceId, caseId],
+    queryFn: () => casesGetCase({ workspaceId, caseId }),
+    enabled,
+    retry: false,
+    meta: { suppressErrorToast: true },
+  })
+  return { targetCase }
 }

@@ -5,11 +5,16 @@ import type { ReactNode } from "react"
 import type {
   CaseTriageRead,
   CaseVerdict,
+  CaseWriteRead,
   RecommendedActionRead,
   ToolCallRead,
   TriageEntityRead,
 } from "@/client"
-import { VERDICTS } from "@/components/cases/case-categories"
+import {
+  PRIORITIES,
+  SEVERITIES,
+  VERDICTS,
+} from "@/components/cases/case-categories"
 import { VerdictSelect } from "@/components/cases/case-panel-selectors"
 import {
   TriageStatusIcon,
@@ -22,9 +27,16 @@ import {
   formatBps,
   formatDuration,
   formatInjectionSignal,
+  isKeyOf,
   isTriageActive,
   isTriageRerun,
 } from "@/lib/triage"
+
+const CASE_WRITE_LABELS: Record<CaseWriteRead["field"], string> = {
+  description: "Description",
+  severity: "Severity",
+  priority: "Priority",
+}
 
 /** Props for {@link CaseTriageHeader}. */
 export interface CaseTriageHeaderProps {
@@ -109,6 +121,7 @@ function TriageAnswer({ caseTriage }: { caseTriage: CaseTriageRead }) {
   const notices = answerNotices(caseTriage)
   const actions = caseTriage.recommended_actions ?? []
   const entities = caseTriage.entities ?? []
+  const writes = caseTriage.case_writes ?? []
   return (
     <>
       {notices.length > 0 ? (
@@ -133,6 +146,7 @@ function TriageAnswer({ caseTriage }: { caseTriage: CaseTriageRead }) {
       {entities.length > 0 ? (
         <Entities entities={entities} calls={caseTriage.tool_calls ?? []} />
       ) : null}
+      {writes.length > 0 ? <CaseWrites writes={writes} /> : null}
     </>
   )
 }
@@ -262,5 +276,67 @@ function RunStatus({ caseTriage }: { caseTriage: CaseTriageRead }) {
       {label}
       {caseTriage.auto_closed ? ", case closed automatically" : ""}
     </span>
+  )
+}
+
+function caseWriteValue({ field, value }: CaseWriteRead): string {
+  if (field === "severity" && isKeyOf(SEVERITIES, value)) {
+    return SEVERITIES[value].label
+  }
+  if (field === "priority" && isKeyOf(PRIORITIES, value)) {
+    return PRIORITIES[value].label
+  }
+  return value
+}
+
+/** The case fields triage filled in, and those it left to a person's value. */
+function CaseWrites({ writes }: { writes: CaseWriteRead[] }) {
+  return (
+    <section
+      aria-label="Case fields set by triage"
+      className="flex flex-col gap-1.5 text-xs"
+    >
+      <h4 className="text-muted-foreground">Case fields</h4>
+      <ul className="flex max-w-prose flex-col gap-1">
+        {writes.map((write) => {
+          const value = caseWriteValue(write)
+          return (
+            <li
+              key={write.field}
+              className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-2 leading-5"
+            >
+              <span className="text-muted-foreground">
+                {CASE_WRITE_LABELS[write.field]}
+              </span>
+              <div className="min-w-0">
+                <span>
+                  {write.skipped_person_edit
+                    ? "Not changed, because a person edited it"
+                    : "Set by triage"}
+                  {write.field === "description" ? "" : ": "}
+                </span>
+                {write.field === "description" ? null : (
+                  <span className="font-medium">
+                    {write.skipped_person_edit
+                      ? `triage suggested ${value}`
+                      : value}
+                  </span>
+                )}
+                {write.field === "description" && write.skipped_person_edit ? (
+                  <details className="text-muted-foreground">
+                    <summary className="w-fit cursor-pointer hover:text-foreground">
+                      Suggested description
+                    </summary>
+                    <p className="whitespace-pre-wrap break-words pt-1">
+                      {value}
+                    </p>
+                  </details>
+                ) : null}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }

@@ -2,7 +2,11 @@ import { fireEvent, render, screen, within } from "@testing-library/react"
 import type { CaseVerdict } from "@/client"
 import { CaseHypothesesPanel } from "@/components/cases/case-hypotheses-panel"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { useCaseTriage, useCaseTriageToolCall } from "@/hooks/use-case-triage"
+import {
+  useCaseTriage,
+  useCaseTriageToolCall,
+  useTriageTargetCase,
+} from "@/hooks/use-case-triage"
 
 jest.mock("@/components/json-viewer", () => ({
   JsonViewWithControls: ({ src }: { src: unknown }) => (
@@ -13,6 +17,7 @@ jest.mock("@/components/json-viewer", () => ({
 jest.mock("@/hooks/use-case-triage", () => ({
   useCaseTriage: jest.fn(),
   useCaseTriageToolCall: jest.fn(),
+  useTriageTargetCase: jest.fn(() => ({ targetCase: undefined })),
   useCreateCaseHypothesis: () => ({
     createHypothesis: jest.fn(),
     isCreating: false,
@@ -22,6 +27,7 @@ jest.mock("@/hooks/use-case-triage", () => ({
 
 const mockTriage = jest.mocked(useCaseTriage)
 const mockToolCall = jest.mocked(useCaseTriageToolCall)
+const mockTargetCase = jest.mocked(useTriageTargetCase)
 
 function call(overrides: Record<string, unknown>) {
   return {
@@ -454,5 +460,115 @@ describe("CaseHypothesesPanel", () => {
     expect(region("Other calls")).toHaveTextContent(
       "1 call, 1 could have been cited"
     )
+  })
+
+  it("indents a subagent's calls under the call that started it", () => {
+    const nested = call({ subagent_type: "intel", parent_ref: "c3" })
+    const nestedOther = call({
+      id: "call-2",
+      seq: 2,
+      ref: "c2",
+      display_name: "Look up IP",
+      subagent_type: "intel",
+      parent_ref: "c3",
+      cited: false,
+    })
+    const agent = call({
+      id: "call-3",
+      seq: 3,
+      ref: "c3",
+      tool_name: "Agent",
+      tool_kind: "builtin",
+      display_name: "Agent",
+      integration: null,
+      cited: false,
+    })
+    setTriage({
+      ...TRIAGE,
+      hypotheses: [
+        {
+          ...TRIAGE.hypotheses[0],
+          tool_calls: [
+            { ...TRIAGE.hypotheses[0].tool_calls[0], tool_call: nested },
+          ],
+        },
+      ],
+      tool_calls: [nested, nestedOther, agent],
+    })
+    renderPanel()
+
+    const cited = within(region("C2 beacon"))
+    expect(cited.getByText("Not cited here")).toBeInTheDocument()
+    const citedBranch = cited.getByRole("list", {
+      name: "Calls made by Agent c3",
+    })
+    expect(citedBranch).toHaveTextContent("Look up domain")
+    expect(citedBranch).toHaveTextContent("by intel subagent")
+
+    fireEvent.click(screen.getByRole("button", { name: /^Other calls/ }))
+    const otherBranch = within(region("Other calls")).getByRole("list", {
+      name: "Calls made by Agent c3",
+    })
+    expect(otherBranch).toHaveTextContent("Look up IP")
+    expect(otherBranch).not.toHaveTextContent("Look up domain")
+  })
+
+  it("says which case fields triage set and which it left to a person", () => {
+    setTriage({
+      ...TRIAGE,
+      case_writes: [
+        { field: "severity", value: "high", skipped_person_edit: false },
+        { field: "priority", value: "low", skipped_person_edit: true },
+      ],
+    })
+    renderPanel()
+
+    const [severity, priority] = within(
+      region("Case fields set by triage")
+    ).getAllByRole("listitem")
+    expect(severity).toHaveTextContent("Severity")
+    expect(severity).toHaveTextContent("Set by triage: High")
+    expect(priority).toHaveTextContent(
+      "Not changed, because a person edited it: triage suggested Low"
+    )
+  })
+
+  it("names the case a refused case update was aimed at", () => {
+    const update = call({
+      tool_name: "core.cases.update_case",
+      display_name: "Update case",
+      integration: "Cases",
+      status: "failed",
+      error: "Triage cannot close a case.",
+      result_preview: "Triage cannot close a case.",
+      cited: false,
+      citable: false,
+    })
+    const target = "11111111-1111-4111-8111-111111111111"
+    mockToolCall.mockReturnValue({
+      toolCall: {
+        ...update,
+        arguments: { case_id: target, status: "closed", priority: null },
+        result: null,
+      },
+      toolCallIsLoading: false,
+      toolCallError: null,
+    } as unknown as ReturnType<typeof useCaseTriageToolCall>)
+    mockTargetCase.mockReturnValue({
+      targetCase: { short_id: "CASE-0007", summary: "VPN login" },
+    } as ReturnType<typeof useTriageTargetCase>)
+    setTriage({ ...TRIAGE, hypotheses: [], tool_calls: [update] })
+    renderPanel()
+    fireEvent.click(screen.getByRole("button", { name: /^Other calls/ }))
+
+    const other = within(region("Other calls"))
+    expect(
+      other.getByRole("link", { name: "CASE-0007 VPN login" })
+    ).toHaveAttribute("href", `/workspaces/workspace-1/cases/${target}`)
+    expect(other.getByText("closed")).toBeInTheDocument()
+    expect(
+      other.getByText("Failed: Triage cannot close a case.")
+    ).toBeInTheDocument()
+    expect(other.queryByText("Priority")).not.toBeInTheDocument()
   })
 })

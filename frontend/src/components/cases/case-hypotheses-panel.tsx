@@ -11,7 +11,7 @@ import {
   PlusIcon,
   UserIcon,
 } from "lucide-react"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import type {
   CaseVerdict,
   HypothesisRead,
@@ -25,7 +25,10 @@ import {
 } from "@/components/cases/case-categories"
 import { CaseTriageHeader } from "@/components/cases/case-triage-header"
 import { TriageText } from "@/components/cases/triage-text"
-import { TriageToolCallCard } from "@/components/cases/triage-tool-call-card"
+import {
+  TriageParentCall,
+  TriageToolCallCard,
+} from "@/components/cases/triage-tool-call-card"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
@@ -43,6 +46,7 @@ import {
   isTriageActive,
   MITRE_TACTIC_LABELS,
 } from "@/lib/triage"
+import { buildCallTree, type CallNode } from "@/lib/triage-call-tree"
 import { cn } from "@/lib/utils"
 
 const STATUS_ICONS: Record<HypothesisStatus, LucideIcon> = {
@@ -159,6 +163,7 @@ export function CaseHypothesesPanel({
                 caseId={caseId}
                 workspaceId={workspaceId}
                 hypothesis={hypothesis}
+                runCalls={caseTriage.tool_calls ?? []}
                 defaultOpen={index === 0}
                 active={active}
               />
@@ -177,6 +182,7 @@ export function CaseHypothesesPanel({
           caseId={caseId}
           workspaceId={workspaceId}
           calls={otherCalls}
+          runCalls={caseTriage.tool_calls ?? []}
           title={
             caseTriage.answer_stale ? "Calls of the failed run" : "Other calls"
           }
@@ -228,12 +234,15 @@ function HypothesisBlock({
   caseId,
   workspaceId,
   hypothesis,
+  runCalls,
   defaultOpen,
   active,
 }: {
   caseId: string
   workspaceId: string
   hypothesis: HypothesisRead
+  /** Every call of the latest run, to find what started a subagent's call. */
+  runCalls: ToolCallRead[]
   defaultOpen: boolean
   /** Whether a triage run is queued or working. */
   active: boolean
@@ -303,16 +312,23 @@ function HypothesisBlock({
       <CollapsibleContent>
         {citations.length > 0 ? (
           <ul className="flex flex-col gap-3 pl-11 pt-3">
-            {citations.map((citation) => (
-              <li key={citation.tool_call.id}>
+            <CallBranches
+              nodes={buildCallTree(
+                citations,
+                (citation) => citation.tool_call,
+                runCalls
+              )}
+              parentNote="Not cited here"
+              nestedClassName="mt-3 flex flex-col gap-3 pl-6"
+              renderCall={(citation) => (
                 <TriageToolCallCard
                   caseId={caseId}
                   workspaceId={workspaceId}
                   call={citation.tool_call}
                   citation={citation}
                 />
-              </li>
-            ))}
+              )}
+            />
           </ul>
         ) : (
           <p className="pl-11 pt-3 text-xs text-muted-foreground">
@@ -324,17 +340,59 @@ function HypothesisBlock({
   )
 }
 
+/** Calls in order, with those a subagent made indented under its start. */
+function CallBranches<T>({
+  nodes,
+  renderCall,
+  parentNote,
+  className,
+  nestedClassName,
+}: {
+  nodes: CallNode<T>[]
+  renderCall: (item: T) => ReactNode
+  /** Said on a parent that is only shown for context. */
+  parentNote: string
+  className?: string
+  nestedClassName: string
+}) {
+  return nodes.map(({ call, item, children }) => (
+    <li key={call.id} className={className}>
+      {item === undefined ? (
+        <TriageParentCall call={call} note={parentNote} />
+      ) : (
+        renderCall(item)
+      )}
+      {children.length > 0 ? (
+        <ol
+          aria-label={`Calls made by ${call.display_name} ${call.ref}`}
+          className={nestedClassName}
+        >
+          <CallBranches
+            nodes={children}
+            renderCall={renderCall}
+            parentNote={parentNote}
+            className={className}
+            nestedClassName={nestedClassName}
+          />
+        </ol>
+      ) : null}
+    </li>
+  ))
+}
+
 /** The run's tool calls that no hypothesis cites, in the order they ran. */
 function OtherCalls({
   caseId,
   workspaceId,
   calls,
+  runCalls,
   title,
   citable,
 }: {
   caseId: string
   workspaceId: string
   calls: ToolCallRead[]
+  runCalls: ToolCallRead[]
   title: string
   /** How many of the calls could have been cited as evidence. */
   citable: number
@@ -351,16 +409,20 @@ function OtherCalls({
       </CollapsibleTrigger>
       <CollapsibleContent>
         <ol className="flex flex-col divide-y pl-[22px] pt-2">
-          {calls.map((call) => (
-            <li key={call.id} className="py-3">
+          <CallBranches
+            nodes={buildCallTree(calls, (call) => call, runCalls)}
+            parentNote="Cited above"
+            className="py-3"
+            nestedClassName="mt-3 flex flex-col divide-y border-t pl-7"
+            renderCall={(call) => (
               <TriageToolCallCard
                 compact
                 caseId={caseId}
                 workspaceId={workspaceId}
                 call={call}
               />
-            </li>
-          ))}
+            )}
+          />
         </ol>
       </CollapsibleContent>
     </Collapsible>

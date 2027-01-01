@@ -7,6 +7,7 @@ import {
   CircleSlashIcon,
   CircleXIcon,
   type LucideIcon,
+  MousePointerClickIcon,
   TerminalIcon,
 } from "lucide-react"
 import { type ReactNode, useId, useMemo, useState } from "react"
@@ -21,6 +22,10 @@ import {
   SEVERITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
+import {
+  isCaseTool,
+  TriageCaseCallInput,
+} from "@/components/cases/triage-case-call-input"
 import { TriageText } from "@/components/cases/triage-text"
 import { CopyButton } from "@/components/copy-button"
 import { getIcon, getMcpProviderIconId, ProviderIcon } from "@/components/icons"
@@ -53,6 +58,9 @@ const ICON_CLASS = "size-5 rounded-sm p-[3px]"
 const TEXT_BUTTON_CLASS =
   "rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
 
+/** Harness tools that start a subagent, which get the icon of agents. */
+const SUBAGENT_TOOLS: readonly string[] = ["Agent", "Task"]
+
 const STANCE_ICONS: Record<ToolCallStance, LucideIcon> = {
   supports: CircleCheckIcon,
   refutes: CircleXIcon,
@@ -79,8 +87,9 @@ export interface TriageToolCallCardProps {
  * mattered, the stored query or input under its label, what came back, the
  * agent's reading of it, and the rows or fields that mattered. What came back
  * is written by the system and kept apart from the agent's words, so a failed
- * or empty call cannot read as a finding. Everything is laid out from the shape of the stored values, so any
- * tool works. The raw arguments and result are only read when asked for.
+ * or empty call cannot read as a finding. Everything is laid out from the
+ * shape of the stored values, so any tool works. The raw arguments and result
+ * are only read when asked for.
  */
 export function TriageToolCallCard({
   caseId,
@@ -97,6 +106,16 @@ export function TriageToolCallCard({
     citation && citation.result_summary !== call.result_preview
       ? citation.result_summary
       : ""
+
+  const inputView = isCaseTool(call) ? (
+    <TriageCaseCallInput
+      call={call}
+      caseId={caseId}
+      workspaceId={workspaceId}
+    />
+  ) : (
+    input && <ToolInput input={input} />
+  )
 
   const rawToggle = (
     <button
@@ -140,7 +159,7 @@ export function TriageToolCallCard({
           {meta}
         </div>
         <div className="flex min-w-0 flex-col gap-1.5 pl-7">
-          {input ? <ToolInput input={input} /> : null}
+          {inputView}
           <ToolResult call={call} />
           {raw}
         </div>
@@ -160,7 +179,7 @@ export function TriageToolCallCard({
           <TriageText text={citation.question} />
         </LabelledText>
       ) : null}
-      {input ? <ToolInput input={input} /> : null}
+      {inputView}
       <div className="flex min-w-0 flex-col gap-1">
         <LabelledText label="Result">
           <ToolResult call={call} />
@@ -178,6 +197,22 @@ export function TriageToolCallCard({
   )
 }
 
+/** A call shown only to say which subagent made the calls under it. */
+export function TriageParentCall({
+  call,
+  note,
+}: {
+  call: ToolCallRead
+  note: string
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <ToolIdentity call={call} />
+      <span className="ml-auto text-muted-foreground">{note}</span>
+    </div>
+  )
+}
+
 function ToolIdentity({ call }: { call: ToolCallRead }) {
   const source =
     call.integration ?? (call.tool_kind === "builtin" ? "Built-in" : null)
@@ -190,11 +225,10 @@ function ToolIdentity({ call }: { call: ToolCallRead }) {
       />
     )
   } else if (call.tool_kind === "builtin") {
-    icon = (
-      <TerminalIcon
-        className={cn(ICON_CLASS, "bg-muted text-muted-foreground")}
-      />
-    )
+    const Icon = SUBAGENT_TOOLS.includes(call.tool_name)
+      ? MousePointerClickIcon
+      : TerminalIcon
+    icon = <Icon className={cn(ICON_CLASS, "bg-muted text-muted-foreground")} />
   } else {
     icon = getIcon(call.tool_name, { className: ICON_CLASS })
   }
@@ -205,6 +239,11 @@ function ToolIdentity({ call }: { call: ToolCallRead }) {
         {call.display_name}
       </span>
       {source ? <span className="text-muted-foreground">{source}</span> : null}
+      {call.subagent_type ? (
+        <span className="text-muted-foreground">
+          by {call.subagent_type} subagent
+        </span>
+      ) : null}
     </>
   )
 }
@@ -248,8 +287,8 @@ function ToolResult({ call }: { call: ToolCallRead }) {
             getCategoryTextClass(SEVERITIES.high.color)
           )}
         />
-        <span className="line-clamp-4 min-w-0 whitespace-pre-line break-words">
-          Failed: {call.error?.replace(/\n\s*\n/g, "\n") || "no error message"}
+        <span className="line-clamp-4 min-w-0 break-words">
+          Failed: {call.result_preview || call.error || "no error message"}
         </span>
       </p>
     )
