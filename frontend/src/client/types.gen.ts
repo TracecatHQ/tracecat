@@ -18112,6 +18112,7 @@ export type TriageEvalBucket = {
   agent_verdict: number
   agent_verdict_upheld: number
   agent_verdict_overridden: number
+  agent_verdict_changed?: number
   no_agent_verdict: number
   accuracy_bps: Bps | null
   precision_bps: Bps | null
@@ -18151,6 +18152,7 @@ export type TriageEvalMetricsRead = {
   agent_verdict: number
   agent_verdict_upheld: number
   agent_verdict_overridden: number
+  agent_verdict_changed?: number
   no_agent_verdict: number
   accuracy_bps: Bps | null
   precision_bps: Bps | null
@@ -18238,6 +18240,7 @@ export type TriageEvalTotals = {
   agent_verdict: number
   agent_verdict_upheld: number
   agent_verdict_overridden: number
+  agent_verdict_changed?: number
   no_agent_verdict: number
   accuracy_bps: Bps | null
   precision_bps: Bps | null

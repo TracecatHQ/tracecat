@@ -57426,6 +57426,11 @@ export const $TriageEvalBucket = {
       type: "integer",
       title: "Agent Verdict Overridden",
     },
+    agent_verdict_changed: {
+      type: "integer",
+      title: "Agent Verdict Changed",
+      default: 0,
+    },
     no_agent_verdict: {
       type: "integer",
       title: "No Agent Verdict",
@@ -57703,6 +57708,11 @@ export const $TriageEvalMetricsRead = {
     agent_verdict_overridden: {
       type: "integer",
       title: "Agent Verdict Overridden",
+    },
+    agent_verdict_changed: {
+      type: "integer",
+      title: "Agent Verdict Changed",
+      default: 0,
     },
     no_agent_verdict: {
       type: "integer",
@@ -58237,6 +58247,11 @@ export const $TriageEvalTotals = {
     agent_verdict_overridden: {
       type: "integer",
       title: "Agent Verdict Overridden",
+    },
+    agent_verdict_changed: {
+      type: "integer",
+      title: "Agent Verdict Changed",
+      default: 0,
     },
     no_agent_verdict: {
       type: "integer",

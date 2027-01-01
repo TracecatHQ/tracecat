@@ -599,6 +599,12 @@ class TriageEvalTotals(Schema):
     agent_verdict: int
     agent_verdict_upheld: int
     agent_verdict_overridden: int
+    """Cases an analyst changed to a verdict of the other class than the
+    agent's pick: ``true_positive`` and ``suspicious`` are malicious,
+    ``benign`` and ``false_positive`` are benign, the rest have no class."""
+    agent_verdict_changed: int = Field(default=0)
+    """Cases with a pick whose verdict an analyst changed at all, including
+    to one of the same class (``suspicious`` confirmed as ``true_positive``)."""
     # Triaged cases without a pick on record; zero in practice.
     no_agent_verdict: int
     accuracy_bps: Bps | None

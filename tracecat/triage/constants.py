@@ -30,6 +30,16 @@ own. No auto-close rule closes a case with one."""
 ALWAYS_NEEDS_REVIEW_VERDICT: Final = CaseVerdict.UNKNOWN
 """Always needs review: the run had no usable evidence, or picked benign
 below the cut-off."""
+FINAL_MALICIOUS_VERDICTS: Final[tuple[CaseVerdict, ...]] = (
+    CaseVerdict.TRUE_POSITIVE,
+    CaseVerdict.SUSPICIOUS,
+)
+FINAL_BENIGN_VERDICTS: Final[tuple[CaseVerdict, ...]] = (
+    CaseVerdict.BENIGN,
+    CaseVerdict.FALSE_POSITIVE,
+)
+"""The class an analyst's final verdict stands for, when judging whether it
+overrode the agent's pick. ``unknown``, ``disregard`` and ``test`` have none."""
 DEFAULT_MIN_CONFIDENCE_BPS: Final = 9_000
 """Default cut-off for saving a pick as ``true_positive`` or ``benign``."""
 MIN_CONFIDENCE_CUTOFF_BPS: Final = 5_000
