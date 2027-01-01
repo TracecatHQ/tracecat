@@ -4,8 +4,10 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
+  CircleSlashIcon,
   CircleXIcon,
   type LucideIcon,
+  TerminalIcon,
 } from "lucide-react"
 import { type ReactNode, useId, useMemo, useState } from "react"
 import type {
@@ -37,9 +39,9 @@ import {
   buildInputView,
   filledColumns,
   formatCallDuration,
+  highlightedRowsNote,
   type ResultField,
   type ResultTable,
-  resultSizeLabel,
   truncatedResultNote,
 } from "@/lib/triage-tool-calls"
 import { cn } from "@/lib/utils"
@@ -71,9 +73,11 @@ export interface TriageToolCallCardProps {
 }
 
 /**
- * One tool call as an analyst reads it: the tool, the stored query or input
- * under its label, what the result showed, and the rows or fields that
- * mattered. Everything is laid out from the shape of the stored values, so any
+ * One tool call as an analyst reads it: the tool, why the agent says it
+ * mattered, the stored query or input under its label, what came back, the
+ * agent's reading of it, and the rows or fields that mattered. What came back
+ * is written by the system and kept apart from the agent's words, so a failed
+ * or empty call cannot read as a finding. Everything is laid out from the shape of the stored values, so any
  * tool works. The raw arguments and result are only read when asked for.
  */
 export function TriageToolCallCard({
@@ -86,11 +90,11 @@ export function TriageToolCallCard({
   const [rawOpen, setRawOpen] = useState(false)
   const rawId = useId()
   const input = citation?.input ?? call.input
-  const failed = call.status === "failed"
-  const shownText =
-    citation?.result_summary || (failed ? null : call.result_preview)
-  const summary = failed && shownText === call.error ? null : shownText
-  const sizeLabel = citation?.result_summary ? resultSizeLabel(call) : null
+  // The API repeats the system's line when the agent wrote no summary.
+  const reading =
+    citation && citation.result_summary !== call.result_preview
+      ? citation.result_summary
+      : ""
 
   const rawToggle = (
     <button
@@ -109,12 +113,6 @@ export function TriageToolCallCard({
   const meta = (
     <span className="ml-auto flex shrink-0 items-center gap-3 text-muted-foreground">
       {call.status === "running" ? <span>Running</span> : null}
-      {failed ? (
-        <span className="flex items-center gap-1">
-          <CircleAlertIcon className="size-3.5" />
-          Failed
-        </span>
-      ) : null}
       {call.duration_ms !== null ? (
         <span className="tabular-nums">
           {formatCallDuration(call.duration_ms)}
@@ -141,10 +139,7 @@ export function TriageToolCallCard({
         </div>
         <div className="flex min-w-0 flex-col gap-1.5 pl-7">
           {input ? <ToolInput input={input} /> : null}
-          <ToolError call={call} />
-          {summary ? (
-            <p className="break-words text-muted-foreground">{summary}</p>
-          ) : null}
+          <ToolResult call={call} />
           {raw}
         </div>
       </div>
@@ -158,36 +153,52 @@ export function TriageToolCallCard({
         {citation ? <StanceLabel stance={citation.stance} /> : null}
         {meta}
       </div>
+      {citation?.question ? (
+        <LabelledText label="Why it mattered">{citation.question}</LabelledText>
+      ) : null}
       {input ? <ToolInput input={input} /> : null}
-      <ToolError call={call} />
-      {summary ? <p className="break-words leading-5">{summary}</p> : null}
-      <Highlights citation={citation} />
-      <div className="flex items-center gap-3 text-muted-foreground">
-        {rawToggle}
-        {sizeLabel ? <span className="tabular-nums">{sizeLabel}</span> : null}
+      <div className="flex min-w-0 flex-col gap-1">
+        <LabelledText label="Result">
+          <ToolResult call={call} />
+        </LabelledText>
+        {reading ? (
+          <LabelledText label="Agent's reading">{reading}</LabelledText>
+        ) : null}
       </div>
+      <Highlights call={call} citation={citation} />
+      <div className="flex text-muted-foreground">{rawToggle}</div>
       {raw}
     </div>
   )
 }
 
 function ToolIdentity({ call }: { call: ToolCallRead }) {
+  const source =
+    call.integration ?? (call.tool_kind === "builtin" ? "Built-in" : null)
+  let icon: ReactNode
+  if (call.tool_kind === "mcp_tool") {
+    icon = (
+      <ProviderIcon
+        providerId={getMcpProviderIconId(call.integration)}
+        className={ICON_CLASS}
+      />
+    )
+  } else if (call.tool_kind === "builtin") {
+    icon = (
+      <TerminalIcon
+        className={cn(ICON_CLASS, "bg-muted text-muted-foreground")}
+      />
+    )
+  } else {
+    icon = getIcon(call.tool_name, { className: ICON_CLASS })
+  }
   return (
     <>
-      {call.tool_kind === "mcp_tool" ? (
-        <ProviderIcon
-          providerId={getMcpProviderIconId(call.integration)}
-          className={ICON_CLASS}
-        />
-      ) : (
-        getIcon(call.tool_name, { className: ICON_CLASS })
-      )}
+      {icon}
       <span className="min-w-0 break-words font-medium">
         {call.display_name}
       </span>
-      {call.integration ? (
-        <span className="text-muted-foreground">{call.integration}</span>
-      ) : null}
+      {source ? <span className="text-muted-foreground">{source}</span> : null}
     </>
   )
 }
@@ -202,13 +213,47 @@ function StanceLabel({ stance }: { stance: ToolCallStance }) {
   )
 }
 
-function ToolError({ call }: { call: ToolCallRead }) {
-  if (call.status !== "failed") {
-    return null
+function LabelledText({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="grid min-w-0 grid-cols-[96px_minmax(0,1fr)] gap-x-2 leading-5">
+      <span className="text-muted-foreground">{label}</span>
+      <div className="min-w-0 break-words">{children}</div>
+    </div>
+  )
+}
+
+/** What the call returned, in the system's words rather than the agent's. */
+function ToolResult({ call }: { call: ToolCallRead }) {
+  if (call.status === "running") {
+    return <p className="text-muted-foreground">Waiting for the result</p>
+  }
+  if (call.status === "failed") {
+    return (
+      <p className="flex min-w-0 items-start gap-1.5 font-mono text-[11px] leading-5 text-destructive">
+        <CircleAlertIcon className="mt-1 size-3 shrink-0" />
+        <span className="line-clamp-4 min-w-0 break-words">
+          Failed: {call.error || "no error message"}
+        </span>
+      </p>
+    )
+  }
+  if (call.result_kind === "empty") {
+    return (
+      <p className="flex items-center gap-1.5 font-mono text-[11px] font-medium leading-5">
+        <CircleSlashIcon className="size-3 shrink-0" />
+        {call.result_preview ?? "No results"}
+      </p>
+    )
   }
   return (
-    <p className="line-clamp-4 break-words text-muted-foreground">
-      {call.error || "The tool failed without an error message."}
+    <p className="line-clamp-2 break-words font-mono text-[11px] leading-5 text-muted-foreground">
+      {call.result_preview ?? "No results"}
     </p>
   )
 }
@@ -285,57 +330,78 @@ function ToolInput({ input }: { input: ToolInputRead }) {
   )
 }
 
-function Highlights({ citation }: { citation?: HypothesisToolCallRead }) {
+function Highlights({
+  call,
+  citation,
+}: {
+  call: ToolCallRead
+  citation?: HypothesisToolCallRead
+}) {
   const view = useMemo(
-    () => buildHighlightView(citation?.highlights ?? []),
-    [citation?.highlights]
+    () => buildHighlightView(citation?.highlights ?? [], call.result_columns),
+    [citation?.highlights, call.result_columns]
   )
   return (
     <>
       {view.tables.map((table) => (
-        <HighlightTable key={table.path} table={table} />
+        <HighlightTable
+          key={table.path}
+          table={table}
+          note={highlightedRowsNote(call, table)}
+        />
       ))}
       {view.fields.length > 0 ? <HighlightFields fields={view.fields} /> : null}
     </>
   )
 }
 
-function HighlightTable({ table }: { table: ResultTable }) {
+function HighlightTable({
+  table,
+  note,
+}: {
+  table: ResultTable
+  note: string | null
+}) {
   const columns = filledColumns(table)
   return (
-    <div className="min-w-0 overflow-x-auto rounded-md border">
-      <Table className="text-[11px]">
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            {columns.map((column) => (
-              <TableHead
-                key={column}
-                className="h-7 whitespace-nowrap px-2 text-[11px] font-normal text-muted-foreground"
-              >
-                {column}
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {table.rows.map((row) => (
-            <TableRow key={row.key} className="hover:bg-transparent">
-              {columns.map((column) => {
-                const value = row.cells[column]
-                return (
-                  <TableCell
-                    key={column}
-                    title={value}
-                    className="max-w-[280px] truncate px-2 py-1.5 font-mono"
-                  >
-                    {value}
-                  </TableCell>
-                )
-              })}
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="min-w-0 overflow-x-auto rounded-md border">
+        <Table className="text-[11px]">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              {columns.map((column) => (
+                <TableHead
+                  key={column}
+                  className="h-7 whitespace-nowrap px-2 text-[11px] font-normal text-muted-foreground"
+                >
+                  {column}
+                </TableHead>
+              ))}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {table.rows.map((row) => (
+              <TableRow key={row.key} className="hover:bg-transparent">
+                {columns.map((column) => {
+                  const value = row.cells[column]
+                  return (
+                    <TableCell
+                      key={column}
+                      title={value}
+                      className="max-w-[280px] truncate px-2 py-1.5 font-mono"
+                    >
+                      {value}
+                    </TableCell>
+                  )
+                })}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      {note ? (
+        <p className="text-[11px] tabular-nums text-muted-foreground">{note}</p>
+      ) : null}
     </div>
   )
 }
@@ -351,7 +417,9 @@ function HighlightFields({ fields }: { fields: ResultField[] }) {
           >
             {field.label}
           </dt>
-          <dd className="line-clamp-4 break-words font-mono">{field.value}</dd>
+          <dd className="line-clamp-4 whitespace-pre-wrap break-words font-mono">
+            {field.value}
+          </dd>
         </div>
       ))}
     </dl>
@@ -391,7 +459,11 @@ function RawToolCall({
         <RawValue
           title="Arguments"
           value={toolCall.arguments}
-          note={toolCall.arguments_truncated ? "Cut to the stored size" : null}
+          note={
+            toolCall.arguments_truncated
+              ? "Long values are cut to the stored size"
+              : null
+          }
         />
         <RawValue
           title="Result"

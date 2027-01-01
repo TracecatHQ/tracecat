@@ -5,8 +5,8 @@ import {
   filledColumns,
   formatCallDuration,
   formatResultValue,
+  highlightedRowsNote,
   parseResultPath,
-  resultSizeLabel,
   truncatedResultNote,
 } from "@/lib/triage-tool-calls"
 
@@ -130,6 +130,13 @@ describe("buildInputView", () => {
     ).toBe("column: host\nvalue: web-1")
   })
 
+  it("spells out the whole arguments when no single one is the input", () => {
+    const value = '{"options":{"depth":2,"mode":"brief"},"verbose":true}'
+    expect(
+      buildInputView({ ...input(value), path: "$", label: "Arguments" }).text
+    ).toBe("options: depth: 2, mode: brief\nverbose: true")
+  })
+
   it("leaves text that only looks like JSON alone", () => {
     expect(buildInputView(input("[search index=main")).text).toBe(
       "[search index=main"
@@ -152,31 +159,55 @@ describe("truncatedResultNote", () => {
     result_size: 120,
   } as ToolCallRead
 
-  it("counts kept rows, and says nothing for a whole result", () => {
-    expect(truncatedResultNote(call, [{}, {}])).toBe(
-      "Cut to the first 2 of 120 rows"
+  it("says which rows or items are kept, and nothing for a whole result", () => {
+    expect(truncatedResultNote(call, [{}, {}])).toBe("Rows 1-2 of 120 shown")
+    expect(
+      truncatedResultNote({ ...call, result_kind: "list" }, ["a", "b"])
+    ).toBe("Items 1-2 of 120 shown")
+    expect(truncatedResultNote(call, "text")).toBe(
+      "Long values are cut to the stored size"
     )
-    expect(truncatedResultNote(call, "text")).toBe("Cut to the stored size")
     expect(
       truncatedResultNote({ ...call, result_truncated: false }, [])
     ).toBeNull()
   })
 })
 
-describe("resultSizeLabel", () => {
-  const call = { status: "completed", result_kind: "table", result_size: 1 }
+describe("column order", () => {
+  it("follows the tool's columns, whichever fields are highlighted first", () => {
+    const view = buildHighlightView(
+      [
+        { path: "$[3].host", value: "web-2" },
+        { path: "$[0]", value: { extra: 1, host: "web-1", hits: 4 } },
+      ],
+      ["hits", "host"]
+    )
+    expect(view.tables[0].columns).toEqual(["hits", "host", "extra"])
 
-  it("counts rows and names an empty result", () => {
-    expect(resultSizeLabel(call as ToolCallRead)).toBe("1 row returned")
+    const single = buildHighlightView(
+      [
+        { path: "$[0].host", value: "web-1" },
+        { path: "$[0].hits", value: 4 },
+      ],
+      ["hits", "host"]
+    )
+    expect(single.fields.map((field) => field.label)).toEqual(["hits", "host"])
+  })
+})
+
+describe("highlightedRowsNote", () => {
+  const call = { result_kind: "table", result_size: 9 } as ToolCallRead
+  const rows = (path: string) =>
+    buildHighlightView([
+      { path: `${path}[0]`, value: { a: 1 } },
+      { path: `${path}[5]`, value: { a: 2 } },
+    ]).tables[0]
+
+  it("says when a table holds only some of the result's rows", () => {
+    expect(highlightedRowsNote(call, rows("$"))).toBe("2 of 9 rows shown")
     expect(
-      resultSizeLabel({
-        ...call,
-        result_kind: "empty",
-        result_size: 0,
-      } as ToolCallRead)
-    ).toBe("No results")
-    expect(
-      resultSizeLabel({ ...call, status: "failed" } as ToolCallRead)
+      highlightedRowsNote({ ...call, result_size: 2 }, rows("$"))
     ).toBeNull()
+    expect(highlightedRowsNote(call, rows("$.data"))).toBeNull()
   })
 })

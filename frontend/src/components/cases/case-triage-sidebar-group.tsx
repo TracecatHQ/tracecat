@@ -54,13 +54,14 @@ export function CaseTriageSidebarGroup({
     return null
   }
   const active = isTriageActive(caseTriage.status)
+  // A failed run has no result of its own, only the error. An earlier run's
+  // answer may remain, and is then marked as such.
+  const stale = caseTriage.answer_stale ?? false
+  const failed = caseTriage.status === "failed" && !stale
   const verdict =
-    caseTriage.triage_verdict && caseTriage.status !== "failed"
+    caseTriage.triage_verdict && !failed
       ? VERDICTS[caseTriage.triage_verdict]
       : null
-  // A failed run has no result: whatever verdict, confidence or timing the
-  // row still carries is not shown, only the error.
-  const failed = caseTriage.status === "failed"
   const seconds = failed ? null : caseTriage.time_to_verdict_seconds
   const confidenceBps = failed ? null : caseTriage.confidence_bps
   const hasOdds = !failed && caseTriage.p_malicious_bps !== null
@@ -113,8 +114,16 @@ export function CaseTriageSidebarGroup({
             {caseTriage.auto_closed ? (
               <span className="text-muted-foreground">Auto-closed</span>
             ) : null}
+            {caseTriage.reopened ? (
+              <span className="text-muted-foreground">Reopened by triage</span>
+            ) : null}
+            {stale ? (
+              <span className="text-muted-foreground">
+                Answer from an earlier run
+              </span>
+            ) : null}
           </div>
-          {failed ? (
+          {failed || stale ? (
             <p role="alert" className="py-1 text-xs text-muted-foreground">
               {caseTriage.error || "The triage run failed."}
             </p>
@@ -157,7 +166,11 @@ export function CaseTriageSidebarGroup({
             <Row label="Time to verdict">{formatDuration(seconds)}</Row>
           ) : null}
           {caseTriage.auto_closed ? <Row label="Auto-closed">Yes</Row> : null}
-          {failed ? (
+          {caseTriage.reopened ? (
+            <Row label="Reopened by triage">Yes</Row>
+          ) : null}
+          {stale ? <Row label="Answer from">An earlier run</Row> : null}
+          {failed || stale ? (
             <p role="alert" className="py-1 text-xs text-muted-foreground">
               {caseTriage.error || "The triage run failed."}
             </p>

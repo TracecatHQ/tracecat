@@ -153,12 +153,14 @@ function toFields(path: string, cells: Record<string, string>): ResultField[] {
 
 function toTable(
   path: string,
-  rows: Map<string, Record<string, string>>
+  rows: Map<string, Record<string, string>>,
+  resultColumns: readonly string[]
 ): ResultTable {
-  const columns = new Set([...rows.values()].flatMap(Object.keys))
+  const used = new Set([...rows.values()].flatMap(Object.keys))
+  const known = resultColumns.filter((column) => used.has(column))
   return {
     path,
-    columns: [...columns],
+    columns: [...new Set([...known, ...used])],
     rows: [...rows].map(([key, cells]) => ({ key, cells })),
   }
 }
@@ -175,14 +177,29 @@ function disambiguate(fields: ResultField[]): ResultField[] {
   )
 }
 
+/** The cells of a row in the tool's column order; unknown columns go last. */
+function orderCells(
+  cells: Record<string, string>,
+  columns: readonly string[]
+): Record<string, string> {
+  const known = columns.filter((column) => Object.hasOwn(cells, column))
+  const ordered = Object.fromEntries(
+    known.map((column) => [column, cells[column]])
+  )
+  return { ...ordered, ...cells }
+}
+
 /**
  * Lays out the highlighted parts of a result by their shape alone. Rows of a
  * list, and fields of its rows, become one table per list; objects and single
  * values become named fields. A table of one row is turned into fields, which
  * read better than a one-line table.
+ *
+ * `resultColumns` is the column order of a table result.
  */
 export function buildHighlightView(
-  highlights: readonly ToolCallHighlightRead[]
+  highlights: readonly ToolCallHighlightRead[],
+  resultColumns: readonly string[] = []
 ): HighlightView {
   const lists = new Map<string, Map<string, Record<string, string>>>()
   const fields: ResultField[] = []
@@ -230,8 +247,13 @@ export function buildHighlightView(
   const tables: ResultTable[] = []
   const rowFields: ResultField[] = []
   for (const [path, rows] of lists) {
+    // Only the rows of the result itself have a known column order.
+    const columns = path === "" ? resultColumns : []
+    for (const [key, cells] of rows) {
+      rows.set(key, orderCells(cells, columns))
+    }
     if (rows.size > 1) {
-      tables.push(toTable(path, rows))
+      tables.push(toTable(path, rows, columns))
       continue
     }
     for (const [rowPath, cells] of rows) {
@@ -297,16 +319,19 @@ export function formatCallDuration(durationMs: number): string {
   return formatDuration(durationMs / 1_000)
 }
 
-/** The size of a table result, said next to the agent's own summary. */
-export function resultSizeLabel(call: ToolCallRead): string | null {
-  if (call.status !== "completed") {
-    return null
-  }
-  if (call.result_kind === "empty") {
-    return "No results"
-  }
-  return call.result_kind === "table" && call.result_size !== null
-    ? `${countLabel(call.result_size, "row")} returned`
+/**
+ * How many of a table result's rows are highlighted, when not all are: the
+ * table on a card must not read as the whole result.
+ */
+export function highlightedRowsNote(
+  call: ToolCallRead,
+  table: ResultTable
+): string | null {
+  return table.path === "" &&
+    call.result_kind === "table" &&
+    call.result_size !== null &&
+    table.rows.length < call.result_size
+    ? `${table.rows.length} of ${countLabel(call.result_size, "row")} shown`
     : null
 }
 
@@ -320,10 +345,12 @@ export function truncatedResultNote(
   }
   if (
     Array.isArray(result) &&
+    result.length > 0 &&
     call.result_size !== null &&
     result.length < call.result_size
   ) {
-    return `Cut to the first ${result.length} of ${countLabel(call.result_size, "row")}`
+    const noun = call.result_kind === "table" ? "Rows" : "Items"
+    return `${noun} 1-${result.length} of ${call.result_size} shown`
   }
-  return "Cut to the stored size"
+  return "Long values are cut to the stored size"
 }

@@ -1,4 +1,6 @@
 import type {
+  EntityRole,
+  EntityType,
   HypothesisKind,
   HypothesisStatus,
   MitreTactic,
@@ -38,6 +40,32 @@ export const TRIAGE_STATUS_LABELS: Record<TriageStatus, string> = {
 export const TOOL_CALL_STANCE_LABELS: Record<ToolCallStance, string> = {
   supports: "Supports",
   refutes: "Refutes",
+}
+
+/** Display labels for what an entity of a triaged case is. */
+export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
+  host: "Host",
+  user: "User",
+  ip: "IP",
+  domain: "Domain",
+  url: "URL",
+  email: "Email",
+  hash: "Hash",
+  file: "File",
+  process: "Process",
+  other: "Other",
+}
+
+/** Display labels for the part an entity plays in the case. */
+export const ENTITY_ROLE_LABELS: Record<EntityRole, string> = {
+  affected: "Affected",
+  attacker: "Attacker",
+  related: "Related",
+}
+
+/** A prompt-injection signal as words, such as `role_switching` to `role switching`. */
+export function formatInjectionSignal(signal: string): string {
+  return signal.replaceAll("_", " ")
 }
 
 /** Display labels for MITRE ATT&CK tactics. */

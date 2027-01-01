@@ -70,6 +70,22 @@ describe("CaseTriageSidebarGroup", () => {
     expect(screen.queryByText("Chance it is malicious")).not.toBeInTheDocument()
   })
 
+  it("keeps an earlier answer after a failed re-run and marks it", () => {
+    renderGroup({
+      ...TRIAGE,
+      status: "failed",
+      answer_stale: true,
+      reopened: true,
+      error: "No final answer",
+    })
+    expect(screen.getByRole("alert")).toHaveTextContent("No final answer")
+    expect(screen.getByText("True positive")).toBeInTheDocument()
+    expect(screen.getByText("An earlier run")).toBeInTheDocument()
+    expect(
+      screen.getByText("Reopened by triage").parentElement
+    ).toHaveTextContent("Yes")
+  })
+
   it("puts the same values on one line when compact", () => {
     renderGroup(TRIAGE, true)
     expect(screen.getByRole("status")).toHaveTextContent("Completed")

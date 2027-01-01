@@ -215,11 +215,17 @@ describe("CaseHypothesesPanel", () => {
     const raw = within(region("Raw call c1"))
     expect(raw.getByText(/"verbose":true/)).toBeInTheDocument()
     expect(raw.getByText(/raw-result-id/)).toBeInTheDocument()
-    expect(raw.getByText("Cut to the stored size")).toBeInTheDocument()
+    expect(
+      raw.getByText("Long values are cut to the stored size")
+    ).toBeInTheDocument()
   })
 
   it("shows the error of a failed call", () => {
-    const failed = call({ status: "failed", error: "Rate limit exceeded" })
+    const failed = call({
+      status: "failed",
+      error: "Rate limit exceeded",
+      result_preview: "Rate limit exceeded",
+    })
     setTriage({
       ...TRIAGE,
       hypotheses: [
@@ -241,8 +247,8 @@ describe("CaseHypothesesPanel", () => {
     renderPanel()
 
     const detail = within(region("C2 beacon"))
-    expect(detail.getByText("Failed")).toBeInTheDocument()
-    expect(detail.getByText("Rate limit exceeded")).toBeInTheDocument()
+    expect(detail.getByText("Failed: Rate limit exceeded")).toBeInTheDocument()
+    expect(detail.queryByText("Agent's reading")).not.toBeInTheDocument()
   })
 
   it("says when a hypothesis cites no tool call", () => {
@@ -306,6 +312,138 @@ describe("CaseHypothesesPanel", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent(
       "Triage is running again"
+    )
+  })
+
+  it("keeps the system's result line apart from the agent's reading", () => {
+    const empty = call({ result_kind: "empty", result_preview: "No results" })
+    setTriage({
+      ...TRIAGE,
+      hypotheses: [
+        {
+          ...TRIAGE.hypotheses[0],
+          tool_calls: [
+            {
+              tool_call: empty,
+              stance: "supports",
+              question: "Is the domain known to be bad?",
+              input: null,
+              result_summary: "The domain is malicious.",
+              highlights: [],
+            },
+          ],
+        },
+      ],
+      tool_calls: [empty],
+    })
+    renderPanel()
+
+    const detail = within(region("C2 beacon"))
+    const row = (label: string) => detail.getByText(label).parentElement
+    expect(row("Why it mattered")).toHaveTextContent(
+      "Is the domain known to be bad?"
+    )
+    expect(row("Result")).toHaveTextContent(/No results$/)
+    expect(row("Agent's reading")).toHaveTextContent("The domain is malicious.")
+  })
+
+  it("lists the recommended actions and the entities with their role", () => {
+    setTriage({
+      ...TRIAGE,
+      recommended_actions: [
+        { title: "Isolate the host", rationale: "It still beacons." },
+        { title: "Reset the password", rationale: "" },
+      ],
+      entities: [
+        {
+          type: "host",
+          value: "web-1",
+          role: "affected",
+          source: "payload",
+          tool_call_id: null,
+          part: null,
+          path: "$.host",
+        },
+        {
+          type: "domain",
+          value: "evil.example",
+          role: null,
+          source: "tool_call",
+          tool_call_id: VT_CALL.id,
+          part: "arguments",
+          path: "$.domain",
+        },
+      ],
+    })
+    renderPanel()
+
+    const actions = within(region("Recommended actions"))
+    expect(actions.getAllByRole("listitem")).toHaveLength(2)
+    expect(actions.getByText("It still beacons.")).toBeInTheDocument()
+    const [host, domain] = within(region("Entities")).getAllByRole("listitem")
+    expect(host).toHaveTextContent("Hostweb-1Affected")
+    expect(domain).toHaveTextContent("Domainevil.example")
+    expect(domain).toHaveAttribute(
+      "title",
+      expect.stringContaining("From the arguments of Look up domain (c1)")
+    )
+  })
+
+  it("warns about an unsupported, reopened or possibly injected verdict", () => {
+    setTriage({
+      ...TRIAGE,
+      verdict_supported: false,
+      reopened: true,
+      injection_signals: ["role_switching"],
+    })
+    renderPanel()
+
+    const notices = within(
+      screen.getByRole("list", { name: "Verdict notices" })
+    )
+    expect(notices.getAllByRole("listitem")).toHaveLength(3)
+    expect(
+      notices.getByText(/No cited tool call backs this verdict/)
+    ).toBeInTheDocument()
+    expect(notices.getByText(/opened it again/)).toBeInTheDocument()
+    expect(notices.getByText(/role switching/)).toBeInTheDocument()
+  })
+
+  it("keeps an earlier answer after a failed re-run and says so", () => {
+    setTriage({
+      ...TRIAGE,
+      status: "failed",
+      answer_stale: true,
+      error: "No final answer",
+      agent_session_id: "session-2",
+      answer_session_id: "session-1",
+      uncited_citable_calls: 3,
+    })
+    renderPanel()
+
+    const result = within(region("Triage result"))
+    expect(result.getByRole("alert")).toHaveTextContent(
+      "The latest run failed, so this is the answer of an earlier run. No final answer"
+    )
+    expect(
+      result.getByRole("heading", { name: "True positive" })
+    ).toBeInTheDocument()
+    expect(region("Calls of the failed run")).not.toHaveTextContent(
+      "could have been cited"
+    )
+  })
+
+  it("counts the calls that could have been cited and were not", () => {
+    setTriage({
+      ...TRIAGE,
+      agent_session_id: "session-1",
+      answer_session_id: "session-1",
+      uncited_citable_calls: 1,
+    })
+    renderPanel()
+
+    expect(region("Other calls")).toHaveTextContent(
+      "1 call, 1 could have been cited"
     )
   })
 })

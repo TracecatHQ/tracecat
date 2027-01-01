@@ -176,6 +176,15 @@ export function CaseHypothesesPanel({
           caseId={caseId}
           workspaceId={workspaceId}
           calls={otherCalls}
+          title={
+            caseTriage.answer_stale ? "Calls of the failed run" : "Other calls"
+          }
+          citable={
+            // The count is about the answer's run; the calls are the latest's.
+            caseTriage.agent_session_id === caseTriage.answer_session_id
+              ? (caseTriage.uncited_citable_calls ?? 0)
+              : 0
+          }
         />
       ) : null}
       {dialog}
@@ -319,22 +328,24 @@ function OtherCalls({
   caseId,
   workspaceId,
   calls,
+  title,
+  citable,
 }: {
   caseId: string
   workspaceId: string
   calls: ToolCallRead[]
+  title: string
+  /** How many of the calls could have been cited as evidence. */
+  citable: number
 }) {
   return (
-    <Collapsible
-      role="region"
-      aria-label="Other calls"
-      className="border-t py-5"
-    >
+    <Collapsible role="region" aria-label={title} className="border-t py-5">
       <CollapsibleTrigger className={cn(TRIGGER_CLASS, "items-center")}>
         <ChevronRightIcon className={CHEVRON_CLASS} />
-        <span className="text-sm font-medium">Other calls</span>
+        <span className="text-sm font-medium">{title}</span>
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">
           {countLabel(calls.length, "call")}
+          {citable > 0 ? `, ${citable} could have been cited` : ""}
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
