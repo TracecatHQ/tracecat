@@ -91,7 +91,7 @@ const COLUMNS = [
   "Time to verdict",
   "Final verdict",
   "Overridden",
-  "Hypotheses / tool calls",
+  "Hypotheses / calls",
 ] as const
 
 const RANGE_DAYS = [7, 30, 90] as const

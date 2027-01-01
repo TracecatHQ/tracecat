@@ -196,10 +196,10 @@ function citationLabel(hypothesis: HypothesisRead): string {
   const supports = citations.length - refutes
   const parts: string[] = []
   if (supports > 0) {
-    parts.push(`${supports} for`)
+    parts.push(`${supports} supporting`)
   }
   if (refutes > 0) {
-    parts.push(`${refutes} against`)
+    parts.push(`${refutes} refuting`)
   }
   return parts.length > 0 ? parts.join(", ") : "No calls"
 }
