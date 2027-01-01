@@ -24,7 +24,13 @@ jest.mock("@/hooks/use-case-triage", () => ({
   useMitreCatalog: () => ({
     mitreCatalog: {
       tactics: [{ id: "execution", name: "Execution" }],
-      techniques: [{ id: "T1059", name: "Command and Scripting Interpreter", tactics: ["execution"] }],
+      techniques: [
+        {
+          id: "T1059",
+          name: "Command and Scripting Interpreter",
+          tactics: ["execution"],
+        },
+      ],
     },
     mitreCatalogIsLoading: false,
     mitreCatalogError: null,

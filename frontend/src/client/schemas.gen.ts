@@ -30680,8 +30680,6 @@ export const $HypothesisCardLevel = {
   type: "string",
   enum: ["informational", "low", "medium", "high", "critical"],
   title: "HypothesisCardLevel",
-  description:
-    "Severity level of a hypothesis card, matching Sigma rule levels.",
 } as const
 
 export const $HypothesisCardPage = {
@@ -30860,7 +30858,6 @@ export const $HypothesisCardSource = {
   type: "string",
   enum: ["builtin", "custom"],
   title: "HypothesisCardSource",
-  description: "Where a known-hypothesis card comes from.",
 } as const
 
 export const $HypothesisCardUpdate = {

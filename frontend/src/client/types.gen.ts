@@ -9788,9 +9788,6 @@ export type HypothesisCardCreate = {
   reference?: string | null
 }
 
-/**
- * Severity level of a hypothesis card, matching Sigma rule levels.
- */
 export type HypothesisCardLevel =
   | "informational"
   | "low"
@@ -9838,9 +9835,6 @@ export type HypothesisCardRead = {
 
 export type HypothesisCardSlug = string
 
-/**
- * Where a known-hypothesis card comes from.
- */
 export type HypothesisCardSource = "builtin" | "custom"
 
 /**

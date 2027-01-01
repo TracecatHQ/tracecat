@@ -565,29 +565,23 @@
 </ResponseField>
 
 <ResponseField name="list_hypothesis_cards" type="tool">
-  List known-hypothesis cards, ordered by slug.
-
-  A card is reusable triage guidance: what may have happened (`kind` is `malicious` or `benign`), investigation `guidance`, MITRE ATT&CK tactic and parent technique, log source, benign `false_positives`, and severity `level`. Requires `case:read`.
+  List known-hypothesis cards by slug (`kind`: malicious|benign, `source`: builtin|custom). Requires `case:read`.
 </ResponseField>
 
 <ResponseField name="get_hypothesis_card" type="tool">
-  Get one known-hypothesis card by slug or ID. Requires `case:read`.
+  Get a hypothesis card by slug or UUID. Requires `case:read`.
 </ResponseField>
 
 <ResponseField name="create_hypothesis_card" type="tool">
-  Create a custom workspace known-hypothesis card. Requires `case:create`.
+  Create a custom hypothesis card (`tc_` slug prefix is reserved; `entities` accepts IP/CIDR, hostname, domain, process). Requires `case:create`.
 </ResponseField>
 
 <ResponseField name="update_hypothesis_card" type="tool">
-  Update a custom workspace known-hypothesis card.
-
-  Built-in cards (`source="builtin"`) are read-only and cannot be modified. Requires `case:update`.
+  Update a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:update`.
 </ResponseField>
 
 <ResponseField name="delete_hypothesis_card" type="tool">
-  Delete a custom workspace known-hypothesis card.
-
-  Built-in cards (`source="builtin"`) are read-only and cannot be deleted. Requires `case:delete`.
+  Delete a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:delete`.
 </ResponseField>
 
 <ResponseField name="create_case" type="tool">

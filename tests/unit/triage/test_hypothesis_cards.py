@@ -305,9 +305,7 @@ def test_hypothesis_card_routes_crud_and_builtin_conflict(
 ) -> None:
     card = _card_read()
     service = AsyncMock(spec=HypothesisCardService)
-    service.list_cards.return_value = HypothesisCardPage(
-        items=[card], next_cursor=None, has_more=False
-    )
+    service.list_cards.return_value = HypothesisCardPage(items=[card], next_cursor=None)
     service.create_card.return_value = card
     service.get_card.return_value = card
     service.update_card.side_effect = TracecatConflictError(
@@ -372,9 +370,7 @@ def test_validate_answer_optional_card_id() -> None:
             "status": "supported",
             "mitre_tactic": "execution",
             "explanation": "Seen in process logs",
-            "calls": [
-                {"id": 1, "stance": "supports", "result": "matching cmdline"}
-            ],
+            "calls": [{"id": 1, "stance": "supports", "result": "matching cmdline"}],
         }
         if card_value is not None:
             hyp["card"] = card_value
@@ -414,7 +410,7 @@ def test_validate_answer_optional_card_id() -> None:
     assert lenient.hypotheses[0].card_id is None
 
     # Malformed UUID rejected in strict mode and dropped in lenient mode
-    with pytest.raises(AnswerError, match="valid hypothesis card UUID"):
+    with pytest.raises(AnswerError, match="not a valid hypothesis card id"):
         validate_answer(
             _raw("not-a-uuid"),
             tool_calls=tool_calls,
@@ -467,7 +463,6 @@ async def test_search_hypothesis_cards_internal_tool_behavior_and_setting_gate(
     )
 
     claims = MCPTokenClaims(
-        sub=str(svc_admin_role.user_id),
         organization_id=str(svc_workspace.organization_id),
         workspace_id=str(svc_workspace.id),
         session_id=str(uuid.uuid4()),
@@ -631,7 +626,7 @@ async def test_content_pack_apply_installs_and_updates_builtin_hypothesis_cards(
             "update_hypothesis_card",
             {
                 "card_id": "00000000-0000-4000-8000-000000000001",
-                "updates": HypothesisCardUpdate(title="New"),
+                "updates": {"title": "New"},
             },
             "case:update",
         ),
@@ -681,9 +676,7 @@ async def test_mcp_hypothesis_card_tools_crud_and_builtin_protection(
     role = SimpleNamespace(workspace_id=workspace_id, scopes=ORG_ADMIN_SCOPES)
     card = _card_read()
     service = AsyncMock(spec=HypothesisCardService)
-    service.list_cards.return_value = HypothesisCardPage(
-        items=[card], next_cursor=None, has_more=False
-    )
+    service.list_cards.return_value = HypothesisCardPage(items=[card], next_cursor=None)
     service.get_card.return_value = card
     service.create_card.return_value = card
     service.update_card.return_value = card
@@ -717,7 +710,7 @@ async def test_mcp_hypothesis_card_tools_crud_and_builtin_protection(
     updated = await _tool(mcp_server.update_hypothesis_card)(
         workspace_id=str(workspace_id),
         card_id=str(card.id),
-        updates=HypothesisCardUpdate(title="Updated"),
+        updates={"title": "Updated"},
     )
     with pytest.raises(ToolError, match="read-only"):
         await _tool(mcp_server.delete_hypothesis_card)(
