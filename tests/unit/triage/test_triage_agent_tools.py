@@ -42,7 +42,7 @@ from tracecat.db.models import (
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.triage.agent import capture, runner
 from tracecat.triage.agent import tools as triage_tools
-from tracecat.triage.agent.capture import RECORD_BUILTIN_CALL_TOOL
+from tracecat.triage.agent.capture import RECORD_BUILTIN_CALL_TOOL, render_result
 from tracecat.triage.agent.prompt import (
     TRIAGE_SYSTEM_PROMPT,
 )
@@ -65,6 +65,7 @@ from tracecat.triage.agent.tools import (
 from tracecat.triage.answer import AnswerError, StoredToolCall, validate_answer
 from tracecat.triage.constants import MAX_MODEL_RESULT_ROWS
 from tracecat.triage.enums import (
+    EntitySource,
     HypothesisStatus,
     MitreTactic,
     ToolCallKind,
@@ -229,8 +230,10 @@ def _shown(text: str) -> Any:
     try:
         return json.loads(body)
     except json.JSONDecodeError:
-        # A list is one JSON value per line.
-        return [json.loads(line) for line in body.splitlines()]
+        # A list is one JSON value per line, after the row's index.
+        return [
+            json.loads(re.sub(r"^\[\d+\] ", "", line)) for line in body.splitlines()
+        ]
 
 
 def _answer(**overrides: Any) -> dict[str, Any]:
@@ -988,7 +991,11 @@ _EXTRAS_CALLS = {
         result=[{"host": "ws-1", "ip": "10.0.0.5"}],
     ),
     2: StoredToolCall(
-        id=uuid.uuid4(), seq=2, arguments={"terms": ["x"]}, result="", citable=False
+        id=uuid.uuid4(),
+        seq=2,
+        arguments={"terms": ["only-here"]},
+        result="",
+        citable=False,
     ),
 }
 
@@ -1009,47 +1016,14 @@ _EXTRAS_CALLS = {
             "at most 3 recommended actions",
         ),
         (
-            {
-                "entities": [
-                    {
-                        "type": "ip",
-                        "value": "10.9.9.9",
-                        "source": "c1.result",
-                        "path": "[0].ip",
-                    }
-                ]
-            },
-            "entities.0: '10.9.9.9' does not appear at '[0].ip' of c1.result",
+            {"entities": [{"type": "ip", "value": "10.9.9.9", "calls": ["c1"]}]},
+            "entities.0: '10.9.9.9' is not in the case payload or in the "
+            "arguments or result of any call that can be cited",
         ),
         (
-            {
-                "entities": [
-                    {
-                        "type": "host",
-                        "value": "ws-1",
-                        "source": "payload",
-                        "path": "nope",
-                    }
-                ]
-            },
-            "entities.0: nothing is stored at 'nope' of payload",
-        ),
-        (
-            {
-                "entities": [
-                    {
-                        "type": "host",
-                        "value": "x",
-                        "source": "c2.arguments",
-                        "path": "terms[0]",
-                    }
-                ]
-            },
-            "entities.0: c2 cannot be cited",
-        ),
-        (
-            {"entities": [{"type": "host", "value": "x", "source": "c1", "path": ""}]},
-            "entities.0: say c1.arguments or c1.result",
+            # Only the housekeeping call holds it.
+            {"entities": [{"type": "host", "value": "only-here", "calls": ["c2"]}]},
+            "entities.0: 'only-here' is not in the case payload",
         ),
     ],
 )
@@ -1073,7 +1047,7 @@ def test_answer_extras_are_checked_against_what_is_stored(
     assert any(problem in p for p in rejected.value.problems)
 
 
-def test_entities_take_the_stored_value_and_the_correction_turn_drops_bad_ones() -> (
+def test_entities_are_found_in_stored_data_and_the_correction_turn_drops_the_rest() -> (
     None
 ):
     raw = _extras_answer(
@@ -1082,15 +1056,12 @@ def test_entities_take_the_stored_value_and_the_correction_turn_drops_bad_ones()
                 "type": "domain",
                 "value": "evil.example",
                 "role": "attacker",
-                "source": "c1.arguments",
-                "path": "query",
+                "calls": ["c1"],
             },
-            {
-                "type": "ip",
-                "value": "10.9.9.9",
-                "source": "c1.result",
-                "path": "[0].ip",
-            },
+            {"type": "ip", "value": "10.9.9.9", "calls": ["c1"]},
+            # No call named, and a call named that does not hold it.
+            {"type": "host", "value": "WS-1"},
+            {"type": "user", "value": "alice", "calls": ["c9"]},
         ]
     )
 
@@ -1098,14 +1069,21 @@ def test_entities_take_the_stored_value_and_the_correction_turn_drops_bad_ones()
         raw,
         tool_calls=_EXTRAS_CALLS,
         analyst_hypotheses={},
-        payload={},
+        payload={"device": {"hostname": "ws-1"}, "note": "alice on ws-1"},
         lenient=True,
     )
 
-    [entity] = answer.entities
-    # Read out of the stored query, in the stored casing.
-    assert (entity.value, entity.path) == ("Evil.Example", "$.query")
-    assert entity.tool_call_id == _EXTRAS_CALLS[1].id
+    domain, host, user = answer.entities
+    # Found in the stored query, in the stored casing.
+    assert (domain.value, domain.path) == ("Evil.Example", "$.query")
+    assert domain.tool_call_id == _EXTRAS_CALLS[1].id
+    # A field that is exactly the value wins over text that contains it.
+    assert (host.source, host.value, host.path) == (
+        EntitySource.PAYLOAD,
+        "ws-1",
+        "$.device.hostname",
+    )
+    assert (user.source, user.path) == (EntitySource.PAYLOAD, "$.note")
 
 
 def test_benign_and_analyst_hypotheses_need_no_tactic_and_a_mismatch_keeps_it() -> None:
@@ -1214,8 +1192,11 @@ async def test_a_long_result_says_how_many_rows_it_shows(
         EXECUTE_SQL_TOOL, {"sql": "select zeta, alpha from t;"}, claims
     )
 
-    assert shown.startswith(f"Rows 1-{MAX_MODEL_RESULT_ROWS} of 60 shown.")
+    assert shown.startswith(
+        f"Rows [0]-[{MAX_MODEL_RESULT_ROWS - 1}] of the 60 returned are shown."
+    )
     assert shown.count('{"zeta"') == MAX_MODEL_RESULT_ROWS
+    assert '\n[3] {"zeta":3,"alpha":"x"}\n' in shown
     (call,) = await _calls(session, case)
     # Stored rows follow the SELECT, which the executor and the database lose.
     assert call.result_size == 60
@@ -1618,3 +1599,18 @@ def test_a_failed_call_previews_the_first_line_of_its_own_error() -> None:
     assert preview(None) == "Failed"
     long = preview("x" * 5000)
     assert long is not None and len(long) < 400
+
+
+def test_the_row_note_counts_the_rows_that_fit_not_the_row_cap() -> None:
+    wide = [{"blob": "a" * 5000, "n": n} for n in range(10)]
+
+    shown = render_result(wide)
+
+    # Two 5,000-character rows fit in what the agent is shown; the note
+    # says so instead of claiming the row cap.
+    assert shown.startswith("Rows [0]-[1] of the 10 returned are shown.")
+    assert "[2] " not in shown
+    assert render_result([{"n": 1}]).startswith("<tool_result")
+    assert render_result([{"n": 1}, {"n": 2}]).startswith(
+        "Each row starts with its index.\n"
+    )

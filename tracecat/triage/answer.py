@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -38,7 +38,6 @@ from tracecat.triage.constants import (
     MAX_RESULT_SUMMARY_CHARS,
     MAX_SUMMARY_CHARS,
     MAX_TOOL_CALL_HIGHLIGHTS,
-    PAYLOAD_SOURCE,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
 )
@@ -55,7 +54,12 @@ from tracecat.triage.enums import (
     ToolResultKind,
 )
 from tracecat.triage.mitre import parent_technique_id, validate_mitre
-from tracecat.triage.paths import PathError, normalize_path, resolve_path
+from tracecat.triage.paths import (
+    PathError,
+    normalize_path,
+    render_path,
+    resolve_path,
+)
 from tracecat.triage.tool_calls import parse_tool_call_ref, tool_call_ref
 
 MAX_ANSWER_PROBLEMS = 20
@@ -158,9 +162,9 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
                         "type": "string",
                         "enum": [role.value for role in EntityRole],
                     },
-                    "at": _STRING,
+                    "calls": {"type": "array", "items": _STRING},
                 },
-                "required": ["type", "value", "at"],
+                "required": ["type", "value"],
                 "additionalProperties": False,
             },
         },
@@ -207,10 +211,8 @@ class _AnswerEntity(_Model):
     type: EntityType
     value: str = Field(min_length=1)
     role: EntityRole | None = Field(default=None)
-    at: str = Field(default="")
-    """Source and path in one: ``payload.device.name`` or ``c3.result[0].ip``."""
-    source: str = Field(default="")
-    path: str = Field(default="")
+    calls: list[str] = Field(default_factory=list)
+    """Ids of the calls the value was seen in; empty for the case payload."""
 
 
 class _AnswerHypothesis(_Model):
@@ -409,29 +411,38 @@ _STRUCTURED_KINDS = frozenset(
 )
 
 
-def _entity_pointer(entity: _AnswerEntity) -> tuple[str, str]:
-    """Where an entity says it is, as ``(source, path)``.
+def _leaves(value: object, at: tuple[str | int, ...] = ()) -> Iterator[tuple[str, str]]:
+    """Each leaf of a stored value as ``(path, text)``, in stored order."""
+    match value:
+        case Mapping():
+            for key, item in value.items():
+                yield from _leaves(item, (*at, str(key)))
+        case list():
+            for index, item in enumerate(value):
+                yield from _leaves(item, (*at, index))
+        case None:
+            return
+        case str():
+            yield render_path(at), value
+        case _:
+            yield render_path(at), orjson.dumps(value, default=str).decode()
 
-    ``at`` holds both: ``payload.device.name``, ``c3.result[0].src_ip``,
-    ``c3.arguments.sql``.
+
+def _find(root: object, value: str) -> tuple[str, str] | None:
+    """Where ``value`` is stored in ``root``, as ``(path, stored text)``.
+
+    A field that holds exactly the value wins over one that only contains
+    it, such as a command line or a query. Case is ignored.
     """
-    if not entity.at:
-        return entity.source, entity.path
-    at = entity.at.strip()
-    for part in ToolCallPart:
-        head, found, rest = at.partition(f".{part.value}")
-        if found and parse_tool_call_ref(head) is not None:
-            return f"{head}.{part.value}", rest.lstrip(".")
-    if at == PAYLOAD_SOURCE or at.startswith(
-        (f"{PAYLOAD_SOURCE}.", f"{PAYLOAD_SOURCE}[")
-    ):
-        return PAYLOAD_SOURCE, at[len(PAYLOAD_SOURCE) :].lstrip(".")
-    return at, ""
-
-
-def _stored_text(value: object) -> str:
-    """A stored value as the text an entity is looked for in."""
-    return value if isinstance(value, str) else orjson.dumps(value).decode()
+    wanted = value.lower()
+    inside: tuple[str, str] | None = None
+    for path, text in _leaves(root):
+        lowered = text.lower()
+        if lowered == wanted:
+            return path, text
+        if inside is None and (start := lowered.find(wanted)) >= 0:
+            inside = path, text[start : start + len(value)]
+    return inside
 
 
 def _entity(
@@ -440,65 +451,64 @@ def _entity(
     payload: Mapping[str, Any],
     tool_calls: Mapping[int, StoredToolCall],
 ) -> ValidatedEntity:
-    """Find an entity at the place the answer points to.
+    """Find where an entity's value is stored.
 
-    The path must resolve at the source and the value must appear there,
-    ignoring case: as the whole field, or inside it when the field is
-    longer text such as a command line or a query.
+    The answer names the value and the calls it was seen in; the place is
+    looked up here, so the answer cannot point at the wrong row. The calls
+    it names are searched first (arguments, then result), then the case
+    payload, then the run's other evidence calls.
 
     Raises:
-        ValueError: With why the entity is not where the answer says.
+        ValueError: The value is in none of them.
     """
-    pointer_source, pointer_path = _entity_pointer(entity)
-    call_ref, _, part_name = pointer_source.strip().lower().partition(".")
-    tool_call_id: uuid.UUID | None = None
-    part: ToolCallPart | None = None
-    root: object
-    if call_ref == PAYLOAD_SOURCE and not part_name:
-        source = EntitySource.PAYLOAD
-        root = payload
-    else:
-        seq = parse_tool_call_ref(call_ref)
-        stored = tool_calls.get(seq) if seq is not None else None
-        if seq is None or stored is None:
-            raise ValueError(
-                f"source must be '{PAYLOAD_SOURCE}' or a call of this run such "
-                f"as c1.arguments or c1.result, not '{_cut(pointer_source, 40)}'"
-            )
-        if not stored.citable:
-            raise ValueError(f"{tool_call_ref(seq)} cannot be cited")
-        try:
-            part = ToolCallPart(part_name)
-        except ValueError:
-            raise ValueError(
-                f"say {tool_call_ref(seq)}.arguments or {tool_call_ref(seq)}.result"
-            ) from None
-        source = EntitySource.TOOL_CALL
-        tool_call_id = stored.id
-        root = stored.arguments if part is ToolCallPart.ARGUMENTS else stored.result
-    try:
-        # No path means the whole source: the payload, arguments or result.
-        found = resolve_path(root, pointer_path) if pointer_path else root
-        path = normalize_path(pointer_path) if pointer_path else "$"
-    except PathError:
-        raise ValueError(
-            f"nothing is stored at '{_cut(pointer_path, 80)}' of {pointer_source}"
-        ) from None
-    text = _stored_text(found)
-    start = text.lower().find(entity.value.lower())
-    if start < 0:
-        raise ValueError(
-            f"'{_cut(entity.value, 60)}' does not appear at "
-            f"'{_cut(pointer_path, 80)}' of {pointer_source}"
+    named = [
+        seq for ref in entity.calls if (seq := parse_tool_call_ref(ref)) is not None
+    ]
+    others = [seq for seq in sorted(tool_calls) if seq not in named]
+
+    def in_calls(seqs: Sequence[int]) -> ValidatedEntity | None:
+        for seq in seqs:
+            stored = tool_calls.get(seq)
+            if (
+                stored is None
+                or not stored.citable
+                or stored.status is not ToolCallStatus.COMPLETED
+            ):
+                continue
+            for part, root in (
+                (ToolCallPart.ARGUMENTS, stored.arguments),
+                (ToolCallPart.RESULT, stored.result),
+            ):
+                if (found := _find(root, entity.value)) is not None:
+                    return ValidatedEntity(
+                        type=entity.type,
+                        value=found[1][:MAX_ENTITY_VALUE_CHARS],
+                        role=entity.role,
+                        source=EntitySource.TOOL_CALL,
+                        tool_call_id=stored.id,
+                        part=part,
+                        path=found[0],
+                    )
+        return None
+
+    if (found := in_calls(named)) is not None:
+        return found
+    if (at := _find(payload, entity.value)) is not None:
+        return ValidatedEntity(
+            type=entity.type,
+            value=at[1][:MAX_ENTITY_VALUE_CHARS],
+            role=entity.role,
+            source=EntitySource.PAYLOAD,
+            tool_call_id=None,
+            part=None,
+            path=at[0],
         )
-    return ValidatedEntity(
-        type=entity.type,
-        value=text[start : start + len(entity.value)][:MAX_ENTITY_VALUE_CHARS],
-        role=entity.role,
-        source=source,
-        tool_call_id=tool_call_id,
-        part=part,
-        path=path,
+    if (found := in_calls(others)) is not None:
+        return found
+    raise ValueError(
+        f"'{_cut(entity.value, 60)}' is not in the case payload or in the "
+        "arguments or result of any call that can be cited; give the value "
+        "exactly as it appears there, or leave the entity out"
     )
 
 

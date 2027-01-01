@@ -101,8 +101,6 @@ MAX_ACTION_TITLE_CHARS: Final = 120
 MAX_ACTION_RATIONALE_CHARS: Final = 240
 MAX_ANSWER_ENTITIES: Final = 12
 MAX_ENTITY_VALUE_CHARS: Final = 255
-PAYLOAD_SOURCE: Final = "payload"
-"""Names the case payload as where an entity's value is."""
 
 MAX_MODEL_RESULT_ROWS: Final = 20
 """Most rows of a tool result shown to the agent; the rest are counted."""

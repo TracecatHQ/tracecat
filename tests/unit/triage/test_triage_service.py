@@ -966,15 +966,9 @@ async def test_answer_stores_questions_actions_and_entities(
         {"title": "Reset the password"},
     ]
     raw["entities"] = [
-        {
-            "type": "host",
-            "value": "ws-1",
-            "role": "affected",
-            "source": "payload",
-            "path": "device.hostname",
-        },
-        {"type": "host", "value": "ws-1", "source": "c1.result", "path": "[0].host"},
-        {"type": "other", "value": "1", "source": "c1.arguments", "path": "sql"},
+        {"type": "host", "value": "ws-1", "role": "affected"},
+        {"type": "host", "value": "ws-1", "calls": ["c1"]},
+        {"type": "other", "value": "1", "calls": ["c1"]},
     ]
 
     await _answer(session, triage, case, raw)

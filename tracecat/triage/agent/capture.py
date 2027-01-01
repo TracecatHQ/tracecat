@@ -129,22 +129,34 @@ def redact_arguments(arguments: Mapping[str, Any]) -> dict[str, Any]:
 def render_result(value: object) -> str:
     """A tool result as the agent is shown it: compact, untrusted, and cut.
 
-    A list shows its first rows and says how many there are, so a cut is
-    never silent. Row order is kept, so a row's index here is its index in
-    the stored result.
+    The rows of a list are numbered from 0, the index a path into the
+    stored result uses, and a cut list says which rows it shows out of how
+    many the tool returned, so a cut is never silent.
     """
-    note = ""
-    shown = value
-    if isinstance(value, list) and len(value) > MAX_MODEL_RESULT_ROWS:
-        shown = value[:MAX_MODEL_RESULT_ROWS]
+    if not isinstance(value, list) or len(value) < 2:
+        rendered = wrap_untrusted(
+            UntrustedTag.TOOL_RESULT, value, max_chars=MAX_MODEL_RESULT_CHARS
+        )
+        return rendered.xml
+    lines: list[str] = []
+    used = 0
+    for index, row in enumerate(value[:MAX_MODEL_RESULT_ROWS]):
+        line = f"[{index}] {to_text(row)}"
+        # The first row is always shown, cut if it has to be.
+        if lines and used + len(line) + 1 > MAX_MODEL_RESULT_CHARS:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    note = "Each row starts with its index."
+    if len(lines) < len(value):
         note = (
-            f"Rows 1-{len(shown)} of {len(value)} shown. Narrow the query to "
-            "see the others.\n"
+            f"Rows [0]-[{len(lines) - 1}] of the {len(value)} returned are "
+            f"shown. {note} Narrow the query to see the others."
         )
     rendered = wrap_untrusted(
-        UntrustedTag.TOOL_RESULT, shown, max_chars=MAX_MODEL_RESULT_CHARS
+        UntrustedTag.TOOL_RESULT, "\n".join(lines), max_chars=MAX_MODEL_RESULT_CHARS
     )
-    return f"{note}{rendered.xml}"
+    return f"{note}\n{rendered.xml}"
 
 
 def tool_call_tag(seq: int, tool_name: str) -> str:
