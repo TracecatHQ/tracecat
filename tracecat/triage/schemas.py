@@ -427,6 +427,10 @@ class CaseTriageRead(Schema):
     # The saved verdict was in the workspace's needs-review set when the
     # run ended: an analyst must look, and no rule auto-closes the case.
     needs_review: bool = Field(default=False)
+    # The first person who changed the verdict, or closed or resolved the
+    # case, directly after triage's first verdict. Null while none has.
+    human_decided_by: uuid.UUID | None = Field(default=None)
+    human_decided_at: datetime | None = Field(default=None)
     # The cut-offs and needs-review set the saved verdict was mapped with.
     verdict_mapping: VerdictMappingRead | None = Field(default=None)
     # The case was closed or resolved during the run by something other
@@ -738,6 +742,9 @@ class TriageEvalRowRead(Schema):
     """Analyst time to verdict: seconds from the agent's first verdict to
     the first time a person directly changed the verdict, or closed or
     resolved the case. Null when no person has."""
+    human_decided_by: uuid.UUID | None = Field(default=None)
+    """The person behind ``time_to_human_verdict_seconds``."""
+    human_decided_at: datetime | None = Field(default=None)
 
 
 class TriageEvalPage(Page[TriageEvalRowRead]):

@@ -10134,7 +10134,8 @@ async def get_case(
         raise _case_tool_error(e, "get case") from e
 
 
-@mcp.tool(annotations=_READ_ONLY)
+# No output schema: a full triage read is over the per-tool size budget.
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
 async def get_case_triage(
     workspace_id: uuid.UUID,
     case_id: Annotated[
@@ -10149,6 +10150,10 @@ async def get_case_triage(
     that support or refute it, with the stored query or input. `tool_calls`
     lists every call in order; get_case_triage_tool_call returns one call's
     raw arguments and result.
+
+    `needs_review` records what the run decided and stays true after a
+    review; `human_decided_by` and `human_decided_at` say who first decided
+    the case and when, and are null until a person has.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

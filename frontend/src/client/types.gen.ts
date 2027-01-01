@@ -5161,6 +5161,8 @@ export type CaseTriageRead = {
   triage_verdict: CaseVerdict | null
   triage_class?: TriageClass | null
   needs_review?: boolean
+  human_decided_by?: string | null
+  human_decided_at?: string | null
   verdict_mapping?: VerdictMappingRead | null
   closed_outside_auto_close?: boolean
   p_malicious_bps: Bps | null
@@ -18230,6 +18232,8 @@ export type TriageEvalRowRead = {
   completed_at: string | null
   time_to_verdict_seconds: number | null
   time_to_human_verdict_seconds?: number | null
+  human_decided_by?: string | null
+  human_decided_at?: string | null
 }
 
 /**

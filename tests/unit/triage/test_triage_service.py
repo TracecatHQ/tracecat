@@ -1676,6 +1676,23 @@ async def test_analyst_time_to_verdict(
     assert rows[auto_closed.id].time_to_human_verdict_seconds is None
     assert rows[untouched.id].time_to_human_verdict_seconds is None
 
+    # Who decided and when reads the same in the list and on the case, and the
+    # stored needs-review flag stays as the run left it.
+    override = rows[overridden.id]
+    assert override.human_decided_at is not None
+    assert override.human_decided_at == override.overridden_at
+    for case in (overridden, closed, auto_closed, untouched):
+        read = await triage.get_triage(case.id)
+        assert read is not None
+        row = rows[case.id]
+        decided = case.id in (overridden.id, closed.id)
+        assert row.human_decided_by == (svc_role.user_id if decided else None)
+        assert (read.human_decided_by, read.human_decided_at) == (
+            row.human_decided_by,
+            row.human_decided_at,
+        )
+        assert read.needs_review is row.needs_review
+
     totals = await metrics.get_eval_metrics()
     assert totals.median_time_to_human_verdict_seconds is not None
     assert (

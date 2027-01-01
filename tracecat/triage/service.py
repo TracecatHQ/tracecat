@@ -66,7 +66,7 @@ from tracecat.triage.enums import (
     TriageTrigger,
 )
 from tracecat.triage.hooks import enqueue_triage, get_settings_row
-from tracecat.triage.metrics import analyst_verdicts
+from tracecat.triage.metrics import analyst_verdicts, human_decisions
 from tracecat.triage.mitre import get_mitre_catalog, parent_technique_id
 from tracecat.triage.paths import PathError, resolve_path
 from tracecat.triage.prompt_template import prompt_template_problems
@@ -547,6 +547,13 @@ class CaseTriageService(BaseWorkspaceService):
             if triage.agent_session_id is not None
             else None
         )
+        human = human_decisions(self.workspace_id, [triage.case_id])
+        decision = (
+            (await self.session.execute(sa.select(human.c.user_id, human.c.decided_at)))
+            .tuples()
+            .one_or_none()
+        )
+        decided_by, decided_at = decision or (None, None)
         return CaseTriageRead(
             case_id=triage.case_id,
             status=triage.status,
@@ -558,6 +565,8 @@ class CaseTriageService(BaseWorkspaceService):
             triage_verdict=triage.triage_verdict,
             triage_class=triage.triage_class,
             needs_review=triage.needs_review,
+            human_decided_by=decided_by,
+            human_decided_at=decided_at,
             verdict_mapping=triage.verdict_mapping,
             closed_outside_auto_close=triage.closed_outside_auto_close,
             p_malicious_bps=triage.p_malicious_bps,

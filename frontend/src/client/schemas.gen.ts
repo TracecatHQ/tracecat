@@ -17655,6 +17655,30 @@ export const $CaseTriageRead = {
       title: "Needs Review",
       default: false,
     },
+    human_decided_by: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Human Decided By",
+    },
+    human_decided_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Human Decided At",
+    },
     verdict_mapping: {
       anyOf: [
         {
@@ -58201,6 +58225,30 @@ export const $TriageEvalRowRead = {
         },
       ],
       title: "Time To Human Verdict Seconds",
+    },
+    human_decided_by: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Human Decided By",
+    },
+    human_decided_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Human Decided At",
     },
   },
   type: "object",
