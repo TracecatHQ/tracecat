@@ -1367,11 +1367,18 @@ async def test_settings_default_cut_offs_and_needs_review(
     assert read.benign_min_confidence_bps == 9000
     assert read.needs_review_verdicts == [CaseVerdict.SUSPICIOUS, CaseVerdict.UNKNOWN]
 
-    for cut_off in (4_999, 10_001):
-        with pytest.raises(ValidationError):
+    # Errors are worded in percent, as the settings page shows the cut-offs.
+    for cut_off, shown in ((4_999, "49.99%"), (10_001, "100.01%")):
+        message = rf"Confidence must be between 50% and 100%, got {shown}"
+        with pytest.raises(ValidationError, match=message) as error:
             CaseTriageSettingsUpdate(malicious_min_confidence_bps=cut_off)
-        with pytest.raises(ValidationError):
+        assert "bps" not in error.value.errors()[0]["msg"]
+        with pytest.raises(ValidationError, match=message):
             CaseTriageSettingsUpdate(benign_min_confidence_bps=cut_off)
+    with pytest.raises(
+        ValidationError, match="Confidence must be between 0% and 100%, got 120%"
+    ):
+        AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=12_000)
 
     saved = await settings.update_settings(
         CaseTriageSettingsUpdate(
@@ -1426,7 +1433,7 @@ async def test_settings_keep_auto_close_rules_off_needs_review_verdicts(
 
     # A rule cannot target a needs-review verdict.
     with pytest.raises(
-        TracecatValidationError, match=r"auto-close rule 2 \(suspicious at 9000 bps\)"
+        TracecatValidationError, match=r"auto-close rule 2 \(suspicious at 90%\)"
     ):
         await settings.update_settings(
             CaseTriageSettingsUpdate(
@@ -1440,7 +1447,7 @@ async def test_settings_keep_auto_close_rules_off_needs_review_verdicts(
         )
     # A verdict cannot join the set while a rule targets it.
     with pytest.raises(
-        TracecatValidationError, match=r"auto-close rule 1 \(benign at 9500 bps\)"
+        TracecatValidationError, match=r"auto-close rule 1 \(benign at 95%\)"
     ):
         await settings.update_settings(
             CaseTriageSettingsUpdate(

@@ -26,7 +26,7 @@ from tracecat.triage.constants import (
     TRIAGE_VERDICTS,
 )
 from tracecat.triage.enums import TriageClass
-from tracecat.triage.schemas import AutoCloseRule
+from tracecat.triage.schemas import AutoCloseRule, percent
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +88,7 @@ def needs_review_problems(
         if rule.verdict in verdicts:
             problems.append(
                 f"auto-close rule {position} ({rule.verdict.value} at "
-                f"{rule.min_confidence_bps} bps) targets a needs-review "
+                f"{percent(rule.min_confidence_bps)}) targets a needs-review "
                 "verdict; a needs-review case is never auto-closed"
             )
     return problems
