@@ -10139,9 +10139,7 @@ async def get_case_triage(
     tool calls that support or refute it, with the stored query or input and
     the highlighted result values. `tool_calls` lists every call of the run
     in order; get_case_triage_tool_call returns one call's raw arguments and
-    result. `verdict_supported` and `injection_signals` say whether the answer
-    rests on a call to an outside system and whether anything tried to steer
-    the run; `answer_stale` is true when the latest run failed and the answer
+    result. `answer_stale` is true when the latest run failed and the answer
     shown is an earlier one.
     """
     try:

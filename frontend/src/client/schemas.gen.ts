@@ -17757,8 +17757,6 @@ export const $CaseTriageRead = {
         },
       ],
       title: "Time To Verdict Seconds",
-      description:
-        "Seconds from the start of the first run to the first verdict.",
     },
     recommended_actions: {
       items: {
@@ -17783,7 +17781,6 @@ export const $CaseTriageRead = {
           type: "null",
         },
       ],
-      description: "Tokens of the latest run; null when none were metered.",
     },
     hypotheses: {
       items: {
@@ -30842,8 +30839,6 @@ export const $HypothesisToolCallRead = {
   type: "object",
   required: ["tool_call", "stance", "question", "input", "result_summary"],
   title: "HypothesisToolCallRead",
-  description:
-    "A tool call cited for or against a hypothesis, ready to show as a card.",
 } as const
 
 export const $IPAllowlist = {
@@ -40836,7 +40831,6 @@ export const $RecommendedActionRead = {
   type: "object",
   required: ["title", "rationale"],
   title: "RecommendedActionRead",
-  description: "A next step the agent suggests. Text only; nothing runs it.",
 } as const
 
 export const $RecoveryCodeVerify = {
@@ -56046,8 +56040,6 @@ export const $ToolCallHighlightRead = {
   type: "object",
   required: ["path", "value"],
   title: "ToolCallHighlightRead",
-  description:
-    "A row or field of a tool result the agent marked as what mattered.",
 } as const
 
 export const $ToolCallKind = {
@@ -56232,8 +56224,6 @@ export const $ToolCallRead = {
     "citable",
   ],
   title: "ToolCallRead",
-  description:
-    "One tool call of a triage run, without its raw arguments and result.",
 } as const
 
 export const $ToolCallStance = {
@@ -56316,7 +56306,6 @@ export const $ToolInputRead = {
   type: "object",
   required: ["path", "label", "value", "truncated", "source"],
   title: "ToolInputRead",
-  description: "The one argument of a tool call shown as its query or input.",
 } as const
 
 export const $ToolInputSource = {
@@ -56673,7 +56662,6 @@ export const $TriageEntityRead = {
   type: "object",
   required: ["type", "value", "role", "source", "tool_call_id", "part", "path"],
   title: "TriageEntityRead",
-  description: "A host, user, indicator or similar that the case involves.",
 } as const
 
 export const $TriageEvalBucket = {
@@ -57529,11 +57517,8 @@ export const $TriageEvalTotals = {
     "median_time_to_verdict_seconds",
   ],
   title: "TriageEvalTotals",
-  description: `Agent verdict against the analyst's final verdict over one period.
-
-Ratios are basis points and null when their denominator is zero. An
-triage verdict nobody overrode counts as analyst-confirmed only once the
-case is closed.`,
+  description:
+    "Agent verdict against the analyst's final verdict over one period.",
 } as const
 
 export const $TriageFunnelRead = {
@@ -57592,18 +57577,14 @@ export const $TriageUsageRead = {
     input_tokens: {
       type: "integer",
       title: "Input Tokens",
-      description:
-        "Input tokens at the input rate, excluding cache reads and writes.",
     },
     cached_input_tokens: {
       type: "integer",
       title: "Cached Input Tokens",
-      description: "Input tokens read from the cache.",
     },
     cache_write_tokens: {
       type: "integer",
       title: "Cache Write Tokens",
-      description: "Input tokens written to the cache.",
     },
     output_tokens: {
       type: "integer",
@@ -57619,8 +57600,6 @@ export const $TriageUsageRead = {
         },
       ],
       title: "Final Answer Output Tokens",
-      description:
-        "Output tokens of the run's last model call, the one that gave the final answer. Null when the per-call record is gone.",
     },
     llm_calls: {
       anyOf: [
@@ -57632,7 +57611,6 @@ export const $TriageUsageRead = {
         },
       ],
       title: "Llm Calls",
-      description: "Model calls of the run still on record.",
     },
     cost_usd: {
       anyOf: [
@@ -57655,7 +57633,6 @@ export const $TriageUsageRead = {
     "output_tokens",
   ],
   title: "TriageUsageRead",
-  description: "Model tokens the latest triage run used.",
 } as const
 
 export const $Trigger = {

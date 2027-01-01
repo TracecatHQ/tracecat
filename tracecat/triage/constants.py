@@ -97,9 +97,14 @@ DISABLED_BUILTIN_TOOLS: Final = (
     "ReportFindings",
     "Edit",
     "MultiEdit",
+    "Monitor",
+    "SendMessage",
+    "TaskStop",
 )
 """Harness built-ins a triage run does not need: they are not data
-transforms. Bash, Read, Grep, Glob and Write stay."""
+transforms. Bash, Read, Grep, Glob and Write stay. Without ``Agent`` and
+``Skill`` the harness also leaves its agent and skill listings out of the
+conversation."""
 
 MAX_QUESTION_CHARS: Final = 150
 """Longest stated purpose of a cited tool call."""

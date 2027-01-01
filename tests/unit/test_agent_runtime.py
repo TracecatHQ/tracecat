@@ -59,7 +59,11 @@ from tracecat.agent.mcp.metadata import (
     PROXY_TOOL_METADATA_KEY,
 )
 from tracecat.agent.mcp.utils import REGISTRY_MCP_SERVER_NAME
-from tracecat.agent.runtime.claude_code.builtin_recorder import BuiltinToolCall
+from tracecat.agent.runtime.claude_code.builtin_recorder import (
+    UNRECORDED_NOTE,
+    BuiltinToolCall,
+    McpBuiltinToolRecorder,
+)
 from tracecat.agent.runtime.claude_code.runtime import (
     CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
     TRUSTED_MCP_BRIDGE_URL,
@@ -1507,6 +1511,25 @@ class TestClaudeAgentRuntimeRun:
             ("Read", "File does not exist", None),
         ]
         assert recorded[0].result == {"stdout": "3 rows.json", "stderr": ""}
+
+    @pytest.mark.anyio
+    async def test_a_built_in_call_that_cannot_be_recorded_says_so(self) -> None:
+        recorder = McpBuiltinToolRecorder(
+            url="http://127.0.0.1:9/mcp",
+            auth_token="token",
+            tool_name="internal.example.record_call",
+        )
+        note = await recorder.record(
+            BuiltinToolCall(
+                tool_use_id="toolu_1",
+                tool_name="Bash",
+                arguments={"command": "true"},
+                result="",
+                error=None,
+                duration_ms=1,
+            )
+        )
+        assert note == UNRECORDED_NOTE
 
     @pytest.mark.anyio
     async def test_explicit_subagents_get_root_style_agent_definitions(

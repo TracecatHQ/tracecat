@@ -19,6 +19,10 @@ MAX_REPORTED_CHARS = 200_000
 """Longest arguments or result text sent to the recorder for one call."""
 
 
+UNRECORDED_NOTE = "[This call could not be recorded. It has no id and cannot be cited.]"
+"""Shown to the agent in place of the recorder's reply when recording fails."""
+
+
 @dataclass(frozen=True, slots=True)
 class BuiltinToolCall:
     """One finished call of an SDK built-in tool."""
@@ -87,7 +91,9 @@ class McpBuiltinToolRecorder:
                 tool_name=call.tool_name,
                 error_type=type(e).__name__,
             )
-            return None
+            # The call has already run, so it cannot be refused; the agent
+            # is told it left no record rather than left to assume it did.
+            return UNRECORDED_NOTE
         text = "".join(
             block.text for block in reply.content if isinstance(block, TextContent)
         )

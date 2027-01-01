@@ -72,7 +72,9 @@ class CaseTriageSettingsUpdate(Schema):
 
 
 class ToolInputRead(Schema):
-    """The one argument of a tool call shown as its query or input."""
+    # No class docstrings on the models nested in a triage read: each is
+    # repeated in the MCP tool's schema, which has a size budget.
+    # The one argument of a tool call shown as its query or input.
 
     path: str
     """Where the value sits in the call's stored arguments, such as ``$.sql``."""
@@ -86,7 +88,7 @@ class ToolInputRead(Schema):
 
 
 class ToolCallRead(Schema):
-    """One tool call of a triage run, without its raw arguments and result."""
+    # One tool call of a triage run, without its raw arguments and result.
 
     id: uuid.UUID
     agent_session_id: uuid.UUID
@@ -137,7 +139,7 @@ class ToolCallDetailRead(ToolCallRead):
 
 
 class ToolCallHighlightRead(Schema):
-    """A row or field of a tool result the agent marked as what mattered."""
+    # A row or field of a tool result the agent marked as what mattered.
 
     path: str
     """Where the value sits in the stored result, such as ``$[0]`` or
@@ -147,7 +149,7 @@ class ToolCallHighlightRead(Schema):
 
 
 class HypothesisToolCallRead(Schema):
-    """A tool call cited for or against a hypothesis, ready to show as a card."""
+    # A tool call cited for or against a hypothesis, ready to show as a card.
 
     tool_call: ToolCallRead
     stance: ToolCallStance
@@ -210,14 +212,14 @@ class HypothesisCreateRead(HypothesisRead):
 
 
 class RecommendedActionRead(Schema):
-    """A next step the agent suggests. Text only; nothing runs it."""
+    # A next step the agent suggests. Text only; nothing runs it.
 
     title: str
     rationale: str
 
 
 class TriageEntityRead(Schema):
-    """A host, user, indicator or similar that the case involves."""
+    # A host, user, indicator or similar that the case involves.
 
     type: EntityType
     value: str
@@ -234,24 +236,22 @@ class TriageEntityRead(Schema):
 
 
 class TriageUsageRead(Schema):
-    """Model tokens the latest triage run used."""
+    # Model tokens the latest triage run used.
 
-    input_tokens: int = Field(
-        description="Input tokens at the input rate, excluding cache reads and writes."
-    )
-    cached_input_tokens: int = Field(description="Input tokens read from the cache.")
-    cache_write_tokens: int = Field(description="Input tokens written to the cache.")
+    # Described here rather than in the schema: the MCP tool that returns
+    # a triage has a size budget for its schema.
+    input_tokens: int
+    """Input tokens at the input rate, excluding cache reads and writes."""
+    cached_input_tokens: int
+    """Input tokens read from the cache."""
+    cache_write_tokens: int
+    """Input tokens written to the cache."""
     output_tokens: int
-    final_answer_output_tokens: int | None = Field(
-        default=None,
-        description=(
-            "Output tokens of the run's last model call, the one that gave the "
-            "final answer. Null when the per-call record is gone."
-        ),
-    )
-    llm_calls: int | None = Field(
-        default=None, description="Model calls of the run still on record."
-    )
+    final_answer_output_tokens: int | None = Field(default=None)
+    """Output tokens of the run's last model call, the one that gave the
+    final answer. Null when the per-call record is gone."""
+    llm_calls: int | None = Field(default=None)
+    """Model calls of the run still on record."""
     cost_usd: Decimal | None = Field(default=None)
 
 
@@ -298,17 +298,13 @@ class CaseTriageRead(Schema):
     error: str | None
     started_at: datetime | None
     completed_at: datetime | None
-    time_to_verdict_seconds: int | None = Field(
-        default=None,
-        description="Seconds from the start of the first run to the first verdict.",
-    )
+    time_to_verdict_seconds: int | None = Field(default=None)
+    """Seconds from the start of the first run to the first verdict."""
     recommended_actions: list[RecommendedActionRead] = Field(default_factory=list)
     """Up to three next steps from the answer the verdict comes from."""
     entities: list[TriageEntityRead] = Field(default_factory=list)
-    usage: TriageUsageRead | None = Field(
-        default=None,
-        description="Tokens of the latest run; null when none were metered.",
-    )
+    usage: TriageUsageRead | None = Field(default=None)
+    """Tokens of the latest run; null when none were metered."""
     hypotheses: list[HypothesisRead] = Field(default_factory=list)
     tool_calls: list[ToolCallRead] = Field(default_factory=list)
     """Every tool call of the latest run, in order, cited or not."""
@@ -361,12 +357,11 @@ class TriageFunnelRead(Schema):
 
 
 class TriageEvalTotals(Schema):
-    """Agent verdict against the analyst's final verdict over one period.
+    """Agent verdict against the analyst's final verdict over one period."""
 
-    Ratios are basis points and null when their denominator is zero. An
-    triage verdict nobody overrode counts as analyst-confirmed only once the
-    case is closed.
-    """
+    # Ratios are basis points and null when their denominator is zero. A
+    # triage verdict nobody overrode counts as analyst-confirmed only once
+    # the case is closed. Kept out of the docstring for the MCP size budget.
 
     triaged: int
     reviewed: int
