@@ -187,6 +187,37 @@ describe("KnowledgeView", () => {
     expect(builtin.queryByText(/^Expired/)).not.toBeInTheDocument()
   })
 
+  it("always shows each filter as a dropdown", async () => {
+    render(<KnowledgeView />)
+
+    const filters = within(
+      screen.getByRole("group", { name: "Knowledge entry filters" })
+    )
+    for (const name of ["Kind", "Signal", "Source", "Status"]) {
+      expect(filters.getByRole("button", { name })).toBeInTheDocument()
+    }
+
+    await userEvent.click(filters.getByRole("button", { name: "Signal" }))
+    await userEvent.click(screen.getByRole("option", { name: "Concerning" }))
+    expect(useKnowledgeEntries).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filters: expect.objectContaining({ signal: "concerning" }),
+      })
+    )
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove signal filter", hidden: true })
+    )
+    expect(
+      filters.getByRole("button", { name: "Signal", hidden: true })
+    ).toBeInTheDocument()
+    expect(useKnowledgeEntries).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filters: expect.objectContaining({ signal: null }),
+      })
+    )
+  })
+
   it("keeps built-in entries read-only in the menu and the drawer", async () => {
     render(<KnowledgeView />)
 

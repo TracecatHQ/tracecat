@@ -18,11 +18,7 @@ import type {
   KnowledgeStatus,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import {
-  CaseAddFilterMenu,
-  type CaseFilterProperty,
-  CaseMultiFilterChip,
-} from "@/components/cases/case-filter-chips"
+import { CaseMultiFilterChip } from "@/components/cases/case-filter-chips"
 import { KnowledgeAttackBadges } from "@/components/cases/knowledge-attack-badges"
 import { KnowledgeEntryDialog } from "@/components/cases/knowledge-entry-dialog"
 import { KnowledgeEntryDrawer } from "@/components/cases/knowledge-entry-drawer"
@@ -248,11 +244,9 @@ export function KnowledgeView() {
       },
     },
   ]
-  const filterProperties: CaseFilterProperty[] = filters.map(
-    ({ noun: _noun, ...filter }) => ({ kind: "multi", ...filter })
-  )
-  const hasFilterChips = filters.some((filter) => filter.value.length > 0)
-  const hasFilters = searchQuery.trim() !== "" || hasFilterChips
+  const hasFilters =
+    searchQuery.trim() !== "" ||
+    filters.some((filter) => filter.value.length > 0)
 
   async function confirmDelete() {
     if (!pendingDelete) {
@@ -393,6 +387,7 @@ export function KnowledgeView() {
         />
       </PageToolbar>
       <PageFilterBar
+        className="flex-nowrap items-start"
         trailing={
           <>
             {hasFilters && <ClearFiltersButton onClick={clearFilters} />}
@@ -408,26 +403,16 @@ export function KnowledgeView() {
       >
         <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <legend className="sr-only">Knowledge entry filters</legend>
-          {filters.map((filter) =>
-            filter.value.length > 0 ? (
-              <CaseMultiFilterChip
-                key={filter.key}
-                label={filter.label}
-                icon={filter.icon}
-                noun={filter.noun}
-                options={filter.options}
-                value={filter.value}
-                onChange={filter.onChange}
-                mode="include"
-                onModeChange={noMode}
-                allowExclude={false}
-              />
-            ) : null
-          )}
-          <CaseAddFilterMenu
-            properties={filterProperties}
-            showLabel={!hasFilterChips}
-          />
+          {filters.map(({ key, ...filter }) => (
+            <CaseMultiFilterChip
+              key={key}
+              {...filter}
+              pinned
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
+            />
+          ))}
         </fieldset>
       </PageFilterBar>
       <div className="flex min-h-0 flex-1 flex-col">{content}</div>
