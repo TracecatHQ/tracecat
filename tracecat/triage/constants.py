@@ -88,23 +88,6 @@ WRITE_VERBS: Final = (
 """A tool whose operation name starts with one of these changes something."""
 CITABLE_BUILTIN_TOOLS: Final = frozenset({"Bash", "Grep"})
 """Harness built-ins that transform data, so their result can be evidence."""
-DISABLED_BUILTIN_TOOLS: Final = (
-    "Agent",
-    "Task",
-    "TaskOutput",
-    "Workflow",
-    "Skill",
-    "ReportFindings",
-    "Edit",
-    "MultiEdit",
-    "Monitor",
-    "SendMessage",
-    "TaskStop",
-)
-"""Harness built-ins a triage run does not need: they are not data
-transforms. Bash, Read, Grep, Glob and Write stay. Without ``Agent`` and
-``Skill`` the harness also leaves its agent and skill listings out of the
-conversation."""
 
 MAX_QUESTION_CHARS: Final = 150
 """Longest stated purpose of a cited tool call."""
@@ -140,5 +123,7 @@ ANSWER_PRIORITIES: Final = (
     CasePriority.HIGH,
     CasePriority.CRITICAL,
 )
-CORRECTION_DISABLED_BUILTIN_TOOLS: Final = ("Bash", "Read", "Grep", "Glob", "Write")
-"""Built-ins also switched off for the turn that corrects a rejected answer."""
+CORRECTION_TOOL_REFUSAL: Final = (
+    "No tool calls in this turn. Reply only with the corrected final answer."
+)
+"""Why every tool call is refused in the turn that corrects a rejected answer."""

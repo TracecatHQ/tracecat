@@ -63,7 +63,7 @@ from tracecat.triage.agent.tools import (
     summarize_tool_call,
 )
 from tracecat.triage.answer import AnswerError, StoredToolCall, validate_answer
-from tracecat.triage.constants import DISABLED_BUILTIN_TOOLS, MAX_MODEL_RESULT_ROWS
+from tracecat.triage.constants import MAX_MODEL_RESULT_ROWS
 from tracecat.triage.enums import (
     HypothesisStatus,
     MitreTactic,
@@ -1328,13 +1328,6 @@ async def test_builtin_tool_calls_share_the_run_sequence(
     # The recorder is for the runtime: the agent is never offered it.
     build = await trusted_server._build_token_scoped_tools(claims)
     assert RECORD_BUILTIN_CALL_TOOL.replace(".", "__") in build.hidden_tool_names
-
-
-def test_triage_runs_keep_the_transform_built_ins_and_drop_the_rest() -> None:
-    assert not {"Bash", "Read", "Grep", "Glob", "Write"} & set(DISABLED_BUILTIN_TOOLS)
-    assert {"Agent", "Task", "Workflow", "Skill", "ReportFindings", "Edit"} <= set(
-        DISABLED_BUILTIN_TOOLS
-    )
 
 
 # === Answers that do not hold up ===

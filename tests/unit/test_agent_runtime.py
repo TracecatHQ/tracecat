@@ -1418,7 +1418,7 @@ class TestClaudeAgentRuntimeRun:
         assert "PostToolUse" not in options.hooks
 
     @pytest.mark.anyio
-    async def test_a_run_can_switch_off_built_ins_and_record_the_rest(
+    async def test_a_run_can_refuse_tool_calls_and_record_built_ins(
         self,
         mock_socket_writer: MagicMock,
         captured_options: list[Any],
@@ -1428,7 +1428,7 @@ class TestClaudeAgentRuntimeRun:
             sample_init_payload,
             config=sample_init_payload.config.model_copy(
                 update={
-                    "disabled_builtin_tools": ["Agent", "Task", "Skill", "Edit"],
+                    "refuse_tool_calls": "Only rewrite the answer.",
                     "builtin_tool_recorder": "internal.example.record_call",
                 }
             ),
@@ -1439,10 +1439,37 @@ class TestClaudeAgentRuntimeRun:
         await runtime.run(payload)
 
         options = captured_options[0]
-        assert {"Agent", "Task", "Skill", "Edit"} <= set(options.disallowed_tools)
-        assert not {"Agent", "Task"} & set(options.allowed_tools)
-        assert not {"Bash", "Read", "Grep"} & set(options.disallowed_tools)
+        # Refusing calls leaves the tool list as it is for any other run.
+        assert not {"Agent", "Task", "Skill", "Bash"} & set(options.disallowed_tools)
         assert {"PostToolUse", "PostToolUseFailure"} <= set(options.hooks)
+        hook_base = {
+            "session_id": "s",
+            "transcript_path": "/tmp/t.jsonl",
+            "cwd": "/tmp",
+            "hook_event_name": "PreToolUse",
+        }
+        refused = await runtime._pre_tool_use_hook(
+            cast(
+                HookInput,
+                {**hook_base, "tool_name": "Bash", "tool_input": {"command": "ls"}},
+            ),
+            "toolu_0",
+            make_hook_context(),
+        )
+        assert get_hook_output(refused) == {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "Only rewrite the answer.",
+        }
+        answer = await runtime._pre_tool_use_hook(
+            cast(
+                HookInput,
+                {**hook_base, "tool_name": "StructuredOutput", "tool_input": {}},
+            ),
+            "toolu_00",
+            make_hook_context(),
+        )
+        assert get_hook_output(answer).get("permissionDecision") != "deny"
 
         recorded: list[BuiltinToolCall] = []
 

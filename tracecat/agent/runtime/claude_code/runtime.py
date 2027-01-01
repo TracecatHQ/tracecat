@@ -161,7 +161,8 @@ ROOT_MESSAGE_DONE_TIMEOUT_SECONDS = 120.0
 # default hook timeout (60 s) would otherwise give up before the deny.
 PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS = ROOT_MESSAGE_DONE_TIMEOUT_SECONDS + 90.0
 BUILTIN_RECORD_HOOK_TIMEOUT_SECONDS = 30.0
-# The final structured reply arrives as a tool call; it is the answer, not work.
+# The final structured reply arrives as a tool call: it is the answer, so it
+# is neither recorded nor refused.
 UNRECORDED_BUILTIN_TOOLS = frozenset({"StructuredOutput"})
 
 
@@ -464,7 +465,7 @@ class ClaudeAgentRuntime:
         # Public for testing - these represent runtime configuration
         self.registry_tools: dict[str, MCPToolDefinition] | None = None
         self._root_only_actions: frozenset[str] = frozenset()
-        self._disabled_builtin_tools: frozenset[str] = frozenset()
+        self._refuse_tool_calls: str | None = None
         self._builtin_tool_recorder: BuiltinToolRecorder | None = None
         self.tool_approvals: dict[str, bool] | None = None
         self._stdio_approval_blocked_tools: set[str] = set()
@@ -1500,6 +1501,15 @@ class ClaudeAgentRuntime:
         tool_name: str = input_data.get("tool_name", "")
         tool_input: dict[str, Any] = input_data.get("tool_input", {})
 
+        if self._refuse_tool_calls and tool_name not in UNRECORDED_BUILTIN_TOOLS:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": self._refuse_tool_calls,
+                }
+            }
+
         action_name = normalize_mcp_tool_name(tool_name)
         if denial_reason := self._subagent_tool_denial(
             input_data, action_name
@@ -1743,7 +1753,7 @@ class ClaudeAgentRuntime:
         self._query_sent_event = asyncio.Event()
         self.registry_tools = payload.allowed_actions
         self._root_only_actions = frozenset(payload.root_only_actions)
-        self._disabled_builtin_tools = frozenset(payload.config.disabled_builtin_tools)
+        self._refuse_tool_calls = payload.config.refuse_tool_calls
         if recorder_tool := payload.config.builtin_tool_recorder:
             self._builtin_tool_recorder = McpBuiltinToolRecorder(
                 socket_path=TRACECAT__AGENT_MCP_SOCKET_PATH,
@@ -1785,7 +1795,6 @@ class ClaudeAgentRuntime:
         # turn, so the root setting also governs explicit subagents.
         if not self._runtime_internet_access_enabled:
             disallowed_tools.extend(INTERNET_TOOLS)
-        disallowed_tools.extend(self._disabled_builtin_tools)
         return list(dict.fromkeys(disallowed_tools))
 
     def _root_allowed_tools(
@@ -1802,7 +1811,7 @@ class ClaudeAgentRuntime:
             stdio_server_names=stdio_server_names,
             stdio_tools_by_server=stdio_tools_by_server,
         )
-        allowed_tools.extend(sorted(AGENT_TOOL_NAMES - self._disabled_builtin_tools))
+        allowed_tools.extend(sorted(AGENT_TOOL_NAMES))
         return allowed_tools
 
     @staticmethod

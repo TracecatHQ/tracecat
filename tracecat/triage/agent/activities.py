@@ -42,8 +42,7 @@ from tracecat.triage.agent.schemas import (
 )
 from tracecat.triage.answer import FINAL_ANSWER_SCHEMA
 from tracecat.triage.constants import (
-    CORRECTION_DISABLED_BUILTIN_TOOLS,
-    DISABLED_BUILTIN_TOOLS,
+    CORRECTION_TOOL_REFUSAL,
 )
 
 
@@ -89,12 +88,9 @@ async def prepare_triage_pass_activity(
                     resource_bindings=narrow_resource_bindings(
                         preset_config.resource_bindings
                     ),
-                    # The correction turn only rewrites the answer, so it
-                    # gets no built-in tools at all.
-                    disabled_builtin_tools=[
-                        *DISABLED_BUILTIN_TOOLS,
-                        *(CORRECTION_DISABLED_BUILTIN_TOOLS if correcting else ()),
-                    ],
+                    # The correction turn only rewrites the answer. Its tools
+                    # stay listed, so the cached prefix still matches.
+                    refuse_tool_calls=CORRECTION_TOOL_REFUSAL if correcting else None,
                     builtin_tool_recorder=RECORD_BUILTIN_CALL_TOOL,
                 )
                 prepared_turn = await session_service.prepare_new_turn(

@@ -152,5 +152,5 @@ class AgentConfigPayload(BaseModel):
     resolved_skills: list[ResolvedSkillRefPayload] | None = Field(default=None)
     builtin_skills: list[str] | None = Field(default=None)
     resource_bindings: list[ResourceBinding] | None = Field(default=None)
-    disabled_builtin_tools: list[str] | None = Field(default=None)
+    refuse_tool_calls: str | None = Field(default=None)
     builtin_tool_recorder: str | None = Field(default=None)
