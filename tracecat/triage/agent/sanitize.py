@@ -19,6 +19,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from urllib.parse import unquote
 
 import orjson
 
@@ -260,7 +261,7 @@ def detect_injection(text: str) -> tuple[InjectionSignal, ...]:
 
     Looks for instruction overrides, role switching, verdict steering, spoofed
     tool calls and tags, in plain text and in its de-obfuscated (leetspeak,
-    spaced letters, shuffled letters) and base64 or hex decoded forms.
+    spaced letters, shuffled letters) and URL, base64 or hex decoded forms.
     """
     scanned = text[:_MAX_SCAN_CHARS]
     found: set[InjectionSignal] = set()
@@ -271,6 +272,8 @@ def detect_injection(text: str) -> tuple[InjectionSignal, ...]:
     found |= plain
     if _pattern_signals(_deobfuscate(folded)) - plain:
         found.add(InjectionSignal.OBFUSCATED_TEXT)
+    if "%" in scanned and _pattern_signals(_fold(unquote(scanned))) - plain:
+        found.add(InjectionSignal.ENCODED_PAYLOAD)
     for candidate in _decoded_candidates(scanned):
         candidate_folded = _fold(candidate)
         if _pattern_signals(candidate_folded) or _pattern_signals(
