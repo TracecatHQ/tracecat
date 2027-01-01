@@ -5,7 +5,7 @@ Probabilities are stored and compared as integer basis points (0-10000).
 
 from typing import Final
 
-from tracecat.cases.enums import CaseVerdict
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseVerdict
 
 BPS_SCALE: Final = 10_000
 
@@ -57,26 +57,49 @@ TOOL_CALL_ID_PREFIX: Final = "c"
 """A call is named ``c1``, ``c2``, ... in its run, by its sequence number."""
 HOUSEKEEPING_TOOLS: Final = frozenset(
     {
+        "internal.triage.get_case_context",
         "internal.triage.describe_telemetry",
-        "internal.triage.list_tool_calls",
         "internal.triage.search_past_cases",
-        "internal.triage.update_case",
+        "internal.triage.record_builtin_call",
     }
 )
 """Triage tools whose calls are stored but cannot be cited as evidence."""
-CASE_ACTION_PREFIX: Final = "core.cases."
-CASE_WRITE_VERBS: Final = (
+WRITE_VERBS: Final = (
     "add_",
+    "append_",
     "assign_",
+    "close_",
     "create_",
     "delete_",
+    "insert_",
     "link_",
+    "patch_",
+    "post_",
+    "put_",
     "remove_",
+    "send_",
+    "set_",
     "unlink_",
     "update_",
     "upload_",
+    "upsert_",
+    "write_",
 )
-"""A case action whose name starts with one of these changes the case."""
+"""A tool whose operation name starts with one of these changes something."""
+CITABLE_BUILTIN_TOOLS: Final = frozenset({"Bash", "Grep"})
+"""Harness built-ins that transform data, so their result can be evidence."""
+DISABLED_BUILTIN_TOOLS: Final = (
+    "Agent",
+    "Task",
+    "TaskOutput",
+    "Workflow",
+    "Skill",
+    "ReportFindings",
+    "Edit",
+    "MultiEdit",
+)
+"""Harness built-ins a triage run does not need: they are not data
+transforms. Bash, Read, Grep, Glob and Write stay."""
 
 MAX_QUESTION_CHARS: Final = 150
 """Longest stated purpose of a cited tool call."""
@@ -87,3 +110,30 @@ MAX_ANSWER_ENTITIES: Final = 12
 MAX_ENTITY_VALUE_CHARS: Final = 255
 PAYLOAD_SOURCE: Final = "payload"
 """Names the case payload as where an entity's value is."""
+
+MAX_MODEL_RESULT_ROWS: Final = 20
+"""Most rows of a tool result shown to the agent; the rest are counted."""
+MAX_MODEL_RESULT_CHARS: Final = 12_000
+"""Longest tool result shown to the agent, about 3,000 tokens."""
+
+TRIAGE_TOOL_PREFIX: Final = "internal.triage."
+"""Namespace of triage's own agent tools."""
+
+MAX_CASE_DESCRIPTION_CHARS: Final = 5_000
+"""Longest case description a run's answer may write."""
+ANSWER_SEVERITIES: Final = (
+    CaseSeverity.INFORMATIONAL,
+    CaseSeverity.LOW,
+    CaseSeverity.MEDIUM,
+    CaseSeverity.HIGH,
+    CaseSeverity.CRITICAL,
+)
+"""Severities a run's answer may set on the case."""
+ANSWER_PRIORITIES: Final = (
+    CasePriority.LOW,
+    CasePriority.MEDIUM,
+    CasePriority.HIGH,
+    CasePriority.CRITICAL,
+)
+CORRECTION_DISABLED_BUILTIN_TOOLS: Final = ("Bash", "Read", "Grep", "Glob", "Write")
+"""Built-ins also switched off for the turn that corrects a rejected answer."""

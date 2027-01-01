@@ -5163,6 +5163,13 @@ export type CaseTriageRead = {
   confidence_bps: Bps | null
   summary: string | null
   auto_closed: boolean
+  reopened?: boolean
+  verdict_supported?: boolean
+  injection_signals?: Array<string>
+  answer_stale?: boolean
+  uncited_citable_calls?: number
+  correction_turns?: number
+  answer_rejected?: boolean
   error: string | null
   started_at: string | null
   completed_at: string | null
@@ -17811,7 +17818,11 @@ export type ToolCallHighlightRead = {
 /**
  * Where a tool the agent called comes from.
  */
-export type ToolCallKind = "registry_action" | "mcp_tool" | "internal"
+export type ToolCallKind =
+  | "registry_action"
+  | "mcp_tool"
+  | "internal"
+  | "builtin"
 
 /**
  * The stored half of a tool call an entity's value sits in.
@@ -17902,7 +17913,13 @@ export type ToolResultBlock = {
 /**
  * The shape of a stored tool result.
  */
-export type ToolResultKind = "table" | "object" | "text" | "scalar" | "empty"
+export type ToolResultKind =
+  | "table"
+  | "object"
+  | "text"
+  | "list"
+  | "scalar"
+  | "empty"
 
 /**
  * Tunnel routing diff for a single tool.

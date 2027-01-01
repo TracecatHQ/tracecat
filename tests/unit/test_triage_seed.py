@@ -308,7 +308,10 @@ def test_brier_score_and_benign_cases_left_unknown() -> None:
             _result("unsure", CaseVerdict.SUSPICIOUS, None), p_malicious_bps=6_000
         ),
         "failed": replace(
-            _result("failed", None, None, TriageStatus.FAILED), p_malicious_bps=5_000
+            _result("failed", None, None, TriageStatus.FAILED),
+            p_malicious_bps=5_000,
+            answer_rejected=True,
+            correction_turns=1,
         ),
     }
 
@@ -324,6 +327,9 @@ def test_brier_score_and_benign_cases_left_unknown() -> None:
     assert "always-escalate baseline accuracy: 40.0%" in text
     assert "false-positive rate: 0.0%" in text
     assert "Brier score: 0.0034" in text
+    # Brier counts answered cases only, so the report says how many those are.
+    assert "invalid answers: 1 (20.0%)  correction turns: 1 (20.0%)" in text
+    assert f"coverage: {report.triaged}/5" in text
     assert "benign cases left unknown: 1/2 (50.0%)" in text
     assert evaluate([], {}).brier_bps is None
 

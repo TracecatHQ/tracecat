@@ -16,16 +16,19 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import orjson
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
-from tracecat.cases.enums import CaseVerdict
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseVerdict
 from tracecat.exceptions import TracecatValidationError
 from tracecat.triage.constants import (
+    ANSWER_PRIORITIES,
+    ANSWER_SEVERITIES,
     BPS_SCALE,
     MAX_ACTION_RATIONALE_CHARS,
     MAX_ACTION_TITLE_CHARS,
     MAX_ANSWER_ENTITIES,
     MAX_ANSWER_HYPOTHESES,
+    MAX_CASE_DESCRIPTION_CHARS,
     MAX_ENTITY_VALUE_CHARS,
     MAX_EXPLANATION_CHARS,
     MAX_HYPOTHESIS_TOOL_CALLS,
@@ -48,6 +51,8 @@ from tracecat.triage.enums import (
     MitreTactic,
     ToolCallPart,
     ToolCallStance,
+    ToolCallStatus,
+    ToolResultKind,
 )
 from tracecat.triage.mitre import parent_technique_id, validate_mitre
 from tracecat.triage.paths import PathError, normalize_path, resolve_path
@@ -63,121 +68,84 @@ _ANSWERED_STATUSES = [
     HypothesisStatus.INCONCLUSIVE.value,
 ]
 
+_STRING = {"type": "string"}
+_STRINGS = {"type": "array", "items": _STRING}
+
 # A JSON Schema is an open-ended document, so it stays an untyped dictionary.
 # Written out flat (no $ref, no length limits) so every provider's structured
 # output mode accepts it; lengths are enforced by cutting, not rejecting.
+# Keys are short and undescribed on purpose: the schema is sent with every
+# model call and the keys are repeated in every answer. The system prompt
+# says what each one means.
 FINAL_ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "verdict": {"type": "string", "enum": ["malicious", "benign"]},
-        "p_malicious": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 100,
-            "description": "Probability from 0 to 100 that the case is malicious.",
-        },
-        "summary": {
+        "p_malicious": {"type": "number", "minimum": 0, "maximum": 100},
+        "summary": _STRING,
+        "description": _STRING,
+        "severity": {
             "type": "string",
-            "description": "Two or three sentences on what you found.",
+            "enum": [severity.value for severity in ANSWER_SEVERITIES],
+        },
+        "priority": {
+            "type": "string",
+            "enum": [priority.value for priority in ANSWER_PRIORITIES],
         },
         "hypotheses": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string"},
+                    "title": _STRING,
                     "kind": {
                         "type": "string",
                         "enum": [kind.value for kind in HypothesisKind],
                     },
                     "status": {"type": "string", "enum": _ANSWERED_STATUSES},
-                    "explanation": {
-                        "type": "string",
-                        "description": "One line: why it has this status.",
-                    },
-                    "mitre_tactic": {
+                    "why": _STRING,
+                    "tactic": {
                         "type": "string",
                         "enum": [tactic.value for tactic in MitreTactic],
-                        "description": "Required when kind is malicious.",
                     },
-                    "mitre_technique": {
-                        "type": "string",
-                        "description": "Parent technique ID such as T1059.",
-                    },
-                    "analyst_hypothesis": {
-                        "type": "integer",
-                        "description": "Number of the analyst hypothesis this "
-                        "answers. Omit for your own hypotheses.",
-                    },
-                    "tool_calls": {
+                    "technique": _STRING,
+                    "analyst": {"type": "integer"},
+                    "calls": {
                         "type": "array",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "tool_call": {
-                                    "type": "string",
-                                    "description": "The id attached to the "
-                                    "call's result, such as c3.",
-                                },
+                                "id": _STRING,
                                 "stance": {
                                     "type": "string",
                                     "enum": [s.value for s in ToolCallStance],
                                 },
-                                "question": {
-                                    "type": "string",
-                                    "description": "One short line: what "
-                                    "the call was run to find out.",
-                                },
-                                "input_path": {
-                                    "type": "string",
-                                    "description": "Path into the call's "
-                                    "arguments of its query or input, such "
-                                    "as sql, query or iocs[0].",
-                                },
-                                "input_label": {
-                                    "type": "string",
-                                    "description": "Short name of that input, "
-                                    "such as SQL, KQL, SPL or IOC.",
-                                },
-                                "result_summary": {
-                                    "type": "string",
-                                    "description": "One or two lines on what "
-                                    "the result showed.",
-                                },
-                                "highlights": {
-                                    "type": "array",
-                                    "items": {"type": "string"},
-                                    "description": "Paths into the call's "
-                                    "result of the rows or fields that "
-                                    "mattered, such as [0] or [2].src_ip.",
-                                },
+                                "q": _STRING,
+                                "input": _STRING,
+                                "label": _STRING,
+                                "result": _STRING,
+                                "rows": _STRINGS,
                             },
-                            "required": ["tool_call", "stance", "result_summary"],
+                            "required": ["id", "stance", "result"],
                             "additionalProperties": False,
                         },
                     },
                 },
-                "required": ["title", "kind", "status", "explanation", "tool_calls"],
+                "required": ["title", "kind", "status", "why", "calls"],
                 "additionalProperties": False,
             },
         },
-        "recommended_actions": {
+        "actions": {
             "type": "array",
-            "description": "Up to 3 next steps for the analyst.",
             "items": {
                 "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "rationale": {"type": "string", "description": "One line."},
-                },
+                "properties": {"title": _STRING, "why": _STRING},
                 "required": ["title"],
                 "additionalProperties": False,
             },
         },
         "entities": {
             "type": "array",
-            "description": "Up to 12 hosts, users, indicators and so on "
-            "involved in the case.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -185,29 +153,14 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
                         "type": "string",
                         "enum": [kind.value for kind in EntityType],
                     },
-                    "value": {
-                        "type": "string",
-                        "description": "The entity exactly as it appears at "
-                        "the source.",
-                    },
+                    "value": _STRING,
                     "role": {
                         "type": "string",
                         "enum": [role.value for role in EntityRole],
                     },
-                    "source": {
-                        "type": "string",
-                        "description": "Where the value appears: payload, "
-                        "or a call's arguments or result, such as "
-                        "c3.arguments or c3.result.",
-                    },
-                    "path": {
-                        "type": "string",
-                        "description": "Path at the source to the field "
-                        "that holds the value, such as device.hostname or "
-                        "[0].src_ip.",
-                    },
+                    "at": _STRING,
                 },
-                "required": ["type", "value", "source", "path"],
+                "required": ["type", "value", "at"],
                 "additionalProperties": False,
             },
         },
@@ -218,29 +171,45 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+    # Each field also accepts its long name, so an answer that spells a key
+    # out is not sent back for it.
+    model_config = ConfigDict(
+        extra="ignore", str_strip_whitespace=True, populate_by_name=True
+    )
 
 
 class _AnswerToolCall(_Model):
-    tool_call: int | str
+    tool_call: int | str = Field(validation_alias=AliasChoices("id", "tool_call"))
     stance: ToolCallStance
-    question: str = Field(default="")
-    input_path: str | None = Field(default=None)
-    input_label: str | None = Field(default=None)
-    result_summary: str = Field(default="")
-    highlights: list[str] = Field(default_factory=list)
+    question: str = Field(default="", validation_alias=AliasChoices("q", "question"))
+    input_path: str | None = Field(
+        default=None, validation_alias=AliasChoices("input", "input_path")
+    )
+    input_label: str | None = Field(
+        default=None, validation_alias=AliasChoices("label", "input_label")
+    )
+    result_summary: str = Field(
+        default="", validation_alias=AliasChoices("result", "result_summary")
+    )
+    highlights: list[str] = Field(
+        default_factory=list, validation_alias=AliasChoices("rows", "highlights")
+    )
 
 
 class _AnswerAction(_Model):
     title: str = Field(min_length=1)
-    rationale: str = Field(default="")
+    rationale: str = Field(
+        default="", validation_alias=AliasChoices("why", "rationale")
+    )
 
 
 class _AnswerEntity(_Model):
     type: EntityType
     value: str = Field(min_length=1)
     role: EntityRole | None = Field(default=None)
-    source: str = Field(min_length=1)
+    at: str = Field(default="")
+    """Source and path in one: ``payload.device.name`` or ``c3.result[0].ip``."""
+    source: str = Field(default="")
     path: str = Field(default="")
 
 
@@ -248,19 +217,35 @@ class _AnswerHypothesis(_Model):
     title: str = Field(min_length=1)
     kind: HypothesisKind
     status: Literal["supported", "refuted", "inconclusive"]
-    explanation: str = Field(default="")
-    mitre_tactic: str | None = Field(default=None)
-    mitre_technique: str | None = Field(default=None)
-    analyst_hypothesis: int | None = Field(default=None)
-    tool_calls: list[_AnswerToolCall] = Field(default_factory=list)
+    explanation: str = Field(
+        default="", validation_alias=AliasChoices("why", "explanation")
+    )
+    mitre_tactic: str | None = Field(
+        default=None, validation_alias=AliasChoices("tactic", "mitre_tactic")
+    )
+    mitre_technique: str | None = Field(
+        default=None, validation_alias=AliasChoices("technique", "mitre_technique")
+    )
+    analyst_hypothesis: int | None = Field(
+        default=None, validation_alias=AliasChoices("analyst", "analyst_hypothesis")
+    )
+    tool_calls: list[_AnswerToolCall] = Field(
+        default_factory=list, validation_alias=AliasChoices("calls", "tool_calls")
+    )
 
 
 class _Answer(_Model):
     verdict: Literal["malicious", "benign"]
     p_malicious: float = Field(ge=0, le=100)
     summary: str = Field(min_length=1)
+    description: str | None = Field(default=None)
+    severity: CaseSeverity | None = Field(default=None)
+    priority: CasePriority | None = Field(default=None)
     hypotheses: list[_AnswerHypothesis] = Field(min_length=1)
-    recommended_actions: list[_AnswerAction] = Field(default_factory=list)
+    recommended_actions: list[_AnswerAction] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("actions", "recommended_actions"),
+    )
     entities: list[_AnswerEntity] = Field(default_factory=list)
 
 
@@ -274,6 +259,11 @@ class StoredToolCall:
     result: object
     citable: bool = True
     """False for housekeeping and leads; see ``tool_calls.is_citable``."""
+    status: ToolCallStatus = ToolCallStatus.COMPLETED
+    result_kind: ToolResultKind = ToolResultKind.OBJECT
+    fetched: bool = True
+    """False for a harness built-in: its result is the agent's own
+    transform of data, not a read of an outside system."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +319,14 @@ class ValidatedAnswer:
     hypotheses: tuple[ValidatedHypothesis, ...]
     recommended_actions: tuple[RecommendedAction, ...] = ()
     entities: tuple[ValidatedEntity, ...] = ()
+    description: str | None = None
+    """Case description the agent proposes; None to leave the case's."""
+    severity: CaseSeverity | None = None
+    priority: CasePriority | None = None
+    verdict_supported: bool = False
+    """A cited call that read an outside system backs the verdict: it
+    supports a supported hypothesis of the verdict's kind, or refutes a
+    refuted hypothesis of the other kind."""
 
 
 class AnswerError(Exception):
@@ -406,6 +404,31 @@ def _valid_highlights(result: object, paths: list[str]) -> tuple[str, ...]:
     return tuple(kept)
 
 
+_STRUCTURED_KINDS = frozenset(
+    {ToolResultKind.TABLE, ToolResultKind.OBJECT, ToolResultKind.LIST}
+)
+
+
+def _entity_pointer(entity: _AnswerEntity) -> tuple[str, str]:
+    """Where an entity says it is, as ``(source, path)``.
+
+    ``at`` holds both: ``payload.device.name``, ``c3.result[0].src_ip``,
+    ``c3.arguments.sql``.
+    """
+    if not entity.at:
+        return entity.source, entity.path
+    at = entity.at.strip()
+    for part in ToolCallPart:
+        head, found, rest = at.partition(f".{part.value}")
+        if found and parse_tool_call_ref(head) is not None:
+            return f"{head}.{part.value}", rest.lstrip(".")
+    if at == PAYLOAD_SOURCE or at.startswith(
+        (f"{PAYLOAD_SOURCE}.", f"{PAYLOAD_SOURCE}[")
+    ):
+        return PAYLOAD_SOURCE, at[len(PAYLOAD_SOURCE) :].lstrip(".")
+    return at, ""
+
+
 def _stored_text(value: object) -> str:
     """A stored value as the text an entity is looked for in."""
     return value if isinstance(value, str) else orjson.dumps(value).decode()
@@ -426,7 +449,8 @@ def _entity(
     Raises:
         ValueError: With why the entity is not where the answer says.
     """
-    call_ref, _, part_name = entity.source.strip().lower().partition(".")
+    pointer_source, pointer_path = _entity_pointer(entity)
+    call_ref, _, part_name = pointer_source.strip().lower().partition(".")
     tool_call_id: uuid.UUID | None = None
     part: ToolCallPart | None = None
     root: object
@@ -439,7 +463,7 @@ def _entity(
         if seq is None or stored is None:
             raise ValueError(
                 f"source must be '{PAYLOAD_SOURCE}' or a call of this run such "
-                f"as c1.arguments or c1.result, not '{_cut(entity.source, 40)}'"
+                f"as c1.arguments or c1.result, not '{_cut(pointer_source, 40)}'"
             )
         if not stored.citable:
             raise ValueError(f"{tool_call_ref(seq)} cannot be cited")
@@ -453,18 +477,19 @@ def _entity(
         tool_call_id = stored.id
         root = stored.arguments if part is ToolCallPart.ARGUMENTS else stored.result
     try:
-        found = resolve_path(root, entity.path or "$")
-        path = normalize_path(entity.path or "$")
+        # No path means the whole source: the payload, arguments or result.
+        found = resolve_path(root, pointer_path) if pointer_path else root
+        path = normalize_path(pointer_path) if pointer_path else "$"
     except PathError:
         raise ValueError(
-            f"nothing is stored at '{_cut(entity.path, 80)}' of {entity.source}"
+            f"nothing is stored at '{_cut(pointer_path, 80)}' of {pointer_source}"
         ) from None
     text = _stored_text(found)
     start = text.lower().find(entity.value.lower())
     if start < 0:
         raise ValueError(
             f"'{_cut(entity.value, 60)}' does not appear at "
-            f"'{_cut(entity.path, 80)}' of {entity.source}"
+            f"'{_cut(pointer_path, 80)}' of {pointer_source}"
         )
     return ValidatedEntity(
         type=entity.type,
@@ -483,7 +508,7 @@ def validate_answer(
     tool_calls: Mapping[int, StoredToolCall],
     analyst_hypotheses: Mapping[int, uuid.UUID],
     payload: Mapping[str, Any] | None = None,
-    drop_unfound_entities: bool = False,
+    lenient: bool = False,
 ) -> ValidatedAnswer:
     """Check a final answer against what the run actually did.
 
@@ -493,14 +518,17 @@ def validate_answer(
         analyst_hypotheses: The analyst hypotheses the run was asked about,
             by the number each was given in the prompt.
         payload: The case payload, for entities that point into it.
-        drop_unfound_entities: Leave out an entity that is not where the
-            answer says instead of rejecting the answer. Set for the
-            correction turn, so a bad entity pointer never costs the verdict.
+        lenient: Leave out an entity that is not where the answer says,
+            and highlights that point at nothing, instead of rejecting the
+            answer. Set for the correction turn, so a bad pointer to a
+            display detail never costs the verdict.
 
     Raises:
         AnswerError: The answer is not an object of the right shape, its
             verdict contradicts its probability, it cites a call the run
-            did not make, names an argument a call does not have, gives a
+            did not make or that failed, names an argument a call does not
+            have, cites no call although the run made citable ones, marks
+            a hypothesis against its verdict as supported, gives a
             malicious hypothesis no MITRE tactic, points an entity at a
             place it is not, or leaves an analyst hypothesis unanswered.
     """
@@ -521,12 +549,20 @@ def validate_answer(
         problems.append("verdict is malicious but p_malicious is below 50")
     if not malicious and answer.p_malicious > 50:
         problems.append("verdict is benign but p_malicious is above 50")
-    if len(answer.hypotheses) > MAX_ANSWER_HYPOTHESES:
-        problems.append(f"at most {MAX_ANSWER_HYPOTHESES} hypotheses are allowed")
+    # Answers to analyst hypotheses do not count against the cap: an analyst
+    # may add more than the cap, and each still needs its answer.
+    own = sum(1 for h in answer.hypotheses if h.analyst_hypothesis is None)
+    if own > MAX_ANSWER_HYPOTHESES:
+        problems.append(
+            f"at most {MAX_ANSWER_HYPOTHESES} hypotheses of your own are allowed"
+        )
+    max_hypotheses = MAX_ANSWER_HYPOTHESES + len(analyst_hypotheses)
 
     hypotheses: list[ValidatedHypothesis] = []
     answered: set[int] = set()
-    for index, hypothesis in enumerate(answer.hypotheses[:MAX_ANSWER_HYPOTHESES]):
+    any_cited = False
+    verdict_supported = False
+    for index, hypothesis in enumerate(answer.hypotheses[:max_hypotheses]):
         where = f"hypotheses.{index}"
         analyst_id: uuid.UUID | None = None
         if (ref := hypothesis.analyst_hypothesis) is not None:
@@ -565,7 +601,26 @@ def validate_answer(
                     "case's own data"
                 )
                 continue
+            if stored.status is not ToolCallStatus.COMPLETED:
+                problems.append(
+                    f"{at}.tool_call: {tool_call_ref(seq)} failed or did not "
+                    "finish, so it shows nothing and cannot be cited"
+                )
+                continue
             if seq in cited:
+                continue
+            highlights = _valid_highlights(stored.result, citation.highlights)
+            if (
+                citation.highlights
+                and not highlights
+                and not lenient
+                and stored.result_kind in _STRUCTURED_KINDS
+            ):
+                problems.append(
+                    f"{at}.rows: none of these paths exists in the result of "
+                    f"{tool_call_ref(seq)}; give paths such as [0] or "
+                    "[0].field, or leave rows out"
+                )
                 continue
             input_path: str | None = None
             if citation.input_path:
@@ -588,8 +643,23 @@ def validate_answer(
                 input_path=input_path,
                 input_label=_cut(label, MAX_INPUT_LABEL_CHARS) if label else None,
                 result_summary=_cut(citation.result_summary, MAX_RESULT_SUMMARY_CHARS),
-                highlights=_valid_highlights(stored.result, citation.highlights),
+                highlights=highlights,
             )
+            any_cited = True
+            backs_verdict = (hypothesis.kind is HypothesisKind.MALICIOUS) == malicious
+            if stored.fetched and (
+                (
+                    backs_verdict
+                    and hypothesis.status == HypothesisStatus.SUPPORTED.value
+                    and citation.stance is ToolCallStance.SUPPORTS
+                )
+                or (
+                    not backs_verdict
+                    and hypothesis.status == HypothesisStatus.REFUTED.value
+                    and citation.stance is ToolCallStance.REFUTES
+                )
+            ):
+                verdict_supported = True
         # An analyst's hypothesis keeps the mapping the analyst gave it.
         tactic_required = (
             hypothesis.kind is HypothesisKind.MALICIOUS
@@ -617,6 +687,29 @@ def validate_answer(
                 tool_calls=tuple(cited.values()),
             )
         )
+    supported_kinds = {
+        hypothesis.kind
+        for hypothesis in hypotheses
+        if hypothesis.status is HypothesisStatus.SUPPORTED
+    }
+    if not malicious and HypothesisKind.MALICIOUS in supported_kinds:
+        problems.append(
+            "verdict is benign but a malicious hypothesis is marked supported"
+        )
+    if malicious and supported_kinds == {HypothesisKind.BENIGN}:
+        problems.append(
+            "verdict is malicious but only benign hypotheses are marked supported"
+        )
+    citable_calls = any(
+        call.citable and call.status is ToolCallStatus.COMPLETED
+        for call in tool_calls.values()
+    )
+    # A run that could read nothing citable may still answer from the case
+    # alone; it is stored with no evidence and never closes a case.
+    if citable_calls and not any_cited and not problems:
+        problems.append(
+            "the answer cites no tool call; cite the calls that decided the hypotheses"
+        )
     if missing := sorted(set(analyst_hypotheses) - answered):
         problems.append(
             "every analyst hypothesis needs one answer; missing: "
@@ -633,7 +726,7 @@ def validate_answer(
         try:
             found = _entity(entity, payload=payload or {}, tool_calls=tool_calls)
         except ValueError as e:
-            if not drop_unfound_entities:
+            if not lenient:
                 problems.append(f"entities.{index}: {e}")
             continue
         entities.setdefault((found.type, found.value.lower()), found)
@@ -655,4 +748,12 @@ def validate_answer(
             for action in answer.recommended_actions
         ),
         entities=tuple(entities.values()),
+        description=(
+            _cut(answer.description, MAX_CASE_DESCRIPTION_CHARS)
+            if answer.description
+            else None
+        ),
+        severity=answer.severity if answer.severity in ANSWER_SEVERITIES else None,
+        priority=answer.priority if answer.priority in ANSWER_PRIORITIES else None,
+        verdict_supported=verdict_supported,
     )

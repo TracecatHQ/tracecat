@@ -17675,6 +17675,43 @@ export const $CaseTriageRead = {
       type: "boolean",
       title: "Auto Closed",
     },
+    reopened: {
+      type: "boolean",
+      title: "Reopened",
+      default: false,
+    },
+    verdict_supported: {
+      type: "boolean",
+      title: "Verdict Supported",
+      default: false,
+    },
+    injection_signals: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Injection Signals",
+    },
+    answer_stale: {
+      type: "boolean",
+      title: "Answer Stale",
+      default: false,
+    },
+    uncited_citable_calls: {
+      type: "integer",
+      title: "Uncited Citable Calls",
+      default: 0,
+    },
+    correction_turns: {
+      type: "integer",
+      title: "Correction Turns",
+      default: 0,
+    },
+    answer_rejected: {
+      type: "boolean",
+      title: "Answer Rejected",
+      default: false,
+    },
     error: {
       anyOf: [
         {
@@ -56015,7 +56052,7 @@ export const $ToolCallHighlightRead = {
 
 export const $ToolCallKind = {
   type: "string",
-  enum: ["registry_action", "mcp_tool", "internal"],
+  enum: ["registry_action", "mcp_tool", "internal", "builtin"],
   title: "ToolCallKind",
   description: "Where a tool the agent called comes from.",
 } as const
@@ -56332,7 +56369,7 @@ export const $ToolResultBlock = {
 
 export const $ToolResultKind = {
   type: "string",
-  enum: ["table", "object", "text", "scalar", "empty"],
+  enum: ["table", "object", "text", "list", "scalar", "empty"],
   title: "ToolResultKind",
   description: "The shape of a stored tool result.",
 } as const

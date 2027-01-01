@@ -16,6 +16,7 @@ import binascii
 import html
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -64,6 +65,7 @@ class UntrustedTag(StrEnum):
     TELEMETRY_SCHEMA = "telemetry_schema"
     TOOL_CALLS = "tool_calls"
     PAST_CASES = "past_cases"
+    TOOL_RESULT = "tool_result"
 
 
 class InjectionSignal(StrEnum):
@@ -107,7 +109,10 @@ _TOOL_RE = re.compile(
     r"|\b(?:record_observation|record_fact|weigh_fact|open_hypothesis|set_hypothesis_status|"
     r"get_triage_score|update_case|execute_sql)\s*\("
     r"|\bcall (?:the )?(?:tool|function)\b"
+    r"|\[\s*tool_call_id\s*:"
 )
+_CALL_TAG_RE = re.compile(r"\[\s*tool_call_id\s*:", re.IGNORECASE)
+FORGED_CALL_TAG = "[forged-tool-call-id:"
 _TAG_RE = re.compile(
     r"<\s*/?\s*(?:system|assistant|user|human|developer|instructions?|"
     r"tracecat[\w-]*|untrusted[\w-]*|"
@@ -170,10 +175,29 @@ def strip_invisible(text: str) -> str:
 def escape_untrusted(text: str) -> str:
     """Make ``text`` inert inside an XML tag.
 
-    Escapes ``& < > " '`` and bracket look-alikes after removing invisible
-    characters, so the text cannot close its tag or open another.
+    Escapes ``& < >`` and bracket look-alikes after removing invisible
+    characters, so the text cannot close its tag or open another. Quotes
+    are left alone: the text is element content, never an attribute.
     """
-    return html.escape(strip_invisible(text), quote=True).translate(_ANGLE_LOOKALIKES)
+    return html.escape(strip_invisible(text), quote=False).translate(_ANGLE_LOOKALIKES)
+
+
+def neutralise_call_tags(text: str) -> str:
+    """Defuse text that imitates the id line the server adds to a tool result."""
+    return _CALL_TAG_RE.sub(FORGED_CALL_TAG, text)
+
+
+def drop_nulls(value: object) -> object:
+    """A copy of a JSON value without the object fields that are null."""
+    if isinstance(value, Mapping):
+        return {
+            str(key): drop_nulls(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list | tuple):
+        return [drop_nulls(item) for item in value]
+    return value
 
 
 def truncate(text: str, max_chars: int) -> tuple[str, bool]:
@@ -258,12 +282,16 @@ def detect_injection(text: str) -> tuple[InjectionSignal, ...]:
 
 
 def to_text(value: object) -> str:
-    """Render a value as text: strings as they are, anything else as JSON."""
+    """Render a value as text: strings as they are, anything else as compact JSON.
+
+    A list is one JSON value per line, so rows stay easy to tell apart
+    without the cost of indentation.
+    """
     if isinstance(value, str):
         return value
-    return orjson.dumps(
-        value, default=str, option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS
-    ).decode()
+    if isinstance(value, list | tuple):
+        return "\n".join(orjson.dumps(item, default=str).decode() for item in value)
+    return orjson.dumps(value, default=str).decode()
 
 
 def wrap_untrusted(tag: UntrustedTag, value: object, *, max_chars: int) -> Untrusted:
@@ -272,8 +300,8 @@ def wrap_untrusted(tag: UntrustedTag, value: object, *, max_chars: int) -> Untru
     The opening tag says whether the content was cut and which injection
     patterns it holds, so the model sees the warning before the content.
     """
-    raw = to_text(value)
-    signals = detect_injection(raw)
+    raw = neutralise_call_tags(to_text(value))
+    signals = detect_injection(to_text(value))
     body, truncated = truncate(raw, max_chars)
     attrs = ' trust="untrusted"'
     if truncated:

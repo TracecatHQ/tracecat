@@ -533,7 +533,7 @@
 <ResponseField name="get_case_triage" type="tool">
   Get a case's triage: status, verdict, probability, summary, hypotheses and the tool calls of the run behind them. Requires `case:read`.
 
-  Null when the case was never queued for triage. Each hypothesis cites the tool calls that support or refute it, with the stored query or input and the highlighted result values. `tool_calls` lists every call of the run in order; get_case_triage_tool_call returns one call's raw arguments and result.
+  Null when the case was never queued for triage. Each hypothesis cites the tool calls that support or refute it, with the stored query or input and the highlighted result values. `tool_calls` lists every call of the run in order; get_case_triage_tool_call returns one call's raw arguments and result. `verdict_supported` and `injection_signals` say whether the answer rests on a call to an outside system and whether anything tried to steer the run; `answer_stale` is true when the latest run failed and the answer shown is an earlier one.
 </ResponseField>
 
 <ResponseField name="get_case_triage_tool_call" type="tool">
@@ -543,7 +543,7 @@
 <ResponseField name="add_case_hypothesis" type="tool">
   Add an analyst hypothesis to a case and queue a triage run that must answer it. Requires `case:update`.
 
-  The next run gets the hypothesis as context and its final answer marks it supported, refuted or inconclusive with the tool calls behind that; read it back with get_case_triage. `triage_queued` is false when the workspace has no triage agent.
+  The next run gets the hypothesis as context and its final answer marks it supported, refuted or inconclusive with the tool calls behind that; read it back with get_case_triage. `triage_queued` is false when the workspace has no triage agent or you lack `agent:execute`; the hypothesis is saved either way and answered by the case's next run.
 </ResponseField>
 
 <ResponseField name="get_case_triage_settings" type="tool">

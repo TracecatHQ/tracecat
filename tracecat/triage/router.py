@@ -209,7 +209,11 @@ async def create_case_hypothesis(
     case_id: uuid.UUID,
     params: HypothesisCreate,
 ) -> HypothesisCreateRead:
-    """Add an analyst's hypothesis to a case and queue a triage run that answers it."""
+    """Add an analyst's hypothesis to a case and queue a triage run that answers it.
+
+    The run is queued only for a caller with `agent:execute`; without it the
+    hypothesis is saved and answered by the case's next run.
+    """
     try:
         return await CaseTriageService(session, role=role).create_hypothesis(
             case_id, params, created_by=role.user_id

@@ -4616,12 +4616,39 @@ class CaseTriage(WorkspaceModel):
     )
     """``[{"title": ..., "rationale": ...}]``: next steps the agent suggests.
     Text only; nothing runs them."""
+    injection_signals: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Prompt-injection patterns seen in the case context or a tool result
+    of the run the answer comes from; empty when none fired."""
     entities: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     """``[{"type", "value", "role", "source", "tool_call_id", "part", "path"}]``:
     the hosts, users, indicators and so on involved, each with where the
     value was read from."""
+    verdict_supported: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """Whether a cited call that read an outside system backs the verdict."""
+    case_writes: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    """What triage last wrote to the case's description, severity and
+    priority, so a later run replaces its own text but never a person's."""
+    reopened: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """A later run found the case malicious after triage had closed it as
+    benign, and it was opened again."""
+    correction_turns: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    """Times the latest run was sent back to correct its final answer."""
+    answer_rejected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    """The latest run failed because its final answer was missing or invalid."""
     auto_closed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
@@ -4685,6 +4712,11 @@ class CaseTriageToolCall(WorkspaceModel):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     result: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     """The capped result: any JSON value, or a string for text."""
+    result_columns: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Column names of a table result in the order the tool returned them;
+    a stored JSON object does not keep its key order."""
     result_kind: Mapped[str] = mapped_column(String(32), nullable=False)
     result_truncated: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
@@ -4698,6 +4730,10 @@ class CaseTriageToolCall(WorkspaceModel):
     completed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+    injection_signals: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Prompt-injection patterns seen in the call's result."""
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 

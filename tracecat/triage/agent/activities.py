@@ -24,6 +24,7 @@ from tracecat.exceptions import (
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.triage.agent.capture import RECORD_BUILTIN_CALL_TOOL
 from tracecat.triage.agent.prompt import build_system_prompt
 from tracecat.triage.agent.runner import (
     TriageRunError,
@@ -40,6 +41,10 @@ from tracecat.triage.agent.schemas import (
     PrepareTriagePassResult,
 )
 from tracecat.triage.answer import FINAL_ANSWER_SCHEMA
+from tracecat.triage.constants import (
+    CORRECTION_DISABLED_BUILTIN_TOOLS,
+    DISABLED_BUILTIN_TOOLS,
+)
 
 
 @activity.defn
@@ -74,6 +79,7 @@ async def prepare_triage_pass_activity(
                 preset_id=triage_pass.preset_id,
                 preset_version_id=triage_pass.preset_version_id,
             ) as preset_config:
+                correcting = input.problems is not None
                 config = replace(
                     preset_config,
                     instructions=build_system_prompt(preset_config.instructions),
@@ -83,6 +89,13 @@ async def prepare_triage_pass_activity(
                     resource_bindings=narrow_resource_bindings(
                         preset_config.resource_bindings
                     ),
+                    # The correction turn only rewrites the answer, so it
+                    # gets no built-in tools at all.
+                    disabled_builtin_tools=[
+                        *DISABLED_BUILTIN_TOOLS,
+                        *(CORRECTION_DISABLED_BUILTIN_TOOLS if correcting else ()),
+                    ],
+                    builtin_tool_recorder=RECORD_BUILTIN_CALL_TOOL,
                 )
                 prepared_turn = await session_service.prepare_new_turn(
                     triage_pass.session_id, triage_pass.prompt, config=config

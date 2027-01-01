@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,25 +30,39 @@ from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.contexts import ctx_role
 from tracecat.db.models import CaseTriage, CaseTriageToolCall
 from tracecat.logger import logger
+from tracecat.sanitization import redact_sensitive_text
 from tracecat.service import BaseWorkspaceService
+from tracecat.triage.agent.sanitize import (
+    UntrustedTag,
+    detect_injection,
+    drop_nulls,
+    neutralise_call_tags,
+    to_text,
+    wrap_untrusted,
+)
 from tracecat.triage.constants import (
+    MAX_MODEL_RESULT_CHARS,
+    MAX_MODEL_RESULT_ROWS,
     MAX_TOOL_CALLS_PER_RUN,
     MAX_TOOL_ERROR_CHARS,
     MAX_TOOL_NAME_CHARS,
+    TRIAGE_TOOL_PREFIX,
 )
 from tracecat.triage.enums import ToolCallStatus, ToolResultKind, TriageStatus
 from tracecat.triage.tool_calls import (
     cap_arguments,
     cap_result,
     is_citable,
+    parse_tool_output,
+    result_columns,
     tool_call_ref,
 )
 
-TRIAGE_TOOL_PREFIX = "internal.triage."
-LIST_TOOL_CALLS_TOOL = f"{TRIAGE_TOOL_PREFIX}list_tool_calls"
+RECORD_BUILTIN_CALL_TOOL = f"{TRIAGE_TOOL_PREFIX}record_builtin_call"
 
-UNRECORDED_TOOLS: frozenset[str] = frozenset({LIST_TOOL_CALLS_TOOL})
-"""Tools that only read the record back, so are not part of it."""
+UNRECORDED_TOOLS: frozenset[str] = frozenset({RECORD_BUILTIN_CALL_TOOL})
+"""Tools that write the record themselves, so are not calls in it."""
+MAX_TAG_FIELDS = 12
 
 _UNSET: Any = object()
 
@@ -62,12 +76,71 @@ class ToolCallCapture:
     """
 
     result: Any = _UNSET
+    show: bool = False
+    """Show the agent the stored result, rendered like any other tool's,
+    instead of the text the tool returned."""
 
 
 @dataclass(frozen=True, slots=True)
 class StartedToolCall:
     id: uuid.UUID
     seq: int
+
+
+class ToolCallLimitError(Exception):
+    """The run has made as many tool calls as one run may."""
+
+
+def is_triage_tool(tool_name: str) -> bool:
+    """Whether the tool is one of triage's own."""
+    return tool_name.startswith(TRIAGE_TOOL_PREFIX)
+
+
+def _redact(value: object) -> object:
+    if isinstance(value, str):
+        return redact_sensitive_text(value, keep_url_parameters=True)
+    if isinstance(value, Mapping):
+        return {str(key): _redact(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_redact(item) for item in value]
+    return value
+
+
+def redact_stored(value: object) -> object:
+    """A copy of a value to store, with recognisable credentials masked.
+
+    Bearer tokens, authorization and cookie headers, JWTs, PEM blocks, URL
+    credentials and ``password=``-style pairs are replaced. Data that
+    merely looks sensitive, such as an email address or a URL's query, is
+    evidence and is kept.
+    """
+    return _redact(value)
+
+
+def redact_arguments(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Tool arguments with recognisable credentials masked."""
+    return {str(key): _redact(item) for key, item in arguments.items()}
+
+
+def render_result(value: object) -> str:
+    """A tool result as the agent is shown it: compact, untrusted, and cut.
+
+    A list shows its first rows and says how many there are, so a cut is
+    never silent. Row order is kept, so a row's index here is its index in
+    the stored result.
+    """
+    note = ""
+    shown = value
+    if isinstance(value, list) and len(value) > MAX_MODEL_RESULT_ROWS:
+        shown = value[:MAX_MODEL_RESULT_ROWS]
+        note = (
+            f"Rows 1-{len(shown)} of {len(value)} shown. Narrow the query to "
+            "see the others.\n"
+        )
+    rendered = wrap_untrusted(
+        UntrustedTag.TOOL_RESULT, shown, max_chars=MAX_MODEL_RESULT_CHARS
+    )
+    return f"{note}{rendered.xml}"
 
 
 def tool_call_tag(seq: int, tool_name: str) -> str:
@@ -80,15 +153,36 @@ def tool_call_tag(seq: int, tool_name: str) -> str:
     return f"[tool_call_id: {tool_call_ref(seq)}{note}]"
 
 
+def builtin_call_tag(seq: int, tool_name: str, result: object) -> str:
+    """The id line for a built-in tool's call, naming its result's fields.
+
+    The agent reads a built-in's output as plain text, so the line says
+    which fields the stored result has for a highlight to point at.
+    """
+    if not is_citable(tool_name):
+        return tool_call_tag(seq, tool_name)
+    fields = ""
+    if isinstance(result, Mapping) and result:
+        names = ", ".join(str(key) for key in list(result)[:MAX_TAG_FIELDS])
+        fields = f"; result fields: {names}"
+    return f"[tool_call_id: {tool_call_ref(seq)}{fields}]"
+
+
 ctx_tool_call_capture: ContextVar[ToolCallCapture | None] = ContextVar(
     "ctx_tool_call_capture", default=None
 )
 
 
-def store_result(result: object) -> None:
-    """Store ``result`` for the tool call in flight instead of its returned text."""
+def store_result(result: object, *, show: bool = False) -> None:
+    """Store ``result`` for the tool call in flight instead of its returned text.
+
+    Args:
+        result: What to store.
+        show: Also show the agent this result in place of the returned text.
+    """
     if (capture := ctx_tool_call_capture.get()) is not None:
         capture.result = result
+        capture.show = show
 
 
 def is_triage_session(claims: MCPTokenClaims) -> bool:
@@ -108,7 +202,11 @@ class _ToolCallRecorder(BaseWorkspaceService):
     async def start(
         self, session_id: uuid.UUID, tool_name: str, arguments: Mapping[str, Any]
     ) -> StartedToolCall | None:
-        """Store a starting call. None when the session has no run in flight."""
+        """Store a starting call. None when the session has no run in flight.
+
+        Raises:
+            ToolCallLimitError: The run has made its limit of calls.
+        """
         # The row lock orders concurrent calls of one run.
         case_id = await self.session.scalar(
             sa.select(CaseTriage.case_id)
@@ -128,8 +226,8 @@ class _ToolCallRecorder(BaseWorkspaceService):
         )
         seq = (last or 0) + 1
         if seq > MAX_TOOL_CALLS_PER_RUN:
-            return None
-        capped = cap_arguments(arguments)
+            raise ToolCallLimitError
+        capped = cap_arguments(redact_arguments(arguments))
         call = CaseTriageToolCall(
             workspace_id=self.workspace_id,
             case_id=case_id,
@@ -153,18 +251,23 @@ class _ToolCallRecorder(BaseWorkspaceService):
         output: object,
         error: str | None,
         duration_ms: int,
+        signals: Sequence[str] = (),
     ) -> None:
         values: dict[str, Any] = {
+            "injection_signals": list(signals),
             "status": ToolCallStatus.COMPLETED.value,
             "completed_at": datetime.now(UTC),
             "duration_ms": duration_ms,
         }
         if error is not None:
             values["status"] = ToolCallStatus.FAILED.value
-            values["error"] = error[:MAX_TOOL_ERROR_CHARS]
+            values["error"] = redact_sensitive_text(error, keep_url_parameters=True)[
+                :MAX_TOOL_ERROR_CHARS
+            ]
         else:
             capped = cap_result(output)
             values["result"] = capped.value
+            values["result_columns"] = result_columns(capped.kind, capped.value)
             values["result_kind"] = capped.kind.value
             values["result_truncated"] = capped.truncated
             values["result_size"] = capped.size
@@ -182,6 +285,13 @@ class _ToolCallRecorder(BaseWorkspaceService):
 async def _start(
     tool_name: str, arguments: Mapping[str, Any], claims: MCPTokenClaims
 ) -> StartedToolCall | None:
+    """Store a starting call. None when the session has no run in flight.
+
+    Raises:
+        ToolError: The run is at its call limit, or the call could not be
+            stored. Either way the tool must not run: a triage run never
+            makes a call that is not on record.
+    """
     try:
         role = build_tracecat_mcp_role(
             workspace_id=claims.workspace_id,
@@ -191,6 +301,11 @@ async def _start(
         ctx_role.set(role)
         async with _ToolCallRecorder.with_session(role=role) as recorder:
             return await recorder.start(claims.session_id, tool_name, arguments)
+    except ToolCallLimitError:
+        raise ToolError(
+            f"This run has made its limit of {MAX_TOOL_CALLS_PER_RUN} tool "
+            "calls. Give your final answer now."
+        ) from None
     except Exception as e:
         logger.warning(
             "Failed to record triage tool call",
@@ -198,7 +313,9 @@ async def _start(
             session_id=str(claims.session_id),
             error_type=type(e).__name__,
         )
-        return None
+        raise ToolError(
+            "The tool call could not be recorded, so it was not run. Try again."
+        ) from None
 
 
 async def _finish(
@@ -208,6 +325,7 @@ async def _finish(
     output: object,
     error: str | None,
     duration_ms: int,
+    signals: Sequence[str] = (),
 ) -> None:
     try:
         role = build_tracecat_mcp_role(
@@ -217,7 +335,11 @@ async def _finish(
         )
         async with _ToolCallRecorder.with_session(role=role) as recorder:
             await recorder.finish(
-                call_id, output=output, error=error, duration_ms=duration_ms
+                call_id,
+                output=output,
+                error=error,
+                duration_ms=duration_ms,
+                signals=signals,
             )
     except Exception as e:
         logger.warning(
@@ -258,25 +380,73 @@ async def record_tool_call(
     token = ctx_tool_call_capture.set(capture)
     started = time.monotonic()
     error: str | None = None
-    output: object = None
+    stored: object = None
     try:
         output = await call()
-        return f"{output}\n\n{tag}"
+        # The agent is shown the same value that is stored, so a path it
+        # gives into a result resolves in the record.
+        if capture.result is not _UNSET:
+            stored = redact_stored(drop_nulls(capture.result))
+            shown = render_result(stored) if capture.show else output
+        else:
+            stored = redact_stored(drop_nulls(parse_tool_output(output)))
+            # Triage's own tools wrap the untrusted parts of their output.
+            shown = output if is_triage_tool(tool_name) else render_result(stored)
+        return f"{neutralise_call_tags(shown)}\n\n{tag}"
     except ToolError as e:
         error = str(e) or "Tool call failed"
-        raise ToolError(f"{error}\n\n{tag}") from e
+        raise ToolError(f"{neutralise_call_tags(error)}\n\n{tag}") from e
     except BaseException:
         # Cancelled or crashed: never store that as a completed, empty call.
         error = "Tool call did not finish"
         raise
     finally:
         ctx_tool_call_capture.reset(token)
-        if capture.result is not _UNSET:
-            output = capture.result
         await _finish(
             started_call.id,
             claims,
-            output=output,
+            output=stored,
             error=error,
             duration_ms=int((time.monotonic() - started) * 1000),
+            signals=[
+                signal.value
+                for signal in detect_injection(to_text(error or stored or ""))
+            ],
         )
+
+
+async def record_builtin_call(
+    claims: MCPTokenClaims,
+    *,
+    tool_name: str,
+    arguments: Mapping[str, Any],
+    result: object,
+    error: str | None,
+    duration_ms: int | None,
+) -> str:
+    """Store a finished call of a harness built-in tool and return its id line.
+
+    Built-ins run in the agent's sandbox, so the runtime reports each one
+    here once it has finished. It takes the next number of the run's one
+    sequence under the same lock as every other call: ids stay unique and
+    ordered however the two kinds interleave. A built-in is numbered when
+    it finishes, any other call when it starts.
+
+    Raises:
+        ToolError: The run is at its call limit or the call was not stored.
+    """
+    started = await _start(tool_name, arguments, claims)
+    if started is None:
+        raise ToolError("This session has no case triage run in flight")
+    stored = redact_stored(drop_nulls(parse_tool_output(result)))
+    await _finish(
+        started.id,
+        claims,
+        output=stored,
+        error=error,
+        duration_ms=duration_ms or 0,
+        signals=[
+            signal.value for signal in detect_injection(to_text(error or stored or ""))
+        ],
+    )
+    return builtin_call_tag(started.seq, tool_name, stored)

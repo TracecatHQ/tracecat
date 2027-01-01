@@ -274,6 +274,27 @@ class CaseTriageRead(Schema):
     """Probability the triage verdict is right."""
     summary: str | None
     auto_closed: bool
+    reopened: bool = Field(default=False)
+    """Triage had closed the case as benign, a later run found it malicious,
+    and the case was opened again."""
+    verdict_supported: bool = Field(default=False)
+    """Whether a cited call that read an outside system backs the verdict: it
+    supports a supported hypothesis of the verdict's kind, or refutes a
+    refuted hypothesis of the other kind. An answer without one never
+    auto-closes a case."""
+    injection_signals: list[str] = Field(default_factory=list)
+    """Prompt-injection patterns found in the case context or a tool result
+    of the run the answer comes from. Any signal stops auto-close."""
+    answer_stale: bool = Field(default=False)
+    """The latest run failed, so the verdict and hypotheses shown are those
+    of an earlier run."""
+    uncited_citable_calls: int = Field(default=0)
+    """Completed calls of the answer's run that could have been cited as
+    evidence and were not."""
+    correction_turns: int = Field(default=0)
+    """Times the latest run was sent back to correct its final answer: 0 or 1."""
+    answer_rejected: bool = Field(default=False)
+    """The latest run failed because its final answer was missing or invalid."""
     error: str | None
     started_at: datetime | None
     completed_at: datetime | None
