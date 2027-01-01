@@ -9051,6 +9051,7 @@ export const caseTriageGetCaseTriageEvalMetrics = (
  * @param data.severity
  * @param data.triageStatus
  * @param data.autoClosed
+ * @param data.needsReview Saved triage verdict is suspicious or unknown.
  * @returns TriageEvalPage Successful Response
  * @throws ApiError
  */
@@ -9075,6 +9076,7 @@ export const caseTriageListCaseTriageEvals = (
       severity: data.severity,
       triage_status: data.triageStatus,
       auto_closed: data.autoClosed,
+      needs_review: data.needsReview,
     },
     errors: {
       422: "Validation Error",

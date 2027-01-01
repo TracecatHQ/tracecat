@@ -10142,14 +10142,13 @@ async def get_case_triage(
         Field(description="Case UUID (`id` from search_cases), not the short ID."),
     ],
 ) -> CaseTriageRead | None:
-    """Get a case's triage: status, verdict, probability, summary, hypotheses
-    and the tool calls of the run behind them. Requires `case:read`.
+    """Get a case's triage: status, verdict, `needs_review`, probability,
+    summary, hypotheses and the run's tool calls. Requires `case:read`.
 
     Null when the case was never queued. Each hypothesis cites the calls
     that support or refute it, with the stored query or input. `tool_calls`
     lists every call in order; get_case_triage_tool_call returns one call's
-    raw arguments and result. `answer_stale` is true when the latest run
-    failed and an earlier answer is shown.
+    raw arguments and result.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10236,8 +10235,8 @@ async def get_case_triage_settings(
 ) -> CaseTriageSettingsRead:
     """Get the workspace's case triage settings: the triage agent preset,
     whether a case needs a payload, whether a payload change re-runs triage,
-    the auto-close rules and the prompt template (null means the default).
-    Requires `workspace:read`."""
+    the auto-close rules, the prompt template (null means the default), the
+    verdict cut-offs and the needs-review verdicts. Requires `workspace:read`."""
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workspace:read")
@@ -10263,6 +10262,15 @@ async def update_case_triage_settings(
 
     `prompt_template` opens a triage run and may use only the `${{ name }}`
     expressions in `prompt_expressions`; null resets it to the default.
+
+    The agent picks malicious or benign; the cut-offs
+    `malicious_min_confidence_bps` and `benign_min_confidence_bps`
+    (5000-10000, default 9000) decide the saved verdict: malicious is
+    `true_positive` at or above its cut-off, else `suspicious`; benign is
+    `benign` at or above its cut-off, else `unknown`; no evidence is
+    `unknown`. `needs_review_verdicts` (default `suspicious`, `unknown`)
+    must include `unknown`, hold only those four verdicts, and none an
+    auto-close rule targets. Saved verdicts are not rewritten.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10273,7 +10281,9 @@ async def update_case_triage_settings(
         raise _case_tool_error(e, "update case triage settings") from e
 
 
-@mcp.tool(annotations=_READ_ONLY)
+# No output schema: the totals repeat for the previous range and each day,
+# and the tools list has a size budget.
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
 async def get_case_triage_eval_metrics(
     workspace_id: uuid.UUID,
     start: Annotated[
@@ -10284,9 +10294,11 @@ async def get_case_triage_eval_metrics(
         datetime | None, Field(description="Only cases created before this time.")
     ] = None,
 ) -> TriageEvalMetricsRead:
-    """Compare triage verdicts with the analysts' final verdicts: accuracy,
-    precision, recall, escalation, override and auto-close rates, Brier score
-    and median time to verdict. Requires `case:read`.
+    """Compare the triage agent's malicious-or-benign picks with the
+    analysts' final verdicts: accuracy, precision, recall, escalation,
+    override and auto-close rates, Brier score, and median agent and analyst
+    time to verdict. Also counts saved verdicts: confirmed, needs review and
+    closed benign. Requires `case:read`.
 
     Ratios are basis points and null when undefined.
     """

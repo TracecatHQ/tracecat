@@ -5159,6 +5159,10 @@ export type CaseTriageRead = {
   agent_session_id: string | null
   answer_session_id: string | null
   triage_verdict: CaseVerdict | null
+  triage_class?: TriageClass | null
+  needs_review?: boolean
+  verdict_mapping?: VerdictMappingRead | null
+  closed_outside_auto_close?: boolean
   p_malicious_bps: Bps | null
   confidence_bps: Bps | null
   summary: string | null
@@ -5196,6 +5200,9 @@ export type CaseTriageSettingsRead = {
   search_hypothesis_cards?: boolean
   auto_close_rules?: Array<AutoCloseRule>
   prompt_template?: string | null
+  malicious_min_confidence_bps?: CutoffBps
+  benign_min_confidence_bps?: CutoffBps
+  needs_review_verdicts?: Array<CaseVerdict>
   default_prompt_template?: string
   prompt_expressions?: Array<PromptExpressionRead>
 }
@@ -5208,6 +5215,9 @@ export type CaseTriageSettingsUpdate = {
   search_hypothesis_cards?: boolean | null
   auto_close_rules?: Array<AutoCloseRule> | null
   prompt_template?: string | null
+  malicious_min_confidence_bps?: CutoffBps | null
+  benign_min_confidence_bps?: CutoffBps | null
+  needs_review_verdicts?: Array<CaseVerdict> | null
 }
 
 export type CaseTriggerConfig = {
@@ -5527,7 +5537,13 @@ export type CaseWriteRead = {
   field: CaseWriteField
   value: string
   skipped_person_edit: boolean
+  skipped_reason?: CaseWriteSkipReason | null
 }
+
+/**
+ * Why triage left a case field as it was.
+ */
+export type CaseWriteSkipReason = "person_edit" | "already_set"
 
 export type CatalogMappingAffectedPreset = {
   preset_slug: string
@@ -7559,6 +7575,8 @@ export type CustomOAuthProviderCreate = {
    */
   client_secret?: string | null
 }
+
+export type CutoffBps = number
 
 /**
  * This is the runtime configuration for the workflow.
@@ -18069,6 +18087,11 @@ export type TransferStatus =
   | "undone"
   | "expired"
 
+/**
+ * The agent's own two-class pick, before it is mapped to a case verdict.
+ */
+export type TriageClass = "malicious" | "benign"
+
 export type TriageEntityRead = {
   type: EntityType
   value: string
@@ -18106,6 +18129,15 @@ export type TriageEvalBucket = {
   agent_verdict_override_rate_bps: Bps | null
   brier_score_bps: Bps | null
   median_time_to_verdict_seconds: number | null
+  confirmed?: number
+  needs_review?: number
+  needs_review_rate_bps?: Bps | null
+  needs_review_malicious?: number
+  needs_review_benign?: number
+  closed_benign?: number
+  median_time_to_human_verdict_seconds?: number | null
+  median_time_to_human_verdict_needs_review_seconds?: number | null
+  median_time_to_human_verdict_other_seconds?: number | null
   day: string
 }
 
@@ -18136,6 +18168,15 @@ export type TriageEvalMetricsRead = {
   agent_verdict_override_rate_bps: Bps | null
   brier_score_bps: Bps | null
   median_time_to_verdict_seconds: number | null
+  confirmed?: number
+  needs_review?: number
+  needs_review_rate_bps?: Bps | null
+  needs_review_malicious?: number
+  needs_review_benign?: number
+  closed_benign?: number
+  median_time_to_human_verdict_seconds?: number | null
+  median_time_to_human_verdict_needs_review_seconds?: number | null
+  median_time_to_human_verdict_other_seconds?: number | null
   previous: TriageEvalTotals | null
   series: Array<TriageEvalBucket>
 }
@@ -18171,6 +18212,8 @@ export type TriageEvalRowRead = {
   triage_status: TriageStatus
   triage_error: string | null
   triage_verdict: CaseVerdict | null
+  triage_class?: TriageClass | null
+  needs_review?: boolean
   p_malicious_bps: Bps | null
   confidence_bps: Bps | null
   final_verdict: CaseVerdict | null
@@ -18182,6 +18225,7 @@ export type TriageEvalRowRead = {
   tool_call_count: number
   completed_at: string | null
   time_to_verdict_seconds: number | null
+  time_to_human_verdict_seconds?: number | null
 }
 
 /**
@@ -18211,6 +18255,15 @@ export type TriageEvalTotals = {
   agent_verdict_override_rate_bps: Bps | null
   brier_score_bps: Bps | null
   median_time_to_verdict_seconds: number | null
+  confirmed?: number
+  needs_review?: number
+  needs_review_rate_bps?: Bps | null
+  needs_review_malicious?: number
+  needs_review_benign?: number
+  closed_benign?: number
+  median_time_to_human_verdict_seconds?: number | null
+  median_time_to_human_verdict_needs_review_seconds?: number | null
+  median_time_to_human_verdict_other_seconds?: number | null
 }
 
 /**
@@ -18222,6 +18275,7 @@ export type TriageFunnelRead = {
   cases: number
   triaged: number
   verdict_by_agent: number
+  needs_review: number
   auto_closed: number
   verdict_upheld: number
 }
@@ -19190,6 +19244,12 @@ export type VerdictChangedEventRead = {
    * A person's direct change that replaced a value an agent or a workflow set.
    */
   is_override?: boolean
+}
+
+export type VerdictMappingRead = {
+  malicious_min_confidence_bps: number
+  benign_min_confidence_bps: number
+  needs_review_verdicts: Array<CaseVerdict>
 }
 
 /**
@@ -23712,6 +23772,10 @@ export type CaseTriageListCaseTriageEvalsData = {
   end?: string | null
   finalVerdict?: Array<CaseVerdict> | null
   limit?: number
+  /**
+   * Saved triage verdict is suspicious or unknown.
+   */
+  needsReview?: boolean | null
   outcome?: Array<TriageEvalOutcome> | null
   /**
    * Match the case title or short ID.

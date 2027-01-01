@@ -172,3 +172,20 @@ class CaseWriteField(StrEnum):
     DESCRIPTION = "description"
     SEVERITY = "severity"
     PRIORITY = "priority"
+
+
+class CaseWriteSkipReason(StrEnum):
+    """Why triage left a case field as it was."""
+
+    PERSON_EDIT = "person_edit"
+    """A person last set the field."""
+    ALREADY_SET = "already_set"
+    """The field had a value nobody edited by hand: the alert, a workflow
+    or an API client set it."""
+
+
+class TriageClass(StrEnum):
+    """The agent's own two-class pick, before it is mapped to a case verdict."""
+
+    MALICIOUS = "malicious"
+    BENIGN = "benign"

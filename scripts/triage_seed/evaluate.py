@@ -10,6 +10,9 @@ from __future__ import annotations
 import argparse
 import sys
 
+from tracecat.cases.enums import CaseVerdict
+from tracecat.triage.constants import VERDICT_BENIGN, VERDICT_MALICIOUS
+from tracecat.triage.enums import TriageClass
 from tracecat.triage.schemas import CaseTriageRead
 
 from .client import (
@@ -32,6 +35,21 @@ from .metrics import (
 from .socbench import DatasetError
 
 
+def _scored_case_verdict(
+    case_verdict: CaseVerdict | None, triage: CaseTriageRead | None
+) -> CaseVerdict | None:
+    """The verdict to score: the agent's own pick, not the saved case verdict.
+
+    The saved verdict depends on the workspace's cut-offs, so scoring it
+    would make accuracy move with a setting.
+    """
+    if triage is None or triage.triage_class is None:
+        return case_verdict
+    if triage.triage_class is TriageClass.MALICIOUS:
+        return VERDICT_MALICIOUS
+    return VERDICT_BENIGN
+
+
 def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseResult]:
     seeded = client.seeded_cases()
     results: dict[str, CaseResult] = {}
@@ -43,7 +61,7 @@ def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseRe
             key=key,
             case_id=case.id,
             short_id=case.short_id,
-            verdict=case.verdict,
+            verdict=_scored_case_verdict(case.verdict, triage),
             confidence_bps=triage.confidence_bps if triage else None,
             p_malicious_bps=triage.p_malicious_bps if triage else None,
             status=triage.status if triage else None,

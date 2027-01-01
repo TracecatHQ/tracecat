@@ -17640,6 +17640,36 @@ export const $CaseTriageRead = {
         },
       ],
     },
+    triage_class: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriageClass",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    needs_review: {
+      type: "boolean",
+      title: "Needs Review",
+      default: false,
+    },
+    verdict_mapping: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/VerdictMappingRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    closed_outside_auto_close: {
+      type: "boolean",
+      title: "Closed Outside Auto Close",
+      default: false,
+    },
     p_malicious_bps: {
       anyOf: [
         {
@@ -17880,6 +17910,21 @@ export const $CaseTriageSettingsRead = {
       ],
       title: "Prompt Template",
     },
+    malicious_min_confidence_bps: {
+      $ref: "#/components/schemas/CutoffBps",
+      default: 9000,
+    },
+    benign_min_confidence_bps: {
+      $ref: "#/components/schemas/CutoffBps",
+      default: 9000,
+    },
+    needs_review_verdicts: {
+      items: {
+        $ref: "#/components/schemas/CaseVerdict",
+      },
+      type: "array",
+      title: "Needs Review Verdicts",
+    },
     default_prompt_template: {
       type: "string",
       title: "Default Prompt Template",
@@ -17979,6 +18024,40 @@ export const $CaseTriageSettingsUpdate = {
         },
       ],
       title: "Prompt Template",
+    },
+    malicious_min_confidence_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CutoffBps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    benign_min_confidence_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CutoffBps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    needs_review_verdicts: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/CaseVerdict",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Needs Review Verdicts",
     },
   },
   type: "object",
@@ -19052,10 +19131,27 @@ export const $CaseWriteRead = {
       type: "boolean",
       title: "Skipped Person Edit",
     },
+    skipped_reason: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseWriteSkipReason",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   type: "object",
   required: ["field", "value", "skipped_person_edit"],
   title: "CaseWriteRead",
+} as const
+
+export const $CaseWriteSkipReason = {
+  type: "string",
+  enum: ["person_edit", "already_set"],
+  title: "CaseWriteSkipReason",
+  description: "Why triage left a case field as it was.",
 } as const
 
 export const $CatalogMappingAffectedPreset = {
@@ -24444,6 +24540,12 @@ export const $CustomOAuthProviderCreate = {
   ],
   title: "CustomOAuthProviderCreate",
   description: "Request payload for creating a custom OAuth provider.",
+} as const
+
+export const $CutoffBps = {
+  type: "integer",
+  maximum: 10000,
+  minimum: 5000,
 } as const
 
 export const $DSLConfig_Input = {
@@ -57236,6 +57338,14 @@ export const $TransferStatus = {
   ],
 } as const
 
+export const $TriageClass = {
+  type: "string",
+  enum: ["malicious", "benign"],
+  title: "TriageClass",
+  description:
+    "The agent's own two-class pick, before it is mapped to a case verdict.",
+} as const
+
 export const $TriageEntityRead = {
   properties: {
     type: {
@@ -57463,6 +57573,74 @@ export const $TriageEvalBucket = {
       ],
       title: "Median Time To Verdict Seconds",
     },
+    confirmed: {
+      type: "integer",
+      title: "Confirmed",
+      default: 0,
+    },
+    needs_review: {
+      type: "integer",
+      title: "Needs Review",
+      default: 0,
+    },
+    needs_review_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    needs_review_malicious: {
+      type: "integer",
+      title: "Needs Review Malicious",
+      default: 0,
+    },
+    needs_review_benign: {
+      type: "integer",
+      title: "Needs Review Benign",
+      default: 0,
+    },
+    closed_benign: {
+      type: "integer",
+      title: "Closed Benign",
+      default: 0,
+    },
+    median_time_to_human_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Seconds",
+    },
+    median_time_to_human_verdict_needs_review_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Needs Review Seconds",
+    },
+    median_time_to_human_verdict_other_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Other Seconds",
+    },
     day: {
       type: "string",
       format: "date",
@@ -57673,6 +57851,74 @@ export const $TriageEvalMetricsRead = {
       ],
       title: "Median Time To Verdict Seconds",
     },
+    confirmed: {
+      type: "integer",
+      title: "Confirmed",
+      default: 0,
+    },
+    needs_review: {
+      type: "integer",
+      title: "Needs Review",
+      default: 0,
+    },
+    needs_review_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    needs_review_malicious: {
+      type: "integer",
+      title: "Needs Review Malicious",
+      default: 0,
+    },
+    needs_review_benign: {
+      type: "integer",
+      title: "Needs Review Benign",
+      default: 0,
+    },
+    closed_benign: {
+      type: "integer",
+      title: "Closed Benign",
+      default: 0,
+    },
+    median_time_to_human_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Seconds",
+    },
+    median_time_to_human_verdict_needs_review_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Needs Review Seconds",
+    },
+    median_time_to_human_verdict_other_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Other Seconds",
+    },
     previous: {
       anyOf: [
         {
@@ -57821,6 +58067,21 @@ export const $TriageEvalRowRead = {
         },
       ],
     },
+    triage_class: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriageClass",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    needs_review: {
+      type: "boolean",
+      title: "Needs Review",
+      default: false,
+    },
     p_malicious_bps: {
       anyOf: [
         {
@@ -57913,6 +58174,17 @@ export const $TriageEvalRowRead = {
         },
       ],
       title: "Time To Verdict Seconds",
+    },
+    time_to_human_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Time To Human Verdict Seconds",
     },
   },
   type: "object",
@@ -58113,6 +58385,74 @@ export const $TriageEvalTotals = {
       ],
       title: "Median Time To Verdict Seconds",
     },
+    confirmed: {
+      type: "integer",
+      title: "Confirmed",
+      default: 0,
+    },
+    needs_review: {
+      type: "integer",
+      title: "Needs Review",
+      default: 0,
+    },
+    needs_review_rate_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    needs_review_malicious: {
+      type: "integer",
+      title: "Needs Review Malicious",
+      default: 0,
+    },
+    needs_review_benign: {
+      type: "integer",
+      title: "Needs Review Benign",
+      default: 0,
+    },
+    closed_benign: {
+      type: "integer",
+      title: "Closed Benign",
+      default: 0,
+    },
+    median_time_to_human_verdict_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Seconds",
+    },
+    median_time_to_human_verdict_needs_review_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Needs Review Seconds",
+    },
+    median_time_to_human_verdict_other_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Median Time To Human Verdict Other Seconds",
+    },
   },
   type: "object",
   required: [
@@ -58159,6 +58499,10 @@ export const $TriageFunnelRead = {
       type: "integer",
       title: "Verdict By Agent",
     },
+    needs_review: {
+      type: "integer",
+      title: "Needs Review",
+    },
     auto_closed: {
       type: "integer",
       title: "Auto Closed",
@@ -58173,6 +58517,7 @@ export const $TriageFunnelRead = {
     "cases",
     "triaged",
     "verdict_by_agent",
+    "needs_review",
     "auto_closed",
     "verdict_upheld",
   ],
@@ -61378,6 +61723,33 @@ export const $VerdictChangedEventRead = {
   required: ["old", "new", "created_at", "actor"],
   title: "VerdictChangedEventRead",
   description: "Event for when a case verdict is set, changed, or cleared.",
+} as const
+
+export const $VerdictMappingRead = {
+  properties: {
+    malicious_min_confidence_bps: {
+      type: "integer",
+      title: "Malicious Min Confidence Bps",
+    },
+    benign_min_confidence_bps: {
+      type: "integer",
+      title: "Benign Min Confidence Bps",
+    },
+    needs_review_verdicts: {
+      items: {
+        $ref: "#/components/schemas/CaseVerdict",
+      },
+      type: "array",
+      title: "Needs Review Verdicts",
+    },
+  },
+  type: "object",
+  required: [
+    "malicious_min_confidence_bps",
+    "benign_min_confidence_bps",
+    "needs_review_verdicts",
+  ],
+  title: "VerdictMappingRead",
 } as const
 
 export const $VersionDiff = {

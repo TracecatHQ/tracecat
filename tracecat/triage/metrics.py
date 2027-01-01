@@ -5,8 +5,13 @@ An override is a ``verdict_changed`` case event that a person made directly
 its verdict (``case_triage.first_verdict_at``) and that is still the case's
 latest verdict change. The final verdict is
 the current ``case.verdict``; malicious (``TRUE_POSITIVE``) is the positive
-class. Triage answers true positive or benign only, so the escalation figures
-count the same positive calls, over the same reviewed cases.
+class.
+
+Accuracy, precision, recall, escalation and the Brier score compare the
+agent's own pick (``case_triage.triage_class``: malicious or benign) with the
+final verdict. The case verdict triage saved (``triage_verdict``) depends on
+the workspace's cut-offs, so it is only counted: confirmed, needs review and
+closed benign. Changing a cut-off therefore never changes an accuracy figure.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
 from tracecat.authz.controls import require_scope
@@ -36,12 +42,11 @@ from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.constants import (
     BPS_SCALE,
-    ESCALATED_VERDICTS,
     TRIAGE_EVAL_ERROR_MAX_CHARS,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
 )
-from tracecat.triage.enums import TriageEvalOutcome, TriageStatus
+from tracecat.triage.enums import TriageClass, TriageEvalOutcome, TriageStatus
 from tracecat.triage.schemas import (
     TriageEvalBucket,
     TriageEvalMetricsRead,
@@ -54,8 +59,48 @@ from tracecat.triage.types import TriageEvalFilters
 
 _VERDICT_FIELD_KEY = "verdict"
 _DONE_STATUSES = (CaseStatus.CLOSED, CaseStatus.RESOLVED)
-_DECIDED_VERDICTS = (VERDICT_BENIGN.value, VERDICT_MALICIOUS.value)
-_ESCALATED_VERDICTS = tuple(sorted(verdict.value for verdict in ESCALATED_VERDICTS))
+_STATUS_FIELD_KEY = "status"
+_PICKS = (TriageClass.BENIGN.value, TriageClass.MALICIOUS.value)
+
+
+def human_decisions(workspace_id: uuid.UUID) -> sa.Subquery:
+    """When a person first decided each triaged case, after triage's verdict.
+
+    One row per such case: ``case_id`` and ``decided_at``, the earliest time
+    a person directly changed the verdict, or closed or resolved the case.
+    Changes made through a workflow or an MCP client, by an agent, or by an
+    auto-close rule do not count.
+    """
+    closing = [sa.cast(sa.literal(f'"{s.value}"'), JSONB) for s in _DONE_STATUSES]
+    return (
+        sa.select(
+            CaseEventChange.case_id,
+            sa.func.min(CaseEventChange.created_at).label("decided_at"),
+        )
+        .join(ChangeSet, ChangeSet.id == CaseEventChange.change_set_id)
+        .join(CaseTriage, CaseTriage.case_id == CaseEventChange.case_id)
+        .where(
+            CaseEventChange.workspace_id == workspace_id,
+            CaseEventChange.created_at > CaseTriage.first_verdict_at,
+            ChangeSet.actor_type == ChangeActorType.USER,
+            ChangeSet.via.is_(None),
+            sa.or_(
+                CaseEventChange.field_key == _VERDICT_FIELD_KEY,
+                sa.and_(
+                    CaseEventChange.field_key == _STATUS_FIELD_KEY,
+                    CaseEventChange.new_value.in_(closing),
+                ),
+            ),
+        )
+        .group_by(CaseEventChange.case_id)
+        .subquery("human_decision")
+    )
+
+
+def _time_to_human_verdict_seconds(
+    human: sa.Subquery,
+) -> sa.ColumnElement[Any]:
+    return sa.func.extract("epoch", human.c.decided_at - CaseTriage.first_verdict_at)
 
 
 def analyst_verdicts(
@@ -162,11 +207,19 @@ def _reviewed(analyst: sa.Subquery) -> sa.ColumnElement[bool]:
 
 
 def _correct(analyst: sa.Subquery) -> sa.ColumnElement[bool]:
-    """Reviewed, and the final verdict equals the triage verdict."""
+    """Reviewed, and the final verdict is the one the agent's pick stands for."""
     return sa.and_(
         _reviewed(analyst),
-        Case.verdict.is_not(None),
-        _final_verdict() == CaseTriage.triage_verdict,
+        sa.or_(
+            sa.and_(
+                CaseTriage.triage_class == TriageClass.MALICIOUS.value,
+                Case.verdict == VERDICT_MALICIOUS,
+            ),
+            sa.and_(
+                CaseTriage.triage_class == TriageClass.BENIGN.value,
+                Case.verdict == VERDICT_BENIGN,
+            ),
+        ),
     )
 
 
@@ -218,19 +271,43 @@ def _filter_conditions(
         conditions.append(CaseTriage.status.in_([s.value for s in filters.status]))
     if filters.auto_closed is not None:
         conditions.append(CaseTriage.auto_closed.is_(filters.auto_closed))
+    if filters.needs_review is not None:
+        conditions.append(CaseTriage.needs_review.is_(filters.needs_review))
     return conditions
 
 
-def _eval_columns(analyst: sa.Subquery) -> list[sa.ColumnElement[Any]]:
+def _eval_columns(
+    analyst: sa.Subquery, human: sa.Subquery
+) -> list[sa.ColumnElement[Any]]:
     """The aggregates behind ``TriageEvalTotals``, over cases with a triage verdict."""
     overridden = _overridden(analyst)
     reviewed = _reviewed(analyst)
-    decided = CaseTriage.triage_verdict.in_(_DECIDED_VERDICTS)
-    triage_positive = CaseTriage.triage_verdict == VERDICT_MALICIOUS.value
+    decided = CaseTriage.triage_class.in_(_PICKS)
+    triage_positive = CaseTriage.triage_class == TriageClass.MALICIOUS.value
     final_positive = Case.verdict == VERDICT_MALICIOUS
     final_benign = Case.verdict == VERDICT_BENIGN
-    escalated = sa.and_(reviewed, CaseTriage.triage_verdict.in_(_ESCALATED_VERDICTS))
+    escalated = sa.and_(reviewed, triage_positive)
+    needs_review = CaseTriage.needs_review.is_(True)
+    human_seconds = _time_to_human_verdict_seconds(human)
+    median_human = sa.func.percentile_cont(0.5).within_group(human_seconds)
     return [
+        _count(CaseTriage.triage_verdict == VERDICT_MALICIOUS.value).label("confirmed"),
+        _count(needs_review).label("needs_review"),
+        _count(sa.and_(needs_review, reviewed, final_positive)).label(
+            "needs_review_malicious"
+        ),
+        _count(sa.and_(needs_review, reviewed, final_benign)).label(
+            "needs_review_benign"
+        ),
+        _count(
+            sa.and_(
+                CaseTriage.triage_verdict == VERDICT_BENIGN.value,
+                Case.status.in_(_DONE_STATUSES),
+            )
+        ).label("closed_benign"),
+        median_human.label("median_human"),
+        median_human.filter(needs_review).label("median_human_needs_review"),
+        median_human.filter(sa.not_(needs_review)).label("median_human_other"),
         sa.func.count().label("triaged"),
         _count(reviewed).label("reviewed"),
         _count(overridden).label("overridden"),
@@ -299,12 +376,23 @@ def _eval_totals(row: sa.Row[Any]) -> TriageEvalTotals:
             row.agent_verdict_overridden, row.agent_verdict
         ),
         brier_score_bps=(None if row.brier is None else round(row.brier * BPS_SCALE)),
-        median_time_to_verdict_seconds=(
-            None
-            if row.median_time_to_verdict is None
-            else round(row.median_time_to_verdict)
+        median_time_to_verdict_seconds=_rounded(row.median_time_to_verdict),
+        confirmed=row.confirmed,
+        needs_review=row.needs_review,
+        needs_review_rate_bps=ratio_bps(row.needs_review, row.triaged),
+        needs_review_malicious=row.needs_review_malicious,
+        needs_review_benign=row.needs_review_benign,
+        closed_benign=row.closed_benign,
+        median_time_to_human_verdict_seconds=_rounded(row.median_human),
+        median_time_to_human_verdict_needs_review_seconds=_rounded(
+            row.median_human_needs_review
         ),
+        median_time_to_human_verdict_other_seconds=_rounded(row.median_human_other),
     )
+
+
+def _rounded(value: float | None) -> int | None:
+    return None if value is None else round(value)
 
 
 class TriageMetricsService(BaseWorkspaceService):
@@ -322,13 +410,16 @@ class TriageMetricsService(BaseWorkspaceService):
 
         - ``cases``: every case created in the range, triaged or not.
         - ``triaged``: triage gave the case a verdict.
-        - ``verdict_by_agent``: the same cases: every verdict is benign or true positive.
+        - ``verdict_by_agent``: the agent's malicious-or-benign pick is on record.
         - ``auto_closed``: an auto-close rule then closed the case.
         - ``verdict_upheld``: no analyst has changed that verdict since.
+
+        ``needs_review`` counts the triaged cases whose saved verdict needed
+        review; it is beside the funnel, not a step of it.
         """
         analyst = analyst_verdicts(self.workspace_id)
         triaged = CaseTriage.triage_verdict.is_not(None)
-        decided = sa.and_(triaged, CaseTriage.triage_verdict.in_(_DECIDED_VERDICTS))
+        decided = sa.and_(triaged, CaseTriage.triage_class.in_(_PICKS))
         auto_closed = sa.and_(decided, CaseTriage.auto_closed.is_(True))
         upheld = sa.and_(auto_closed, analyst.c.case_id.is_(None))
         statement = (
@@ -336,6 +427,9 @@ class TriageMetricsService(BaseWorkspaceService):
                 sa.func.count().label("cases"),
                 _count(triaged).label("triaged"),
                 _count(decided).label("verdict_by_agent"),
+                _count(sa.and_(triaged, CaseTriage.needs_review.is_(True))).label(
+                    "needs_review"
+                ),
                 _count(auto_closed).label("auto_closed"),
                 _count(upheld).label("verdict_upheld"),
             )
@@ -352,6 +446,7 @@ class TriageMetricsService(BaseWorkspaceService):
             cases=row.cases,
             triaged=row.triaged,
             verdict_by_agent=row.verdict_by_agent,
+            needs_review=row.needs_review,
             auto_closed=row.auto_closed,
             verdict_upheld=row.verdict_upheld,
         )
@@ -363,11 +458,13 @@ class TriageMetricsService(BaseWorkspaceService):
         end: datetime | None,
     ) -> sa.Select[Any]:
         analyst = analyst_verdicts(self.workspace_id)
+        human = human_decisions(self.workspace_id)
         return (
-            sa.select(*columns, *_eval_columns(analyst))
+            sa.select(*columns, *_eval_columns(analyst, human))
             .select_from(Case)
             .join(CaseTriage, CaseTriage.case_id == Case.id)
             .outerjoin(analyst, analyst.c.case_id == Case.id)
+            .outerjoin(human, human.c.case_id == Case.id)
             .where(
                 Case.workspace_id == self.workspace_id,
                 CaseTriage.triage_verdict.is_not(None),
@@ -433,6 +530,7 @@ class TriageMetricsService(BaseWorkspaceService):
             PaginationError: The cursor is not valid for this list.
         """
         analyst = analyst_verdicts(self.workspace_id)
+        human = human_decisions(self.workspace_id)
         hypothesis = aliased(CaseHypothesis)
         tool_call = aliased(CaseTriageToolCall)
         hypothesis_count = (
@@ -458,9 +556,11 @@ class TriageMetricsService(BaseWorkspaceService):
                 analyst.c.changed_at,
                 hypothesis_count,
                 tool_call_count,
+                human.c.decided_at,
             )
             .join(CaseTriage, CaseTriage.case_id == Case.id)
             .outerjoin(analyst, analyst.c.case_id == Case.id)
+            .outerjoin(human, human.c.case_id == Case.id)
             .where(
                 Case.workspace_id == self.workspace_id,
                 sa.or_(
@@ -492,7 +592,17 @@ class TriageMetricsService(BaseWorkspaceService):
 
 
 def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
-    case, triage, user_id, changed_at, hypothesis_count, tool_call_count = row
+    (
+        case,
+        triage,
+        user_id,
+        changed_at,
+        hypothesis_count,
+        tool_call_count,
+        decided_at,
+    ) = row
+    if decided_at is not None and not isinstance(decided_at, datetime):
+        raise TypeError("Unexpected triage eval row")
     if not isinstance(case, Case) or not isinstance(triage, CaseTriage):
         raise TypeError("Unexpected triage eval row")
     return TriageEvalRowRead.model_validate(
@@ -505,6 +615,11 @@ def _eval_row(row: tuple[object, ...]) -> TriageEvalRowRead:
             "triage_status": triage.status,
             "triage_error": _eval_error(triage),
             "triage_verdict": triage.triage_verdict,
+            "triage_class": triage.triage_class,
+            "needs_review": triage.needs_review,
+            "time_to_human_verdict_seconds": _seconds_between(
+                triage.first_verdict_at, decided_at
+            ),
             "p_malicious_bps": triage.p_malicious_bps,
             "confidence_bps": triage.confidence_bps,
             "final_verdict": case.verdict,

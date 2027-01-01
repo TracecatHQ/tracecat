@@ -521,6 +521,8 @@ def _past_case_summary(case: PastCase) -> dict[str, Any]:
         "title": case.title,
         "triaged_at": case.triaged_at.isoformat() if case.triaged_at else None,
         "matched_terms": list(case.matched_terms),
+        # What the agent picked, and the case verdict saved for it.
+        "agent_pick": case.triage_class.value if case.triage_class else None,
         "agent_verdict": case.triage_verdict.value,
         "agent_p_malicious": None
         if case.p_malicious_bps is None

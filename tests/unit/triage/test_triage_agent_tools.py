@@ -1578,6 +1578,17 @@ def test_input_rules_cover_odd_keys_and_calls_without_a_scalar() -> None:
     assert (fallback.path, fallback.label) == ("$", "Arguments")
     assert json.loads(fallback.value) == {"options": {"deep": True}, "dry": False}
     assert fallback_input("tools.x.run", {}) is None
+    # A shell call shows its command, not the longer description.
+    shell = fallback_input(
+        "Bash",
+        {
+            "command": "jq '.rows | length' r.json",
+            "description": "Count the rows returned by the query",
+        },
+    )
+    assert shell is not None
+    assert (shell.path, shell.label) == ("$.command", "Command")
+    assert shell.value == "jq '.rows | length' r.json"
 
 
 def test_a_failed_call_previews_the_first_line_of_its_own_error() -> None:
@@ -1593,6 +1604,10 @@ def test_a_failed_call_previews_the_first_line_of_its_own_error() -> None:
         )
 
     assert preview(error) == (
+        'BinderException: Binder Error: Referenced column "usr" not found'
+    )
+    # As stored from a live run, with the error kind in front.
+    assert preview(f"action.execution.failed: {error}") == (
         'BinderException: Binder Error: Referenced column "usr" not found'
     )
     assert preview("Connection refused\nretry later") == "Connection refused"

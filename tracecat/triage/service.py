@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import QueryableAttribute, selectinload
@@ -19,16 +20,19 @@ from tracecat.authz.controls import has_scope, require_scope
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus, CaseVerdict
 from tracecat.cases.schemas import CaseUpdate
 from tracecat.cases.service import CasesService
+from tracecat.change_sets.enums import ChangeActorType
 from tracecat.db.models import (
     AgentPreset,
     AgentSessionUsage,
     AgentUsageEvent,
     Case,
+    CaseEventChange,
     CaseHypothesis,
     CaseHypothesisToolCall,
     CaseTriage,
     CaseTriageSettings,
     CaseTriageToolCall,
+    ChangeSet,
     HypothesisCard,
     PlatformRegistryIndex,
     PlatformRegistryRepository,
@@ -46,15 +50,18 @@ from tracecat.triage.constants import (
     ESCALATED_VERDICTS,
     MAX_PAST_CASE_INPUT_CHARS,
     MAX_PAST_CASES,
+    VERDICT_MALICIOUS,
 )
 from tracecat.triage.enums import (
     CaseWriteField,
+    CaseWriteSkipReason,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
     ToolCallStatus,
     ToolInputSource,
     ToolResultKind,
+    TriageClass,
     TriageStatus,
     TriageTrigger,
 )
@@ -96,6 +103,12 @@ from tracecat.triage.tool_calls import (
     tool_identity,
 )
 from tracecat.triage.types import PastCase, PastEntity, PastHypothesis, PastToolCall
+from tracecat.triage.verdicts import (
+    VerdictMapping,
+    map_verdict,
+    needs_review_problems,
+    ordered_verdicts,
+)
 
 _DONE_STATUSES = (CaseStatus.CLOSED, CaseStatus.RESOLVED)
 _UNSET_SEVERITIES = (CaseSeverity.UNKNOWN,)
@@ -118,6 +131,19 @@ def _settings_read(row: CaseTriageSettings | None) -> CaseTriageSettingsRead:
             AutoCloseRule.model_validate(rule) for rule in row.auto_close_rules
         ],
         prompt_template=row.prompt_template,
+        malicious_min_confidence_bps=row.malicious_min_confidence_bps,
+        benign_min_confidence_bps=row.benign_min_confidence_bps,
+        needs_review_verdicts=[CaseVerdict(v) for v in row.needs_review_verdicts],
+    )
+
+
+def _verdict_mapping(row: CaseTriageSettings | None) -> VerdictMapping:
+    if row is None:
+        return VerdictMapping()
+    return VerdictMapping(
+        malicious_min_confidence_bps=row.malicious_min_confidence_bps,
+        benign_min_confidence_bps=row.benign_min_confidence_bps,
+        needs_review_verdicts=tuple(CaseVerdict(v) for v in row.needs_review_verdicts),
     )
 
 
@@ -140,9 +166,13 @@ class CaseTriageSettingsService(BaseWorkspaceService):
         Passing ``agent_preset_id`` as null turns triage off, and
         ``prompt_template`` as null resets the prompt to the default.
 
+        The cut-offs and the needs-review set apply to runs that end after
+        the change; verdicts already saved are not rewritten.
+
         Raises:
             TracecatValidationError: The agent preset is not in this
-                workspace, or the prompt template is not valid.
+                workspace, the prompt template is not valid, or the
+                needs-review set and the auto-close rules disagree.
         """
         values = params.model_dump(exclude_unset=True, mode="json")
         # Null means "leave unchanged" for every other field.
@@ -158,6 +188,27 @@ class CaseTriageSettingsService(BaseWorkspaceService):
                 "Invalid triage prompt template: "
                 + "; ".join(problem.message for problem in problems)
             )
+        if "needs_review_verdicts" in values or "auto_close_rules" in values:
+            # The set and the rules are checked as they will be stored together.
+            current = await self.get_settings()
+            verdicts = (
+                params.needs_review_verdicts
+                if params.needs_review_verdicts is not None
+                else current.needs_review_verdicts
+            )
+            rules = (
+                params.auto_close_rules
+                if params.auto_close_rules is not None
+                else current.auto_close_rules
+            )
+            if problems := needs_review_problems(verdicts, rules):
+                raise TracecatValidationError(
+                    "Invalid triage settings: " + "; ".join(problems)
+                )
+            if "needs_review_verdicts" in values:
+                values["needs_review_verdicts"] = [
+                    verdict.value for verdict in ordered_verdicts(verdicts)
+                ]
         if (preset_id := params.agent_preset_id) is not None:
             preset = await self.session.scalar(
                 sa.select(AgentPreset.id).where(
@@ -505,6 +556,10 @@ class CaseTriageService(BaseWorkspaceService):
             agent_session_id=triage.agent_session_id,
             answer_session_id=triage.answer_session_id,
             triage_verdict=triage.triage_verdict,
+            triage_class=triage.triage_class,
+            needs_review=triage.needs_review,
+            verdict_mapping=triage.verdict_mapping,
+            closed_outside_auto_close=triage.closed_outside_auto_close,
             p_malicious_bps=triage.p_malicious_bps,
             confidence_bps=triage.confidence_bps,
             summary=triage.summary,
@@ -718,6 +773,11 @@ class CaseTriageService(BaseWorkspaceService):
                     short_id=case.short_id,
                     title=case.summary,
                     triage_verdict=triage_verdict,
+                    triage_class=(
+                        TriageClass(triage.triage_class)
+                        if triage.triage_class is not None
+                        else None
+                    ),
                     p_malicious_bps=triage.p_malicious_bps,
                     summary=triage.summary,
                     triaged_at=triage.completed_at,
@@ -839,7 +899,32 @@ class CaseTriageService(BaseWorkspaceService):
                 CaseTriageToolCall.agent_session_id != agent_session_id,
             )
         )
-        triage.triage_verdict = answer.verdict.value
+        mapping = _verdict_mapping(settings)
+        triage_class = (
+            TriageClass.MALICIOUS
+            if answer.verdict == VERDICT_MALICIOUS
+            else TriageClass.BENIGN
+        )
+        verdict = map_verdict(
+            triage_class,
+            answer.confidence_bps,
+            supported=answer.verdict_supported,
+            mapping=mapping,
+        )
+        needs_review = verdict in mapping.needs_review_verdicts
+        triage.triage_class = triage_class.value
+        triage.triage_verdict = verdict.value
+        triage.needs_review = needs_review
+        triage.verdict_mapping = {
+            "malicious_min_confidence_bps": mapping.malicious_min_confidence_bps,
+            "benign_min_confidence_bps": mapping.benign_min_confidence_bps,
+            "needs_review_verdicts": [v.value for v in mapping.needs_review_verdicts],
+        }
+        triage.closed_outside_auto_close = (
+            case.status in _DONE_STATUSES
+            and not triage.auto_closed
+            and await self._closed_in_run(case.id, triage.started_at)
+        )
         triage.p_malicious_bps = answer.p_malicious_bps
         triage.confidence_bps = answer.confidence_bps
         triage.summary = answer.summary
@@ -863,15 +948,20 @@ class CaseTriageService(BaseWorkspaceService):
         triage.verdict_supported = answer.verdict_supported
         triage.answer_session_id = agent_session_id
         was_auto_closed = triage.auto_closed
-        updates, triage.case_writes = _case_updates(case, triage.case_writes, answer)
+        updates, triage.case_writes = _case_updates(
+            case,
+            triage.case_writes,
+            answer,
+            await self._person_edited_fields(case.id),
+        )
         if triage.first_verdict_at is None:
             # Verdict changes are compared against this, so use the wall
             # clock like case events do, not the transaction start.
             triage.first_verdict_at = datetime.now(UTC)
         await self.session.flush()
 
-        if not analyst_holds and case.verdict != answer.verdict:
-            updates["verdict"] = answer.verdict
+        if not analyst_holds and case.verdict != verdict:
+            updates["verdict"] = verdict
         # Triage closed this case as benign and now finds it malicious: the
         # closure no longer stands, so the case goes back to the queue.
         reopen = (
@@ -898,12 +988,13 @@ class CaseTriageService(BaseWorkspaceService):
             not analyst_holds
             and not reopen
             and answer.verdict_supported
+            and not needs_review
             and not signals
             # Closing a parent closes its sub-cases: never the ones this run
             # put there itself.
             and not await self._grouped_sub_cases(agent_session_id)
             and case.status not in _DONE_STATUSES
-            and _auto_closes(rules, answer.verdict, answer.confidence_bps)
+            and _auto_closes(rules, verdict, answer.confidence_bps)
         ):
             await self._auto_close(case)
 
@@ -927,6 +1018,66 @@ class CaseTriageService(BaseWorkspaceService):
             record[name.value] = {"value": value, "written": value, "skipped": False}
         triage.case_writes = record
         await self.session.commit()
+
+    async def _person_edited_fields(self, case_id: uuid.UUID) -> set[CaseWriteField]:
+        """The case fields triage writes whose latest change a person made directly."""
+        latest = (
+            sa.select(CaseEventChange.field_key, CaseEventChange.change_set_id)
+            .where(
+                CaseEventChange.workspace_id == self.workspace_id,
+                CaseEventChange.case_id == case_id,
+                CaseEventChange.field_key.in_([f.value for f in CaseWriteField]),
+            )
+            .distinct(CaseEventChange.field_key)
+            .order_by(
+                CaseEventChange.field_key,
+                CaseEventChange.created_at.desc(),
+                CaseEventChange.id.desc(),
+            )
+            .subquery("latest_field_line")
+        )
+        keys = await self.session.scalars(
+            sa.select(latest.c.field_key)
+            .join(ChangeSet, ChangeSet.id == latest.c.change_set_id)
+            .where(
+                ChangeSet.actor_type == ChangeActorType.USER,
+                ChangeSet.via.is_(None),
+            )
+        )
+        return {CaseWriteField(key) for key in keys.all()}
+
+    async def _closed_in_run(
+        self, case_id: uuid.UUID, started_at: datetime | None
+    ) -> bool:
+        """Whether the case was closed or resolved since the run started, by
+        anything but a person directly.
+
+        A triage run's case tools cannot close a case, but a user MCP tool
+        or a workflow the agent runs can.
+        """
+        if started_at is None:
+            return False
+        closed = await self.session.scalar(
+            sa.select(CaseEventChange.id)
+            .outerjoin(ChangeSet, ChangeSet.id == CaseEventChange.change_set_id)
+            .where(
+                CaseEventChange.workspace_id == self.workspace_id,
+                CaseEventChange.case_id == case_id,
+                CaseEventChange.field_key == "status",
+                CaseEventChange.created_at >= started_at,
+                CaseEventChange.new_value.in_(
+                    [sa.cast(sa.literal(f'"{s.value}"'), JSONB) for s in _DONE_STATUSES]
+                ),
+                sa.not_(
+                    sa.and_(
+                        ChangeSet.actor_type == ChangeActorType.USER,
+                        ChangeSet.via.is_(None),
+                    )
+                ),
+            )
+            .limit(1)
+        )
+        return closed is not None
 
     async def _grouped_sub_cases(self, agent_session_id: uuid.UUID) -> bool:
         """Whether the run put cases under a parent with a case tool."""
@@ -1131,13 +1282,17 @@ def _past_hypothesis(
 
 
 def _case_updates(
-    case: Case, written: Mapping[str, Any], answer: ValidatedAnswer
+    case: Case,
+    written: Mapping[str, Any],
+    answer: ValidatedAnswer,
+    person_edited: Collection[CaseWriteField],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Case fields the answer fills in, and the new record of triage's writes.
 
     A field is written when it is still unset or still holds what triage
-    last wrote there. Anything a person has set or changed is left alone and
-    recorded as skipped. The updates are keyed by ``CaseUpdate`` field name,
+    last wrote there. Any other value is left alone and recorded as skipped,
+    with whether a person last set it (``person_edited``) or it was already
+    set some other way. The updates are keyed by ``CaseUpdate`` field name,
     whose value types differ per field.
     """
     updates: dict[str, Any] = {}
@@ -1175,7 +1330,17 @@ def _case_updates(
             updates[field] = proposed
             record[field] = {"value": value, "written": value, "skipped": False}
         else:
-            record[field] = {"value": value, "written": last, "skipped": True}
+            reason = (
+                CaseWriteSkipReason.PERSON_EDIT
+                if field in person_edited
+                else CaseWriteSkipReason.ALREADY_SET
+            )
+            record[field] = {
+                "value": value,
+                "written": last,
+                "skipped": True,
+                "reason": reason.value,
+            }
     return updates, record
 
 
@@ -1211,9 +1376,21 @@ def _case_writes(record: Mapping[str, Any]) -> list[CaseWriteRead]:
     writes: list[CaseWriteRead] = []
     for field in CaseWriteField:
         match record.get(field):
-            case {"value": str(value), "skipped": bool(skipped)}:
+            case {"value": str(value), "skipped": bool(skipped)} as entry:
+                reason: CaseWriteSkipReason | None = None
+                if skipped:
+                    # A record from before reasons were kept cannot say a
+                    # person made the edit.
+                    reason = CaseWriteSkipReason(
+                        entry.get("reason", CaseWriteSkipReason.ALREADY_SET.value)
+                    )
                 writes.append(
-                    CaseWriteRead(field=field, value=value, skipped_person_edit=skipped)
+                    CaseWriteRead(
+                        field=field,
+                        value=value,
+                        skipped_person_edit=(reason is CaseWriteSkipReason.PERSON_EDIT),
+                        skipped_reason=reason,
+                    )
                 )
     return writes
 

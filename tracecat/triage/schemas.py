@@ -17,16 +17,21 @@ from tracecat.cases.enums import CaseSeverity, CaseStatus, CaseVerdict
 from tracecat.core.schemas import Schema
 from tracecat.pagination import Page
 from tracecat.triage.constants import (
+    BPS_SCALE,
+    DEFAULT_MIN_CONFIDENCE_BPS,
+    DEFAULT_NEEDS_REVIEW_VERDICTS,
     HYPOTHESIS_CARD_SLUG_PATTERN,
     MAX_HYPOTHESIS_CARD_ENTITIES,
     MAX_HYPOTHESIS_CARD_ENTITY_CHARS,
     MAX_HYPOTHESIS_CARD_FALSE_POSITIVE_CHARS,
     MAX_HYPOTHESIS_CARD_FALSE_POSITIVES,
     MAX_HYPOTHESIS_CARD_GUIDANCE_CHARS,
+    MIN_CONFIDENCE_CUTOFF_BPS,
     MITRE_TECHNIQUE_PATTERN,
 )
 from tracecat.triage.enums import (
     CaseWriteField,
+    CaseWriteSkipReason,
     EntityRole,
     EntitySource,
     EntityType,
@@ -42,6 +47,7 @@ from tracecat.triage.enums import (
     ToolCallStatus,
     ToolInputSource,
     ToolResultKind,
+    TriageClass,
     TriageStatus,
     TriageTrigger,
 )
@@ -68,6 +74,10 @@ type FalsePositiveItem = Annotated[
 
 
 # === Settings ===
+
+
+type CutoffBps = Annotated[int, Field(ge=MIN_CONFIDENCE_CUTOFF_BPS, le=BPS_SCALE)]
+"""A confidence cut-off: 5000 (a coin flip) to 10000."""
 
 
 class AutoCloseRule(Schema):
@@ -117,6 +127,13 @@ class CaseTriageSettingsRead(Schema):
     auto_close_rules: list[AutoCloseRule] = Field(default_factory=list)
     # Null while `default_prompt_template` is in use.
     prompt_template: str | None = Field(default=None)
+    # Cut-offs that turn the agent's pick into the saved case verdict.
+    malicious_min_confidence_bps: CutoffBps = Field(default=DEFAULT_MIN_CONFIDENCE_BPS)
+    benign_min_confidence_bps: CutoffBps = Field(default=DEFAULT_MIN_CONFIDENCE_BPS)
+    # Saved verdicts an analyst must look at; no rule auto-closes them.
+    needs_review_verdicts: list[CaseVerdict] = Field(
+        default_factory=lambda: list(DEFAULT_NEEDS_REVIEW_VERDICTS)
+    )
     # A factory keeps the template's text out of the JSON schema.
     default_prompt_template: str = Field(
         default_factory=lambda: DEFAULT_PROMPT_TEMPLATE
@@ -138,6 +155,9 @@ class CaseTriageSettingsUpdate(Schema):
         default=None,
         max_length=MAX_PROMPT_TEMPLATE_CHARS,
     )
+    malicious_min_confidence_bps: CutoffBps | None = Field(default=None)
+    benign_min_confidence_bps: CutoffBps | None = Field(default=None)
+    needs_review_verdicts: list[CaseVerdict] | None = Field(default=None)
 
 
 # === Tool calls ===
@@ -339,8 +359,16 @@ class CaseWriteRead(Schema):
     field: CaseWriteField
     value: str
     """What triage's latest answer gave for the field."""
+    # True when the case kept a value a person last set instead of `value`.
     skipped_person_edit: bool
-    """True when the case kept a person's value instead of ``value``."""
+    # Why the field was not written; null when it was, or already held `value`.
+    skipped_reason: CaseWriteSkipReason | None = Field(default=None)
+
+
+class VerdictMappingRead(Schema):
+    malicious_min_confidence_bps: int
+    benign_min_confidence_bps: int
+    needs_review_verdicts: list[CaseVerdict]
 
 
 class CaseTriageRead(Schema):
@@ -354,9 +382,20 @@ class CaseTriageRead(Schema):
     answer_session_id: uuid.UUID | None
     """Agent session of the run the verdict and hypotheses came from. Differs
     from ``agent_session_id`` while a later run is in flight or has failed."""
+    # The case verdict triage saved: ``true_positive``, ``suspicious``,
+    # ``benign`` or ``unknown``, from the agent's pick and the workspace's
+    # cut-offs when the run ended. Null until a run ends with a valid answer.
     triage_verdict: CaseVerdict | None
-    """The agent's verdict: ``true_positive`` or ``benign``. Null until a run
-    ends with a valid final answer."""
+    # The agent's own pick: ``malicious`` or ``benign``.
+    triage_class: TriageClass | None = Field(default=None)
+    # The saved verdict was in the workspace's needs-review set when the
+    # run ended: an analyst must look, and no rule auto-closes the case.
+    needs_review: bool = Field(default=False)
+    # The cut-offs and needs-review set the saved verdict was mapped with.
+    verdict_mapping: VerdictMappingRead | None = Field(default=None)
+    # The case was closed or resolved during the run by something other
+    # than a person directly or an auto-close rule.
+    closed_outside_auto_close: bool = Field(default=False)
     p_malicious_bps: Bps | None
     confidence_bps: Bps | None
     """Probability the triage verdict is right."""
@@ -533,7 +572,10 @@ class TriageFunnelRead(Schema):
     triaged: int
     """Cases triage gave a verdict."""
     verdict_by_agent: int
-    """Triaged cases, which all carry a verdict: benign or true positive."""
+    """Triaged cases with the agent's malicious-or-benign pick on record."""
+    needs_review: int
+    """Triaged cases whose saved verdict needed review. Not a subset step:
+    these never reach ``auto_closed``."""
     auto_closed: int
     """Decided cases an auto-close rule closed."""
     verdict_upheld: int
@@ -550,17 +592,20 @@ class TriageEvalTotals(Schema):
     triaged: int
     reviewed: int
     overridden: int
+    # Accuracy, precision, recall, escalation and Brier score the agent's
+    # own pick (`triage_class`), never the saved verdict, so a cut-off does
+    # not move them.
+    # Triaged cases with the agent's pick on record: malicious or benign.
     agent_verdict: int
-    """Triaged cases, which all carry a verdict: benign or true positive."""
     agent_verdict_upheld: int
     agent_verdict_overridden: int
+    # Triaged cases without a pick on record; zero in practice.
     no_agent_verdict: int
-    """Always zero: a triaged case has a benign or true-positive verdict."""
     accuracy_bps: Bps | None
     precision_bps: Bps | None
     recall_bps: Bps | None
+    # Reviewed cases the agent picked as malicious, whatever verdict was saved.
     escalated: int
-    """Reviewed cases triage called true positive."""
     escalated_malicious: int
     """Escalated cases whose final verdict is true positive."""
     escalated_benign: int
@@ -582,8 +627,29 @@ class TriageEvalTotals(Schema):
     """Mean squared error of ``p_malicious`` against the final verdict, in
     basis points (0 is perfect, 2500 is a coin flip), over reviewed cases
     whose final verdict is true positive or benign."""
+    # Agent time to verdict: median seconds from the start of the first
+    # agent run to the first verdict.
     median_time_to_verdict_seconds: int | None
-    """Median seconds from the start of the first agent run to the first verdict."""
+    # Counts by saved verdict. Unlike the figures above, these follow the
+    # cut-offs and needs-review set in force when each case was triaged.
+    # Triaged cases saved as ``true_positive``.
+    confirmed: int = Field(default=0)
+    # Triaged cases whose saved verdict needed review.
+    needs_review: int = Field(default=0)
+    # ``needs_review`` over ``triaged``.
+    needs_review_rate_bps: Bps | None = Field(default=None)
+    # Reviewed needs-review cases whose final verdict is true positive.
+    needs_review_malicious: int = Field(default=0)
+    # Reviewed needs-review cases whose final verdict is benign.
+    needs_review_benign: int = Field(default=0)
+    # Triaged cases saved as ``benign`` that are closed or resolved.
+    closed_benign: int = Field(default=0)
+    # Analyst time to verdict: median seconds from the agent's first
+    # verdict to the first decision a person made directly, over cases
+    # where a person acted.
+    median_time_to_human_verdict_seconds: int | None = Field(default=None)
+    median_time_to_human_verdict_needs_review_seconds: int | None = Field(default=None)
+    median_time_to_human_verdict_other_seconds: int | None = Field(default=None)
 
 
 class TriageEvalBucket(TriageEvalTotals):
@@ -611,6 +677,9 @@ class TriageEvalRowRead(Schema):
     triage_error: str | None
     """Why the last run failed, shortened; null unless it failed."""
     triage_verdict: CaseVerdict | None
+    triage_class: TriageClass | None = Field(default=None)
+    """The agent's own pick, which the accuracy figures score."""
+    needs_review: bool = Field(default=False)
     p_malicious_bps: Bps | None
     confidence_bps: Bps | None
     final_verdict: CaseVerdict | None
@@ -622,6 +691,11 @@ class TriageEvalRowRead(Schema):
     tool_call_count: int
     completed_at: datetime | None
     time_to_verdict_seconds: int | None
+    """Agent time to verdict."""
+    time_to_human_verdict_seconds: int | None = Field(default=None)
+    """Analyst time to verdict: seconds from the agent's first verdict to
+    the first time a person directly changed the verdict, or closed or
+    resolved the case. Null when no person has."""
 
 
 class TriageEvalPage(Page[TriageEvalRowRead]):

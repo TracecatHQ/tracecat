@@ -415,6 +415,7 @@ describe("eval chart helpers", () => {
       cases: 5,
       triaged: 4,
       verdict_by_agent: 3,
+      needs_review: 1,
       auto_closed: 2,
       verdict_upheld: 1,
     })
