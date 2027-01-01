@@ -529,7 +529,7 @@ describe("CaseHypothesesPanel", () => {
     expect(severity).toHaveTextContent("Severity")
     expect(severity).toHaveTextContent("Set by triage: High")
     expect(priority).toHaveTextContent(
-      "Not changed, because a person edited it: triage suggested Low"
+      "Kept as is, because a person edited it. Triage suggested Low"
     )
   })
 
