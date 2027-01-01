@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
@@ -41,11 +41,13 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.triage.agent.context import case_context_signals, load_case_context
 from tracecat.triage.answer import ValidatedAnswer
 from tracecat.triage.constants import (
+    ADD_SUB_CASES_ACTION,
     ESCALATED_VERDICTS,
     MAX_PAST_CASE_INPUT_CHARS,
     MAX_PAST_CASES,
 )
 from tracecat.triage.enums import (
+    CaseWriteField,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
@@ -59,11 +61,13 @@ from tracecat.triage.hooks import enqueue_triage, get_settings_row
 from tracecat.triage.metrics import analyst_verdicts
 from tracecat.triage.mitre import get_mitre_catalog, parent_technique_id
 from tracecat.triage.paths import PathError, resolve_path
+from tracecat.triage.prompt_template import prompt_template_problems
 from tracecat.triage.schemas import (
     AutoCloseRule,
     CaseTriageRead,
     CaseTriageSettingsRead,
     CaseTriageSettingsUpdate,
+    CaseWriteRead,
     HypothesisCreate,
     HypothesisCreateRead,
     HypothesisRead,
@@ -111,6 +115,7 @@ def _settings_read(row: CaseTriageSettings | None) -> CaseTriageSettingsRead:
         auto_close_rules=[
             AutoCloseRule.model_validate(rule) for rule in row.auto_close_rules
         ],
+        prompt_template=row.prompt_template,
     )
 
 
@@ -130,18 +135,27 @@ class CaseTriageSettingsService(BaseWorkspaceService):
     ) -> CaseTriageSettingsRead:
         """Save the fields set on ``params``, creating the settings row if needed.
 
-        Passing ``agent_preset_id`` as null turns triage off.
+        Passing ``agent_preset_id`` as null turns triage off, and
+        ``prompt_template`` as null resets the prompt to the default.
 
         Raises:
-            TracecatValidationError: The agent preset is not in this workspace.
+            TracecatValidationError: The agent preset is not in this
+                workspace, or the prompt template is not valid.
         """
         values = params.model_dump(exclude_unset=True, mode="json")
-        # Null means "leave unchanged" for every field but the preset.
+        # Null means "leave unchanged" for every other field.
         values = {
             key: value
             for key, value in values.items()
-            if value is not None or key == "agent_preset_id"
+            if value is not None or key in {"agent_preset_id", "prompt_template"}
         }
+        if (template := params.prompt_template) is not None and (
+            problems := prompt_template_problems(template)
+        ):
+            raise TracecatValidationError(
+                "Invalid triage prompt template: "
+                + "; ".join(problem.message for problem in problems)
+            )
         if (preset_id := params.agent_preset_id) is not None:
             preset = await self.session.scalar(
                 sa.select(AgentPreset.id).where(
@@ -479,6 +493,7 @@ class CaseTriageService(BaseWorkspaceService):
             confidence_bps=triage.confidence_bps,
             summary=triage.summary,
             auto_closed=triage.auto_closed,
+            case_writes=_case_writes(triage.case_writes),
             reopened=triage.reopened,
             verdict_supported=triage.verdict_supported,
             injection_signals=list(triage.injection_signals),
@@ -857,10 +872,48 @@ class CaseTriageService(BaseWorkspaceService):
             and not reopen
             and answer.verdict_supported
             and not signals
+            # Closing a parent closes its sub-cases: never the ones this run
+            # put there itself.
+            and not await self._grouped_sub_cases(agent_session_id)
             and case.status not in _DONE_STATUSES
             and _auto_closes(rules, answer.verdict, answer.confidence_bps)
         ):
             await self._auto_close(case)
+
+    async def record_agent_case_writes(
+        self, agent_session_id: uuid.UUID, writes: Mapping[CaseWriteField, str]
+    ) -> None:
+        """Record fields the running agent set on its case with a case tool."""
+        triage = await self.session.scalar(
+            sa.select(CaseTriage)
+            .where(
+                CaseTriage.workspace_id == self.workspace_id,
+                CaseTriage.agent_session_id == agent_session_id,
+                CaseTriage.status == TriageStatus.RUNNING.value,
+            )
+            .with_for_update()
+        )
+        if triage is None:
+            return
+        record = dict(triage.case_writes)
+        for name, value in writes.items():
+            record[name.value] = {"value": value, "written": value, "skipped": False}
+        triage.case_writes = record
+        await self.session.commit()
+
+    async def _grouped_sub_cases(self, agent_session_id: uuid.UUID) -> bool:
+        """Whether the run put cases under a parent with a case tool."""
+        return bool(
+            await self.session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        CaseTriageToolCall.workspace_id == self.workspace_id,
+                        CaseTriageToolCall.agent_session_id == agent_session_id,
+                        CaseTriageToolCall.tool_name == ADD_SUB_CASES_ACTION,
+                    )
+                )
+            )
+        )
 
     async def _run_injection_signals(
         self, case_id: uuid.UUID, agent_session_id: uuid.UUID
@@ -1055,34 +1108,86 @@ def _case_updates(
     """Case fields the answer fills in, and the new record of triage's writes.
 
     A field is written when it is still unset or still holds what triage
-    last wrote there. Anything a person has set or changed is left alone.
-    The updates are keyed by ``CaseUpdate`` field name, whose value types
-    differ per field.
+    last wrote there. Anything a person has set or changed is left alone and
+    recorded as skipped. The updates are keyed by ``CaseUpdate`` field name,
+    whose value types differ per field.
     """
     updates: dict[str, Any] = {}
     record = dict(written)
-    description = answer.description
-    if description and case.description != description:
-        digest = hashlib.sha256((case.description or "").encode()).hexdigest()
-        if not case.description or record.get("description") == digest:
-            updates["description"] = description
-    if description and (updates.get("description") or case.description == description):
-        record["description"] = hashlib.sha256(description.encode()).hexdigest()
-    if (severity := answer.severity) is not None and case.severity != severity:
-        if (
-            case.severity in _UNSET_SEVERITIES
-            or record.get("severity") == case.severity
-        ):
-            updates["severity"] = severity
-            record["severity"] = severity.value
-    if (priority := answer.priority) is not None and case.priority != priority:
-        if (
-            case.priority in _UNSET_PRIORITIES
-            or record.get("priority") == case.priority
-        ):
-            updates["priority"] = priority
-            record["priority"] = priority.value
+    proposals: list[tuple[CaseWriteField, Any, str | None, bool]] = [
+        (
+            CaseWriteField.DESCRIPTION,
+            answer.description or None,
+            case.description or None,
+            not case.description,
+        ),
+        (
+            CaseWriteField.SEVERITY,
+            answer.severity,
+            case.severity.value,
+            case.severity in _UNSET_SEVERITIES,
+        ),
+        (
+            CaseWriteField.PRIORITY,
+            answer.priority,
+            case.priority.value,
+            case.priority in _UNSET_PRIORITIES,
+        ),
+    ]
+    for field, proposed, current, unset in proposals:
+        if proposed is None:
+            continue
+        value = str(proposed.value) if isinstance(proposed, Enum) else str(proposed)
+        last = _last_written(record.get(field))
+        if current == value:
+            # Nothing to write. An unchanged description stays triage's own.
+            owned = value if field is CaseWriteField.DESCRIPTION else last
+            record[field] = {"value": value, "written": owned, "skipped": False}
+        elif unset or current == last:
+            updates[field] = proposed
+            record[field] = {"value": value, "written": value, "skipped": False}
+        else:
+            record[field] = {"value": value, "written": last, "skipped": True}
     return updates, record
+
+
+def person_held_fields(case: Case, written: Mapping[str, Any]) -> set[CaseWriteField]:
+    """Fields of a case a person set: not unset, and not what triage last wrote."""
+    current: dict[CaseWriteField, tuple[str | None, bool]] = {
+        CaseWriteField.DESCRIPTION: (case.description or None, not case.description),
+        CaseWriteField.SEVERITY: (
+            case.severity.value,
+            case.severity in _UNSET_SEVERITIES,
+        ),
+        CaseWriteField.PRIORITY: (
+            case.priority.value,
+            case.priority in _UNSET_PRIORITIES,
+        ),
+    }
+    return {
+        name
+        for name, (value, unset) in current.items()
+        if not unset and value != _last_written(written.get(name))
+    }
+
+
+def _last_written(entry: object) -> str | None:
+    """The value triage last wrote to a field, from its stored record."""
+    match entry:
+        case {"written": str(value)}:
+            return value
+    return None
+
+
+def _case_writes(record: Mapping[str, Any]) -> list[CaseWriteRead]:
+    writes: list[CaseWriteRead] = []
+    for field in CaseWriteField:
+        match record.get(field):
+            case {"value": str(value), "skipped": bool(skipped)}:
+                writes.append(
+                    CaseWriteRead(field=field, value=value, skipped_person_edit=skipped)
+                )
+    return writes
 
 
 def _auto_closes(
@@ -1142,6 +1247,8 @@ def _tool_call_read(
         started_at=call.started_at,
         completed_at=call.completed_at,
         duration_ms=call.duration_ms,
+        subagent_type=call.subagent_type if call.subagent_id else None,
+        parent_ref=tool_call_ref(call.parent_seq) if call.parent_seq else None,
         input=_input_read(
             fallback_input(call.tool_name, call.arguments), ToolInputSource.FALLBACK
         ),

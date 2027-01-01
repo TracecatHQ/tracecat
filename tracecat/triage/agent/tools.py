@@ -50,8 +50,10 @@ from tracecat.exceptions import (
     ExecutionError,
     TracecatException,
 )
+from tracecat.registry.lock.types import RegistryLock
 from tracecat.triage.agent.capture import (
     RECORD_BUILTIN_CALL_TOOL,
+    Subagent,
     store_result,
 )
 from tracecat.triage.agent.capture import (
@@ -73,7 +75,12 @@ from tracecat.triage.constants import (
 )
 from tracecat.triage.enums import ToolResultKind, TriageStatus
 from tracecat.triage.service import CaseTriageService
-from tracecat.triage.tool_calls import is_citable, result_columns, tool_call_ref
+from tracecat.triage.tool_calls import (
+    is_citable,
+    ordered_row,
+    result_columns,
+    tool_call_ref,
+)
 from tracecat.triage.types import PastCase
 
 GET_CASE_CONTEXT_TOOL = f"{TRIAGE_TOOL_PREFIX}get_case_context"
@@ -177,6 +184,8 @@ class _RecordBuiltinCallParams(BaseModel):
     result: Any = Field(default=None)
     error: str | None = Field(default=None)
     duration_ms: int | None = Field(default=None, ge=0)
+    agent_id: str | None = Field(default=None, max_length=255)
+    agent_type: str | None = Field(default=None, max_length=255)
 
 
 def _parse[P: BaseModel](model: type[P], args: dict[str, Any]) -> P:
@@ -275,8 +284,48 @@ async def execute_sql(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
     if not isinstance(result, list):
         return {"rows_affected": result}
     # Rows are stored and shown to the agent like any other tool's result.
+    columns = await _select_order(result, params, claims, lock)
+    if columns:
+        result = [
+            ordered_row(row, columns) if isinstance(row, Mapping) else row
+            for row in result
+        ]
     store_result(result, show=True)
     return {"record_count": len(result)}
+
+
+async def _select_order(
+    rows: list[Any],
+    params: _ExecuteSqlParams,
+    claims: MCPTokenClaims,
+    lock: RegistryLock,
+) -> list[str]:
+    """Column names of a query in the order its SELECT gives them.
+
+    A result crosses the executor with each row's keys sorted, so the order
+    is asked for apart, as a list. Empty when the rows have one column, or
+    when the query cannot be described; the rows then keep the order they
+    arrived in.
+    """
+    if not any(isinstance(row, Mapping) and len(row) > 1 for row in rows):
+        return []
+    sql = params.sql.strip().rstrip(";")
+    try:
+        described = await execute_action(
+            DUCKDB_ACTION,
+            {**params.model_dump(exclude_none=True), "sql": f"DESCRIBE {sql}"},
+            claims,
+            lock,
+        )
+    except (ActionExecutionError, ActionNotAllowedError, ExecutionError):
+        return []
+    if not isinstance(described, list):
+        return []
+    return [
+        name
+        for row in described
+        if isinstance(row, Mapping) and isinstance(name := row.get("column_name"), str)
+    ]
 
 
 def _described_columns(result: object) -> list[dict[str, str]]:
@@ -346,6 +395,11 @@ async def record_builtin_call(
             result=params.result,
             error=params.error,
             duration_ms=params.duration_ms,
+            subagent=(
+                Subagent(id=params.agent_id, type=params.agent_type)
+                if params.agent_id
+                else None
+            ),
         )
     }
 

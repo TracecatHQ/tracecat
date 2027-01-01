@@ -4560,6 +4560,8 @@ class CaseTriageSettings(WorkspaceModel):
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     """``[{"verdict": ..., "min_confidence_bps": ...}]``; empty disables auto-close."""
+    prompt_template: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """Template of a run's opening message; null uses the default in code."""
 
 
 class CaseTriage(WorkspaceModel):
@@ -4735,6 +4737,13 @@ class CaseTriageToolCall(WorkspaceModel):
     )
     """Prompt-injection patterns seen in the call's result."""
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subagent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    """The harness's id of the subagent that made the call; null for the
+    run's own calls."""
+    subagent_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    parent_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """``seq`` of the call that started the subagent, once that call has
+    finished and named it."""
 
 
 class CaseHypothesis(WorkspaceModel):

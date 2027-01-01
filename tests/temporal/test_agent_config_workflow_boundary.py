@@ -55,7 +55,7 @@ def _build_agent_config() -> TracecatAgentConfig:
         model_settings={"parallel_tool_calls": False},
         retries=3,
         enable_internet_access=True,
-        disabled_builtin_tools=["Agent", "Skill"],
+        refuse_tool_calls="Only rewrite the answer.",
         builtin_tool_recorder="internal.triage.record_builtin_call",
     )
 
@@ -98,7 +98,7 @@ class AgentConfigDecodeWorkflow:
         ]
         assert config.model_settings == {"parallel_tool_calls": False}
         assert config.retries == 3
-        assert config.disabled_builtin_tools == ["Agent", "Skill"]
+        assert config.refuse_tool_calls == "Only rewrite the answer."
         assert config.builtin_tool_recorder == "internal.triage.record_builtin_call"
         return config.model_name
 

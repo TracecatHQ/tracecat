@@ -86,25 +86,13 @@ WRITE_VERBS: Final = (
     "write_",
 )
 """A tool whose operation name starts with one of these changes something."""
-CITABLE_BUILTIN_TOOLS: Final = frozenset({"Bash", "Grep"})
-"""Harness built-ins that transform data, so their result can be evidence."""
-DISABLED_BUILTIN_TOOLS: Final = (
-    "Agent",
-    "Task",
-    "TaskOutput",
-    "Workflow",
-    "Skill",
-    "ReportFindings",
-    "Edit",
-    "MultiEdit",
-    "Monitor",
-    "SendMessage",
-    "TaskStop",
+CITABLE_BUILTIN_TOOLS: Final = frozenset(
+    {"Bash", "Grep", "Agent", "Task", "WebFetch", "WebSearch"}
 )
-"""Harness built-ins a triage run does not need: they are not data
-transforms. Bash, Read, Grep, Glob and Write stay. Without ``Agent`` and
-``Skill`` the harness also leaves its agent and skill listings out of the
-conversation."""
+"""Harness built-ins whose result can be evidence: transforms over fetched
+data, reads of the outside world, and what a subagent reported back."""
+SUBAGENT_BUILTIN_TOOLS: Final = frozenset({"Agent", "Task"})
+"""Harness built-ins that start a subagent."""
 
 MAX_QUESTION_CHARS: Final = 150
 """Longest stated purpose of a cited tool call."""
@@ -113,8 +101,6 @@ MAX_ACTION_TITLE_CHARS: Final = 120
 MAX_ACTION_RATIONALE_CHARS: Final = 240
 MAX_ANSWER_ENTITIES: Final = 12
 MAX_ENTITY_VALUE_CHARS: Final = 255
-PAYLOAD_SOURCE: Final = "payload"
-"""Names the case payload as where an entity's value is."""
 
 MAX_MODEL_RESULT_ROWS: Final = 20
 """Most rows of a tool result shown to the agent; the rest are counted."""
@@ -140,5 +126,11 @@ ANSWER_PRIORITIES: Final = (
     CasePriority.HIGH,
     CasePriority.CRITICAL,
 )
-CORRECTION_DISABLED_BUILTIN_TOOLS: Final = ("Bash", "Read", "Grep", "Glob", "Write")
-"""Built-ins also switched off for the turn that corrects a rejected answer."""
+CORRECTION_TOOL_REFUSAL: Final = (
+    "No tool calls in this turn. Reply only with the corrected final answer."
+)
+"""Why every tool call is refused in the turn that corrects a rejected answer."""
+
+UPDATE_CASE_ACTION: Final = "core.cases.update_case"
+ADD_SUB_CASES_ACTION: Final = "core.cases.add_sub_cases"
+REMOVE_SUB_CASES_ACTION: Final = "core.cases.remove_sub_cases"

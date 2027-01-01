@@ -18,6 +18,7 @@ from tracecat.core.schemas import Schema
 from tracecat.pagination import Page
 from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
 from tracecat.triage.enums import (
+    CaseWriteField,
     EntityRole,
     EntitySource,
     EntityType,
@@ -34,6 +35,12 @@ from tracecat.triage.enums import (
     TriageStatus,
     TriageTrigger,
 )
+from tracecat.triage.prompt_template import (
+    DEFAULT_PROMPT_TEMPLATE,
+    MAX_PROMPT_TEMPLATE_CHARS,
+    PROMPT_EXPRESSION_DESCRIPTIONS,
+    UNTRUSTED_PROMPT_EXPRESSIONS,
+)
 
 type Bps = Annotated[int, Field(ge=0, le=10_000)]
 type MitreTechnique = Annotated[str, StringConstraints(pattern=MITRE_TECHNIQUE_PATTERN)]
@@ -49,6 +56,31 @@ class AutoCloseRule(Schema):
     min_confidence_bps: Bps
 
 
+class PromptExpressionRead(Schema):
+    # No field descriptions on the settings models: the MCP tools list has a
+    # size budget, and the tool descriptions explain these.
+    # As written in a template: `${{ case.title }}`.
+    expression: str
+    # A `PromptExpression` value; a plain string keeps the names out of the
+    # MCP tool schemas.
+    name: str
+    description: str
+    # Whether the value is rendered inside an untrusted-data block.
+    untrusted: bool
+
+
+def prompt_expressions() -> list[PromptExpressionRead]:
+    return [
+        PromptExpressionRead(
+            expression=f"${{{{ {name.value} }}}}",
+            name=name.value,
+            description=description,
+            untrusted=name in UNTRUSTED_PROMPT_EXPRESSIONS,
+        )
+        for name, description in PROMPT_EXPRESSION_DESCRIPTIONS.items()
+    ]
+
+
 class CaseTriageSettingsRead(Schema):
     agent_preset_id: uuid.UUID | None = Field(default=None)
     require_payload: bool = Field(default=False)
@@ -58,6 +90,16 @@ class CaseTriageSettingsRead(Schema):
         description="Whether the agent may search past triaged cases for leads.",
     )
     auto_close_rules: list[AutoCloseRule] = Field(default_factory=list)
+    # Null while `default_prompt_template` is in use.
+    prompt_template: str | None = Field(default=None)
+    # A factory keeps the template's text out of the JSON schema.
+    default_prompt_template: str = Field(
+        default_factory=lambda: DEFAULT_PROMPT_TEMPLATE
+    )
+    # Every expression a template may use.
+    prompt_expressions: list[PromptExpressionRead] = Field(
+        default_factory=prompt_expressions
+    )
 
 
 class CaseTriageSettingsUpdate(Schema):
@@ -66,6 +108,10 @@ class CaseTriageSettingsUpdate(Schema):
     retriage_on_payload_change: bool | None = Field(default=None)
     search_past_cases: bool | None = Field(default=None)
     auto_close_rules: list[AutoCloseRule] | None = Field(default=None)
+    prompt_template: str | None = Field(
+        default=None,
+        max_length=MAX_PROMPT_TEMPLATE_CHARS,
+    )
 
 
 # === Tool calls ===
@@ -110,6 +156,10 @@ class ToolCallRead(Schema):
     started_at: datetime
     completed_at: datetime | None
     duration_ms: int | None
+    subagent_type: str | None = Field(default=None)
+    """Set when a subagent made the call; null for the run's own calls."""
+    parent_ref: str | None = Field(default=None)
+    """Id of the ``Agent`` call that started that subagent, once known."""
     input: ToolInputRead | None
     """The argument picked by rule as the call's input; null when it has none."""
     arguments_truncated: bool
@@ -255,6 +305,14 @@ class TriageUsageRead(Schema):
     cost_usd: Decimal | None = Field(default=None)
 
 
+class CaseWriteRead(Schema):
+    field: CaseWriteField
+    value: str
+    """What triage's latest answer gave for the field."""
+    skipped_person_edit: bool
+    """True when the case kept a person's value instead of ``value``."""
+
+
 class CaseTriageRead(Schema):
     case_id: uuid.UUID
     status: TriageStatus
@@ -274,6 +332,9 @@ class CaseTriageRead(Schema):
     """Probability the triage verdict is right."""
     summary: str | None
     auto_closed: bool
+    case_writes: list[CaseWriteRead] = Field(default_factory=list)
+    """The case fields triage's latest answer gave a value for, and whether
+    each was written or left as a person set it."""
     reopened: bool = Field(default=False)
     """Triage had closed the case as benign, a later run found it malicious,
     and the case was opened again."""

@@ -10135,12 +10135,11 @@ async def get_case_triage(
     """Get a case's triage: status, verdict, probability, summary, hypotheses
     and the tool calls of the run behind them. Requires `case:read`.
 
-    Null when the case was never queued for triage. Each hypothesis cites the
-    tool calls that support or refute it, with the stored query or input and
-    the highlighted result values. `tool_calls` lists every call of the run
-    in order; get_case_triage_tool_call returns one call's raw arguments and
-    result. `answer_stale` is true when the latest run failed and the answer
-    shown is an earlier one.
+    Null when the case was never queued. Each hypothesis cites the calls
+    that support or refute it, with the stored query or input. `tool_calls`
+    lists every call in order; get_case_triage_tool_call returns one call's
+    raw arguments and result. `answer_stale` is true when the latest run
+    failed and an earlier answer is shown.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -10193,8 +10192,7 @@ async def add_case_hypothesis(
     """Add an analyst hypothesis to a case and queue a triage run that must
     answer it. Requires `case:update`.
 
-    The next run gets the hypothesis as context and its final answer marks it
-    supported, refuted or inconclusive with the tool calls behind that; read
+    The run's final answer marks it supported, refuted or inconclusive; read
     it back with get_case_triage. `triage_queued` is false when the workspace
     has no triage agent or you lack `agent:execute`; the hypothesis is saved
     either way and answered by the case's next run.
@@ -10228,7 +10226,8 @@ async def get_case_triage_settings(
 ) -> CaseTriageSettingsRead:
     """Get the workspace's case triage settings: the triage agent preset,
     whether a case needs a payload, whether a payload change re-runs triage,
-    and the auto-close rules. Requires `workspace:read`."""
+    the auto-close rules and the prompt template (null means the default).
+    Requires `workspace:read`."""
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workspace:read")
@@ -10251,6 +10250,9 @@ async def update_case_triage_settings(
 
     Auto-close rules close a case when the triage verdict and probability
     match; `auto_close_rules` replaces the whole list.
+
+    `prompt_template` opens a triage run and may use only the `${{ name }}`
+    expressions in `prompt_expressions`; null resets it to the default.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

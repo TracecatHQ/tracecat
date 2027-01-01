@@ -54,6 +54,7 @@ from claude_agent_sdk.types import (
 from tracecat.agent.common.config import (
     AGENT_RUNTIME_PROTECTED_ENV_VARS,
     TRACECAT__AGENT_MCP_BRIDGE_PORT,
+    TRACECAT__AGENT_MCP_SOCKET_PATH,
     TRACECAT__EXECUTOR_BACKEND,
     is_agent_runtime_protected_env_var,
 )
@@ -160,6 +161,9 @@ ROOT_MESSAGE_DONE_TIMEOUT_SECONDS = 120.0
 # default hook timeout (60 s) would otherwise give up before the deny.
 PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS = ROOT_MESSAGE_DONE_TIMEOUT_SECONDS + 90.0
 BUILTIN_RECORD_HOOK_TIMEOUT_SECONDS = 30.0
+# The final structured reply arrives as a tool call: it is the answer, so it
+# is neither recorded nor refused.
+UNRECORDED_BUILTIN_TOOLS = frozenset({"StructuredOutput"})
 
 
 def _claude_project_dir_name(cwd: Path) -> str:
@@ -461,7 +465,7 @@ class ClaudeAgentRuntime:
         # Public for testing - these represent runtime configuration
         self.registry_tools: dict[str, MCPToolDefinition] | None = None
         self._root_only_actions: frozenset[str] = frozenset()
-        self._disabled_builtin_tools: frozenset[str] = frozenset()
+        self._refuse_tool_calls: str | None = None
         self._builtin_tool_recorder: BuiltinToolRecorder | None = None
         self.tool_approvals: dict[str, bool] | None = None
         self._stdio_approval_blocked_tools: set[str] = set()
@@ -1430,13 +1434,21 @@ class ClaudeAgentRuntime:
     ) -> SyncHookJSONOutput:
         """Report a finished built-in tool call to the session's recorder.
 
-        MCP tools are skipped: the trusted server already sees those. What
-        the recorder replies is added to what the agent reads after the
-        call's result.
+        The run's own MCP calls are skipped: the trusted server already
+        sees those. It cannot tell which subagent made one, though, so a
+        subagent's MCP calls are reported for the recorder to attribute.
+        What the recorder replies is added to what the agent reads after
+        the call's result.
         """
         recorder = self._builtin_tool_recorder
         tool_name: str = input_data.get("tool_name", "")
-        if recorder is None or not tool_name or tool_name.startswith("mcp__"):
+        agent_id = input_data.get("agent_id") or None
+        if (
+            recorder is None
+            or not tool_name
+            or (tool_name.startswith("mcp__") and agent_id is None)
+            or tool_name in UNRECORDED_BUILTIN_TOOLS
+        ):
             return {}
         event: Literal["PostToolUse", "PostToolUseFailure"]
         result: object = None
@@ -1455,6 +1467,8 @@ class ClaudeAgentRuntime:
                 result=result,
                 error=error,
                 duration_ms=input_data.get("duration_ms"),
+                agent_id=agent_id,
+                agent_type=input_data.get("agent_type") if agent_id else None,
             )
         )
         if not note:
@@ -1491,6 +1505,15 @@ class ClaudeAgentRuntime:
 
         tool_name: str = input_data.get("tool_name", "")
         tool_input: dict[str, Any] = input_data.get("tool_input", {})
+
+        if self._refuse_tool_calls and tool_name not in UNRECORDED_BUILTIN_TOOLS:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": self._refuse_tool_calls,
+                }
+            }
 
         action_name = normalize_mcp_tool_name(tool_name)
         if denial_reason := self._subagent_tool_denial(
@@ -1735,10 +1758,10 @@ class ClaudeAgentRuntime:
         self._query_sent_event = asyncio.Event()
         self.registry_tools = payload.allowed_actions
         self._root_only_actions = frozenset(payload.root_only_actions)
-        self._disabled_builtin_tools = frozenset(payload.config.disabled_builtin_tools)
+        self._refuse_tool_calls = payload.config.refuse_tool_calls
         if recorder_tool := payload.config.builtin_tool_recorder:
             self._builtin_tool_recorder = McpBuiltinToolRecorder(
-                url=TRUSTED_MCP_BRIDGE_URL,
+                socket_path=TRACECAT__AGENT_MCP_SOCKET_PATH,
                 auth_token=payload.mcp_auth_token,
                 tool_name=recorder_tool,
             )
@@ -1777,7 +1800,6 @@ class ClaudeAgentRuntime:
         # turn, so the root setting also governs explicit subagents.
         if not self._runtime_internet_access_enabled:
             disallowed_tools.extend(INTERNET_TOOLS)
-        disallowed_tools.extend(self._disabled_builtin_tools)
         return list(dict.fromkeys(disallowed_tools))
 
     def _root_allowed_tools(
@@ -1794,7 +1816,7 @@ class ClaudeAgentRuntime:
             stdio_server_names=stdio_server_names,
             stdio_tools_by_server=stdio_tools_by_server,
         )
-        allowed_tools.extend(sorted(AGENT_TOOL_NAMES - self._disabled_builtin_tools))
+        allowed_tools.extend(sorted(AGENT_TOOL_NAMES))
         return allowed_tools
 
     @staticmethod

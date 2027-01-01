@@ -3,26 +3,23 @@
 from enum import StrEnum
 
 
+# Lifecycle of the triage run for one case.
 class TriageStatus(StrEnum):
-    """Lifecycle of the triage run for one case."""
-
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
 
 
+# What started a triage run.
 class TriageTrigger(StrEnum):
-    """What started a triage run."""
-
     CASE_CREATED = "case_created"
     PAYLOAD_CHANGED = "payload_changed"
     ANALYST_HYPOTHESIS = "analyst_hypothesis"
 
 
+# Which side of the verdict a hypothesis argues for.
 class HypothesisKind(StrEnum):
-    """Which side of the verdict a hypothesis argues for."""
-
     MALICIOUS = "malicious"
     BENIGN = "benign"
 
@@ -35,23 +32,20 @@ class HypothesisStatus(StrEnum):
     INCONCLUSIVE = "inconclusive"
 
 
+# Who authored a hypothesis.
 class HypothesisSource(StrEnum):
-    """Who authored a hypothesis."""
-
     AGENT = "agent"
     ANALYST = "analyst"
 
 
+# How a cited tool call bears on its hypothesis.
 class ToolCallStance(StrEnum):
-    """How a cited tool call bears on its hypothesis."""
-
     SUPPORTS = "supports"
     REFUTES = "refutes"
 
 
+# Where a recorded tool call stands.
 class ToolCallStatus(StrEnum):
-    """Where a recorded tool call stands."""
-
     RUNNING = "running"
     """Started; no result yet. Also a call whose run ended before it returned."""
     COMPLETED = "completed"
@@ -59,9 +53,8 @@ class ToolCallStatus(StrEnum):
     """The tool raised; ``error`` says why."""
 
 
+# Where a tool the agent called comes from.
 class ToolCallKind(StrEnum):
-    """Where a tool the agent called comes from."""
-
     REGISTRY_ACTION = "registry_action"
     MCP_TOOL = "mcp_tool"
     INTERNAL = "internal"
@@ -71,9 +64,8 @@ class ToolCallKind(StrEnum):
     already fetched, not a read of an outside system."""
 
 
+# The shape of a stored tool result.
 class ToolResultKind(StrEnum):
-    """The shape of a stored tool result."""
-
     TABLE = "table"
     """A list of records: ``result`` is a list of objects."""
     OBJECT = "object"
@@ -88,18 +80,16 @@ class ToolResultKind(StrEnum):
     """Nothing: no result yet, a failed call, null, or an empty list."""
 
 
+# Who chose the argument shown as a tool call's query or input.
 class ToolInputSource(StrEnum):
-    """Who chose the argument shown as a tool call's query or input."""
-
     MODEL = "model"
     """The triage agent named the argument in its final answer."""
     FALLBACK = "fallback"
     """Picked by rule from the stored arguments."""
 
 
+# The 15 MITRE ATT&CK Enterprise tactics, by Sigma tag name.
 class MitreTactic(StrEnum):
-    """The 15 MITRE ATT&CK Enterprise tactics, by Sigma tag name."""
-
     RECONNAISSANCE = "reconnaissance"
     RESOURCE_DEVELOPMENT = "resource_development"
     INITIAL_ACCESS = "initial_access"
@@ -117,9 +107,8 @@ class MitreTactic(StrEnum):
     IMPACT = "impact"
 
 
+# How the triage verdict of a case compares with its final verdict.
 class TriageEvalOutcome(StrEnum):
-    """How the triage verdict of a case compares with its final verdict."""
-
     CORRECT = "correct"
     """Reviewed, and the final verdict equals the triage verdict."""
     INCORRECT = "incorrect"
@@ -130,9 +119,8 @@ class TriageEvalOutcome(StrEnum):
     """No analyst has overridden the verdict or closed the case."""
 
 
+# What kind of thing an entity of a triaged case is.
 class EntityType(StrEnum):
-    """What kind of thing an entity of a triaged case is."""
-
     HOST = "host"
     USER = "user"
     IP = "ip"
@@ -145,23 +133,27 @@ class EntityType(StrEnum):
     OTHER = "other"
 
 
+# The part an entity plays in the case.
 class EntityRole(StrEnum):
-    """The part an entity plays in the case."""
-
     AFFECTED = "affected"
     ATTACKER = "attacker"
     RELATED = "related"
 
 
+# Where an entity's value was read from.
 class EntitySource(StrEnum):
-    """Where an entity's value was read from."""
-
     PAYLOAD = "payload"
     TOOL_CALL = "tool_call"
 
 
+# The stored half of a tool call an entity's value sits in.
 class ToolCallPart(StrEnum):
-    """The stored half of a tool call an entity's value sits in."""
-
     ARGUMENTS = "arguments"
     RESULT = "result"
+
+
+# A case field triage fills in from the final answer.
+class CaseWriteField(StrEnum):
+    DESCRIPTION = "description"
+    SEVERITY = "severity"
+    PRIORITY = "priority"

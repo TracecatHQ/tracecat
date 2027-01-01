@@ -5163,6 +5163,7 @@ export type CaseTriageRead = {
   confidence_bps: Bps | null
   summary: string | null
   auto_closed: boolean
+  case_writes?: Array<CaseWriteRead>
   reopened?: boolean
   verdict_supported?: boolean
   injection_signals?: Array<string>
@@ -5190,6 +5191,9 @@ export type CaseTriageSettingsRead = {
    */
   search_past_cases?: boolean
   auto_close_rules?: Array<AutoCloseRule>
+  prompt_template?: string | null
+  default_prompt_template?: string
+  prompt_expressions?: Array<PromptExpressionRead>
 }
 
 export type CaseTriageSettingsUpdate = {
@@ -5198,6 +5202,7 @@ export type CaseTriageSettingsUpdate = {
   retriage_on_payload_change?: boolean | null
   search_past_cases?: boolean | null
   auto_close_rules?: Array<AutoCloseRule> | null
+  prompt_template?: string | null
 }
 
 export type CaseTriggerConfig = {
@@ -5509,6 +5514,14 @@ export type CaseViewedEventRead = {
    * A person's direct change that replaced a value an agent or a workflow set.
    */
   is_override?: boolean
+}
+
+export type CaseWriteField = "description" | "severity" | "priority"
+
+export type CaseWriteRead = {
+  field: CaseWriteField
+  value: string
+  skipped_person_edit: boolean
 }
 
 export type CatalogMappingAffectedPreset = {
@@ -8358,19 +8371,10 @@ export type EntitlementsDict = {
   case_import_export?: boolean
 }
 
-/**
- * The part an entity plays in the case.
- */
 export type EntityRole = "affected" | "attacker" | "related"
 
-/**
- * Where an entity's value was read from.
- */
 export type EntitySource = "payload" | "tool_call"
 
-/**
- * What kind of thing an entity of a triaged case is.
- */
 export type EntityType =
   | "host"
   | "user"
@@ -9793,9 +9797,6 @@ export type HypothesisCreateRead = {
   triage_queued: boolean
 }
 
-/**
- * Which side of the verdict a hypothesis argues for.
- */
 export type HypothesisKind = "malicious" | "benign"
 
 export type HypothesisRead = {
@@ -9817,9 +9818,6 @@ export type HypothesisRead = {
   tool_calls?: Array<HypothesisToolCallRead>
 }
 
-/**
- * Who authored a hypothesis.
- */
 export type HypothesisSource = "agent" | "analyst"
 
 export type HypothesisStatus = "open" | "supported" | "refuted" | "inconclusive"
@@ -11307,9 +11305,6 @@ export type MitreCatalogRead = {
   techniques: Array<MitreTechniqueRead>
 }
 
-/**
- * The 15 MITRE ATT&CK Enterprise tactics, by Sigma tag name.
- */
 export type MitreTactic =
   | "reconnaissance"
   | "resource_development"
@@ -12616,6 +12611,13 @@ export type PriorityChangedEventRead = {
    * A person's direct change that replaced a value an agent or a workflow set.
    */
   is_override?: boolean
+}
+
+export type PromptExpressionRead = {
+  expression: string
+  name: string
+  description: string
+  untrusted: boolean
 }
 
 export type ProviderAuthMethod = "api_key" | "workload_identity"
@@ -17780,6 +17782,8 @@ export type ToolCallDetailRead = {
   started_at: string
   completed_at: string | null
   duration_ms: number | null
+  subagent_type?: string | null
+  parent_ref?: string | null
   input: ToolInputRead | null
   arguments_truncated: boolean
   result_kind: ToolResultKind
@@ -17800,18 +17804,12 @@ export type ToolCallHighlightRead = {
   value: unknown | null
 }
 
-/**
- * Where a tool the agent called comes from.
- */
 export type ToolCallKind =
   | "registry_action"
   | "mcp_tool"
   | "internal"
   | "builtin"
 
-/**
- * The stored half of a tool call an entity's value sits in.
- */
 export type ToolCallPart = "arguments" | "result"
 
 export type ToolCallRead = {
@@ -17828,6 +17826,8 @@ export type ToolCallRead = {
   started_at: string
   completed_at: string | null
   duration_ms: number | null
+  subagent_type?: string | null
+  parent_ref?: string | null
   input: ToolInputRead | null
   arguments_truncated: boolean
   result_kind: ToolResultKind
@@ -17839,14 +17839,8 @@ export type ToolCallRead = {
   citable: boolean
 }
 
-/**
- * How a cited tool call bears on its hypothesis.
- */
 export type ToolCallStance = "supports" | "refutes"
 
-/**
- * Where a recorded tool call stands.
- */
 export type ToolCallStatus = "running" | "completed" | "failed"
 
 export type ToolDenied = {
@@ -17873,9 +17867,6 @@ export type ToolInputRead = {
   source: ToolInputSource
 }
 
-/**
- * Who chose the argument shown as a tool call's query or input.
- */
 export type ToolInputSource = "model" | "fallback"
 
 export type ToolResultBlock = {
@@ -17889,9 +17880,6 @@ export type ToolResultBlock = {
   is_error?: boolean | null
 }
 
-/**
- * The shape of a stored tool result.
- */
 export type ToolResultKind =
   | "table"
   | "object"
@@ -18054,9 +18042,6 @@ export type TriageEvalMetricsRead = {
   series: Array<TriageEvalBucket>
 }
 
-/**
- * How the triage verdict of a case compares with its final verdict.
- */
 export type TriageEvalOutcome =
   | "correct"
   | "incorrect"
@@ -18143,14 +18128,8 @@ export type TriageFunnelRead = {
   verdict_upheld: number
 }
 
-/**
- * Lifecycle of the triage run for one case.
- */
 export type TriageStatus = "pending" | "running" | "completed" | "failed"
 
-/**
- * What started a triage run.
- */
 export type TriageTrigger =
   | "case_created"
   | "payload_changed"

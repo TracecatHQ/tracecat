@@ -47,6 +47,7 @@ from tracecat.pagination import PageParams
 from tracecat.triage import dispatch
 from tracecat.triage.answer import StoredToolCall, ValidatedAnswer, validate_answer
 from tracecat.triage.enums import (
+    CaseWriteField,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
@@ -61,6 +62,7 @@ from tracecat.triage.enums import (
 )
 from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.metrics import TriageMetricsService, ratio_bps
+from tracecat.triage.prompt_template import DEFAULT_PROMPT_TEMPLATE, PromptExpression
 from tracecat.triage.schemas import (
     AutoCloseRule,
     CaseTriageSettingsUpdate,
@@ -344,6 +346,38 @@ async def test_settings_update_upserts(
     )
     assert cleared.agent_preset_id is None
     assert cleared.require_payload is True
+
+
+async def test_settings_prompt_template_saves_validates_and_resets(
+    settings: CaseTriageSettingsService,
+) -> None:
+    default = await settings.get_settings()
+    assert default.prompt_template is None
+    assert default.default_prompt_template == DEFAULT_PROMPT_TEMPLATE
+    assert {e.name for e in default.prompt_expressions} == set(PromptExpression)
+    assert default.prompt_expressions[0].expression == "${{ case.id }}"
+
+    template = "Triage ${{ case.id }}.\n${{ case.payload }}"
+    saved = await settings.update_settings(
+        CaseTriageSettingsUpdate(prompt_template=template)
+    )
+    assert saved.prompt_template == template
+    # Another field's update leaves the template alone.
+    kept = await settings.update_settings(
+        CaseTriageSettingsUpdate(require_payload=True)
+    )
+    assert kept.prompt_template == template
+
+    with pytest.raises(TracecatValidationError, match="'SECRETS.x.Y' is not allowed"):
+        await settings.update_settings(
+            CaseTriageSettingsUpdate(prompt_template="${{ SECRETS.x.Y }}")
+        )
+
+    reset = await settings.update_settings(
+        CaseTriageSettingsUpdate(prompt_template=None)
+    )
+    assert reset.prompt_template is None
+    assert reset.require_payload is True
 
 
 async def test_settings_reject_a_preset_from_another_workspace(
@@ -932,15 +966,9 @@ async def test_answer_stores_questions_actions_and_entities(
         {"title": "Reset the password"},
     ]
     raw["entities"] = [
-        {
-            "type": "host",
-            "value": "ws-1",
-            "role": "affected",
-            "source": "payload",
-            "path": "device.hostname",
-        },
-        {"type": "host", "value": "ws-1", "source": "c1.result", "path": "[0].host"},
-        {"type": "other", "value": "1", "source": "c1.arguments", "path": "sql"},
+        {"type": "host", "value": "ws-1", "role": "affected"},
+        {"type": "host", "value": "ws-1", "calls": ["c1"]},
+        {"type": "other", "value": "1", "calls": ["c1"]},
     ]
 
     await _answer(session, triage, case, raw)
@@ -1130,6 +1158,20 @@ async def test_answer_fills_case_fields_a_person_has_not_set(
     await session.refresh(blank)
     assert blank.description == "Analyst notes."
     assert blank.severity == CaseSeverity.LOW
+    read = await triage.get_triage(blank.id)
+    assert read is not None
+    assert [(w.field, w.value, w.skipped_person_edit) for w in read.case_writes] == [
+        (CaseWriteField.DESCRIPTION, "Third pass.", True),
+        (CaseWriteField.SEVERITY, "low", False),
+        (CaseWriteField.PRIORITY, "low", False),
+    ]
+    kept = await triage.get_triage(written.id)
+    assert kept is not None
+    assert [(w.field, w.skipped_person_edit) for w in kept.case_writes] == [
+        (CaseWriteField.DESCRIPTION, True),
+        (CaseWriteField.SEVERITY, True),
+        (CaseWriteField.PRIORITY, True),
+    ]
 
 
 # === Who may queue a run ===

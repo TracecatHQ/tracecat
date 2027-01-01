@@ -7,7 +7,7 @@ value at that path is what analysts see, never the model's retyping of it.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from tracecat.triage.constants import MAX_PATH_CHARS
 
@@ -84,8 +84,13 @@ def resolve_path(value: object, path: str) -> object:
 
 def normalize_path(path: str) -> str:
     """One spelling per path: ``$.a[0].b``, with odd keys quoted."""
+    return render_path(parse_path(path))
+
+
+def render_path(tokens: Sequence[str | int]) -> str:
+    """The path of these keys and list indexes, in its one spelling."""
     rendered = _ROOT
-    for token in parse_path(path):
+    for token in tokens:
         if isinstance(token, int):
             rendered += f"[{token}]"
         elif re.fullmatch(r"[A-Za-z_][\w\-]*", token):

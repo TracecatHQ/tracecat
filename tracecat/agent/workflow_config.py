@@ -184,7 +184,7 @@ def agent_config_to_payload(config: AgentConfig) -> AgentConfigPayload:
         ),
         builtin_skills=config.builtin_skills,
         resource_bindings=config.resource_bindings,
-        disabled_builtin_tools=config.disabled_builtin_tools,
+        refuse_tool_calls=config.refuse_tool_calls,
         builtin_tool_recorder=config.builtin_tool_recorder,
     )
 
@@ -220,6 +220,6 @@ def agent_config_from_payload(payload: AgentConfigPayload) -> AgentConfig:
         ),
         builtin_skills=payload.builtin_skills,
         resource_bindings=payload.resource_bindings,
-        disabled_builtin_tools=payload.disabled_builtin_tools,
+        refuse_tool_calls=payload.refuse_tool_calls,
         builtin_tool_recorder=payload.builtin_tool_recorder,
     )

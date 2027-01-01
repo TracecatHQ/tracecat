@@ -7,6 +7,7 @@ stored and shown the same way as a built-in one.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -387,6 +388,13 @@ def hinted_input(
     )
 
 
+_EXECUTOR_PREAMBLE = re.compile(
+    r"\AThere was an error in the executor when calling action '[^']*'\.\s*"
+)
+"""What the executor puts before the action's own error; it says nothing
+about the failure, so a preview skips it."""
+
+
 def result_preview(
     status: ToolCallStatus,
     kind: ToolResultKind,
@@ -399,7 +407,9 @@ def result_preview(
         case ToolCallStatus.RUNNING:
             return None
         case ToolCallStatus.FAILED:
-            line = (error or "Failed").strip().splitlines()[0] if error else "Failed"
+            # The stored error is already masked.
+            cause = _EXECUTOR_PREAMBLE.sub("", error or "").strip()
+            line = cause.splitlines()[0] if cause else "Failed"
             return _cut(line, _PREVIEW_CHARS)[0]
     match kind:
         case ToolResultKind.EMPTY:
@@ -539,9 +549,13 @@ def is_citable(tool_name: str) -> bool:
     - any tool whose operation name starts with a write verb, in any
       namespace: ``core.cases.add_case_tag``, ``core.tables.insert_row``,
       a pinned ``resource.*.update_case``, a user MCP ``create_ticket``;
-    - harness built-ins other than the transforms ``Bash`` and ``Grep``:
-      reading, listing and writing files and searching for tools only
-      move data around.
+    - harness built-ins other than the transforms ``Bash`` and ``Grep``,
+      the web reads ``WebFetch`` and ``WebSearch``, and ``Agent``, whose
+      result is what a subagent reported back: reading, listing and
+      writing files, loading a skill and searching for tools only move
+      data around.
+
+    A call made inside a subagent follows the same rule as the run's own.
 
     The rule reads the name because the registry does not say whether an
     action reads or writes.

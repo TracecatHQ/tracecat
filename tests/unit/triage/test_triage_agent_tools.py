@@ -42,7 +42,7 @@ from tracecat.db.models import (
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.triage.agent import capture, runner
 from tracecat.triage.agent import tools as triage_tools
-from tracecat.triage.agent.capture import RECORD_BUILTIN_CALL_TOOL
+from tracecat.triage.agent.capture import RECORD_BUILTIN_CALL_TOOL, render_result
 from tracecat.triage.agent.prompt import (
     TRIAGE_SYSTEM_PROMPT,
 )
@@ -63,8 +63,9 @@ from tracecat.triage.agent.tools import (
     summarize_tool_call,
 )
 from tracecat.triage.answer import AnswerError, StoredToolCall, validate_answer
-from tracecat.triage.constants import DISABLED_BUILTIN_TOOLS, MAX_MODEL_RESULT_ROWS
+from tracecat.triage.constants import MAX_MODEL_RESULT_ROWS
 from tracecat.triage.enums import (
+    EntitySource,
     HypothesisStatus,
     MitreTactic,
     ToolCallKind,
@@ -84,6 +85,7 @@ from tracecat.triage.tool_calls import (
     hinted_input,
     is_citable,
     result_kind,
+    result_preview,
 )
 
 _TOOL_RESULT_RE = re.compile(
@@ -228,8 +230,10 @@ def _shown(text: str) -> Any:
     try:
         return json.loads(body)
     except json.JSONDecodeError:
-        # A list is one JSON value per line.
-        return [json.loads(line) for line in body.splitlines()]
+        # A list is one JSON value per line, after the row's index.
+        return [
+            json.loads(re.sub(r"^\[\d+\] ", "", line)) for line in body.splitlines()
+        ]
 
 
 def _answer(**overrides: Any) -> dict[str, Any]:
@@ -720,7 +724,7 @@ async def test_first_started_at_is_set_by_the_first_pass_only(
         runner.CaseAgentSessionInteractionService, "record", AsyncMock()
     )
     monkeypatch.setattr(runner, "load_case_context", AsyncMock())
-    monkeypatch.setattr(runner, "build_triage_prompt", lambda *_: "prompt")
+    monkeypatch.setattr(runner, "build_triage_prompt", lambda *_, **__: "prompt")
     service = TriageRunService(session, svc_role)
 
     async def run_times() -> tuple[Any, Any]:
@@ -987,7 +991,11 @@ _EXTRAS_CALLS = {
         result=[{"host": "ws-1", "ip": "10.0.0.5"}],
     ),
     2: StoredToolCall(
-        id=uuid.uuid4(), seq=2, arguments={"terms": ["x"]}, result="", citable=False
+        id=uuid.uuid4(),
+        seq=2,
+        arguments={"terms": ["only-here"]},
+        result="",
+        citable=False,
     ),
 }
 
@@ -1008,47 +1016,14 @@ _EXTRAS_CALLS = {
             "at most 3 recommended actions",
         ),
         (
-            {
-                "entities": [
-                    {
-                        "type": "ip",
-                        "value": "10.9.9.9",
-                        "source": "c1.result",
-                        "path": "[0].ip",
-                    }
-                ]
-            },
-            "entities.0: '10.9.9.9' does not appear at '[0].ip' of c1.result",
+            {"entities": [{"type": "ip", "value": "10.9.9.9", "calls": ["c1"]}]},
+            "entities.0: '10.9.9.9' is not in the case payload or in the "
+            "arguments or result of any call that can be cited",
         ),
         (
-            {
-                "entities": [
-                    {
-                        "type": "host",
-                        "value": "ws-1",
-                        "source": "payload",
-                        "path": "nope",
-                    }
-                ]
-            },
-            "entities.0: nothing is stored at 'nope' of payload",
-        ),
-        (
-            {
-                "entities": [
-                    {
-                        "type": "host",
-                        "value": "x",
-                        "source": "c2.arguments",
-                        "path": "terms[0]",
-                    }
-                ]
-            },
-            "entities.0: c2 cannot be cited",
-        ),
-        (
-            {"entities": [{"type": "host", "value": "x", "source": "c1", "path": ""}]},
-            "entities.0: say c1.arguments or c1.result",
+            # Only the housekeeping call holds it.
+            {"entities": [{"type": "host", "value": "only-here", "calls": ["c2"]}]},
+            "entities.0: 'only-here' is not in the case payload",
         ),
     ],
 )
@@ -1072,7 +1047,7 @@ def test_answer_extras_are_checked_against_what_is_stored(
     assert any(problem in p for p in rejected.value.problems)
 
 
-def test_entities_take_the_stored_value_and_the_correction_turn_drops_bad_ones() -> (
+def test_entities_are_found_in_stored_data_and_the_correction_turn_drops_the_rest() -> (
     None
 ):
     raw = _extras_answer(
@@ -1081,15 +1056,12 @@ def test_entities_take_the_stored_value_and_the_correction_turn_drops_bad_ones()
                 "type": "domain",
                 "value": "evil.example",
                 "role": "attacker",
-                "source": "c1.arguments",
-                "path": "query",
+                "calls": ["c1"],
             },
-            {
-                "type": "ip",
-                "value": "10.9.9.9",
-                "source": "c1.result",
-                "path": "[0].ip",
-            },
+            {"type": "ip", "value": "10.9.9.9", "calls": ["c1"]},
+            # No call named, and a call named that does not hold it.
+            {"type": "host", "value": "WS-1"},
+            {"type": "user", "value": "alice", "calls": ["c9"]},
         ]
     )
 
@@ -1097,14 +1069,21 @@ def test_entities_take_the_stored_value_and_the_correction_turn_drops_bad_ones()
         raw,
         tool_calls=_EXTRAS_CALLS,
         analyst_hypotheses={},
-        payload={},
+        payload={"device": {"hostname": "ws-1"}, "note": "alice on ws-1"},
         lenient=True,
     )
 
-    [entity] = answer.entities
-    # Read out of the stored query, in the stored casing.
-    assert (entity.value, entity.path) == ("Evil.Example", "$.query")
-    assert entity.tool_call_id == _EXTRAS_CALLS[1].id
+    domain, host, user = answer.entities
+    # Found in the stored query, in the stored casing.
+    assert (domain.value, domain.path) == ("Evil.Example", "$.query")
+    assert domain.tool_call_id == _EXTRAS_CALLS[1].id
+    # A field that is exactly the value wins over text that contains it.
+    assert (host.source, host.value, host.path) == (
+        EntitySource.PAYLOAD,
+        "ws-1",
+        "$.device.hostname",
+    )
+    assert (user.source, user.path) == (EntitySource.PAYLOAD, "$.note")
 
 
 def test_benign_and_analyst_hypotheses_need_no_tactic_and_a_mismatch_keeps_it() -> None:
@@ -1195,17 +1174,31 @@ async def test_a_long_result_says_how_many_rows_it_shows(
 ) -> None:
     case = await _case(session, svc_role)
     claims = await _running_triage(session, svc_role, case)
-    rows = [{"zeta": n, "alpha": "x"} for n in range(60)]
-    monkeypatch.setattr(triage_tools, "execute_action", AsyncMock(return_value=rows))
+    # The executor hands rows back with their keys sorted.
+    rows = [{"alpha": "x", "zeta": n} for n in range(60)]
+
+    async def run_action(_action: str, args: dict[str, Any], *_: object) -> object:
+        if args["sql"].startswith("DESCRIBE "):
+            assert args["sql"] == "DESCRIBE select zeta, alpha from t"
+            return [
+                {"column_name": "zeta", "column_type": "BIGINT"},
+                {"column_name": "alpha", "column_type": "VARCHAR"},
+            ]
+        return rows
+
+    monkeypatch.setattr(triage_tools, "execute_action", run_action)
 
     shown = await trusted_server.call_token_scoped_tool(
-        EXECUTE_SQL_TOOL, {"sql": "select zeta, alpha from t"}, claims
+        EXECUTE_SQL_TOOL, {"sql": "select zeta, alpha from t;"}, claims
     )
 
-    assert shown.startswith(f"Rows 1-{MAX_MODEL_RESULT_ROWS} of 60 shown.")
+    assert shown.startswith(
+        f"Rows [0]-[{MAX_MODEL_RESULT_ROWS - 1}] of the 60 returned are shown."
+    )
     assert shown.count('{"zeta"') == MAX_MODEL_RESULT_ROWS
+    assert '\n[3] {"zeta":3,"alpha":"x"}\n' in shown
     (call,) = await _calls(session, case)
-    # Stored rows keep the tool's column order, which the database would lose.
+    # Stored rows follow the SELECT, which the executor and the database lose.
     assert call.result_size == 60
     assert call.result_columns == ["zeta", "alpha"]
     read = await CaseTriageService(session, svc_role).get_tool_call(case.id, call.id)
@@ -1330,11 +1323,92 @@ async def test_builtin_tool_calls_share_the_run_sequence(
     assert RECORD_BUILTIN_CALL_TOOL.replace(".", "__") in build.hidden_tool_names
 
 
-def test_triage_runs_keep_the_transform_built_ins_and_drop_the_rest() -> None:
-    assert not {"Bash", "Read", "Grep", "Glob", "Write"} & set(DISABLED_BUILTIN_TOOLS)
-    assert {"Agent", "Task", "Workflow", "Skill", "ReportFindings", "Edit"} <= set(
-        DISABLED_BUILTIN_TOOLS
+async def test_subagent_calls_are_linked_to_the_agent_call_that_started_them(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+    monkeypatch.setattr(
+        trusted_server, "_execute_registry_action", AsyncMock(return_value="{}")
     )
+    monkeypatch.setattr(
+        trusted_server, "fetch_tool_definitions_for_lock", AsyncMock(return_value={})
+    )
+
+    async def report(tool_name: str, **call: Any) -> str:
+        reply = await trusted_server.call_token_scoped_tool(
+            RECORD_BUILTIN_CALL_TOOL, {"tool_name": tool_name, **call}, claims
+        )
+        return json.loads(reply)["note"]
+
+    inside = {"agent_id": "a1", "agent_type": "hunter"}
+    # The subagent's MCP call is stored by the trusted server, which cannot
+    # tell who made it; the runtime's report only marks it.
+    shown = await trusted_server.call_token_scoped_tool(
+        VT_ACTION.replace(".", "__"), {"domain": "a.example"}, claims
+    )
+    marked = await report(
+        "mcp__tracecat-registry__tools__virustotal__lookup_domain",
+        arguments={"domain": "a.example"},
+        result=[{"type": "text", "text": f"[tool_call_id: c9]\n{shown}"}],
+        **inside,
+    )
+    bash = await report(
+        "Bash", arguments={"command": "wc -l rows.json"}, result="3", **inside
+    )
+    await report("Bash", arguments={"command": "date"}, result="now")
+    agent = await report(
+        "Agent",
+        arguments={"subagent_type": "hunter", "prompt": "Check the domain"},
+        result={"agentId": "a1", "content": [{"type": "text", "text": "Clean."}]},
+    )
+
+    assert marked == ""
+    assert bash.startswith("[tool_call_id: c2")
+    assert agent.startswith("[tool_call_id: c4")
+    assert "not citable" not in agent
+    calls = await _calls(session, case)
+    assert [(c.seq, c.tool_name, c.subagent_id, c.parent_seq) for c in calls] == [
+        (1, VT_ACTION, "a1", 4),
+        (2, "Bash", "a1", 4),
+        (3, "Bash", None, None),
+        (4, "Agent", None, None),
+    ]
+    triage = await CaseTriageService(session, svc_role).get_triage(case.id)
+    assert triage is not None
+    assert [(c.subagent_type, c.parent_ref) for c in triage.tool_calls] == [
+        ("hunter", "c4"),
+        ("hunter", "c4"),
+        (None, None),
+        (None, None),
+    ]
+    assert triage.tool_calls[3].citable
+
+
+async def test_an_unnamed_subagent_is_linked_only_when_it_is_the_only_candidate(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+
+    async def report(tool_name: str, **call: Any) -> None:
+        await trusted_server.call_token_scoped_tool(
+            RECORD_BUILTIN_CALL_TOOL, {"tool_name": tool_name, **call}, claims
+        )
+
+    for agent_id in ("a1", "a2"):
+        await report(
+            "Bash",
+            arguments={"command": "ls"},
+            result="",
+            agent_id=agent_id,
+            agent_type="hunter",
+        )
+    await report("Agent", arguments={"subagent_type": "hunter"}, result="done")
+
+    # Two parallel subagents of one type: the harness did not say which one
+    # this call started, so neither is guessed.
+    assert [c.parent_seq for c in await _calls(session, case)] == [None, None, None]
 
 
 # === Answers that do not hold up ===
@@ -1504,3 +1578,169 @@ def test_input_rules_cover_odd_keys_and_calls_without_a_scalar() -> None:
     assert (fallback.path, fallback.label) == ("$", "Arguments")
     assert json.loads(fallback.value) == {"options": {"deep": True}, "dry": False}
     assert fallback_input("tools.x.run", {}) is None
+
+
+def test_a_failed_call_previews_the_first_line_of_its_own_error() -> None:
+    error = (
+        "There was an error in the executor when calling action "
+        "'core.duckdb.execute_sql'.\n\n\nBinderException: Binder Error: "
+        'Referenced column "usr" not found\nCandidate bindings: "user"'
+    )
+
+    def preview(text: str | None) -> str | None:
+        return result_preview(
+            ToolCallStatus.FAILED, ToolResultKind.EMPTY, None, None, text
+        )
+
+    assert preview(error) == (
+        'BinderException: Binder Error: Referenced column "usr" not found'
+    )
+    assert preview("Connection refused\nretry later") == "Connection refused"
+    assert preview(None) == "Failed"
+    long = preview("x" * 5000)
+    assert long is not None and len(long) < 400
+
+
+def test_the_row_note_counts_the_rows_that_fit_not_the_row_cap() -> None:
+    wide = [{"blob": "a" * 5000, "n": n} for n in range(10)]
+
+    shown = render_result(wide)
+
+    # Two 5,000-character rows fit in what the agent is shown; the note
+    # says so instead of claiming the row cap.
+    assert shown.startswith("Rows [0]-[1] of the 10 returned are shown.")
+    assert "[2] " not in shown
+    assert render_result([{"n": 1}]).startswith("<tool_result")
+    assert render_result([{"n": 1}, {"n": 2}]).startswith(
+        "Each row starts with its index.\n"
+    )
+
+
+# === Case tools ===
+
+UPDATE_CASE_TOOL = "core__cases__update_case"
+ADD_SUB_CASES_TOOL = "core__cases__add_sub_cases"
+
+
+def _with_case_actions(claims: MCPTokenClaims) -> MCPTokenClaims:
+    actions = ["core.cases.update_case", "core.cases.add_sub_cases"]
+    assert claims.registry_lock is not None
+    return claims.model_copy(
+        update={
+            "allowed_actions": [*claims.allowed_actions, *actions],
+            "registry_lock": RegistryLock(
+                origins=claims.registry_lock.origins,
+                actions={
+                    **claims.registry_lock.actions,
+                    **dict.fromkeys(actions, "tracecat_registry"),
+                },
+            ),
+        }
+    )
+
+
+def test_every_run_has_the_case_edit_tools_but_not_delete() -> None:
+    actions = narrow_actions(["core.cases.delete_case"])
+
+    assert {
+        "core.cases.update_case",
+        "core.cases.add_sub_cases",
+        "core.cases.remove_sub_cases",
+    } <= set(actions)
+    assert "core.cases.delete_case" not in actions
+    assert "cannot close or resolve a case" in " ".join(TRIAGE_SYSTEM_PROMPT.split())
+
+
+@pytest.mark.parametrize("status", ["closed", "resolved", "CLOSED"])
+@pytest.mark.parametrize("own_case", [True, False])
+async def test_a_run_cannot_close_its_case_or_another(
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    own_case: bool,
+) -> None:
+    case = await _case(session, svc_role)
+    claims = _with_case_actions(await _running_triage(session, svc_role, case))
+    ran = AsyncMock(return_value="{}")
+    monkeypatch.setattr(trusted_server, "_execute_registry_action", ran)
+    target = str(case.id) if own_case else str(uuid.uuid4())
+
+    with pytest.raises(ToolError, match="cannot close or resolve a case"):
+        await trusted_server.call_token_scoped_tool(
+            UPDATE_CASE_TOOL, {"case_id": target, "status": status}, claims
+        )
+
+    ran.assert_not_awaited()
+    (call,) = await _calls(session, case)
+    # The refused call is on record, naming the case it aimed at, and is
+    # not evidence.
+    assert call.status == "failed"
+    assert call.arguments["case_id"] == target
+    assert not is_citable(call.tool_name)
+
+
+async def test_a_run_edits_its_case_but_not_over_a_person(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The case was created with a description and a priority a person set.
+    case = await _case(session, svc_role, severity=CaseSeverity.UNKNOWN)
+    claims = _with_case_actions(await _running_triage(session, svc_role, case))
+    ran = AsyncMock(return_value="{}")
+    monkeypatch.setattr(trusted_server, "_execute_registry_action", ran)
+    case_id = str(case.id)
+
+    with pytest.raises(ToolError, match="A person set this case's description"):
+        await trusted_server.call_token_scoped_tool(
+            UPDATE_CASE_TOOL, {"case_id": case_id, "description": "Mine"}, claims
+        )
+    ran.assert_not_awaited()
+
+    await trusted_server.call_token_scoped_tool(
+        UPDATE_CASE_TOOL,
+        {"case_id": case_id, "severity": "high", "status": "in_progress"},
+        claims,
+    )
+    ran.assert_awaited_once()
+    triage = await session.scalar(
+        sa.select(CaseTriage)
+        .where(CaseTriage.case_id == case.id)
+        .execution_options(populate_existing=True)
+    )
+    assert triage is not None
+    assert triage.case_writes == {
+        "severity": {"value": "high", "written": "high", "skipped": False}
+    }
+
+    # Another case has no such rule: its fields are not this run's to track.
+    await trusted_server.call_token_scoped_tool(
+        UPDATE_CASE_TOOL,
+        {"case_id": str(uuid.uuid4()), "description": "Related to the first"},
+        claims,
+    )
+    assert ran.await_count == 2
+
+
+async def test_grouping_sub_cases_is_recorded_and_stops_auto_close(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _case(session, svc_role)
+    claims = _with_case_actions(await _running_triage(session, svc_role, case))
+    monkeypatch.setattr(
+        trusted_server, "_execute_registry_action", AsyncMock(return_value="{}")
+    )
+    triage = CaseTriageService(session=session, role=svc_role)
+    assert not await triage._grouped_sub_cases(claims.session_id)
+
+    await trusted_server.call_token_scoped_tool(
+        ADD_SUB_CASES_TOOL,
+        {"parent_case_id": str(case.id), "case_ids": [str(uuid.uuid4())]},
+        claims,
+    )
+
+    (call,) = await _calls(session, case)
+    assert call.status == "completed"
+    assert not is_citable(call.tool_name)
+    # Closing a parent closes its sub-cases, so a rule never closes a case
+    # whose run put sub-cases under a parent.
+    assert await triage._grouped_sub_cases(claims.session_id)
