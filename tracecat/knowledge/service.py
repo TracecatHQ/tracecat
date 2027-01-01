@@ -321,17 +321,17 @@ class KnowledgeService(BaseWorkspaceService):
         return entry
 
     async def list_entry_cases(
-        self, entry_id: uuid.UUID, *, page: PageParams
+        self, identifier: uuid.UUID | str, *, page: PageParams
     ) -> KnowledgeEntryCasePage:
         """List the cases whose triage followed an entry, newest case first.
 
         Raises:
             TracecatNotFoundError: No such entry in this workspace.
         """
-        await self.get_entry(entry_id)
+        entry = await self.get_entry(identifier)
         followed = select(CaseHypothesis.case_id).where(
             CaseHypothesis.workspace_id == self.workspace_id,
-            CaseHypothesis.knowledge_entry_id == entry_id,
+            CaseHypothesis.knowledge_entry_id == entry.id,
         )
         rows = await paginate(
             self.session,

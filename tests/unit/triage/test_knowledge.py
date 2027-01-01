@@ -688,10 +688,12 @@ async def test_entry_cases_lists_each_case_that_followed_it_once(
     await session.commit()
 
     used = await service.list_entry_cases(entry.id, page=PageParams(limit=10))
+    by_slug = await service.list_entry_cases("used", page=PageParams(limit=10))
     unused = await service.list_entry_cases(other.id, page=PageParams(limit=10))
 
     assert [case.id for case in used.items] == [case_id]
     assert used.items[0].summary == "Scan from a lab address"
+    assert by_slug == used
     assert unused.items == []
 
 

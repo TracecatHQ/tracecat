@@ -301,6 +301,7 @@ from tracecat.knowledge.enums import (
 )
 from tracecat.knowledge.schemas import (
     AttackTechniqueID,
+    KnowledgeEntryCasePage,
     KnowledgeEntryCreate,
     KnowledgeEntryPage,
     KnowledgeEntryRead,
@@ -10391,6 +10392,30 @@ async def get_knowledge_entry(
             return await svc.read_entry(entry)
     except Exception as e:
         raise _case_tool_error(e, "get knowledge entry") from e
+
+
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def list_knowledge_entry_cases(
+    workspace_id: uuid.UUID,
+    knowledge_entry_id: str,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> KnowledgeEntryCasePage:
+    """List the cases whose triage followed a knowledge entry, newest case first.
+
+    Takes the entry's slug or UUID. Each case has `id`, `short_id`, `summary`
+    and `created_at`. Requires `knowledge:read` and `case:read`.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "knowledge:read", "case:read")
+        async with KnowledgeService.with_session(role=role) as svc:
+            return await svc.list_entry_cases(
+                _knowledge_entry_identifier(knowledge_entry_id),
+                page=_case_config_page_params(limit, cursor),
+            )
+    except Exception as e:
+        raise _case_tool_error(e, "list knowledge entry cases") from e
 
 
 @mcp.tool(annotations=_ADDITIVE, output_schema=None)

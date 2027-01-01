@@ -578,6 +578,12 @@
   Get a knowledge entry by slug or UUID. Requires `knowledge:read`.
 </ResponseField>
 
+<ResponseField name="list_knowledge_entry_cases" type="tool">
+  List the cases whose triage followed a knowledge entry, newest case first.
+
+  Takes the entry's slug or UUID. Each case has `id`, `short_id`, `summary` and `created_at`. Requires `knowledge:read` and `case:read`.
+</ResponseField>
+
 <ResponseField name="create_knowledge_entry" type="tool">
   Create a custom knowledge entry. Requires `knowledge:create`.
 

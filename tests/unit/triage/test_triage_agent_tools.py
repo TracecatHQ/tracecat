@@ -1581,6 +1581,25 @@ def test_caps_keep_the_structure_paths_point_into() -> None:
     assert result_kind(3) is ToolResultKind.SCALAR
 
 
+@pytest.mark.parametrize(
+    ("arguments", "value"),
+    [
+        (
+            {"terms": ["beacon"], "entities": ["203.0.113.10"], "kind": "pattern"},
+            '["203.0.113.10","beacon"]',
+        ),
+        ({"terms": [], "entities": ["203.0.113.10"]}, '["203.0.113.10"]'),
+        ({"terms": ["beacon"]}, '["beacon"]'),
+    ],
+)
+def test_a_knowledge_search_shows_every_value_it_looked_for(
+    arguments: dict[str, Any], value: str
+) -> None:
+    shown = fallback_input("internal.triage.search_knowledge", arguments)
+    assert shown is not None
+    assert (shown.label, shown.value) == ("Searched for", value)
+
+
 def test_input_rules_cover_odd_keys_and_calls_without_a_scalar() -> None:
     dotted = hinted_input(
         "tools.x.search", {"a.b": {"query": "host=ws-1"}}, "['a.b'].query", None

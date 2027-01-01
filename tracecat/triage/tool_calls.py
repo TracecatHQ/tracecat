@@ -326,8 +326,24 @@ def fallback_input(tool_name: str, arguments: Mapping[str, Any]) -> ToolInput | 
     A well-known argument name wins (``sql``, ``query``, ``ioc``, ``ip``
     ...), then the longest string argument, then any other scalar. A call
     with only objects or flags shows all its arguments on one line, at
-    path ``$``. None when the call has no arguments.
+    path ``$``. None when the call has no arguments. A knowledge search
+    shows every value it looked for, entities before terms.
     """
+    if tool_name == SEARCH_KNOWLEDGE_TOOL_NAME and (
+        searched := [
+            item
+            for key in ("entities", "terms")
+            if isinstance(values := arguments.get(key), list) and _shown(values)
+            for item in values
+        ]
+    ):
+        value, truncated = display_value(searched)
+        return ToolInput(
+            path=ARGUMENTS_PATH,
+            label="Searched for",
+            value=value,
+            truncated=truncated,
+        )
     by_lowered = {key.lower(): key for key in arguments}
     chosen: str | None = None
     for name, _ in _INPUT_LABELS:
