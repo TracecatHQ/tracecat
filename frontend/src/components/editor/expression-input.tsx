@@ -123,9 +123,8 @@ function ExpressionInputCore(props: ExpressionInputProps) {
   return <ExpressionEditor {...props} completion={completion} />
 }
 
-// Prose sits on the surface it is placed on, at a height that suits a prompt.
+// A height that suits a prompt.
 const PROSE_THEME = EditorView.theme({
-  "&.cm-editor": { backgroundColor: "transparent" },
   "&.cm-editor .cm-content, &.cm-editor .cm-scroller": { minHeight: "160px" },
   "&.cm-editor .cm-scroller": { maxHeight: "320px" },
 })

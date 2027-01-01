@@ -109,9 +109,6 @@ const BUILTIN = entry({
   last_used_at: null,
 })
 
-// CodeMirror measures text, which jsdom cannot.
-Range.prototype.getClientRects = () => document.body.getClientRects()
-
 /** Replace the JSON in the entities editor. */
 function editEntities(text: string) {
   const view = EditorView.findFromDOM(screen.getByLabelText("Entities"))

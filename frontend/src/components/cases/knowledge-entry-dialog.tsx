@@ -13,6 +13,7 @@ import {
 } from "@/components/cases/knowledge-entities-editor"
 import { KnowledgeWarnings } from "@/components/cases/knowledge-entry-drawer"
 import { KnowledgeEntryIcon } from "@/components/cases/knowledge-entry-icon"
+import { EDITOR_SURFACE_STYLE } from "@/components/editor/codemirror/common"
 import {
   type CustomIconDraft,
   CustomIconPicker,
@@ -469,7 +470,7 @@ function KnowledgeEntryForm({
               rows={12}
               maxLength={MAX_BODY_CHARS}
               placeholder={"## Description\n\n## Guidance"}
-              className="text-xs leading-5"
+              className={cn("text-xs leading-5", EDITOR_SURFACE_STYLE)}
               onChange={(event) => set("body", event.target.value)}
             />
           </FormField>

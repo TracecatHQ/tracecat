@@ -2361,3 +2361,7 @@ export const EDITOR_STYLE = `
   [&_.cm-tooltip-autocomplete>ul>li]:py-2.5
   [&_.cm-function-info-tooltip]:shadow-md
 `
+
+/** Gives a plain text box the colors of the CodeMirror light and dark themes. */
+export const EDITOR_SURFACE_STYLE =
+  "border-[0.5px] border-border bg-white dark:bg-[#282c34] dark:text-[#abb2bf]"
