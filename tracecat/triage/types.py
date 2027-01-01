@@ -47,6 +47,13 @@ class PastHypothesis:
 
 
 @dataclass(frozen=True, slots=True)
+class PastEntity:
+    type: str
+    value: str
+    role: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class PastCase:
     """A triaged case in the same workspace, offered to the agent as a lead."""
 
@@ -64,3 +71,4 @@ class PastCase:
     analyst_overrode_verdict: bool
     matched_terms: tuple[str, ...]
     hypotheses: tuple[PastHypothesis, ...]
+    entities: tuple[PastEntity, ...] = ()

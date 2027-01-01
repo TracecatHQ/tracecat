@@ -22,20 +22,31 @@ from tracecat.cases.enums import CaseVerdict
 from tracecat.exceptions import TracecatValidationError
 from tracecat.triage.constants import (
     BPS_SCALE,
+    MAX_ACTION_RATIONALE_CHARS,
+    MAX_ACTION_TITLE_CHARS,
+    MAX_ANSWER_ENTITIES,
     MAX_ANSWER_HYPOTHESES,
+    MAX_ENTITY_VALUE_CHARS,
     MAX_EXPLANATION_CHARS,
     MAX_HYPOTHESIS_TOOL_CALLS,
     MAX_INPUT_LABEL_CHARS,
+    MAX_QUESTION_CHARS,
+    MAX_RECOMMENDED_ACTIONS,
     MAX_RESULT_SUMMARY_CHARS,
     MAX_SUMMARY_CHARS,
     MAX_TOOL_CALL_HIGHLIGHTS,
+    PAYLOAD_SOURCE,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
 )
 from tracecat.triage.enums import (
+    EntityRole,
+    EntitySource,
+    EntityType,
     HypothesisKind,
     HypothesisStatus,
     MitreTactic,
+    ToolCallPart,
     ToolCallStance,
 )
 from tracecat.triage.mitre import parent_technique_id, validate_mitre
@@ -87,6 +98,7 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
                     "mitre_tactic": {
                         "type": "string",
                         "enum": [tactic.value for tactic in MitreTactic],
+                        "description": "Required when kind is malicious.",
                     },
                     "mitre_technique": {
                         "type": "string",
@@ -110,6 +122,11 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
                                 "stance": {
                                     "type": "string",
                                     "enum": [s.value for s in ToolCallStance],
+                                },
+                                "question": {
+                                    "type": "string",
+                                    "description": "One short line: what "
+                                    "the call was run to find out.",
                                 },
                                 "input_path": {
                                     "type": "string",
@@ -144,6 +161,56 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
                 "additionalProperties": False,
             },
         },
+        "recommended_actions": {
+            "type": "array",
+            "description": "Up to 3 next steps for the analyst.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "rationale": {"type": "string", "description": "One line."},
+                },
+                "required": ["title"],
+                "additionalProperties": False,
+            },
+        },
+        "entities": {
+            "type": "array",
+            "description": "Up to 12 hosts, users, indicators and so on "
+            "involved in the case.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "enum": [kind.value for kind in EntityType],
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "The entity exactly as it appears at "
+                        "the source.",
+                    },
+                    "role": {
+                        "type": "string",
+                        "enum": [role.value for role in EntityRole],
+                    },
+                    "source": {
+                        "type": "string",
+                        "description": "Where the value appears: payload, "
+                        "or a call's arguments or result, such as "
+                        "c3.arguments or c3.result.",
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Path at the source to the field "
+                        "that holds the value, such as device.hostname or "
+                        "[0].src_ip.",
+                    },
+                },
+                "required": ["type", "value", "source", "path"],
+                "additionalProperties": False,
+            },
+        },
     },
     "required": ["verdict", "p_malicious", "summary", "hypotheses"],
     "additionalProperties": False,
@@ -157,10 +224,24 @@ class _Model(BaseModel):
 class _AnswerToolCall(_Model):
     tool_call: int | str
     stance: ToolCallStance
+    question: str = Field(default="")
     input_path: str | None = Field(default=None)
     input_label: str | None = Field(default=None)
     result_summary: str = Field(default="")
     highlights: list[str] = Field(default_factory=list)
+
+
+class _AnswerAction(_Model):
+    title: str = Field(min_length=1)
+    rationale: str = Field(default="")
+
+
+class _AnswerEntity(_Model):
+    type: EntityType
+    value: str = Field(min_length=1)
+    role: EntityRole | None = Field(default=None)
+    source: str = Field(min_length=1)
+    path: str = Field(default="")
 
 
 class _AnswerHypothesis(_Model):
@@ -179,6 +260,8 @@ class _Answer(_Model):
     p_malicious: float = Field(ge=0, le=100)
     summary: str = Field(min_length=1)
     hypotheses: list[_AnswerHypothesis] = Field(min_length=1)
+    recommended_actions: list[_AnswerAction] = Field(default_factory=list)
+    entities: list[_AnswerEntity] = Field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,10 +280,31 @@ class StoredToolCall:
 class ValidatedToolCall:
     tool_call_id: uuid.UUID
     stance: ToolCallStance
+    question: str
     input_path: str | None
     input_label: str | None
     result_summary: str
     highlights: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RecommendedAction:
+    title: str
+    rationale: str
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedEntity:
+    """An entity whose value was found in the case payload or a stored call."""
+
+    type: EntityType
+    value: str
+    """The value as stored at the source, not as the agent typed it."""
+    role: EntityRole | None
+    source: EntitySource
+    tool_call_id: uuid.UUID | None
+    part: ToolCallPart | None
+    path: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +327,8 @@ class ValidatedAnswer:
     confidence_bps: int
     summary: str
     hypotheses: tuple[ValidatedHypothesis, ...]
+    recommended_actions: tuple[RecommendedAction, ...] = ()
+    entities: tuple[ValidatedEntity, ...] = ()
 
 
 class AnswerError(Exception):
@@ -251,12 +357,13 @@ def _as_object(raw: object) -> Mapping[str, Any]:
 
 
 def _mitre(
-    tactic: str | None, technique: str | None
+    tactic: str | None, technique: str | None, *, tactic_required: bool = False
 ) -> tuple[MitreTactic | None, str | None]:
     """The tactic and parent technique when they are valid ATT&CK, else dropped.
 
-    MITRE is an optional label, so a bad one is removed rather than costing
-    the run a correction.
+    A bad label is removed rather than costing the run a correction. When
+    the two disagree, the technique is kept, unless the tactic is required:
+    then the tactic is kept and the technique dropped.
     """
     try:
         known_tactic = MitreTactic(tactic) if tactic else None
@@ -272,6 +379,8 @@ def _mitre(
     try:
         validate_mitre(known_tactic, parent)
     except TracecatValidationError:
+        if tactic_required and known_tactic is not None:
+            return known_tactic, None
         # The technique is real but under another tactic: keep the technique.
         return None, parent
     return known_tactic, parent
@@ -297,11 +406,84 @@ def _valid_highlights(result: object, paths: list[str]) -> tuple[str, ...]:
     return tuple(kept)
 
 
+def _stored_text(value: object) -> str:
+    """A stored value as the text an entity is looked for in."""
+    return value if isinstance(value, str) else orjson.dumps(value).decode()
+
+
+def _entity(
+    entity: _AnswerEntity,
+    *,
+    payload: Mapping[str, Any],
+    tool_calls: Mapping[int, StoredToolCall],
+) -> ValidatedEntity:
+    """Find an entity at the place the answer points to.
+
+    The path must resolve at the source and the value must appear there,
+    ignoring case: as the whole field, or inside it when the field is
+    longer text such as a command line or a query.
+
+    Raises:
+        ValueError: With why the entity is not where the answer says.
+    """
+    call_ref, _, part_name = entity.source.strip().lower().partition(".")
+    tool_call_id: uuid.UUID | None = None
+    part: ToolCallPart | None = None
+    root: object
+    if call_ref == PAYLOAD_SOURCE and not part_name:
+        source = EntitySource.PAYLOAD
+        root = payload
+    else:
+        seq = parse_tool_call_ref(call_ref)
+        stored = tool_calls.get(seq) if seq is not None else None
+        if seq is None or stored is None:
+            raise ValueError(
+                f"source must be '{PAYLOAD_SOURCE}' or a call of this run such "
+                f"as c1.arguments or c1.result, not '{_cut(entity.source, 40)}'"
+            )
+        if not stored.citable:
+            raise ValueError(f"{tool_call_ref(seq)} cannot be cited")
+        try:
+            part = ToolCallPart(part_name)
+        except ValueError:
+            raise ValueError(
+                f"say {tool_call_ref(seq)}.arguments or {tool_call_ref(seq)}.result"
+            ) from None
+        source = EntitySource.TOOL_CALL
+        tool_call_id = stored.id
+        root = stored.arguments if part is ToolCallPart.ARGUMENTS else stored.result
+    try:
+        found = resolve_path(root, entity.path or "$")
+        path = normalize_path(entity.path or "$")
+    except PathError:
+        raise ValueError(
+            f"nothing is stored at '{_cut(entity.path, 80)}' of {entity.source}"
+        ) from None
+    text = _stored_text(found)
+    start = text.lower().find(entity.value.lower())
+    if start < 0:
+        raise ValueError(
+            f"'{_cut(entity.value, 60)}' does not appear at "
+            f"'{_cut(entity.path, 80)}' of {entity.source}"
+        )
+    return ValidatedEntity(
+        type=entity.type,
+        value=text[start : start + len(entity.value)][:MAX_ENTITY_VALUE_CHARS],
+        role=entity.role,
+        source=source,
+        tool_call_id=tool_call_id,
+        part=part,
+        path=path,
+    )
+
+
 def validate_answer(
     raw: object,
     *,
     tool_calls: Mapping[int, StoredToolCall],
     analyst_hypotheses: Mapping[int, uuid.UUID],
+    payload: Mapping[str, Any] | None = None,
+    drop_unfound_entities: bool = False,
 ) -> ValidatedAnswer:
     """Check a final answer against what the run actually did.
 
@@ -310,12 +492,17 @@ def validate_answer(
         tool_calls: The run's recorded calls by their number.
         analyst_hypotheses: The analyst hypotheses the run was asked about,
             by the number each was given in the prompt.
+        payload: The case payload, for entities that point into it.
+        drop_unfound_entities: Leave out an entity that is not where the
+            answer says instead of rejecting the answer. Set for the
+            correction turn, so a bad entity pointer never costs the verdict.
 
     Raises:
         AnswerError: The answer is not an object of the right shape, its
             verdict contradicts its probability, it cites a call the run
-            did not make, names an argument a call does not have, or leaves
-            an analyst hypothesis unanswered.
+            did not make, names an argument a call does not have, gives a
+            malicious hypothesis no MITRE tactic, points an entity at a
+            place it is not, or leaves an analyst hypothesis unanswered.
     """
     try:
         answer = _Answer.model_validate(_as_object(raw))
@@ -397,12 +584,27 @@ def validate_answer(
             cited[seq] = ValidatedToolCall(
                 tool_call_id=stored.id,
                 stance=citation.stance,
+                question=_cut(citation.question, MAX_QUESTION_CHARS),
                 input_path=input_path,
                 input_label=_cut(label, MAX_INPUT_LABEL_CHARS) if label else None,
                 result_summary=_cut(citation.result_summary, MAX_RESULT_SUMMARY_CHARS),
                 highlights=_valid_highlights(stored.result, citation.highlights),
             )
-        tactic, technique = _mitre(hypothesis.mitre_tactic, hypothesis.mitre_technique)
+        # An analyst's hypothesis keeps the mapping the analyst gave it.
+        tactic_required = (
+            hypothesis.kind is HypothesisKind.MALICIOUS
+            and hypothesis.analyst_hypothesis is None
+        )
+        tactic, technique = _mitre(
+            hypothesis.mitre_tactic,
+            hypothesis.mitre_technique,
+            tactic_required=tactic_required,
+        )
+        if tactic_required and tactic is None:
+            problems.append(
+                f"{where}.mitre_tactic: a malicious hypothesis needs a MITRE "
+                "ATT&CK tactic"
+            )
         hypotheses.append(
             ValidatedHypothesis(
                 title=_cut(hypothesis.title, _TITLE_CHARS),
@@ -420,6 +622,21 @@ def validate_answer(
             "every analyst hypothesis needs one answer; missing: "
             + ", ".join(str(ref) for ref in missing)
         )
+    if len(answer.recommended_actions) > MAX_RECOMMENDED_ACTIONS:
+        problems.append(
+            f"at most {MAX_RECOMMENDED_ACTIONS} recommended actions are allowed"
+        )
+    if len(answer.entities) > MAX_ANSWER_ENTITIES:
+        problems.append(f"at most {MAX_ANSWER_ENTITIES} entities are allowed")
+    entities: dict[tuple[EntityType, str], ValidatedEntity] = {}
+    for index, entity in enumerate(answer.entities[:MAX_ANSWER_ENTITIES]):
+        try:
+            found = _entity(entity, payload=payload or {}, tool_calls=tool_calls)
+        except ValueError as e:
+            if not drop_unfound_entities:
+                problems.append(f"entities.{index}: {e}")
+            continue
+        entities.setdefault((found.type, found.value.lower()), found)
     if problems:
         raise AnswerError(problems[:MAX_ANSWER_PROBLEMS])
 
@@ -430,4 +647,12 @@ def validate_answer(
         confidence_bps=p_malicious_bps if malicious else BPS_SCALE - p_malicious_bps,
         summary=_cut(answer.summary, MAX_SUMMARY_CHARS),
         hypotheses=tuple(hypotheses),
+        recommended_actions=tuple(
+            RecommendedAction(
+                title=_cut(action.title, MAX_ACTION_TITLE_CHARS),
+                rationale=_cut(action.rationale, MAX_ACTION_RATIONALE_CHARS),
+            )
+            for action in answer.recommended_actions
+        ),
+        entities=tuple(entities.values()),
     )

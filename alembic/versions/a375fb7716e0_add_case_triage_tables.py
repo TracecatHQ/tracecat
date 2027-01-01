@@ -176,6 +176,18 @@ def upgrade() -> None:
         sa.Column("confidence_bps", sa.Integer(), nullable=True),
         sa.Column("summary", sa.Text(), nullable=True),
         sa.Column(
+            "recommended_actions",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
+            "entities",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column(
             "auto_closed", sa.Boolean(), server_default=sa.text("false"), nullable=False
         ),
         sa.Column("error", sa.Text(), nullable=True),
@@ -339,6 +351,7 @@ def upgrade() -> None:
         sa.Column("input_path", sa.String(length=512), nullable=True),
         sa.Column("input_label", sa.String(length=32), nullable=True),
         sa.Column("result_summary", sa.Text(), nullable=False),
+        sa.Column("question", sa.String(length=200), server_default="", nullable=False),
         sa.Column(
             "highlights",
             postgresql.JSONB(astext_type=sa.Text()),

@@ -28,6 +28,7 @@ from tracecat.cases.agent_sessions.service import (
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.contexts import ctx_agent_session_id
 from tracecat.db.models import (
+    Case,
     CaseHypothesisToolCall,
     CaseTriage,
     CaseTriageToolCall,
@@ -289,7 +290,12 @@ class TriageRunService(BaseWorkspaceService):
         )
 
     async def _validated_answer(
-        self, triage: CaseTriage, session_id: uuid.UUID, output: object
+        self,
+        triage: CaseTriage,
+        session_id: uuid.UUID,
+        output: object,
+        *,
+        correctable: bool,
     ) -> ValidatedAnswer:
         """Check the turn's output against the run's recorded tool calls.
 
@@ -317,6 +323,15 @@ class TriageRunService(BaseWorkspaceService):
                 number: hypothesis.id
                 for number, hypothesis in enumerate(analyst_hypotheses, start=1)
             },
+            payload=await self.session.scalar(
+                sa.select(Case.payload).where(
+                    Case.workspace_id == self.workspace_id,
+                    Case.id == triage.case_id,
+                )
+            ),
+            # Only the first turn can be sent back, so only it may reject an
+            # entity; the correction turn drops one that is still not found.
+            drop_unfound_entities=not correctable,
         )
 
     async def finish_pass(
@@ -360,7 +375,9 @@ class TriageRunService(BaseWorkspaceService):
 
         if error is None and owns_row:
             try:
-                answer = await self._validated_answer(triage, session_id, output)
+                answer = await self._validated_answer(
+                    triage, session_id, output, correctable=correctable
+                )
             except AnswerError as e:
                 if correctable:
                     return PassOutcome(status=triage.status, problems=e.problems)

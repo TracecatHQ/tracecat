@@ -27,8 +27,10 @@ from tracecat.triage.agent.tools import (
     render_tool_calls,
 )
 from tracecat.triage.constants import (
+    MAX_ANSWER_ENTITIES,
     MAX_ANSWER_HYPOTHESES,
     MAX_HYPOTHESIS_TOOL_CALLS,
+    MAX_RECOMMENDED_ACTIONS,
 )
 from tracecat.triage.enums import TriageTrigger
 
@@ -51,15 +53,25 @@ more likely one.
 malicious and benign, the leading one first. Each has a `title`, a `kind` \
 (`malicious` or `benign`), a `status` (`supported`, `refuted` or \
 `inconclusive`), a one-line `explanation`, optionally a `mitre_tactic` and \
-`mitre_technique`, and `tool_calls`: at most {MAX_HYPOTHESIS_TOOL_CALLS} \
-calls that support or refute it.
+`mitre_technique` (a malicious hypothesis must have a `mitre_tactic`), and \
+`tool_calls`: at most {MAX_HYPOTHESIS_TOOL_CALLS} calls that support or \
+refute it.
 - Each entry of `tool_calls` points at one call: `tool_call` is the id on \
 the last line of its result (`[tool_call_id: c3]`), `stance` is `supports` \
-or `refutes`, `input_path` names the argument that holds its query or input \
+or `refutes`, `question` is one short line on what the call was run to \
+find out, `input_path` names the argument that holds its query or input \
 (such as `sql`, `query` or `iocs[0]`), `input_label` is a short label for it \
 (such as `SQL`, `KQL`, `SPL` or `IOC`), `result_summary` is one line on what \
 the result showed, and `highlights` optionally lists paths into the result \
 of the rows or fields that mattered (such as `[0]` or `[2].src_ip`).
+- `recommended_actions`: at most {MAX_RECOMMENDED_ACTIONS} next steps for \
+the analyst, each a short `title` and optionally a one-line `rationale`.
+- `entities`: at most {MAX_ANSWER_ENTITIES} hosts, users, IPs, domains, \
+hashes and the like that the case involves. Each has a `type`, its `value` \
+exactly as it appears, optionally a `role` (`affected`, `attacker` or \
+`related`), and where it appears: `source` is `payload`, or a call's \
+arguments or result (`c3.arguments`, `c3.result`), and `path` is the field \
+there that holds it.
 
 Point, do not copy: never repeat a query or a result in the answer. \
 Analysts are shown the stored query and result of each call you cite. Cite \

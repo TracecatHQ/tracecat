@@ -63,6 +63,7 @@ from tracecat.triage.agent.tools import (
 from tracecat.triage.answer import AnswerError, StoredToolCall, validate_answer
 from tracecat.triage.enums import (
     HypothesisStatus,
+    MitreTactic,
     ToolCallKind,
     ToolCallStatus,
     ToolInputSource,
@@ -935,3 +936,196 @@ async def test_past_case_search_can_be_turned_off_for_the_workspace(
     assert GET_CASE_CONTEXT_TOOL in granted
     with pytest.raises(ToolError, match="turned off"):
         await _caller(claims)(SEARCH_PAST_CASES_TOOL, terms=["evil.example"])
+
+
+def _extras_answer(**overrides: Any) -> dict[str, Any]:
+    return {
+        "verdict": "malicious",
+        "p_malicious": 90,
+        "summary": "Beaconing.",
+        "hypotheses": [
+            {
+                "title": "C2 beacon",
+                "kind": "malicious",
+                "status": "supported",
+                "explanation": "The host beaconed.",
+                "mitre_tactic": "command_and_control",
+                "tool_calls": [{"tool_call": "c1", "stance": "supports"}],
+            }
+        ],
+        **overrides,
+    }
+
+
+_EXTRAS_CALLS = {
+    1: StoredToolCall(
+        id=uuid.uuid4(),
+        seq=1,
+        arguments={"query": "DnsEvents | where Name == 'Evil.Example'"},
+        result=[{"host": "ws-1", "ip": "10.0.0.5"}],
+    ),
+    2: StoredToolCall(
+        id=uuid.uuid4(), seq=2, arguments={"terms": ["x"]}, result="", citable=False
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (
+            {"hypotheses": [{"mitre_tactic": None}]},
+            "a malicious hypothesis needs a MITRE ATT&CK tactic",
+        ),
+        (
+            {"hypotheses": [{"mitre_tactic": "not_a_tactic"}]},
+            "a malicious hypothesis needs a MITRE ATT&CK tactic",
+        ),
+        (
+            {"recommended_actions": [{"title": f"Step {n}"} for n in range(4)]},
+            "at most 3 recommended actions",
+        ),
+        (
+            {
+                "entities": [
+                    {
+                        "type": "ip",
+                        "value": "10.9.9.9",
+                        "source": "c1.result",
+                        "path": "[0].ip",
+                    }
+                ]
+            },
+            "entities.0: '10.9.9.9' does not appear at '[0].ip' of c1.result",
+        ),
+        (
+            {
+                "entities": [
+                    {
+                        "type": "host",
+                        "value": "ws-1",
+                        "source": "payload",
+                        "path": "nope",
+                    }
+                ]
+            },
+            "entities.0: nothing is stored at 'nope' of payload",
+        ),
+        (
+            {
+                "entities": [
+                    {
+                        "type": "host",
+                        "value": "x",
+                        "source": "c2.arguments",
+                        "path": "terms[0]",
+                    }
+                ]
+            },
+            "entities.0: c2 cannot be cited",
+        ),
+        (
+            {"entities": [{"type": "host", "value": "x", "source": "c1", "path": ""}]},
+            "entities.0: say c1.arguments or c1.result",
+        ),
+    ],
+)
+def test_answer_extras_are_checked_against_what_is_stored(
+    change: dict[str, Any], problem: str
+) -> None:
+    raw = _extras_answer()
+    for key, value in change.items():
+        if key == "hypotheses":
+            raw["hypotheses"][0].update(value[0])
+        else:
+            raw[key] = value
+
+    with pytest.raises(AnswerError) as rejected:
+        validate_answer(
+            raw,
+            tool_calls=_EXTRAS_CALLS,
+            analyst_hypotheses={},
+            payload={"device": {"hostname": "ws-1"}},
+        )
+    assert any(problem in p for p in rejected.value.problems)
+
+
+def test_entities_take_the_stored_value_and_the_correction_turn_drops_bad_ones() -> (
+    None
+):
+    raw = _extras_answer(
+        entities=[
+            {
+                "type": "domain",
+                "value": "evil.example",
+                "role": "attacker",
+                "source": "c1.arguments",
+                "path": "query",
+            },
+            {
+                "type": "ip",
+                "value": "10.9.9.9",
+                "source": "c1.result",
+                "path": "[0].ip",
+            },
+        ]
+    )
+
+    answer = validate_answer(
+        raw,
+        tool_calls=_EXTRAS_CALLS,
+        analyst_hypotheses={},
+        payload={},
+        drop_unfound_entities=True,
+    )
+
+    [entity] = answer.entities
+    # Read out of the stored query, in the stored casing.
+    assert (entity.value, entity.path) == ("Evil.Example", "$.query")
+    assert entity.tool_call_id == _EXTRAS_CALLS[1].id
+
+
+def test_benign_and_analyst_hypotheses_need_no_tactic_and_a_mismatch_keeps_it() -> None:
+    analyst_id = uuid.uuid4()
+    raw = _extras_answer(
+        verdict="benign",
+        p_malicious=10,
+        hypotheses=[
+            {
+                "title": "Scanner",
+                "kind": "benign",
+                "status": "supported",
+                "explanation": "Known scanner.",
+                "tool_calls": [],
+            },
+            {
+                "title": "From the analyst",
+                "kind": "malicious",
+                "status": "refuted",
+                "explanation": "No sign of it.",
+                "analyst_hypothesis": 1,
+                "tool_calls": [],
+            },
+            {
+                "title": "Exfiltration",
+                "kind": "malicious",
+                "status": "refuted",
+                "explanation": "No upload.",
+                "mitre_tactic": "exfiltration",
+                "mitre_technique": "T1059",
+                "tool_calls": [],
+            },
+        ],
+    )
+
+    answer = validate_answer(
+        raw, tool_calls=_EXTRAS_CALLS, analyst_hypotheses={1: analyst_id}
+    )
+
+    assert [h.mitre_tactic for h in answer.hypotheses] == [
+        None,
+        None,
+        MitreTactic.EXFILTRATION,
+    ]
+    # T1059 is an execution technique: the required tactic stays, it goes.
+    assert answer.hypotheses[2].mitre_technique is None

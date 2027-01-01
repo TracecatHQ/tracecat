@@ -297,6 +297,7 @@ async def test_get_case_triage_returns_cards_and_every_call(
                 source=ToolInputSource.MODEL,
             ),
             result_summary="Two lookups from ws-01.",
+            question="Did the host beacon?",
             highlights=[
                 ToolCallHighlightRead(
                     path="$[0]", value={"host": "ws-01", "note": hostile}
@@ -367,6 +368,7 @@ async def test_get_case_triage_returns_cards_and_every_call(
     assert set(cited) == {
         "tool_call",
         "stance",
+        "question",
         "input",
         "result_summary",
         "highlights",

@@ -4611,6 +4611,17 @@ class CaseTriage(WorkspaceModel):
     complement for a benign verdict."""
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     """The agent's short summary of what it found."""
+    recommended_actions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """``[{"title": ..., "rationale": ...}]``: next steps the agent suggests.
+    Text only; nothing runs them."""
+    entities: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """``[{"type", "value", "role", "source", "tool_call_id", "part", "path"}]``:
+    the hosts, users, indicators and so on involved, each with where the
+    value was read from."""
     auto_closed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
@@ -4769,6 +4780,11 @@ class CaseHypothesisToolCall(WorkspaceModel):
     input_label: Mapped[str | None] = mapped_column(String(32), nullable=True)
     """Short name for that input, such as ``KQL`` or ``IOC``."""
     result_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    question: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="", server_default=""
+    )
+    """What the call was run to find out, written by the agent with its
+    final answer, after the call, not before it."""
     highlights: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )

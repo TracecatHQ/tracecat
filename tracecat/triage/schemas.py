@@ -18,11 +18,15 @@ from tracecat.core.schemas import Schema
 from tracecat.pagination import Page
 from tracecat.triage.constants import MITRE_TECHNIQUE_PATTERN
 from tracecat.triage.enums import (
+    EntityRole,
+    EntitySource,
+    EntityType,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
     MitreTactic,
     ToolCallKind,
+    ToolCallPart,
     ToolCallStance,
     ToolCallStatus,
     ToolInputSource,
@@ -147,6 +151,10 @@ class HypothesisToolCallRead(Schema):
 
     tool_call: ToolCallRead
     stance: ToolCallStance
+    question: str
+    """What the call was run to find out, in the agent's words. Written with
+    the final answer, after the call ran: a rationale in hindsight, not a
+    plan made beforehand. Empty when the agent gave none."""
     input: ToolInputRead | None
     """The argument the agent named as the query or input, with its stored
     value; the rule-picked one when the agent named none."""
@@ -201,6 +209,30 @@ class HypothesisCreateRead(HypothesisRead):
     no triage agent preset."""
 
 
+class RecommendedActionRead(Schema):
+    """A next step the agent suggests. Text only; nothing runs it."""
+
+    title: str
+    rationale: str
+
+
+class TriageEntityRead(Schema):
+    """A host, user, indicator or similar that the case involves."""
+
+    type: EntityType
+    value: str
+    """The value as stored at the source, not as the agent typed it."""
+    role: EntityRole | None
+    source: EntitySource
+    """``payload`` for the case payload, ``tool_call`` for a stored call."""
+    tool_call_id: uuid.UUID | None
+    """The call the value was read from; null for a payload entity."""
+    part: ToolCallPart | None
+    """Whether the value is in the call's ``arguments`` or its ``result``."""
+    path: str
+    """Where the value sits at the source, such as ``$.device.hostname``."""
+
+
 class TriageUsageRead(Schema):
     """Model tokens the latest triage run used."""
 
@@ -249,6 +281,9 @@ class CaseTriageRead(Schema):
         default=None,
         description="Seconds from the start of the first run to the first verdict.",
     )
+    recommended_actions: list[RecommendedActionRead] = Field(default_factory=list)
+    """Up to three next steps from the answer the verdict comes from."""
+    entities: list[TriageEntityRead] = Field(default_factory=list)
     usage: TriageUsageRead | None = Field(
         default=None,
         description="Tokens of the latest run; null when none were metered.",

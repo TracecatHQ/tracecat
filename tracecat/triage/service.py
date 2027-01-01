@@ -61,10 +61,12 @@ from tracecat.triage.schemas import (
     HypothesisCreateRead,
     HypothesisRead,
     HypothesisToolCallRead,
+    RecommendedActionRead,
     ToolCallDetailRead,
     ToolCallHighlightRead,
     ToolCallRead,
     ToolInputRead,
+    TriageEntityRead,
     TriageUsageRead,
 )
 from tracecat.triage.tool_calls import (
@@ -79,7 +81,7 @@ from tracecat.triage.tool_calls import (
     tool_call_ref,
     tool_identity,
 )
-from tracecat.triage.types import PastCase, PastHypothesis, PastToolCall
+from tracecat.triage.types import PastCase, PastEntity, PastHypothesis, PastToolCall
 
 _DONE_STATUSES = (CaseStatus.CLOSED, CaseStatus.RESOLVED)
 
@@ -462,6 +464,13 @@ class CaseTriageService(BaseWorkspaceService):
             started_at=triage.started_at,
             completed_at=triage.completed_at,
             time_to_verdict_seconds=_time_to_verdict_seconds(triage),
+            recommended_actions=[
+                RecommendedActionRead.model_validate(action)
+                for action in triage.recommended_actions
+            ],
+            entities=[
+                TriageEntityRead.model_validate(entity) for entity in triage.entities
+            ],
             usage=usage,
             hypotheses=[
                 _hypothesis_read(hypothesis, by_id, cited=cited_ids, titles=titles)
@@ -534,7 +543,8 @@ class CaseTriageService(BaseWorkspaceService):
     ) -> list[PastCase]:
         """Find triaged cases in this workspace that mention any of ``terms``.
 
-        A term is matched, ignoring case, as a substring of the case title,
+        A term is matched, ignoring case, as a substring of an entity of the
+        case's answer, the case title,
         description and payload, the triage summary, the hypotheses, their
         result summaries and the arguments of the tool calls of the run that gave the verdict. Cases
         matching more terms come first, then the most recently triaged.
@@ -634,6 +644,14 @@ class CaseTriageService(BaseWorkspaceService):
                     analyst_verdict=case.verdict if analyst_reviewed else None,
                     analyst_overrode_verdict=analyst_reviewed
                     and case.verdict != triage_verdict,
+                    entities=tuple(
+                        PastEntity(
+                            type=str(entity.get("type", "")),
+                            value=str(entity.get("value", "")),
+                            role=entity.get("role"),
+                        )
+                        for entity in triage.entities
+                    ),
                     matched_terms=tuple(
                         term for term, hit in zip(wanted, hits, strict=True) if hit
                     ),
@@ -676,7 +694,16 @@ class CaseTriageService(BaseWorkspaceService):
             CaseTriageToolCall.agent_session_id == CaseTriage.answer_session_id,
             has(CaseTriageToolCall.arguments),
         )
+        entity = sa.func.jsonb_array_elements(CaseTriage.entities).table_valued(
+            "value", joins_implicitly=True
+        )
+        in_entity = sa.exists(
+            sa.select(sa.literal(1))
+            .select_from(entity)
+            .where(entity.c.value.op("->>")("value").ilike(pattern, escape="\\"))
+        )
         return sa.or_(
+            in_entity,
             has(Case.summary),
             has(Case.description),
             has(Case.payload),
@@ -734,6 +761,22 @@ class CaseTriageService(BaseWorkspaceService):
         triage.p_malicious_bps = answer.p_malicious_bps
         triage.confidence_bps = answer.confidence_bps
         triage.summary = answer.summary
+        triage.recommended_actions = [
+            {"title": action.title, "rationale": action.rationale}
+            for action in answer.recommended_actions
+        ]
+        triage.entities = [
+            TriageEntityRead(
+                type=entity.type,
+                value=entity.value,
+                role=entity.role,
+                source=entity.source,
+                tool_call_id=entity.tool_call_id,
+                part=entity.part,
+                path=entity.path,
+            ).model_dump(mode="json")
+            for entity in answer.entities
+        ]
         triage.answer_session_id = agent_session_id
         if triage.first_verdict_at is None:
             # Verdict changes are compared against this, so use the wall
@@ -828,6 +871,7 @@ class CaseTriageService(BaseWorkspaceService):
                     input_path=citation.input_path,
                     input_label=citation.input_label,
                     result_summary=citation.result_summary,
+                    question=citation.question,
                     highlights=list(citation.highlights),
                 )
                 for index, citation in enumerate(hypothesis.tool_calls)
@@ -1016,6 +1060,7 @@ def _citation_read(
     return HypothesisToolCallRead(
         tool_call=read,
         stance=citation.stance,
+        question=citation.question,
         input=_input_read(hinted, ToolInputSource.MODEL) or read.input,
         result_summary=citation.result_summary or read.result_preview or "",
         highlights=highlights,

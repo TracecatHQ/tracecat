@@ -224,12 +224,14 @@ def _raw_answer(
             {
                 "title": "Credential theft",
                 "kind": "malicious",
+                "mitre_tactic": "credential_access",
                 "status": "supported" if verdict == "malicious" else "refuted",
                 "explanation": "One sign-in from a new device.",
                 "tool_calls": [
                     {
                         "tool_call": 1,
                         "stance": "supports" if verdict == "malicious" else "refutes",
+                        "question": "Did ws-1 sign in from a new device?",
                         "input_path": "sql",
                         "input_label": "SQL",
                         "result_summary": "One row for ws-1.",
@@ -263,6 +265,7 @@ async def _validated(
             for c in calls
         },
         analyst_hypotheses={n: h.id for n, h in enumerate(analyst, start=1)},
+        payload=case.payload,
     )
 
 
@@ -910,3 +913,66 @@ async def test_triage_read_reports_the_run_token_usage(
     assert read.usage.llm_calls == 2
     assert read.usage.final_answer_output_tokens == 60
     assert read.usage.cost_usd == Decimal("0.12")
+
+
+# === Answer extras ===
+
+
+async def test_answer_stores_questions_actions_and_entities(
+    session: AsyncSession,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    case = await _case(cases, payload={"device": {"hostname": "WS-1"}})
+    raw = _raw_answer("malicious", 88)
+    raw["recommended_actions"] = [
+        {"title": "Isolate ws-1", "rationale": "It signed in from a new device."},
+        {"title": "Reset the password"},
+    ]
+    raw["entities"] = [
+        {
+            "type": "host",
+            "value": "ws-1",
+            "role": "affected",
+            "source": "payload",
+            "path": "device.hostname",
+        },
+        {"type": "host", "value": "ws-1", "source": "c1.result", "path": "[0].host"},
+        {"type": "other", "value": "1", "source": "c1.arguments", "path": "sql"},
+    ]
+
+    await _answer(session, triage, case, raw)
+    read = await triage.get_triage(case.id)
+
+    assert read is not None
+    [citation] = read.hypotheses[0].tool_calls
+    assert citation.question == "Did ws-1 sign in from a new device?"
+    assert [(a.title, a.rationale) for a in read.recommended_actions] == [
+        ("Isolate ws-1", "It signed in from a new device."),
+        ("Reset the password", ""),
+    ]
+    host, number = read.entities
+    # The value is the stored one, the same host is listed once, and the
+    # second entity was found inside the longer stored query.
+    assert (host.type, host.value, host.role) == ("host", "WS-1", "affected")
+    assert (host.source, host.tool_call_id, host.part, host.path) == (
+        "payload",
+        None,
+        None,
+        "$.device.hostname",
+    )
+    assert (number.source, number.part, number.path) == (
+        "tool_call",
+        "arguments",
+        "$.sql",
+    )
+    assert number.tool_call_id == citation.tool_call.id
+
+    other = await _case(cases, payload={"host": "elsewhere"})
+    await _answer(session, triage, other)
+    found = await triage.search_past_cases(terms=["WS-1"], exclude_case_id=other.id)
+    # Found through its entity: nothing else on the case spells the host so.
+    assert [(e.type, e.value, e.role) for e in found[0].entities] == [
+        ("host", "WS-1", "affected"),
+        ("other", "1", None),
+    ]

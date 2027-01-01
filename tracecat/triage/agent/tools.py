@@ -472,6 +472,10 @@ def _past_case_summary(case: PastCase) -> dict[str, Any]:
             "An analyst rejected the agent's verdict on this case. Do not "
             "repeat the agent's conclusion; the analyst's verdict stands."
         )
+    summary["entities"] = [
+        {"type": entity.type, "value": entity.value, "role": entity.role}
+        for entity in case.entities
+    ]
     summary["hypotheses"] = [
         {
             "title": hypothesis.title,

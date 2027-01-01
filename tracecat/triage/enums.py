@@ -122,3 +122,40 @@ class TriageEvalOutcome(StrEnum):
     """An analyst changed the verdict after triage gave its verdict."""
     NOT_REVIEWED = "not_reviewed"
     """No analyst has overridden the verdict or closed the case."""
+
+
+class EntityType(StrEnum):
+    """What kind of thing an entity of a triaged case is."""
+
+    HOST = "host"
+    USER = "user"
+    IP = "ip"
+    DOMAIN = "domain"
+    URL = "url"
+    EMAIL = "email"
+    HASH = "hash"
+    FILE = "file"
+    PROCESS = "process"
+    OTHER = "other"
+
+
+class EntityRole(StrEnum):
+    """The part an entity plays in the case."""
+
+    AFFECTED = "affected"
+    ATTACKER = "attacker"
+    RELATED = "related"
+
+
+class EntitySource(StrEnum):
+    """Where an entity's value was read from."""
+
+    PAYLOAD = "payload"
+    TOOL_CALL = "tool_call"
+
+
+class ToolCallPart(StrEnum):
+    """The stored half of a tool call an entity's value sits in."""
+
+    ARGUMENTS = "arguments"
+    RESULT = "result"

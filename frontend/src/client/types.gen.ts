@@ -5170,6 +5170,8 @@ export type CaseTriageRead = {
    * Seconds from the start of the first run to the first verdict.
    */
   time_to_verdict_seconds?: number | null
+  recommended_actions?: Array<RecommendedActionRead>
+  entities?: Array<TriageEntityRead>
   /**
    * Tokens of the latest run; null when none were metered.
    */
@@ -8355,6 +8357,31 @@ export type EntitlementsDict = {
   case_import_export?: boolean
 }
 
+/**
+ * The part an entity plays in the case.
+ */
+export type EntityRole = "affected" | "attacker" | "related"
+
+/**
+ * Where an entity's value was read from.
+ */
+export type EntitySource = "payload" | "tool_call"
+
+/**
+ * What kind of thing an entity of a triaged case is.
+ */
+export type EntityType =
+  | "host"
+  | "user"
+  | "ip"
+  | "domain"
+  | "url"
+  | "email"
+  | "hash"
+  | "file"
+  | "process"
+  | "other"
+
 export type ErrorModel = {
   detail:
     | string
@@ -9802,6 +9829,7 @@ export type HypothesisStatus = "open" | "supported" | "refuted" | "inconclusive"
 export type HypothesisToolCallRead = {
   tool_call: ToolCallRead
   stance: ToolCallStance
+  question: string
   input: ToolInputRead | null
   result_summary: string
   highlights?: Array<ToolCallHighlightRead>
@@ -12912,6 +12940,14 @@ export type ReasoningUIPart = {
 }
 
 export type state2 = "streaming" | "done"
+
+/**
+ * A next step the agent suggests. Text only; nothing runs it.
+ */
+export type RecommendedActionRead = {
+  title: string
+  rationale: string
+}
 
 export type RecoveryCodeVerify = {
   code: string
@@ -17778,6 +17814,11 @@ export type ToolCallHighlightRead = {
 export type ToolCallKind = "registry_action" | "mcp_tool" | "internal"
 
 /**
+ * The stored half of a tool call an entity's value sits in.
+ */
+export type ToolCallPart = "arguments" | "result"
+
+/**
  * One tool call of a triage run, without its raw arguments and result.
  */
 export type ToolCallRead = {
@@ -17945,6 +17986,19 @@ export type TransferStatus =
   | "undoing"
   | "undone"
   | "expired"
+
+/**
+ * A host, user, indicator or similar that the case involves.
+ */
+export type TriageEntityRead = {
+  type: EntityType
+  value: string
+  role: EntityRole | null
+  source: EntitySource
+  tool_call_id: string | null
+  part: ToolCallPart | null
+  path: string
+}
 
 /**
  * The totals of the cases created on one UTC day.
