@@ -27,6 +27,10 @@ import { KnowledgeAttackBadges } from "@/components/cases/knowledge-attack-badge
 import { KnowledgeEntryDialog } from "@/components/cases/knowledge-entry-dialog"
 import { KnowledgeEntryDrawer } from "@/components/cases/knowledge-entry-drawer"
 import { KnowledgeEntryIcon } from "@/components/cases/knowledge-entry-icon"
+import {
+  KNOWLEDGE_SIGNAL_ICONS,
+  KnowledgeSignalLabel,
+} from "@/components/cases/knowledge-signal"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import {
   ListCount,
@@ -208,7 +212,11 @@ export function KnowledgeView() {
       label: "Signal",
       noun: "signals",
       icon: <ActivityIcon className={FILTER_ICON_CLASS} />,
-      options: filterOptions(KNOWLEDGE_SIGNAL_LABELS),
+      options: filterOptions(KNOWLEDGE_SIGNAL_LABELS).map((option) => ({
+        ...option,
+        ...(isKeyOf(KNOWLEDGE_SIGNAL_ICONS, option.value) &&
+          KNOWLEDGE_SIGNAL_ICONS[option.value]),
+      })),
       value: signal ? [signal] : [],
       onChange: (next: string[]) => {
         setSignal(newestChoice(next, signal, KNOWLEDGE_SIGNAL_LABELS))
@@ -541,7 +549,7 @@ function KnowledgeEntryRow({
           {KNOWLEDGE_KIND_LABELS[entry.kind]}
         </TableCell>
         <TableCell className={cellClass}>
-          {KNOWLEDGE_SIGNAL_LABELS[entry.signal]}
+          <KnowledgeSignalLabel signal={entry.signal} />
         </TableCell>
         <TableCell className={cellClass}>
           {attack.length > 0 ? (

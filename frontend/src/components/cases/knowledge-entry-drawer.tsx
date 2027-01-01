@@ -8,6 +8,7 @@ import { Response } from "@/components/ai-elements/response"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { KnowledgeAttackBadges } from "@/components/cases/knowledge-attack-badges"
 import { KnowledgeEntryIcon } from "@/components/cases/knowledge-entry-icon"
+import { KnowledgeSignalLabel } from "@/components/cases/knowledge-signal"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,7 +25,6 @@ import {
   KNOWLEDGE_ENTITY_TYPES,
   KNOWLEDGE_KIND_LABELS,
   KNOWLEDGE_LEVEL_LABELS,
-  KNOWLEDGE_SIGNAL_LABELS,
   KNOWLEDGE_SOURCE_LABELS,
 } from "@/lib/knowledge"
 import { EMPTY_VALUE, formatInjectionSignal } from "@/lib/triage"
@@ -126,9 +126,13 @@ function KnowledgeEntryDetails({
         </div>
       </SheetHeader>
       <div className="flex flex-wrap gap-1">
+        <Badge variant="outline" className="font-normal">
+          {KNOWLEDGE_KIND_LABELS[entry.kind]}
+        </Badge>
+        <Badge variant="outline" className="font-normal">
+          <KnowledgeSignalLabel signal={entry.signal} />
+        </Badge>
         {[
-          KNOWLEDGE_KIND_LABELS[entry.kind],
-          KNOWLEDGE_SIGNAL_LABELS[entry.signal],
           KNOWLEDGE_SOURCE_LABELS[entry.source],
           ...(entry.level ? [KNOWLEDGE_LEVEL_LABELS[entry.level]] : []),
           ...(entry.status === "archived" ? ["Archived"] : []),

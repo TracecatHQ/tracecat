@@ -13,6 +13,7 @@ import {
 } from "@/components/cases/knowledge-entities-editor"
 import { KnowledgeWarnings } from "@/components/cases/knowledge-entry-drawer"
 import { KnowledgeEntryIcon } from "@/components/cases/knowledge-entry-icon"
+import { KnowledgeSignalLabel } from "@/components/cases/knowledge-signal"
 import { EDITOR_SURFACE_STYLE } from "@/components/editor/codemirror/common"
 import {
   type CustomIconDraft,
@@ -51,7 +52,6 @@ import {
   endOfDateInput,
   KNOWLEDGE_KIND_LABELS,
   KNOWLEDGE_LEVEL_LABELS,
-  KNOWLEDGE_SIGNAL_LABELS,
   type KnowledgeSaveErrors,
   knowledgeSaveErrors,
   toDateInput,
@@ -69,6 +69,11 @@ const SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,127}$/
 const MAX_BODY_CHARS = 10_000
 const NO_LEVEL = "none"
 const NO_ERRORS: KnowledgeSaveErrors = { fields: {}, entities: {}, form: null }
+
+const SIGNAL_OPTIONS: Record<KnowledgeSignal, ReactNode> = {
+  expected: <KnowledgeSignalLabel signal="expected" />,
+  concerning: <KnowledgeSignalLabel signal="concerning" />,
+}
 
 const KIND_HINTS: Record<KnowledgeKind, string> = {
   fact: "Something true of this environment, such as a range or an account.",
@@ -426,7 +431,7 @@ function KnowledgeEntryForm({
               <LabelSelect
                 label="Signal"
                 value={draft.signal}
-                labels={KNOWLEDGE_SIGNAL_LABELS}
+                labels={SIGNAL_OPTIONS}
                 onChange={(signal) => set("signal", signal)}
               />
             </FormField>
@@ -644,7 +649,7 @@ function LabelSelect<T extends string>({
 }: {
   label: string
   value: T
-  labels: Record<T, string>
+  labels: Record<T, ReactNode>
   onChange: (value: T) => void
 }) {
   return (
