@@ -12,7 +12,9 @@ MAX_BODY_CHARS: Final = 10_000
 MAX_ALTERNATIVES: Final = 20
 MAX_ALTERNATIVE_CHARS: Final = 500
 MAX_ENTITIES: Final = 50
-MAX_ENTITY_CHARS: Final = 256
+MAX_ENTITY_CHARS: Final = 2048
+MAX_RESOURCE_PREFIX_CHARS: Final = 512
+"""Longest ``resource_uid`` prefix, so a search tries a bounded number of them."""
 MIN_ENTITY_CHARS: Final = 3
 """Shorter values match too much to be worth storing."""
 MIN_IPV4_PREFIX: Final = 8

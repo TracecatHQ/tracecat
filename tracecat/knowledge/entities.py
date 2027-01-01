@@ -16,6 +16,7 @@ from typing import Final
 from urllib.parse import urlsplit, urlunsplit
 
 from tracecat.knowledge.constants import (
+    MAX_RESOURCE_PREFIX_CHARS,
     MIN_ENTITY_CHARS,
     MIN_IPV4_PREFIX,
     MIN_IPV6_PREFIX,
@@ -236,6 +237,11 @@ def _canonical_resource(value: str) -> str:
     prefix = resource[:-1]
     if not resource.endswith(_PREFIX_WILDCARD) or _PREFIX_WILDCARD in prefix:
         raise ValueError(f"'{value}': the only wildcard allowed is one trailing '*'")
+    if len(prefix) > MAX_RESOURCE_PREFIX_CHARS:
+        raise ValueError(
+            f"'{value[:64]}...': a prefix can be at most "
+            f"{MAX_RESOURCE_PREFIX_CHARS} characters before the '*'"
+        )
     scope_end = _resource_scope_end(prefix)
     if scope_end is None or len(prefix) <= scope_end:
         raise ValueError(
@@ -253,7 +259,9 @@ def resource_prefixes(resource: str) -> list[str]:
         return []
     return [
         f"{resource[:end]}{_PREFIX_WILDCARD}"
-        for end in range(scope_end + 1, len(resource) + 1)
+        for end in range(
+            scope_end + 1, min(len(resource), MAX_RESOURCE_PREFIX_CHARS) + 1
+        )
     ]
 
 

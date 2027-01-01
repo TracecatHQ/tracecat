@@ -517,6 +517,35 @@ async def test_entry_stored_under_a_retired_type_name_still_reads_and_matches(
     assert await _search(service, entities=["WEB-01.corp.example"]) == ["legacy"]
 
 
+async def test_long_entity_values_are_stored_indexed_and_matched(
+    service: KnowledgeService,
+) -> None:
+    arn = "arn:aws:iam::123456789012:role/" + "a" * 560
+    url = "https://example.com/" + "\u00fc" * 2028
+    command = "run.sh " + "x" * 2041
+    assert len(url) == len(command) == 2048
+    await service.create_entry(
+        KnowledgeEntryCreate(
+            slug="long",
+            title="Long values",
+            entities=[
+                _entity("url_string", url),
+                _entity("command_line", command),
+                _entity("resource_uid", arn[:512] + "*"),
+            ],
+        )
+    )
+
+    for value in (url, command, arn):
+        assert await _search(service, entities=[value]) == ["long"]
+    assert await _search(service, entities=[command[:-1]]) == []
+
+    with pytest.raises(ValidationError):
+        _entity("command_line", command + "x")
+    with pytest.raises(ValidationError):
+        _entity("resource_uid", arn[:513] + "*")
+
+
 async def test_terms_are_not_tested_as_entities(service: KnowledgeService) -> None:
     await service.create_entry(
         KnowledgeEntryCreate(

@@ -32198,7 +32198,7 @@ export const $KnowledgeEntity = {
     },
     value: {
       type: "string",
-      maxLength: 256,
+      maxLength: 2048,
       minLength: 1,
       title: "Value",
     },
