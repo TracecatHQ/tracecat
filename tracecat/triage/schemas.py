@@ -40,7 +40,6 @@ from tracecat.triage.prompt_template import (
     MAX_PROMPT_TEMPLATE_CHARS,
     PROMPT_EXPRESSION_DESCRIPTIONS,
     UNTRUSTED_PROMPT_EXPRESSIONS,
-    PromptExpression,
 )
 
 type Bps = Annotated[int, Field(ge=0, le=10_000)]
@@ -58,21 +57,23 @@ class AutoCloseRule(Schema):
 
 
 class PromptExpressionRead(Schema):
-    expression: str = Field(
-        description="As written in a template: `${{ case.title }}`."
-    )
-    name: PromptExpression
+    # No field descriptions on the settings models: the MCP tools list has a
+    # size budget, and the tool descriptions explain these.
+    # As written in a template: `${{ case.title }}`.
+    expression: str
+    # A `PromptExpression` value; a plain string keeps the names out of the
+    # MCP tool schemas.
+    name: str
     description: str
-    untrusted: bool = Field(
-        description="Whether the value is rendered inside an untrusted-data block."
-    )
+    # Whether the value is rendered inside an untrusted-data block.
+    untrusted: bool
 
 
 def prompt_expressions() -> list[PromptExpressionRead]:
     return [
         PromptExpressionRead(
             expression=f"${{{{ {name.value} }}}}",
-            name=name,
+            name=name.value,
             description=description,
             untrusted=name in UNTRUSTED_PROMPT_EXPRESSIONS,
         )
@@ -89,20 +90,15 @@ class CaseTriageSettingsRead(Schema):
         description="Whether the agent may search past triaged cases for leads.",
     )
     auto_close_rules: list[AutoCloseRule] = Field(default_factory=list)
-    prompt_template: str | None = Field(
-        default=None,
-        description=(
-            "Template of the message a triage run opens with; null uses "
-            "`default_prompt_template`."
-        ),
-    )
+    # Null while `default_prompt_template` is in use.
+    prompt_template: str | None = Field(default=None)
+    # A factory keeps the template's text out of the JSON schema.
     default_prompt_template: str = Field(
-        default=DEFAULT_PROMPT_TEMPLATE,
-        description="The template used while `prompt_template` is null. Read-only.",
+        default_factory=lambda: DEFAULT_PROMPT_TEMPLATE
     )
+    # Every expression a template may use.
     prompt_expressions: list[PromptExpressionRead] = Field(
-        default_factory=prompt_expressions,
-        description="Every expression a template may use. Read-only.",
+        default_factory=prompt_expressions
     )
 
 
@@ -115,11 +111,6 @@ class CaseTriageSettingsUpdate(Schema):
     prompt_template: str | None = Field(
         default=None,
         max_length=MAX_PROMPT_TEMPLATE_CHARS,
-        description=(
-            "Template of the message a triage run opens with: text with "
-            "`${{ name }}` expressions from `prompt_expressions`. Null "
-            "resets it to the default."
-        ),
     )
 
 

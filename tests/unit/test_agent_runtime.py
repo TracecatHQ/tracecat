@@ -1593,6 +1593,8 @@ class TestClaudeAgentRuntimeRun:
             result: Any = None,
             error: str | None = None,
             duration_ms: int | None = None,
+            agent_id: str | None = None,
+            agent_type: str | None = None,
         ) -> str:
             headers = get_http_headers(include_all=True)
             received.append(
