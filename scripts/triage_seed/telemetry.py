@@ -15,6 +15,8 @@ from .scenarios import DATA_DIR, TELEMETRY_DIR, SeedScenario
 
 DEFAULT_BUCKET = "tracecat-triage-seed"
 DEFAULT_PREFIX = "nano-bench"
+DATASET_PREFIXES: tuple[str, ...] = (DEFAULT_PREFIX, "socbench", "lookalike")
+"""Every dataset folder in the bucket; all stay publicly readable."""
 DEFAULT_UPLOAD_ENDPOINT = "http://localhost:9000"
 DEFAULT_READ_ENDPOINT = "http://minio:9000"
 
@@ -54,12 +56,12 @@ class TelemetryStore:
         return f"{self.read_endpoint.rstrip('/')}/{self.bucket}/{self.prefix}"
 
 
-def _public_read_policy(bucket: str, prefix: str) -> str:
+def _public_read_policy(bucket: str, prefixes: list[str]) -> str:
     statement = {
         "Effect": "Allow",
         "Principal": {"AWS": ["*"]},
         "Action": ["s3:GetObject"],
-        "Resource": [f"arn:aws:s3:::{bucket}/{prefix}/*"],
+        "Resource": [f"arn:aws:s3:::{bucket}/{prefix}/*" for prefix in prefixes],
     }
     return orjson.dumps({"Version": "2012-10-17", "Statement": [statement]}).decode()
 
@@ -84,8 +86,11 @@ def upload_telemetry(
         s3.head_bucket(Bucket=store.bucket)
     except ClientError:
         s3.create_bucket(Bucket=store.bucket)
+    # One bucket policy covers every dataset: a policy for this prefix alone
+    # would make the datasets seeded before it unreadable.
     s3.put_bucket_policy(
-        Bucket=store.bucket, Policy=_public_read_policy(store.bucket, store.prefix)
+        Bucket=store.bucket,
+        Policy=_public_read_policy(store.bucket, list(DATASET_PREFIXES)),
     )
     uploaded = 0
     for scenario in scenarios:

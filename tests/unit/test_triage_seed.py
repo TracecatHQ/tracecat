@@ -8,6 +8,7 @@ import httpx
 import orjson
 import pytest
 
+from scripts.triage_seed import lookalike, socbench, telemetry
 from scripts.triage_seed.client import (
     ApiSettings,
     SeedEnvironmentError,
@@ -571,3 +572,17 @@ def test_lookalike_ticket_does_not_decide_label() -> None:
     ]
     assert len(benign_without) >= 8
     assert len(malicious_with) >= 2
+
+
+def test_bucket_policy_keeps_every_dataset_readable() -> None:
+    assert set(telemetry.DATASET_PREFIXES) == {
+        telemetry.DEFAULT_PREFIX,
+        socbench.PREFIX,
+        lookalike.PREFIX,
+    }
+    policy = orjson.loads(
+        telemetry._public_read_policy("bucket", list(telemetry.DATASET_PREFIXES))
+    )
+    assert policy["Statement"][0]["Resource"] == [
+        f"arn:aws:s3:::bucket/{prefix}/*" for prefix in telemetry.DATASET_PREFIXES
+    ]
