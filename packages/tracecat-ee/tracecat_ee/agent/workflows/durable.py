@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from temporalio import workflow
 from temporalio.common import RetryPolicy, TypedSearchAttributes
 from temporalio.exceptions import (
@@ -97,6 +97,7 @@ with workflow.unsafe.imports_passed_through():
         ResolvedSubagentConfig,
     )
     from tracecat.agent.preset.types import AgentPresetVersionRef
+    from tracecat.agent.resources.kinds import tools_running
     from tracecat.agent.schemas import AgentOutput, RunUsage, ToolFilters
     from tracecat.agent.session.activities import (
         CreateSessionInput,
@@ -141,6 +142,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.agent.workflow_config import (
         agent_config_from_payload,
         agent_config_to_payload,
+        with_root_subagent_tools,
     )
     from tracecat.agent.workflow_schemas import AgentConfigPayload
     from tracecat.auth.types import Role
@@ -475,6 +477,10 @@ class AgentScopeSpec(BaseModel):
     internal_tool_context: InternalToolContext | None = None
     session_id: uuid.UUID | None = None
     fail_on_mcp_discovery_error: bool = False
+    inherited_internal_tools: list[str] | None = Field(default=None)
+    """Internal tools of the root's grant a subagent scope gets too."""
+    denied_actions: list[str] | None = Field(default=None)
+    """Registry actions the root withholds from a subagent scope."""
 
     def to_tool_defs_arg(self) -> BuildAgentScopeToolDefsArgs:
         return BuildAgentScopeToolDefsArgs(
@@ -490,6 +496,8 @@ class AgentScopeSpec(BaseModel):
             resource_bindings=self.config.resource_bindings,
             session_id=self.session_id,
             fail_on_mcp_discovery_error=self.fail_on_mcp_discovery_error,
+            inherited_internal_tools=self.inherited_internal_tools,
+            denied_actions=self.denied_actions,
         )
 
 
@@ -548,6 +556,13 @@ class CompiledAgentRun(BaseModel):
     registry_lock: RegistryLock
     """Root-agent lock used by parent-workflow approval execution."""
     llm_routes: dict[str, LLMRouteClaim]
+
+    def subagent_denied_tools(self, config: AgentConfig) -> list[str]:
+        """Root pinned resource tools that run an action subagents may not."""
+        denied = frozenset(config.subagent_denied_actions or ())
+        if not denied:
+            return []
+        return tools_running(self.root.build_result.resource_grants or {}, denied)
 
     @property
     def sandbox_subagents(self) -> list[SandboxSubagentConfig]:
@@ -1085,10 +1100,13 @@ class DurableAgentWorkflow:
                 )
             if not skip_gateway_provider_activity:
                 await self._apply_custom_model_provider_config(child_cfg)
+            child_cfg = with_root_subagent_tools(child_cfg, cfg)
             scope_spec = AgentScopeSpec(
                 name=resolved_subagent.alias,
                 config=child_cfg,
                 fail_on_mcp_discovery_error=True,
+                inherited_internal_tools=cfg.subagent_internal_tools,
+                denied_actions=cfg.subagent_denied_actions,
             )
             subagent_specs.append(
                 SubagentScopeSpec(
@@ -1810,6 +1828,7 @@ class DurableAgentWorkflow:
             agent_otel_auth_token=agent_otel_auth_token,
             allowed_actions=allowed_actions,
             subagents=compiled_run.sandbox_subagents,
+            subagent_denied_tools=compiled_run.subagent_denied_tools(cfg),
             sdk_session_id=load_result.sdk_session_id,
             sdk_session_data=load_result.sdk_session_data,
             is_fork=load_result.is_fork,
@@ -2032,6 +2051,7 @@ class DurableAgentWorkflow:
                     agent_otel_auth_token=agent_otel_auth_token,
                     allowed_actions=allowed_actions,
                     subagents=compiled_run.sandbox_subagents,
+                    subagent_denied_tools=compiled_run.subagent_denied_tools(cfg),
                     sdk_session_id=reload_result.sdk_session_id,
                     sdk_session_data=reload_result.sdk_session_data,
                     is_fork=reload_result.is_fork,

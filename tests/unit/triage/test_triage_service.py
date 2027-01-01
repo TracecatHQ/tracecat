@@ -1718,3 +1718,47 @@ async def test_a_case_closed_during_the_run_is_flagged(
         assert read is not None
         assert read.closed_outside_auto_close is flagged
         assert read.auto_closed is False
+
+
+async def test_an_override_is_a_final_verdict_of_the_other_class(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    # (pick, p_malicious, analyst's final verdict, is an override)
+    outcomes = (
+        ("malicious", 70, CaseVerdict.TRUE_POSITIVE, False),  # suspicious confirmed
+        ("malicious", 95, CaseVerdict.SUSPICIOUS, False),
+        ("malicious", 95, CaseVerdict.BENIGN, True),
+        ("malicious", 70, CaseVerdict.FALSE_POSITIVE, True),
+        ("benign", 5, CaseVerdict.FALSE_POSITIVE, False),
+        ("benign", 30, CaseVerdict.BENIGN, False),  # unknown confirmed
+        ("benign", 5, CaseVerdict.TRUE_POSITIVE, True),
+        ("benign", 30, CaseVerdict.SUSPICIOUS, True),
+        ("malicious", 95, CaseVerdict.UNKNOWN, False),
+        ("benign", 5, CaseVerdict.DISREGARD, False),
+        ("malicious", 95, CaseVerdict.TEST, False),
+    )
+    for pick, p_malicious, final, _ in outcomes:
+        case = await _case(cases)
+        await _answer(session, triage, case, _raw_answer(pick, p_malicious))
+        await session.refresh(case)
+        await cases.update_case(case, CaseUpdate(verdict=final))
+    untouched = await _case(cases)
+    await _answer(session, triage, untouched, _raw_answer("malicious", 95))
+
+    totals = await TriageMetricsService(
+        session=session, role=svc_role
+    ).get_eval_metrics()
+
+    expected = sum(override for *_, override in outcomes)
+    assert totals.agent_verdict == len(outcomes) + 1
+    # Every analyst change is counted, but only a change of class is an override.
+    assert totals.overridden == len(outcomes)
+    assert totals.agent_verdict_changed == len(outcomes)
+    assert totals.agent_verdict_overridden == expected == 4
+    assert totals.agent_verdict_upheld == len(outcomes) + 1 - expected
+    assert totals.agent_verdict_override_rate_bps == ratio_bps(
+        expected, len(outcomes) + 1
+    )

@@ -42,6 +42,8 @@ from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.constants import (
     BPS_SCALE,
+    FINAL_BENIGN_VERDICTS,
+    FINAL_MALICIOUS_VERDICTS,
     TRIAGE_EVAL_ERROR_MAX_CHARS,
     VERDICT_BENIGN,
     VERDICT_MALICIOUS,
@@ -223,6 +225,25 @@ def _correct(analyst: sa.Subquery) -> sa.ColumnElement[bool]:
     )
 
 
+def _disagrees() -> sa.ColumnElement[bool]:
+    """The final verdict's class is the opposite of the agent's pick.
+
+    ``true_positive`` and ``suspicious`` are malicious; ``benign`` and
+    ``false_positive`` are benign. ``unknown``, ``disregard``, ``test`` and
+    no verdict have no class, so they disagree with neither pick.
+    """
+    return sa.or_(
+        sa.and_(
+            CaseTriage.triage_class == TriageClass.MALICIOUS.value,
+            Case.verdict.in_(FINAL_BENIGN_VERDICTS),
+        ),
+        sa.and_(
+            CaseTriage.triage_class == TriageClass.BENIGN.value,
+            Case.verdict.in_(FINAL_MALICIOUS_VERDICTS),
+        ),
+    )
+
+
 def _outcome_condition(
     outcome: TriageEvalOutcome, analyst: sa.Subquery
 ) -> sa.ColumnElement[bool]:
@@ -323,7 +344,10 @@ def _eval_columns(
         _count(sa.and_(escalated, final_benign)).label("escalated_benign"),
         _count(CaseTriage.auto_closed.is_(True)).label("auto_closed"),
         _count(decided).label("agent_verdict"),
-        _count(sa.and_(decided, overridden)).label("agent_verdict_overridden"),
+        _count(sa.and_(decided, overridden)).label("agent_verdict_changed"),
+        _count(sa.and_(decided, overridden, _disagrees())).label(
+            "agent_verdict_overridden"
+        ),
         sa.func.avg(CaseTriage.confidence_bps).filter(decided).label("mean_confidence"),
         sa.func.percentile_cont(0.5)
         .within_group(_time_to_verdict_seconds())
@@ -356,6 +380,7 @@ def _eval_totals(row: sa.Row[Any]) -> TriageEvalTotals:
         agent_verdict=row.agent_verdict,
         agent_verdict_upheld=row.agent_verdict - row.agent_verdict_overridden,
         agent_verdict_overridden=row.agent_verdict_overridden,
+        agent_verdict_changed=row.agent_verdict_changed,
         no_agent_verdict=row.triaged - row.agent_verdict,
         accuracy_bps=ratio_bps(row.correct, row.reviewed),
         precision_bps=ratio_bps(row.true_positive, row.triage_positive),

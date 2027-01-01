@@ -770,6 +770,15 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
     ),
 )
 TRIAGE_TOOL_NAMES: tuple[str, ...] = tuple(tool.name for tool in TRIAGE_TOOLS)
+SUBAGENT_TRIAGE_TOOLS: tuple[str, ...] = (
+    GET_CASE_CONTEXT_TOOL,
+    DESCRIBE_TELEMETRY_TOOL,
+    EXECUTE_SQL_TOOL,
+    SEARCH_PAST_CASES_TOOL,
+    SEARCH_HYPOTHESIS_CARDS_TOOL,
+)
+"""The triage tools that only read, which a run's subagents get too. A tool
+the workspace switched off is not granted to the run, so not to them either."""
 
 
 class CaseTriageToolPlugin:

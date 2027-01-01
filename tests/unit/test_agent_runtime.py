@@ -82,6 +82,8 @@ from tracecat.agent.types import AgentConfig
 from tracecat.executor.enums import ExecutorBackendType
 from tracecat.runtime.errors import RetryDisposition, RuntimeErrorKind
 from tracecat.sandbox.exceptions import SandboxFileSafetyError
+from tracecat.triage.agent.tools import SUBAGENT_TRIAGE_TOOLS
+from tracecat.triage.constants import CASE_WRITE_ACTIONS, SUBAGENT_READ_ACTIONS
 
 
 @pytest.fixture
@@ -3067,6 +3069,51 @@ class TestClaudeAgentRuntimePreToolUseHook:
             f"Tool '{slack_tool}' is not available to subagents."
         )
         assert root.get("permissionDecision") == "allow"
+
+    @pytest.mark.anyio
+    async def test_triage_child_reads_but_cannot_write_a_case_through_the_root_server(
+        self,
+        mock_socket_writer: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        # What a triage run's executor marks root-only: every case write.
+        payload = RuntimeInitPayload.from_dict(
+            {
+                **sample_init_payload.to_dict(),
+                "root_only_actions": list(CASE_WRITE_ACTIONS),
+            }
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        runtime._configure_runtime_state(payload)
+
+        async def decision(action: str, *, child: bool) -> str | None:
+            call_id = f"call-{action}-{child}"
+            who = (
+                {"agent_id": "child-agent-id", "agent_type": "hunter"} if child else {}
+            )
+            output = get_hook_output(
+                await runtime._pre_tool_use_hook(
+                    input_data=make_hook_input(
+                        tool_name=ClaudeAgentRuntime._mcp_tool_name_for_action(
+                            REGISTRY_MCP_SERVER_NAME, action
+                        ),
+                        tool_input={},
+                        tool_use_id=call_id,
+                        **who,
+                    ),
+                    tool_use_id=call_id,
+                    context=make_hook_context(),
+                )
+            )
+            return output.get("permissionDecision")
+
+        for action in CASE_WRITE_ACTIONS:
+            assert await decision(action, child=True) == "deny", action
+            assert await decision(action, child=False) == "allow", action
+        for action in (*SUBAGENT_TRIAGE_TOOLS, *SUBAGENT_READ_ACTIONS):
+            assert await decision(action, child=True) == "allow", action
 
     @pytest.mark.anyio
     async def test_agent_tool_denies_undeclared_subagent(

@@ -294,6 +294,40 @@ def test_runtime_payload_marks_plugin_tools_root_only_without_loading_plugins() 
     assert payload.to_dict()["root_only_actions"] == [READ]
 
 
+def test_runtime_payload_shares_named_tools_and_withholds_denied_actions() -> None:
+    role = _role()
+    assert role.workspace_id is not None
+    executor = SandboxedAgentExecutor(
+        input=AgentExecutorInput(
+            session_id=uuid.uuid4(),
+            workspace_id=role.workspace_id,
+            user_prompt="hi",
+            config=AgentConfig(
+                model_name="m",
+                model_provider="p",
+                subagent_internal_tools=[READ],
+                subagent_denied_actions=["core.cases.update_case"],
+            ),
+            role=role,
+            mcp_auth_token="mcp",
+            llm_gateway_auth_token="llm",
+            subagent_denied_tools=["case__update"],
+            allowed_actions={
+                name: _tool(name).definition
+                for name in (READ, WRITE, "core.cases.update_case")
+            },
+        )
+    )
+
+    payload = executor._build_runtime_init_payload()
+
+    # A native child calls through the root's token: the shared tool is open
+    # to it, and the runtime's hook refuses the rest.
+    assert payload.root_only_actions == sorted(
+        ["case__update", "core.cases.update_case", WRITE]
+    )
+
+
 def _group(*tools: str, supersedes: tuple[str, ...] = ()) -> PluginToolGroup:
     return PluginToolGroup(
         provider="demo",
