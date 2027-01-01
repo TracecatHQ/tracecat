@@ -14,7 +14,7 @@ function setTriage(caseTriage: unknown) {
 
 describe("CaseTriageConfidence", () => {
   it("shows the confidence of a scored case", () => {
-    setTriage({ confidence_bps: 9480, engine_verdict: "true_positive" })
+    setTriage({ confidence_bps: 9480, triage_verdict: "true_positive" })
     render(
       <CaseTriageConfidence
         caseId="case-1"
@@ -28,8 +28,8 @@ describe("CaseTriageConfidence", () => {
   it("shows the chance it is malicious when the verdict has no confidence", () => {
     setTriage({
       confidence_bps: null,
-      posterior_bps: 4200,
-      engine_verdict: "suspicious",
+      p_malicious_bps: 4200,
+      triage_verdict: "suspicious",
     })
     render(
       <CaseTriageConfidence
@@ -45,7 +45,7 @@ describe("CaseTriageConfidence", () => {
     setTriage({
       status: "failed",
       confidence_bps: 9000,
-      engine_verdict: "unknown",
+      triage_verdict: "unknown",
     })
     const { container } = render(
       <CaseTriageConfidence
@@ -58,7 +58,7 @@ describe("CaseTriageConfidence", () => {
   })
 
   it("renders nothing once an analyst changed the verdict", () => {
-    setTriage({ confidence_bps: 9480, engine_verdict: "true_positive" })
+    setTriage({ confidence_bps: 9480, triage_verdict: "true_positive" })
     const { container } = render(
       <CaseTriageConfidence
         caseId="case-1"

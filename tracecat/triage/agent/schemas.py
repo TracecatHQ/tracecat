@@ -48,6 +48,8 @@ class PrepareTriagePassInput(BaseModel):
     case_id: uuid.UUID
     session_id: uuid.UUID
     """Agent session of this pass, chosen by the workflow so retries reuse it."""
+    problems: list[str] | None = Field(default=None)
+    """Set for the one correction turn: why the final answer was rejected."""
 
 
 class PrepareTriagePassResult(BaseModel):
@@ -62,6 +64,8 @@ class CompleteTriagePassInput(BaseModel):
     backend_id: str
     output: Any
     """The child workflow's decoded result, read by the turn's backend."""
+    correctable: bool = Field(default=False)
+    """Whether an invalid final answer may still be sent back for correction."""
 
 
 class FailTriagePassInput(BaseModel):
@@ -77,6 +81,8 @@ class FinishTriagePassResult(BaseModel):
     status: str | None = Field(default=None)
     """The triage status after the pass; None when the row is gone."""
     error: str | None = Field(default=None)
+    problems: list[str] = Field(default_factory=list)
+    """Why the final answer was rejected; set only while a correction is allowed."""
 
 
 def triage_run_role(role: Role) -> Role:

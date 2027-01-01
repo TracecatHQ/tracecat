@@ -22,13 +22,10 @@ PREVIOUS_REVISION = "a4c81f7e2d96"
 TRIAGE_TABLES = frozenset(
     {
         "case_triage_settings",
-        "hypothesis_card",
         "case_triage",
+        "case_triage_tool_call",
         "case_hypothesis",
-        "case_intent",
-        "case_triage_query",
-        "case_fact",
-        "case_evidence",
+        "case_hypothesis_tool_call",
     }
 )
 
@@ -95,9 +92,17 @@ def _triage_tables(engine: Engine) -> set[str]:
 
 
 def _seed_case(engine: Engine) -> dict[str, uuid.UUID]:
-    """A workspace with one case, hypothesis and fact, inserted as the owner."""
+    """A workspace with one case, hypothesis and cited tool call, as the owner."""
     ids = {
-        key: uuid.uuid4() for key in ("org", "workspace", "case", "hypothesis", "fact")
+        key: uuid.uuid4()
+        for key in (
+            "org",
+            "workspace",
+            "case",
+            "hypothesis",
+            "session",
+            "call",
+        )
     }
     with engine.begin() as conn:
         conn.execute(
@@ -125,25 +130,33 @@ def _seed_case(engine: Engine) -> dict[str, uuid.UUID]:
         conn.execute(
             text(
                 "INSERT INTO case_hypothesis (id, workspace_id, case_id, title, "
-                "statement, kind, status, source) VALUES (:hypothesis, :workspace, "
-                ":case, 'Theft', '', 'malicious', 'open', 'agent')"
+                "statement, explanation, kind, status, source) VALUES (:hypothesis, "
+                ":workspace, :case, 'Theft', '', '', 'malicious', 'open', 'agent')"
             ),
             ids,
         )
-        conn.execute(text(_INSERT_FACT), {**ids, "id": ids["fact"]})
-        conn.execute(text(_INSERT_EVIDENCE), {**ids, "id": uuid.uuid4()})
+        conn.execute(
+            text(
+                "INSERT INTO agent_session (id, workspace_id, title, entity_type, "
+                "entity_id) VALUES (:session, :workspace, 'Triage', 'case', :case)"
+            ),
+            ids,
+        )
+        conn.execute(text(_INSERT_CALL), {**ids, "id": ids["call"]})
+        conn.execute(text(_INSERT_CITATION), {**ids, "id": uuid.uuid4()})
     return ids
 
 
-_INSERT_FACT = (
-    "INSERT INTO case_fact (id, workspace_id, case_id, statement, citation_type, "
-    "citation_ref, citation_key) VALUES (:id, :workspace, :case, 'A field', "
-    "'payload_path', '$.a', 'payload_path:$.a')"
+_INSERT_CALL = (
+    "INSERT INTO case_triage_tool_call (id, workspace_id, case_id, "
+    "agent_session_id, seq, tool_name, arguments, status, result_kind, "
+    "started_at) VALUES (:id, :workspace, :case, :session, 1, "
+    "'mcp__siem__search', '{}', 'completed', 'empty', now())"
 )
-_INSERT_EVIDENCE = (
-    "INSERT INTO case_evidence (id, workspace_id, case_id, fact_id, "
-    "hypothesis_id, stance, level, reasoning) VALUES (:id, :workspace, :case, "
-    ":fact, :hypothesis, 'supports', 'high', '')"
+_INSERT_CITATION = (
+    "INSERT INTO case_hypothesis_tool_call (id, workspace_id, hypothesis_id, "
+    "tool_call_id, position, stance, result_summary, highlights) VALUES (:id, "
+    ":workspace, :hypothesis, :call, 0, 'supports', '', '[]')"
 )
 
 
@@ -156,7 +169,6 @@ def test_upgrade_matches_the_models_and_downgrade_removes_the_tables(
 
         _alembic(db_url, "upgrade", MIGRATION_REVISION)
         assert _triage_tables(engine) == TRIAGE_TABLES
-        assert "case_observation" not in inspect(engine).get_table_names()
         assert _model_diffs(engine) == []
         with engine.connect() as conn:
             unprotected = conn.execute(
@@ -169,15 +181,18 @@ def test_upgrade_matches_the_models_and_downgrade_removes_the_tables(
         assert unprotected == []
 
         ids = _seed_case(engine)
-        # One fact per citation, and one evidence row per fact and hypothesis.
-        for statement in (_INSERT_FACT, _INSERT_EVIDENCE):
+        # One call per position in a run, and one citation per hypothesis and call.
+        for statement in (_INSERT_CALL, _INSERT_CITATION):
             with pytest.raises(Exception, match="uq_case_"), engine.begin() as conn:
                 conn.execute(text(statement), {**ids, "id": uuid.uuid4()})
-        # Evidence go with their fact.
+        # Citations go with their tool call, and calls with their run.
         with engine.begin() as conn:
-            conn.execute(text("DELETE FROM case_fact WHERE id = :fact"), ids)
+            conn.execute(text("DELETE FROM agent_session WHERE id = :session"), ids)
             remaining = conn.execute(
-                text("SELECT count(*) FROM case_evidence")
+                text(
+                    "SELECT (SELECT count(*) FROM case_triage_tool_call) + "
+                    "(SELECT count(*) FROM case_hypothesis_tool_call)"
+                )
             ).scalar_one()
         assert remaining == 0
 

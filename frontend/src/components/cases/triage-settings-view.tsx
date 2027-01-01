@@ -1,14 +1,12 @@
 "use client"
 
-import { PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react"
-import Link from "next/link"
+import { PlusIcon, Trash2Icon } from "lucide-react"
 import type {
   AutoCloseRule,
-  CaseSeverity,
   CaseTriageSettingsUpdate,
   CaseVerdict,
 } from "@/client"
-import { SEVERITIES, VERDICTS } from "@/components/cases/case-categories"
+import { VERDICTS } from "@/components/cases/case-categories"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { AutoSaveInput } from "@/components/settings/auto-save-input"
@@ -33,13 +31,7 @@ import {
   useCaseTriageSettings,
   useUpdateCaseTriageSettings,
 } from "@/hooks/use-case-triage"
-import {
-  bpsToPercent,
-  DEFAULT_SEVERITY_PRIORS_BPS,
-  isKeyOf,
-  percentToBps,
-  TRIAGE_SEVERITY_ORDER,
-} from "@/lib/triage"
+import { bpsToPercent, isKeyOf, percentToBps } from "@/lib/triage"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /** Select value for "no triage agent", which turns auto triage off. */
@@ -62,12 +54,6 @@ function validatePercent(value: string): string | undefined {
   return percentToBps(value) === null
     ? "Enter a number from 0 to 100."
     : undefined
-}
-
-function priorsMatchDefaults(priors: Partial<Record<CaseSeverity, number>>) {
-  return TRIAGE_SEVERITY_ORDER.every(
-    (severity) => priors[severity] === DEFAULT_SEVERITY_PRIORS_BPS[severity]
-  )
 }
 
 /** A percent input that saves basis points on Enter or blur. */
@@ -148,7 +134,6 @@ export function TriageSettingsView() {
     save(update).catch(() => undefined)
   }
 
-  const priors = triageSettings.severity_priors_bps
   const rules = triageSettings.auto_close_rules ?? []
   const agentSelected = Boolean(triageSettings.agent_preset_id)
   const selectedPresetMissing =
@@ -233,14 +218,17 @@ export function TriageSettingsView() {
             />
           </SettingsRow>
           <SettingsRow
-            label="Known hypotheses"
-            description="The hypotheses the agent can link a case to."
+            label="Search past cases"
+            description="Let the agent look up earlier triaged cases in this workspace as leads."
           >
-            <Button asChild variant="outline" size="sm">
-              <Link href={`/workspaces/${workspaceId}/cases/hypotheses`}>
-                Manage
-              </Link>
-            </Button>
+            <Switch
+              aria-label="Search past cases"
+              checked={triageSettings.search_past_cases ?? true}
+              disabled={isUpdating}
+              onCheckedChange={(checked) =>
+                saveQuietly({ search_past_cases: checked })
+              }
+            />
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
@@ -335,54 +323,6 @@ export function TriageSettingsView() {
               </div>
             ))
           )}
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
-        title="Prior by severity"
-        description="How likely a case is to be malicious before any evidence, by severity."
-        action={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isUpdating || priorsMatchDefaults(priors)}
-            onClick={() =>
-              saveQuietly({ severity_priors_bps: DEFAULT_SEVERITY_PRIORS_BPS })
-            }
-          >
-            <RotateCcwIcon className="mr-1.5 size-3.5" />
-            Reset to defaults
-          </Button>
-        }
-      >
-        <SettingsCard>
-          {TRIAGE_SEVERITY_ORDER.map((severity) => {
-            const config = SEVERITIES[severity]
-            const Icon = config.icon
-            return (
-              <SettingsRow
-                key={severity}
-                label={
-                  <span className="flex items-center gap-2">
-                    <Icon className="size-3.5 text-muted-foreground" />
-                    {config.label}
-                  </span>
-                }
-              >
-                <PercentInput
-                  label={`${config.label} prior`}
-                  bps={
-                    priors[severity] ?? DEFAULT_SEVERITY_PRIORS_BPS[severity]
-                  }
-                  onSave={(bps) =>
-                    save({
-                      severity_priors_bps: { ...priors, [severity]: bps },
-                    })
-                  }
-                />
-              </SettingsRow>
-            )
-          })}
         </SettingsCard>
       </SettingsSection>
     </SettingsPage>

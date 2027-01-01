@@ -127,7 +127,7 @@ const AUTO_CLOSED_OPTIONS = labelOptions(AUTO_CLOSED_LABELS)
 
 const NO_FILTERS: TriageEvalFilters = {
   search: "",
-  engineVerdict: [],
+  triageVerdict: [],
   finalVerdict: [],
   outcome: [],
   severity: [],
@@ -212,9 +212,9 @@ export function EvalsView() {
       noun: "verdicts",
       icon: <ScaleIcon className={FILTER_ICON_CLASS} />,
       options: VERDICT_OPTIONS,
-      value: filters.engineVerdict,
+      value: filters.triageVerdict,
       onChange: (next: string[]) =>
-        changeFilters({ engineVerdict: keysOf(VERDICTS, next) }),
+        changeFilters({ triageVerdict: keysOf(VERDICTS, next) }),
     },
     {
       key: "final-verdict",
@@ -518,7 +518,7 @@ function EvalRow({
           </span>
         ) : (
           <span className="flex items-center gap-2">
-            <VerdictLabel verdict={row.engine_verdict} />
+            <VerdictLabel verdict={row.triage_verdict} />
             {row.confidence_bps !== null ? (
               <span
                 className="tabular-nums text-muted-foreground"
@@ -580,10 +580,10 @@ function EvalRow({
       </TableCell>
       <TableCell
         className={cn(cellClass, "tabular-nums")}
-        title={`${row.hypothesis_count} hypotheses, ${row.fact_count} facts`}
+        title={`${row.hypothesis_count} hypotheses, ${row.tool_call_count} tool calls`}
       >
         {row.hypothesis_count}
-        <span className="text-muted-foreground"> / {row.fact_count}</span>
+        <span className="text-muted-foreground"> / {row.tool_call_count}</span>
       </TableCell>
     </TableRow>
   )

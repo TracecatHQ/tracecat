@@ -1,5 +1,6 @@
 """Scenario-to-case mapping, answer-key isolation and metric maths for the dev seed."""
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -15,9 +16,11 @@ from scripts.triage_seed.client import (
 )
 from scripts.triage_seed.metrics import (
     CaseResult,
+    RunUsage,
     evaluate,
     format_report,
     format_thresholds,
+    format_usage,
     ratio_bps,
 )
 from scripts.triage_seed.scenarios import (
@@ -226,17 +229,15 @@ def test_evaluate_metrics() -> None:
     assert report.always_escalate_accuracy_bps == ratio_bps(4, 7)
     assert (report.benign_cases, report.benign_unknown) == (2, 0)
     assert report.benign_unknown_bps == 0
-    # Escalated counts suspicious too: tp-hit, tp-miss, benign-fp, unsure-hit.
-    assert (report.malicious_cases, report.escalated) == (4, 4)
-    assert (report.escalated_malicious, report.escalated_benign) == (2, 1)
-    assert report.escalation_recall_bps == 5_000
+    # Only a malicious verdict escalates: tp-hit and benign-fp.
+    assert (report.malicious_cases, report.escalated) == (4, 2)
+    assert (report.escalated_malicious, report.escalated_benign) == (1, 1)
+    assert report.escalation_recall_bps == 2_500
     assert report.escalation_precision_bps == 5_000
     assert report.escalated_benign_bps == 5_000
-    # The strict figures still count only the true-positive verdict.
-    assert report.recall_bps == 2_500
     assert (
-        "escalated (true positive or suspicious): 4  "
-        "escalation recall: 2/4 (50.0%)  escalation precision: 50.0%  "
+        "escalated (true positive): 2  "
+        "escalation recall: 1/4 (25.0%)  escalation precision: 50.0%  "
         "benign escalated: 1/2 (50.0%)"
     ) in format_report(report)
     assert [row.correct for row in report.rows] == [
@@ -262,12 +263,8 @@ def test_evaluate_without_positives_reports_undefined_metrics() -> None:
 def test_escalation_view_follows_rederived_verdicts() -> None:
     truths = [_truth("tp", "true_positive"), _truth("b", "benign")]
     results = {
-        "tp": replace(_result("tp", CaseVerdict.UNKNOWN, None), posterior_bps=6_000),
-        "b": replace(
-            _result("b", CaseVerdict.UNKNOWN, None),
-            posterior_bps=50,
-            benign_evidence=True,
-        ),
+        "tp": replace(_result("tp", CaseVerdict.BENIGN, 6_000), p_malicious_bps=4_000),
+        "b": replace(_result("b", CaseVerdict.BENIGN, 9_950), p_malicious_bps=50),
     }
 
     stored = evaluate(truths, results)
@@ -275,14 +272,14 @@ def test_escalation_view_follows_rederived_verdicts() -> None:
     assert stored.escalation_precision_bps is None
     assert stored.escalated_benign_bps == 0
 
-    # Re-derived at a benign threshold, 60% is suspicious, so it is escalated
-    # although it is not a true-positive verdict.
-    rederived = evaluate(truths, results, benign_threshold_bps=100)
-    assert rederived.recall_bps == 0
+    # A lower cut-off turns the 40% case malicious without re-running triage.
+    rederived = evaluate(truths, results, malicious_threshold_bps=2_500)
+    assert rederived.recall_bps == 10_000
     assert rederived.escalation_recall_bps == 10_000
     assert rederived.escalation_precision_bps == 10_000
     assert rederived.escalated_benign == 0
-    table = format_thresholds({100: rederived})
+    assert rederived.mean_confidence_bps == round((4_000 + 9_950) / 2)
+    table = format_thresholds({2_500: rederived})
     assert "escalation recall" in table and "benign escalated" in table
 
     empty = evaluate([], {})
@@ -299,19 +296,19 @@ def test_brier_score_and_benign_cases_left_unknown() -> None:
         _truth("failed", "true_positive"),
     ]
     results = {
-        "tp": replace(_result("tp", CaseVerdict.TRUE_POSITIVE), posterior_bps=9_000),
+        "tp": replace(_result("tp", CaseVerdict.TRUE_POSITIVE), p_malicious_bps=9_000),
         "benign-unknown": replace(
-            _result("benign-unknown", CaseVerdict.UNKNOWN, None), posterior_bps=100
+            _result("benign-unknown", CaseVerdict.UNKNOWN, None), p_malicious_bps=100
         ),
         "benign-hit": replace(
-            _result("benign-hit", CaseVerdict.BENIGN), posterior_bps=0
+            _result("benign-hit", CaseVerdict.BENIGN), p_malicious_bps=0
         ),
         # Neither inconclusive answers nor failed runs enter the Brier score.
         "unsure": replace(
-            _result("unsure", CaseVerdict.SUSPICIOUS, None), posterior_bps=6_000
+            _result("unsure", CaseVerdict.SUSPICIOUS, None), p_malicious_bps=6_000
         ),
         "failed": replace(
-            _result("failed", None, None, TriageStatus.FAILED), posterior_bps=5_000
+            _result("failed", None, None, TriageStatus.FAILED), p_malicious_bps=5_000
         ),
     }
 
@@ -410,15 +407,18 @@ def test_client_reads_triage_or_none() -> None:
         "run_count": 1,
         "agent_preset_id": None,
         "agent_session_id": None,
-        "prior_bps": 500,
-        "posterior_bps": 9000,
-        "confidence_bps": 8000,
-        "engine_verdict": "true_positive",
-        "engine_version": "1",
+        "answer_session_id": None,
+        "triage_verdict": "true_positive",
+        "p_malicious_bps": 9000,
+        "confidence_bps": 9000,
+        "summary": "Confirmed.",
         "auto_closed": False,
         "error": None,
         "started_at": None,
         "completed_at": None,
+        "time_to_verdict_seconds": None,
+        "hypotheses": [],
+        "tool_calls": [],
     }
     responses = {
         "/api/cases/never-queued/triage": httpx.Response(200, content=b"null"),
@@ -443,4 +443,64 @@ def test_client_reads_triage_or_none() -> None:
 
     assert read is not None
     assert read.status == TriageStatus.COMPLETED
-    assert read.confidence_bps == 8000
+    assert read.confidence_bps == 9000
+
+
+def test_client_turns_off_past_case_search() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    settings = ApiSettings(
+        api_url="http://test/api",
+        workspace_id="ws-1",
+        api_key="key",
+        email="",
+        password="",
+    )
+    http = httpx.Client(
+        base_url=settings.api_url, transport=httpx.MockTransport(handler)
+    )
+    with TracecatClient(settings, http) as client:
+        client.disable_past_case_search()
+
+    [request] = seen
+    assert (request.method, request.url.path) == ("PATCH", "/api/case-triage/settings")
+    assert json.loads(request.content) == {"search_past_cases": False}
+    assert request.url.params["workspace_id"] == "ws-1"
+
+
+def test_usage_report_averages_what_each_case_has() -> None:
+    results = {
+        "a": CaseResult(
+            key="a",
+            status=TriageStatus.COMPLETED,
+            usage=RunUsage(
+                tool_calls=4,
+                cited_tool_calls=2,
+                hypotheses=2,
+                input_tokens=1000,
+                output_tokens=400,
+                final_answer_output_tokens=300,
+                cost_usd=0.1,
+            ),
+        ),
+        "b": CaseResult(
+            key="b",
+            status=TriageStatus.COMPLETED,
+            usage=RunUsage(tool_calls=6, cited_tool_calls=2, hypotheses=2),
+        ),
+        "failed": CaseResult(
+            key="failed", status=TriageStatus.FAILED, usage=RunUsage(tool_calls=90)
+        ),
+    }
+
+    report = format_usage(results)
+
+    assert "mean over 2 triaged cases" in report
+    assert "tool calls: 5.0 (n=2)" in report
+    assert "final answer output tokens: 300.0 (n=1)" in report
+    assert "cached input tokens: -" in report
+    assert "cost (USD): 0.1000 (n=1)" in report

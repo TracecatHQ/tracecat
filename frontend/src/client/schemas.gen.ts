@@ -8956,7 +8956,7 @@ export const $AutoCloseRule = {
   required: ["verdict", "min_confidence_bps"],
   title: "AutoCloseRule",
   description:
-    "Close the case when the engine verdict matches at this confidence or higher.",
+    "Close the case when the triage verdict matches at this confidence or higher.",
 } as const
 
 export const $AwsAssumeRoleAccessRead = {
@@ -17618,17 +17618,29 @@ export const $CaseTriageRead = {
       ],
       title: "Agent Session Id",
     },
-    prior_bps: {
+    answer_session_id: {
       anyOf: [
         {
-          $ref: "#/components/schemas/Bps",
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Answer Session Id",
+    },
+    triage_verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
         },
         {
           type: "null",
         },
       ],
     },
-    posterior_bps: {
+    p_malicious_bps: {
       anyOf: [
         {
           $ref: "#/components/schemas/Bps",
@@ -17648,17 +17660,7 @@ export const $CaseTriageRead = {
         },
       ],
     },
-    engine_verdict: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/CaseVerdict",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    engine_version: {
+    summary: {
       anyOf: [
         {
           type: "string",
@@ -17667,7 +17669,7 @@ export const $CaseTriageRead = {
           type: "null",
         },
       ],
-      title: "Engine Version",
+      title: "Summary",
     },
     auto_closed: {
       type: "boolean",
@@ -17719,7 +17721,18 @@ export const $CaseTriageRead = {
       ],
       title: "Time To Verdict Seconds",
       description:
-        "Seconds from the start of the first run to the first score.",
+        "Seconds from the start of the first run to the first verdict.",
+    },
+    usage: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriageUsageRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Tokens of the latest run; null when none were metered.",
     },
     hypotheses: {
       items: {
@@ -17728,33 +17741,12 @@ export const $CaseTriageRead = {
       type: "array",
       title: "Hypotheses",
     },
-    queries: {
+    tool_calls: {
       items: {
-        $ref: "#/components/schemas/TriageQueryRead",
+        $ref: "#/components/schemas/ToolCallRead",
       },
       type: "array",
-      title: "Queries",
-    },
-    facts: {
-      items: {
-        $ref: "#/components/schemas/FactRead",
-      },
-      type: "array",
-      title: "Facts",
-    },
-    intents: {
-      items: {
-        $ref: "#/components/schemas/IntentRead",
-      },
-      type: "array",
-      title: "Intents",
-    },
-    untested_malicious: {
-      items: {
-        $ref: "#/components/schemas/UntestedHypothesisRead",
-      },
-      type: "array",
-      title: "Untested Malicious",
+      title: "Tool Calls",
     },
   },
   type: "object",
@@ -17765,11 +17757,11 @@ export const $CaseTriageRead = {
     "run_count",
     "agent_preset_id",
     "agent_session_id",
-    "prior_bps",
-    "posterior_bps",
+    "answer_session_id",
+    "triage_verdict",
+    "p_malicious_bps",
     "confidence_bps",
-    "engine_verdict",
-    "engine_version",
+    "summary",
     "auto_closed",
     "error",
     "started_at",
@@ -17802,15 +17794,11 @@ export const $CaseTriageSettingsRead = {
       title: "Retriage On Payload Change",
       default: true,
     },
-    severity_priors_bps: {
-      additionalProperties: {
-        $ref: "#/components/schemas/Bps",
-      },
-      propertyNames: {
-        $ref: "#/components/schemas/CaseSeverity",
-      },
-      type: "object",
-      title: "Severity Priors Bps",
+    search_past_cases: {
+      type: "boolean",
+      title: "Search Past Cases",
+      description: "Whether the agent may search past triaged cases for leads.",
+      default: true,
     },
     auto_close_rules: {
       items: {
@@ -17821,7 +17809,6 @@ export const $CaseTriageSettingsRead = {
     },
   },
   type: "object",
-  required: ["severity_priors_bps"],
   title: "CaseTriageSettingsRead",
 } as const
 
@@ -17861,22 +17848,16 @@ export const $CaseTriageSettingsUpdate = {
       ],
       title: "Retriage On Payload Change",
     },
-    severity_priors_bps: {
+    search_past_cases: {
       anyOf: [
         {
-          additionalProperties: {
-            $ref: "#/components/schemas/Bps",
-          },
-          propertyNames: {
-            $ref: "#/components/schemas/CaseSeverity",
-          },
-          type: "object",
+          type: "boolean",
         },
         {
           type: "null",
         },
       ],
-      title: "Severity Priors Bps",
+      title: "Search Past Cases",
     },
     auto_close_rules: {
       anyOf: [
@@ -20457,30 +20438,6 @@ export const $ChatReadVercel = {
   description: "Model for chat metadata with message history in Vercel format.",
 } as const
 
-export const $Citation = {
-  properties: {
-    type: {
-      $ref: "#/components/schemas/CitationType",
-    },
-    ref: {
-      type: "string",
-      maxLength: 2000,
-      minLength: 1,
-      title: "Ref",
-    },
-  },
-  type: "object",
-  required: ["type", "ref"],
-  title: "Citation",
-} as const
-
-export const $CitationType = {
-  type: "string",
-  enum: ["payload_path", "linked_row", "query_result"],
-  title: "CitationType",
-  description: "Where the record behind a fact lives.",
-} as const
-
 export const $ClosedEventRead = {
   properties: {
     wf_exec_id: {
@@ -21843,13 +21800,6 @@ export const $ConversationResetMessage = {
   type: "object",
   required: ["new_conversation_id", "uuid", "session_id"],
   title: "ConversationResetMessage",
-} as const
-
-export const $CoverageGap = {
-  type: "string",
-  enum: ["open", "not_checked"],
-  title: "CoverageGap",
-  description: "Why a malicious hypothesis still blocks a benign verdict.",
 } as const
 
 export const $CreatedEventRead = {
@@ -26682,108 +26632,6 @@ export const $EventSourceUpdate = {
   title: "EventSourceUpdate",
 } as const
 
-export const $EvidenceDirection = {
-  type: "string",
-  enum: ["malicious", "benign"],
-  title: "EvidenceDirection",
-  description:
-    "Which way counted evidence moves the chance the case is malicious.",
-} as const
-
-export const $EvidenceLevel = {
-  type: "string",
-  enum: ["informational", "low", "medium", "high", "critical", "decisive"],
-  title: "EvidenceLevel",
-  description: `Strength of a card or of a fact's support for a hypothesis.
-
-The first five are the Sigma rule levels, which map one-to-one onto the
-OCSF severity values \`\`CaseSeverity\`\` already uses. Unknown, fatal and
-other are not valid evidence levels.
-
-\`\`DECISIVE\`\` is not a Sigma level or a severity. Only a person can give it
-to a hypothesis card, and evidence can only be decisive when its
-hypothesis is linked to an enabled decisive card.`,
-} as const
-
-export const $EvidenceRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    fact_id: {
-      type: "string",
-      format: "uuid",
-      title: "Fact Id",
-    },
-    hypothesis_id: {
-      type: "string",
-      format: "uuid",
-      title: "Hypothesis Id",
-    },
-    stance: {
-      $ref: "#/components/schemas/EvidenceStance",
-    },
-    level: {
-      $ref: "#/components/schemas/EvidenceLevel",
-    },
-    reasoning: {
-      type: "string",
-      title: "Reasoning",
-    },
-    counted: {
-      type: "boolean",
-      title: "Counted",
-      default: false,
-    },
-    counted_direction: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/EvidenceDirection",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    fact: {
-      $ref: "#/components/schemas/FactRead",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-    updated_at: {
-      type: "string",
-      format: "date-time",
-      title: "Updated At",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "fact_id",
-    "hypothesis_id",
-    "stance",
-    "level",
-    "reasoning",
-    "fact",
-    "created_at",
-    "updated_at",
-  ],
-  title: "EvidenceRead",
-  description: "How one fact bears on one hypothesis.",
-} as const
-
-export const $EvidenceStance = {
-  type: "string",
-  enum: ["supports", "refutes", "neutral"],
-  title: "EvidenceStance",
-  description: "How a fact bears on one hypothesis.",
-} as const
-
 export const $ExecutionContext = {
   properties: {
     ACTIONS: {
@@ -27163,77 +27011,6 @@ export const $ExternalObject = {
   required: ["type", "ref"],
   title: "ExternalObject",
   description: "Data externalized to blob storage.",
-} as const
-
-export const $FactRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    intent_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Intent Id",
-    },
-    statement: {
-      type: "string",
-      title: "Statement",
-    },
-    citation: {
-      $ref: "#/components/schemas/Citation",
-    },
-    cited: {
-      type: "boolean",
-      title: "Cited",
-    },
-    counted: {
-      type: "boolean",
-      title: "Counted",
-      default: false,
-    },
-    query_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Query Id",
-    },
-    query_row_index: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Query Row Index",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-  },
-  type: "object",
-  required: ["id", "intent_id", "statement", "citation", "cited", "created_at"],
-  title: "FactRead",
-  description:
-    "One cited record of the case. It carries no direction, level or tactic.",
 } as const
 
 export const $FeatureFlag = {
@@ -30632,375 +30409,6 @@ export const $HealthResponse = {
   title: "HealthResponse",
 } as const
 
-export const $HypothesisCardCreate = {
-  properties: {
-    slug: {
-      type: "string",
-      maxLength: 128,
-      minLength: 1,
-      pattern: "^[a-z0-9][a-z0-9_-]*$",
-      title: "Slug",
-    },
-    title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Title",
-    },
-    description: {
-      type: "string",
-      maxLength: 5000,
-      title: "Description",
-      default: "",
-    },
-    kind: {
-      $ref: "#/components/schemas/HypothesisKind",
-      default: "malicious",
-    },
-    mitre_tactic: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTactic",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_technique: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTechnique",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    log_source: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Log Source",
-    },
-    false_positives: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "False Positives",
-    },
-    level: {
-      $ref: "#/components/schemas/EvidenceLevel",
-      default: "medium",
-    },
-    enabled: {
-      type: "boolean",
-      title: "Enabled",
-      default: true,
-    },
-    reference: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reference",
-    },
-  },
-  type: "object",
-  required: ["slug", "title"],
-  title: "HypothesisCardCreate",
-} as const
-
-export const $HypothesisCardPage = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/HypothesisCardRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-      description: "Next-page cursor",
-    },
-    prev_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Prev Cursor",
-      description: "Previous-page cursor",
-    },
-    total: {
-      type: "integer",
-      title: "Total",
-      default: 0,
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "HypothesisCardPage",
-  description: "A page of cards with the number of cards matching the filters.",
-} as const
-
-export const $HypothesisCardRead = {
-  properties: {
-    slug: {
-      type: "string",
-      maxLength: 128,
-      minLength: 1,
-      pattern: "^[a-z0-9][a-z0-9_-]*$",
-      title: "Slug",
-    },
-    title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Title",
-    },
-    description: {
-      type: "string",
-      maxLength: 5000,
-      title: "Description",
-      default: "",
-    },
-    kind: {
-      $ref: "#/components/schemas/HypothesisKind",
-      default: "malicious",
-    },
-    mitre_tactic: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTactic",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_technique: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTechnique",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    log_source: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Log Source",
-    },
-    false_positives: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "False Positives",
-    },
-    level: {
-      $ref: "#/components/schemas/EvidenceLevel",
-      default: "medium",
-    },
-    enabled: {
-      type: "boolean",
-      title: "Enabled",
-      default: true,
-    },
-    reference: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reference",
-    },
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    source: {
-      $ref: "#/components/schemas/HypothesisCardSource",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-    updated_at: {
-      type: "string",
-      format: "date-time",
-      title: "Updated At",
-    },
-  },
-  type: "object",
-  required: ["slug", "title", "id", "source", "created_at", "updated_at"],
-  title: "HypothesisCardRead",
-} as const
-
-export const $HypothesisCardSource = {
-  type: "string",
-  enum: ["builtin", "custom"],
-  title: "HypothesisCardSource",
-} as const
-
-export const $HypothesisCardUpdate = {
-  properties: {
-    title: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Title",
-    },
-    description: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 5000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Description",
-    },
-    kind: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/HypothesisKind",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_tactic: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTactic",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_technique: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTechnique",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    log_source: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Log Source",
-    },
-    false_positives: {
-      anyOf: [
-        {
-          items: {
-            type: "string",
-          },
-          type: "array",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "False Positives",
-    },
-    level: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/EvidenceLevel",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    enabled: {
-      anyOf: [
-        {
-          type: "boolean",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Enabled",
-    },
-    reference: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reference",
-    },
-  },
-  type: "object",
-  title: "HypothesisCardUpdate",
-} as const
-
 export const $HypothesisCreate = {
   properties: {
     title: {
@@ -31017,30 +30425,6 @@ export const $HypothesisCreate = {
     },
     kind: {
       $ref: "#/components/schemas/HypothesisKind",
-    },
-    parent_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Parent Id",
-    },
-    card_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Card Id",
     },
     mitre_tactic: {
       anyOf: [
@@ -31082,7 +30466,7 @@ export const $HypothesisCreateRead = {
       format: "uuid",
       title: "Case Id",
     },
-    parent_id: {
+    agent_session_id: {
       anyOf: [
         {
           type: "string",
@@ -31092,23 +30476,11 @@ export const $HypothesisCreateRead = {
           type: "null",
         },
       ],
-      title: "Parent Id",
+      title: "Agent Session Id",
     },
-    card_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Card Id",
-    },
-    depth: {
+    position: {
       type: "integer",
-      title: "Depth",
+      title: "Position",
     },
     title: {
       type: "string",
@@ -31117,6 +30489,10 @@ export const $HypothesisCreateRead = {
     statement: {
       type: "string",
       title: "Statement",
+    },
+    explanation: {
+      type: "string",
+      title: "Explanation",
     },
     kind: {
       $ref: "#/components/schemas/HypothesisKind",
@@ -31148,13 +30524,6 @@ export const $HypothesisCreateRead = {
       ],
       title: "Mitre Technique",
     },
-    entities: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Entities",
-    },
     created_by: {
       anyOf: [
         {
@@ -31177,19 +30546,12 @@ export const $HypothesisCreateRead = {
       format: "date-time",
       title: "Updated At",
     },
-    evidence: {
+    tool_calls: {
       items: {
-        $ref: "#/components/schemas/EvidenceRead",
+        $ref: "#/components/schemas/HypothesisToolCallRead",
       },
       type: "array",
-      title: "Evidence",
-    },
-    queries: {
-      items: {
-        $ref: "#/components/schemas/TriageQueryRead",
-      },
-      type: "array",
-      title: "Queries",
+      title: "Tool Calls",
     },
     triage_queued: {
       type: "boolean",
@@ -31200,17 +30562,16 @@ export const $HypothesisCreateRead = {
   required: [
     "id",
     "case_id",
-    "parent_id",
-    "card_id",
-    "depth",
+    "agent_session_id",
+    "position",
     "title",
     "statement",
+    "explanation",
     "kind",
     "status",
     "source",
     "mitre_tactic",
     "mitre_technique",
-    "entities",
     "created_by",
     "created_at",
     "updated_at",
@@ -31239,7 +30600,7 @@ export const $HypothesisRead = {
       format: "uuid",
       title: "Case Id",
     },
-    parent_id: {
+    agent_session_id: {
       anyOf: [
         {
           type: "string",
@@ -31249,23 +30610,11 @@ export const $HypothesisRead = {
           type: "null",
         },
       ],
-      title: "Parent Id",
+      title: "Agent Session Id",
     },
-    card_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Card Id",
-    },
-    depth: {
+    position: {
       type: "integer",
-      title: "Depth",
+      title: "Position",
     },
     title: {
       type: "string",
@@ -31274,6 +30623,10 @@ export const $HypothesisRead = {
     statement: {
       type: "string",
       title: "Statement",
+    },
+    explanation: {
+      type: "string",
+      title: "Explanation",
     },
     kind: {
       $ref: "#/components/schemas/HypothesisKind",
@@ -31305,13 +30658,6 @@ export const $HypothesisRead = {
       ],
       title: "Mitre Technique",
     },
-    entities: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Entities",
-    },
     created_by: {
       anyOf: [
         {
@@ -31334,36 +30680,28 @@ export const $HypothesisRead = {
       format: "date-time",
       title: "Updated At",
     },
-    evidence: {
+    tool_calls: {
       items: {
-        $ref: "#/components/schemas/EvidenceRead",
+        $ref: "#/components/schemas/HypothesisToolCallRead",
       },
       type: "array",
-      title: "Evidence",
-    },
-    queries: {
-      items: {
-        $ref: "#/components/schemas/TriageQueryRead",
-      },
-      type: "array",
-      title: "Queries",
+      title: "Tool Calls",
     },
   },
   type: "object",
   required: [
     "id",
     "case_id",
-    "parent_id",
-    "card_id",
-    "depth",
+    "agent_session_id",
+    "position",
     "title",
     "statement",
+    "explanation",
     "kind",
     "status",
     "source",
     "mitre_tactic",
     "mitre_technique",
-    "entities",
     "created_by",
     "created_at",
     "updated_at",
@@ -31382,6 +30720,43 @@ export const $HypothesisStatus = {
   type: "string",
   enum: ["open", "supported", "refuted", "inconclusive"],
   title: "HypothesisStatus",
+} as const
+
+export const $HypothesisToolCallRead = {
+  properties: {
+    tool_call: {
+      $ref: "#/components/schemas/ToolCallRead",
+    },
+    stance: {
+      $ref: "#/components/schemas/ToolCallStance",
+    },
+    input: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ToolInputRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    result_summary: {
+      type: "string",
+      title: "Result Summary",
+    },
+    highlights: {
+      items: {
+        $ref: "#/components/schemas/ToolCallHighlightRead",
+      },
+      type: "array",
+      title: "Highlights",
+    },
+  },
+  type: "object",
+  required: ["tool_call", "stance", "input", "result_summary"],
+  title: "HypothesisToolCallRead",
+  description:
+    "A tool call cited for or against a hypothesis, ready to show as a card.",
 } as const
 
 export const $IPAllowlist = {
@@ -31593,14 +30968,6 @@ export const $InstallStatusRead = {
       },
       type: "object",
       title: "Response Action Ids",
-    },
-    hypothesis_card_ids: {
-      additionalProperties: {
-        type: "string",
-        format: "uuid",
-      },
-      type: "object",
-      title: "Hypothesis Card Ids",
     },
     table_ids: {
       additionalProperties: {
@@ -32028,94 +31395,6 @@ export const $IntegrationUpdate = {
   required: ["grant_type"],
   title: "IntegrationUpdate",
   description: "Request model for updating an integration.",
-} as const
-
-export const $IntentOutcome = {
-  type: "string",
-  enum: ["found", "not_found"],
-  title: "IntentOutcome",
-  description: "What a completed check returned.",
-} as const
-
-export const $IntentRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    hypothesis_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Hypothesis Id",
-    },
-    question: {
-      type: "string",
-      title: "Question",
-    },
-    supports_if: {
-      type: "string",
-      title: "Supports If",
-    },
-    refutes_if: {
-      type: "string",
-      title: "Refutes If",
-    },
-    status: {
-      $ref: "#/components/schemas/IntentStatus",
-    },
-    row_count: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Row Count",
-    },
-    outcome: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/IntentOutcome",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "hypothesis_id",
-    "question",
-    "supports_if",
-    "refutes_if",
-    "status",
-    "created_at",
-  ],
-  title: "IntentRead",
-} as const
-
-export const $IntentStatus = {
-  type: "string",
-  enum: ["pending", "completed", "failed"],
-  title: "IntentStatus",
-  description: "Where a stated check stands.",
 } as const
 
 export const $InvitationAccept = {
@@ -56456,6 +55735,410 @@ export const $ToolApprovedDecision = {
     "Persisted decision for a tool approved with argument overrides.",
 } as const
 
+export const $ToolCallDetailRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    agent_session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Agent Session Id",
+    },
+    seq: {
+      type: "integer",
+      title: "Seq",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    tool_name: {
+      type: "string",
+      title: "Tool Name",
+    },
+    tool_kind: {
+      $ref: "#/components/schemas/ToolCallKind",
+    },
+    display_name: {
+      type: "string",
+      title: "Display Name",
+    },
+    integration: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Integration",
+    },
+    status: {
+      $ref: "#/components/schemas/ToolCallStatus",
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    started_at: {
+      type: "string",
+      format: "date-time",
+      title: "Started At",
+    },
+    completed_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed At",
+    },
+    duration_ms: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Ms",
+    },
+    input: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ToolInputRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    arguments_truncated: {
+      type: "boolean",
+      title: "Arguments Truncated",
+    },
+    result_kind: {
+      $ref: "#/components/schemas/ToolResultKind",
+    },
+    result_preview: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Result Preview",
+    },
+    result_size: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Result Size",
+    },
+    result_columns: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Result Columns",
+    },
+    result_truncated: {
+      type: "boolean",
+      title: "Result Truncated",
+    },
+    cited: {
+      type: "boolean",
+      title: "Cited",
+    },
+    citable: {
+      type: "boolean",
+      title: "Citable",
+    },
+    arguments: {
+      additionalProperties: true,
+      type: "object",
+      title: "Arguments",
+    },
+    result: {
+      anyOf: [
+        {},
+        {
+          type: "null",
+        },
+      ],
+      title: "Result",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "agent_session_id",
+    "seq",
+    "ref",
+    "tool_name",
+    "tool_kind",
+    "display_name",
+    "integration",
+    "status",
+    "error",
+    "started_at",
+    "completed_at",
+    "duration_ms",
+    "input",
+    "arguments_truncated",
+    "result_kind",
+    "result_preview",
+    "result_size",
+    "result_truncated",
+    "cited",
+    "citable",
+    "arguments",
+    "result",
+  ],
+  title: "ToolCallDetailRead",
+  description:
+    "A tool call with its stored arguments and result, for an audit view.",
+} as const
+
+export const $ToolCallHighlightRead = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    value: {
+      anyOf: [
+        {},
+        {
+          type: "null",
+        },
+      ],
+      title: "Value",
+    },
+  },
+  type: "object",
+  required: ["path", "value"],
+  title: "ToolCallHighlightRead",
+  description:
+    "A row or field of a tool result the agent marked as what mattered.",
+} as const
+
+export const $ToolCallKind = {
+  type: "string",
+  enum: ["registry_action", "mcp_tool", "internal"],
+  title: "ToolCallKind",
+  description: "Where a tool the agent called comes from.",
+} as const
+
+export const $ToolCallRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    agent_session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Agent Session Id",
+    },
+    seq: {
+      type: "integer",
+      title: "Seq",
+    },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
+    tool_name: {
+      type: "string",
+      title: "Tool Name",
+    },
+    tool_kind: {
+      $ref: "#/components/schemas/ToolCallKind",
+    },
+    display_name: {
+      type: "string",
+      title: "Display Name",
+    },
+    integration: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Integration",
+    },
+    status: {
+      $ref: "#/components/schemas/ToolCallStatus",
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+    started_at: {
+      type: "string",
+      format: "date-time",
+      title: "Started At",
+    },
+    completed_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Completed At",
+    },
+    duration_ms: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Ms",
+    },
+    input: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ToolInputRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    arguments_truncated: {
+      type: "boolean",
+      title: "Arguments Truncated",
+    },
+    result_kind: {
+      $ref: "#/components/schemas/ToolResultKind",
+    },
+    result_preview: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Result Preview",
+    },
+    result_size: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Result Size",
+    },
+    result_columns: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Result Columns",
+    },
+    result_truncated: {
+      type: "boolean",
+      title: "Result Truncated",
+    },
+    cited: {
+      type: "boolean",
+      title: "Cited",
+    },
+    citable: {
+      type: "boolean",
+      title: "Citable",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "agent_session_id",
+    "seq",
+    "ref",
+    "tool_name",
+    "tool_kind",
+    "display_name",
+    "integration",
+    "status",
+    "error",
+    "started_at",
+    "completed_at",
+    "duration_ms",
+    "input",
+    "arguments_truncated",
+    "result_kind",
+    "result_preview",
+    "result_size",
+    "result_truncated",
+    "cited",
+    "citable",
+  ],
+  title: "ToolCallRead",
+  description:
+    "One tool call of a triage run, without its raw arguments and result.",
+} as const
+
+export const $ToolCallStance = {
+  type: "string",
+  enum: ["supports", "refutes"],
+  title: "ToolCallStance",
+  description: "How a cited tool call bears on its hypothesis.",
+} as const
+
+export const $ToolCallStatus = {
+  type: "string",
+  enum: ["running", "completed", "failed"],
+  title: "ToolCallStatus",
+  description: "Where a recorded tool call stands.",
+} as const
+
 export const $ToolDenied = {
   properties: {
     message: {
@@ -56497,6 +56180,41 @@ export const $ToolDeniedDecision = {
   description: "Persisted decision for a denied tool call.",
 } as const
 
+export const $ToolInputRead = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    label: {
+      type: "string",
+      title: "Label",
+    },
+    value: {
+      type: "string",
+      title: "Value",
+    },
+    truncated: {
+      type: "boolean",
+      title: "Truncated",
+    },
+    source: {
+      $ref: "#/components/schemas/ToolInputSource",
+    },
+  },
+  type: "object",
+  required: ["path", "label", "value", "truncated", "source"],
+  title: "ToolInputRead",
+  description: "The one argument of a tool call shown as its query or input.",
+} as const
+
+export const $ToolInputSource = {
+  type: "string",
+  enum: ["model", "fallback"],
+  title: "ToolInputSource",
+  description: "Who chose the argument shown as a tool call's query or input.",
+} as const
+
 export const $ToolResultBlock = {
   properties: {
     tool_use_id: {
@@ -56536,6 +56254,13 @@ export const $ToolResultBlock = {
   type: "object",
   required: ["tool_use_id"],
   title: "ToolResultBlock",
+} as const
+
+export const $ToolResultKind = {
+  type: "string",
+  enum: ["table", "object", "text", "scalar", "empty"],
+  title: "ToolResultKind",
+  description: "The shape of a stored tool result.",
 } as const
 
 export const $ToolTunnelFieldChange = {
@@ -56937,6 +56662,16 @@ export const $TriageEvalBucket = {
         },
       ],
     },
+    brier_score_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     median_time_to_verdict_seconds: {
       anyOf: [
         {
@@ -56977,6 +56712,7 @@ export const $TriageEvalBucket = {
     "mean_confidence_bps",
     "agent_verdict_rate_bps",
     "agent_verdict_override_rate_bps",
+    "brier_score_bps",
     "median_time_to_verdict_seconds",
     "day",
   ],
@@ -57136,6 +56872,16 @@ export const $TriageEvalMetricsRead = {
         },
       ],
     },
+    brier_score_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     median_time_to_verdict_seconds: {
       anyOf: [
         {
@@ -57188,6 +56934,7 @@ export const $TriageEvalMetricsRead = {
     "mean_confidence_bps",
     "agent_verdict_rate_bps",
     "agent_verdict_override_rate_bps",
+    "brier_score_bps",
     "median_time_to_verdict_seconds",
     "previous",
     "series",
@@ -57202,7 +56949,7 @@ export const $TriageEvalOutcome = {
   enum: ["correct", "incorrect", "overridden", "not_reviewed"],
   title: "TriageEvalOutcome",
   description:
-    "How the engine verdict of a scored case compares with the final verdict.",
+    "How the triage verdict of a case compares with its final verdict.",
 } as const
 
 export const $TriageEvalPage = {
@@ -57248,7 +56995,7 @@ export const $TriageEvalPage = {
   required: ["items"],
   title: "TriageEvalPage",
   description:
-    "A page of scored or failed cases with the number matching the filters.",
+    "A page of triaged or failed cases with the number matching the filters.",
 } as const
 
 export const $TriageEvalRowRead = {
@@ -57286,10 +57033,20 @@ export const $TriageEvalRowRead = {
       ],
       title: "Triage Error",
     },
-    engine_verdict: {
+    triage_verdict: {
       anyOf: [
         {
           $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    p_malicious_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
         },
         {
           type: "null",
@@ -57352,9 +57109,9 @@ export const $TriageEvalRowRead = {
       type: "integer",
       title: "Hypothesis Count",
     },
-    fact_count: {
+    tool_call_count: {
       type: "integer",
-      title: "Fact Count",
+      title: "Tool Call Count",
     },
     completed_at: {
       anyOf: [
@@ -57389,7 +57146,8 @@ export const $TriageEvalRowRead = {
     "case_status",
     "triage_status",
     "triage_error",
-    "engine_verdict",
+    "triage_verdict",
+    "p_malicious_bps",
     "confidence_bps",
     "final_verdict",
     "overridden",
@@ -57397,7 +57155,7 @@ export const $TriageEvalRowRead = {
     "overridden_at",
     "auto_closed",
     "hypothesis_count",
-    "fact_count",
+    "tool_call_count",
     "completed_at",
     "time_to_verdict_seconds",
   ],
@@ -57556,6 +57314,16 @@ export const $TriageEvalTotals = {
         },
       ],
     },
+    brier_score_bps: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Bps",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     median_time_to_verdict_seconds: {
       anyOf: [
         {
@@ -57591,13 +57359,14 @@ export const $TriageEvalTotals = {
     "mean_confidence_bps",
     "agent_verdict_rate_bps",
     "agent_verdict_override_rate_bps",
+    "brier_score_bps",
     "median_time_to_verdict_seconds",
   ],
   title: "TriageEvalTotals",
   description: `Agent verdict against the analyst's final verdict over one period.
 
 Ratios are basis points and null when their denominator is zero. An
-engine verdict nobody overrode counts as analyst-confirmed only once the
+triage verdict nobody overrode counts as analyst-confirmed only once the
 case is closed.`,
 } as const
 
@@ -57638,116 +57407,6 @@ export const $TriageFunnelRead = {
 Every stage is a subset of the one before it.`,
 } as const
 
-export const $TriageQueryRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    hypothesis_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Hypothesis Id",
-    },
-    intent_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Intent Id",
-    },
-    title: {
-      type: "string",
-      title: "Title",
-    },
-    sql: {
-      type: "string",
-      title: "Sql",
-    },
-    columns: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Columns",
-    },
-    rows: {
-      items: {
-        items: {},
-        type: "array",
-      },
-      type: "array",
-      title: "Rows",
-    },
-    row_count: {
-      type: "integer",
-      title: "Row Count",
-    },
-    truncated: {
-      type: "boolean",
-      title: "Truncated",
-    },
-    error: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Error",
-    },
-    duration_ms: {
-      type: "integer",
-      title: "Duration Ms",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-    cited_row_indexes: {
-      items: {
-        type: "integer",
-      },
-      type: "array",
-      title: "Cited Row Indexes",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "hypothesis_id",
-    "title",
-    "sql",
-    "columns",
-    "rows",
-    "row_count",
-    "truncated",
-    "error",
-    "duration_ms",
-    "created_at",
-  ],
-  title: "TriageQueryRead",
-  description: `One telemetry query the agent ran, with its capped result.
-
-\`\`rows\`\` is untrusted telemetry: render it as data only.`,
-} as const
-
 export const $TriageStatus = {
   type: "string",
   enum: ["pending", "running", "completed", "failed"],
@@ -57760,6 +57419,77 @@ export const $TriageTrigger = {
   enum: ["case_created", "payload_changed", "analyst_hypothesis"],
   title: "TriageTrigger",
   description: "What started a triage run.",
+} as const
+
+export const $TriageUsageRead = {
+  properties: {
+    input_tokens: {
+      type: "integer",
+      title: "Input Tokens",
+      description:
+        "Input tokens at the input rate, excluding cache reads and writes.",
+    },
+    cached_input_tokens: {
+      type: "integer",
+      title: "Cached Input Tokens",
+      description: "Input tokens read from the cache.",
+    },
+    cache_write_tokens: {
+      type: "integer",
+      title: "Cache Write Tokens",
+      description: "Input tokens written to the cache.",
+    },
+    output_tokens: {
+      type: "integer",
+      title: "Output Tokens",
+    },
+    final_answer_output_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Final Answer Output Tokens",
+      description:
+        "Output tokens of the run's last model call, the one that gave the final answer. Null when the per-call record is gone.",
+    },
+    llm_calls: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Llm Calls",
+      description: "Model calls of the run still on record.",
+    },
+    cost_usd: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cost Usd",
+    },
+  },
+  type: "object",
+  required: [
+    "input_tokens",
+    "cached_input_tokens",
+    "cache_write_tokens",
+    "output_tokens",
+  ],
+  title: "TriageUsageRead",
+  description: "Model tokens the latest triage run used.",
 } as const
 
 export const $Trigger = {
@@ -59370,27 +59100,6 @@ export const $UnreadableTemporalPayload = {
   title: "UnreadableTemporalPayload",
   description:
     "Structured placeholder for Temporal payloads that cannot be decoded.",
-} as const
-
-export const $UntestedHypothesisRead = {
-  properties: {
-    hypothesis_id: {
-      type: "string",
-      format: "uuid",
-      title: "Hypothesis Id",
-    },
-    title: {
-      type: "string",
-      title: "Title",
-    },
-    reason: {
-      $ref: "#/components/schemas/CoverageGap",
-    },
-  },
-  type: "object",
-  required: ["hypothesis_id", "title", "reason"],
-  title: "UntestedHypothesisRead",
-  description: "A malicious hypothesis that still blocks a benign verdict.",
 } as const
 
 export const $UpdatedEventRead = {

@@ -16,18 +16,20 @@ from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.pagination import PageParams, PaginationError
 from tracecat.triage.enums import (
-    HypothesisSource,
+    MitreTactic,
     TriageEvalOutcome,
     TriageStatus,
-    TriageTrigger,
 )
 from tracecat.triage.metrics import TriageMetricsService
+from tracecat.triage.mitre import list_mitre_catalog
 from tracecat.triage.schemas import (
     CaseTriageRead,
     CaseTriageSettingsRead,
     CaseTriageSettingsUpdate,
     HypothesisCreate,
     HypothesisCreateRead,
+    MitreCatalogRead,
+    ToolCallDetailRead,
     TriageEvalMetricsRead,
     TriageEvalPage,
     TriageFunnelRead,
@@ -97,7 +99,7 @@ async def get_case_triage_eval_metrics(
     start: StartQuery = None,
     end: EndQuery = None,
 ) -> TriageEvalMetricsRead:
-    """Score the engine's verdicts against the analysts' final verdicts."""
+    """Compare triage's verdicts with the analysts' final verdicts."""
     return await TriageMetricsService(session, role=role).get_eval_metrics(
         start=start, end=end
     )
@@ -120,20 +122,20 @@ async def list_case_triage_evals(
         str | None,
         Query(max_length=255, description="Match the case title or short ID."),
     ] = None,
-    engine_verdict: Annotated[list[CaseVerdict] | None, Query()] = None,
+    triage_verdict: Annotated[list[CaseVerdict] | None, Query()] = None,
     final_verdict: Annotated[list[CaseVerdict] | None, Query()] = None,
     outcome: Annotated[list[TriageEvalOutcome] | None, Query()] = None,
     severity: Annotated[list[CaseSeverity] | None, Query()] = None,
     triage_status: Annotated[list[TriageStatus] | None, Query()] = None,
     auto_closed: Annotated[bool | None, Query()] = None,
 ) -> TriageEvalPage:
-    """List scored cases, newest first, with the engine and final verdicts.
+    """List triaged cases, newest first, with the triage and final verdicts.
 
     Values of one filter are alternatives; different filters must all match.
     """
     filters = TriageEvalFilters(
         search=search,
-        engine_verdict=tuple(engine_verdict or ()),
+        triage_verdict=tuple(triage_verdict or ()),
         final_verdict=tuple(final_verdict or ()),
         outcome=tuple(outcome or ()),
         severity=tuple(severity or ()),
@@ -165,6 +167,39 @@ async def get_case_triage(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
 
 
+@router.get("/cases/{case_id}/triage/tool-calls/{tool_call_id}")
+@require_scope("case:read")
+async def get_case_triage_tool_call(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    case_id: uuid.UUID,
+    tool_call_id: uuid.UUID,
+) -> ToolCallDetailRead:
+    """Get one tool call of a case's triage with its stored arguments and result."""
+    try:
+        return await CaseTriageService(session, role=role).get_tool_call(
+            case_id, tool_call_id
+        )
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+
+
+@router.get("/case-triage/mitre")
+@require_scope("case:read")
+async def list_mitre_attack(
+    *,
+    role: WorkspaceActorRouteRole,
+    tactic: Annotated[MitreTactic | None, Query()] = None,
+    search: Annotated[
+        str | None,
+        Query(max_length=255, description="Match the technique ID or name."),
+    ] = None,
+) -> MitreCatalogRead:
+    """List the bundled MITRE ATT&CK tactics and parent techniques."""
+    return list_mitre_catalog(tactic=tactic, search=search)
+
+
 @router.post("/cases/{case_id}/hypotheses", status_code=status.HTTP_201_CREATED)
 @require_scope("case:update")
 async def create_case_hypothesis(
@@ -174,14 +209,10 @@ async def create_case_hypothesis(
     case_id: uuid.UUID,
     params: HypothesisCreate,
 ) -> HypothesisCreateRead:
-    """Add an analyst's hypothesis to a case and queue a new triage run."""
+    """Add an analyst's hypothesis to a case and queue a triage run that answers it."""
     try:
         return await CaseTriageService(session, role=role).create_hypothesis(
-            case_id,
-            params,
-            source=HypothesisSource.ANALYST,
-            created_by=role.user_id,
-            enqueue_trigger=TriageTrigger.ANALYST_HYPOTHESIS,
+            case_id, params, created_by=role.user_id
         )
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e

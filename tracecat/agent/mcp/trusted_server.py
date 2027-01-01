@@ -55,6 +55,7 @@ from tracecat.agent.mcp.internal_tools import (
 from tracecat.agent.mcp.metadata import (
     build_registry_tool_schema,
     extract_proxy_tool_call_id,
+    strip_proxy_tool_metadata,
 )
 from tracecat.agent.mcp.plugin_tools import (
     plugin_internal_tool_handler,
@@ -113,6 +114,7 @@ from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
+from tracecat.triage.agent.capture import is_triage_session, record_tool_call
 
 if TYPE_CHECKING:
     from tracecat.db.models import MCPIntegration
@@ -1360,6 +1362,29 @@ async def _execute_internal(
 
 
 async def call_token_scoped_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    claims: MCPTokenClaims,
+) -> str:
+    """Run one token-scoped concrete MCP tool call.
+
+    Every tool an agent calls passes through here, so this is where a case
+    triage run's calls are recorded.
+    """
+    if not is_triage_session(claims):
+        return await _route_token_scoped_tool(tool_name, args, claims)
+    routed_tool_name = strip_tracecat_registry_server_prefix(tool_name)
+    if UserMCPClient.parse_user_mcp_tool_name(routed_tool_name) is None:
+        routed_tool_name = mcp_tool_name_to_action_name(routed_tool_name)
+    return await record_tool_call(
+        routed_tool_name,
+        strip_proxy_tool_metadata(args),
+        claims,
+        lambda: _route_token_scoped_tool(tool_name, args, claims),
+    )
+
+
+async def _route_token_scoped_tool(
     tool_name: str,
     args: dict[str, Any],
     claims: MCPTokenClaims,

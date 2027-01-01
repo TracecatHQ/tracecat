@@ -37,6 +37,7 @@ with workflow.unsafe.imports_passed_through():
         CaseTriageWorkflowResult,
         CompleteTriagePassInput,
         FailTriagePassInput,
+        FinishTriagePassResult,
         PrepareTriagePassInput,
     )
 
@@ -63,6 +64,8 @@ class CaseTriageWorkflow:
     def __init__(self) -> None:
         # Starting the workflow is itself a request for one pass.
         self._pass_requested = True
+        # Whether the current pass got as far as claiming the triage row.
+        self._prepared = False
 
     @workflow.signal(name=REQUEST_TRIAGE_PASS_SIGNAL)
     def request_pass(self) -> None:
@@ -85,51 +88,84 @@ class CaseTriageWorkflow:
     async def _run_pass(self, input: CaseTriageWorkflowInput) -> bool:
         """Run one pass. Returns whether it completed."""
         session_id = workflow.uuid4()
-        prepared = False
+        self._prepared = False
         try:
-            preparation = await workflow.execute_activity(
-                prepare_triage_pass_activity,
-                PrepareTriagePassInput(
-                    role=input.role, case_id=input.case_id, session_id=session_id
-                ),
-                start_to_close_timeout=timedelta(seconds=120),
-                retry_policy=RETRY_POLICIES["activity:fail_slow"],
-            )
-            if (turn := preparation.turn) is None:
+            finished = await self._run_turn(input, session_id, problems=None)
+            if finished is None:
                 return True
-            prepared = True
-            # Started by type name: the selected backend's workflow and
-            # output types are never imported here.
-            output = await workflow.execute_child_workflow(
-                turn.workflow_type,
-                turn.args,
-                id=turn.workflow_id,
-                task_queue=turn.task_queue,
-                retry_policy=turn.retry_policy,
-                id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                priority=turn.priority,
-            )
-            finished = await workflow.execute_activity(
-                complete_triage_pass_activity,
-                CompleteTriagePassInput(
-                    role=input.role,
-                    case_id=input.case_id,
-                    session_id=session_id,
-                    backend_id=turn.backend_id,
-                    output=output,
-                ),
-                start_to_close_timeout=timedelta(seconds=120),
-                retry_policy=RETRY_POLICIES["activity:fail_slow"],
-            )
+            if finished.problems:
+                # One correction turn; a second invalid answer fails the pass.
+                finished = await self._run_turn(
+                    input, session_id, problems=finished.problems
+                )
+                if finished is None:
+                    return True
             return finished.error is None
         except (Exception, asyncio.CancelledError) as exc:
             cancelled = is_cancelled_exception(exc)
             message = "Triage run was cancelled" if cancelled else _failure_message(exc)
-            await self._record_failure(input, session_id, message, prepared=prepared)
+            await self._record_failure(
+                input, session_id, message, prepared=self._prepared
+            )
             if cancelled:
                 raise
             # The failure is on the case; a later trigger starts a fresh pass.
             return False
+
+    async def _run_turn(
+        self,
+        input: CaseTriageWorkflowInput,
+        session_id: uuid.UUID,
+        *,
+        problems: list[str] | None,
+    ) -> FinishTriagePassResult | None:
+        """Run one agent turn of the pass and check its final answer.
+
+        Args:
+            problems: None for the pass's first turn; for the correction
+                turn, why the first answer was rejected.
+
+        Returns:
+            None when there is nothing to run: the case or its triage is gone.
+        """
+        preparation = await workflow.execute_activity(
+            prepare_triage_pass_activity,
+            PrepareTriagePassInput(
+                role=input.role,
+                case_id=input.case_id,
+                session_id=session_id,
+                problems=problems,
+            ),
+            start_to_close_timeout=timedelta(seconds=120),
+            retry_policy=RETRY_POLICIES["activity:fail_slow"],
+        )
+        if (turn := preparation.turn) is None:
+            return None
+        self._prepared = True
+        # Started by type name: the selected backend's workflow and
+        # output types are never imported here.
+        output = await workflow.execute_child_workflow(
+            turn.workflow_type,
+            turn.args,
+            id=turn.workflow_id,
+            task_queue=turn.task_queue,
+            retry_policy=turn.retry_policy,
+            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+            priority=turn.priority,
+        )
+        return await workflow.execute_activity(
+            complete_triage_pass_activity,
+            CompleteTriagePassInput(
+                role=input.role,
+                case_id=input.case_id,
+                session_id=session_id,
+                backend_id=turn.backend_id,
+                output=output,
+                correctable=problems is None,
+            ),
+            start_to_close_timeout=timedelta(seconds=120),
+            retry_policy=RETRY_POLICIES["activity:fail_slow"],
+        )
 
     async def _record_failure(
         self,

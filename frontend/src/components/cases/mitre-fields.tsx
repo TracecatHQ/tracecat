@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useMitreCatalog } from "@/hooks/use-hypothesis-cards"
+import { useMitreCatalog } from "@/hooks/use-case-triage"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const NONE = "__NONE__"

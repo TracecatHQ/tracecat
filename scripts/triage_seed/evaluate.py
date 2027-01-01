@@ -2,7 +2,7 @@
 
 Usage: uv run python -m scripts.triage_seed.evaluate --workspace <id>
            [--dataset nano-bench|socbench] [--limit N] [--seed S]
-           [--benign-threshold-bps 100 500]
+           [--malicious-threshold-bps 2500 5000 7500]
 """
 
 from __future__ import annotations
@@ -10,8 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from tracecat.triage.constants import BENIGN_THRESHOLD_BPS
-from tracecat.triage.enums import EvidenceDirection
+from tracecat.triage.schemas import CaseTriageRead
 
 from .client import (
     ApiSettings,
@@ -22,11 +21,13 @@ from .client import (
 from .datasets import add_dataset_arguments, load_dataset
 from .metrics import (
     CaseResult,
+    RunUsage,
     calibration,
     evaluate,
     format_calibration,
     format_report,
     format_thresholds,
+    format_usage,
 )
 from .socbench import DatasetError
 
@@ -38,24 +39,34 @@ def collect_results(client: TracecatClient, keys: list[str]) -> dict[str, CaseRe
         if (case := seeded.get(key)) is None:
             continue
         triage = client.get_triage(case.id)
-        counted = {
-            evidence_row.counted_direction
-            for hypothesis in (triage.hypotheses if triage else [])
-            for evidence_row in hypothesis.evidence
-        }
         results[key] = CaseResult(
             key=key,
             case_id=case.id,
             short_id=case.short_id,
             verdict=case.verdict,
             confidence_bps=triage.confidence_bps if triage else None,
-            posterior_bps=triage.posterior_bps if triage else None,
+            p_malicious_bps=triage.p_malicious_bps if triage else None,
             status=triage.status if triage else None,
-            malicious_evidence=EvidenceDirection.MALICIOUS in counted,
-            benign_evidence=EvidenceDirection.BENIGN in counted,
-            benign_covered=not (triage and triage.untested_malicious),
+            usage=_run_usage(triage) if triage else None,
         )
     return results
+
+
+def _run_usage(triage: CaseTriageRead) -> RunUsage:
+    usage = triage.usage
+    return RunUsage(
+        tool_calls=len(triage.tool_calls),
+        cited_tool_calls=sum(1 for call in triage.tool_calls if call.cited),
+        hypotheses=len(triage.hypotheses),
+        input_tokens=usage.input_tokens if usage else None,
+        cached_input_tokens=usage.cached_input_tokens if usage else None,
+        cache_write_tokens=usage.cache_write_tokens if usage else None,
+        output_tokens=usage.output_tokens if usage else None,
+        final_answer_output_tokens=usage.final_answer_output_tokens if usage else None,
+        cost_usd=float(usage.cost_usd)
+        if usage and usage.cost_usd is not None
+        else None,
+    )
 
 
 def main() -> int:
@@ -64,12 +75,12 @@ def main() -> int:
     add_dataset_arguments(parser)
     parser.add_argument("--api-url", default=None, help="Public API base URL")
     parser.add_argument(
-        "--benign-threshold-bps",
+        "--malicious-threshold-bps",
         type=int,
         nargs="+",
-        default=sorted({100, 500, BENIGN_THRESHOLD_BPS}),
-        help="Re-derive verdicts from the stored posteriors at these benign "
-        "thresholds (default: 100, 500 and the engine's)",
+        default=[2_500, 5_000, 7_500],
+        help="Re-derive verdicts from the stored probabilities: malicious at or "
+        "above each threshold, benign below (default: 2500, 5000, 7500)",
     )
     args = parser.parse_args()
 
@@ -92,13 +103,15 @@ def main() -> int:
         results = collect_results(client, keys)
     print(format_report(evaluate(truths, results)))
     print()
+    print(format_usage(results))
+    print()
     print(format_calibration(calibration(truths, results)))
     print()
-    thresholds = sorted(set(args.benign_threshold_bps))
+    thresholds = sorted(set(args.malicious_threshold_bps))
     print(
         format_thresholds(
             {
-                bps: evaluate(truths, results, benign_threshold_bps=bps)
+                bps: evaluate(truths, results, malicious_threshold_bps=bps)
                 for bps in thresholds
             }
         )

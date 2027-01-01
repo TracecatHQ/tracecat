@@ -220,8 +220,6 @@ from tracecat.tables.schemas import (
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagRead
 from tracecat.tiers.enums import Entitlement
-from tracecat.triage.enums import EvidenceLevel, HypothesisCardSource, MitreTactic
-from tracecat.triage.schemas import HypothesisCardRead
 from tracecat.triggers.enums import (
     TriggerBindingHealth,
     TriggerErrorCode,
@@ -5483,10 +5481,6 @@ async def test_case_tag_and_get_case_tools_match_route_scopes(
 
 
 _CASE_CONFIG_TOOL_ANNOTATIONS = {
-    "list_hypothesis_cards": "_READ_ONLY",
-    "get_hypothesis_card": "_READ_ONLY",
-    "create_hypothesis_card": "_ADDITIVE",
-    "update_hypothesis_card": "_IDEMPOTENT",
     "list_response_actions": "_READ_ONLY",
     "create_response_action": "_ADDITIVE",
     "update_response_action": "_IDEMPOTENT",
@@ -5526,7 +5520,6 @@ async def test_case_config_tools_are_annotated_and_lean():
     assert kind_schema["enum"] == ["LONG_TEXT", "URL"]
     # Paginated tools share one shape
     for name in (
-        "list_hypothesis_cards",
         "list_response_actions",
         "list_case_tags",
         "list_tags_for_case",
@@ -7207,6 +7200,12 @@ async def test_set_and_clear_case_parent(monkeypatch):
 
 _CASE_TOOL_ANNOTATIONS = {
     "get_case": "_READ_ONLY",
+    "get_case_triage": "_READ_ONLY",
+    "get_case_triage_tool_call": "_READ_ONLY",
+    "add_case_hypothesis": "_ADDITIVE",
+    "get_case_triage_settings": "_READ_ONLY",
+    "update_case_triage_settings": "_IDEMPOTENT",
+    "get_case_triage_eval_metrics": "_READ_ONLY",
     "create_case": "_ADDITIVE",
     "update_case": "_IDEMPOTENT",
     "set_case_parent": "_IDEMPOTENT",
@@ -21624,206 +21623,4 @@ async def test_tools_list_is_unpaginated_and_exposes_essential_discovery_tools()
         assert spec_bytes <= _TOOL_FUNCTION_SPEC_BUDGET_BYTES, (
             f"{mcp_tool.name} serialized function spec is {spec_bytes} bytes "
             f"(limit {_TOOL_FUNCTION_SPEC_BUDGET_BYTES})"
-        )
-
-
-# ---------------------------------------------------------------------------
-# Hypothesis card tests
-# ---------------------------------------------------------------------------
-
-
-def _hypothesis_card_row(**overrides: Any) -> SimpleNamespace:
-    fields: dict[str, Any] = {
-        "id": uuid.uuid4(),
-        "slug": "encoded_powershell",
-        "title": "Encoded PowerShell",
-        "description": "Base64 command line",
-        "kind": "malicious",
-        "mitre_tactic": "execution",
-        "mitre_technique": "T1059",
-        "log_source": "windows / process_creation",
-        "false_positives": ["Administrative scripts"],
-        "level": "high",
-        "enabled": True,
-        "source": "custom",
-        "reference": None,
-        "created_at": datetime.now(UTC),
-        "updated_at": datetime.now(UTC),
-    }
-    return SimpleNamespace(**(fields | overrides))
-
-
-def _hypothesis_card_tool_env(
-    monkeypatch: pytest.MonkeyPatch, service: Any, scopes: frozenset[str]
-) -> str:
-    workspace_id = uuid.uuid4()
-    role = SimpleNamespace(scopes=scopes, workspace_id=workspace_id)
-
-    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
-        return workspace_id, role
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(
-        mcp_server,
-        "HypothesisCardService",
-        SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
-    )
-    return str(workspace_id)
-
-
-def _hypothesis_card_service() -> SimpleNamespace:
-    return SimpleNamespace(
-        list_cards=AsyncMock(),
-        get_card=AsyncMock(),
-        create_card=AsyncMock(),
-        update_card=AsyncMock(),
-    )
-
-
-@pytest.mark.anyio
-async def test_hypothesis_card_read_tools_need_case_read(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    service = _hypothesis_card_service()
-    workspace_id = _hypothesis_card_tool_env(monkeypatch, service, frozenset())
-
-    with pytest.raises(ToolError, match="Missing required scope: case:read"):
-        await _tool(mcp_server.list_hypothesis_cards)(workspace_id=workspace_id)
-    with pytest.raises(ToolError, match="Missing required scope: case:read"):
-        await _tool(mcp_server.get_hypothesis_card)(
-            workspace_id=workspace_id, card_id="encoded_powershell"
-        )
-    service.list_cards.assert_not_awaited()
-    service.get_card.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_hypothesis_card_write_tools_need_their_scopes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    service = _hypothesis_card_service()
-    workspace_id = _hypothesis_card_tool_env(monkeypatch, service, VIEWER_SCOPES)
-
-    with pytest.raises(ToolError, match="Missing required scope: case:create"):
-        await _tool(mcp_server.create_hypothesis_card)(
-            workspace_id=workspace_id, slug="mine", title="Mine"
-        )
-    with pytest.raises(ToolError, match="Missing required scope: case:update"):
-        await _tool(mcp_server.update_hypothesis_card)(
-            workspace_id=workspace_id, card_id="encoded_powershell", enabled=False
-        )
-    service.create_card.assert_not_awaited()
-    service.update_card.assert_not_awaited()
-    service.get_card.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_hypothesis_card_tools_call_the_service(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    service = _hypothesis_card_service()
-    row = _hypothesis_card_row()
-    read = HypothesisCardRead.model_validate(row)
-    service.list_cards.return_value = mcp_server.Page(
-        items=[read], next_cursor=None, prev_cursor=None
-    )
-    service.get_card.return_value = row
-    service.create_card.return_value = row
-    service.update_card.return_value = row
-    workspace_id = _hypothesis_card_tool_env(
-        monkeypatch,
-        service,
-        frozenset({"case:read", "case:create", "case:update"}),
-    )
-
-    listed = _payload(
-        await _tool(mcp_server.list_hypothesis_cards)(
-            workspace_id=workspace_id,
-            search="powershell",
-            mitre_tactic="execution",
-            mitre_technique=" t1059 ",
-            level="high",
-            enabled=True,
-            source="builtin",
-            limit=5,
-        )
-    )
-    assert listed["items"][0]["slug"] == "encoded_powershell"
-    kwargs = service.list_cards.await_args.kwargs
-    assert kwargs["page"].limit == 5
-    assert kwargs["search"] == "powershell"
-    assert kwargs["mitre_tactic"] == MitreTactic.EXECUTION
-    assert kwargs["mitre_technique"] == "T1059"
-    assert kwargs["level"] == EvidenceLevel.HIGH
-    assert kwargs["enabled"] is True
-    assert kwargs["source"] == HypothesisCardSource.BUILTIN
-    assert set(mcp_server._HypothesisCard.model_fields) == set(
-        HypothesisCardRead.model_fields
-    )
-
-    got = _payload(
-        await _tool(mcp_server.get_hypothesis_card)(
-            workspace_id=workspace_id, card_id=str(row.id)
-        )
-    )
-    assert got["id"] == str(row.id)
-    service.get_card.assert_awaited_once_with(row.id)
-    await _tool(mcp_server.get_hypothesis_card)(
-        workspace_id=workspace_id, card_id="encoded_powershell"
-    )
-    assert service.get_card.await_args.args == ("encoded_powershell",)
-
-    created = _payload(
-        await _tool(mcp_server.create_hypothesis_card)(
-            workspace_id=workspace_id,
-            slug="encoded_powershell",
-            title="Encoded PowerShell",
-            mitre_tactic="execution",
-            mitre_technique="T1059",
-            false_positives=["Administrative scripts"],
-            level="high",
-        )
-    )
-    assert created["source"] == "custom"
-    params = service.create_card.await_args.args[0]
-    assert params.slug == "encoded_powershell"
-    assert params.mitre_tactic == MitreTactic.EXECUTION
-    assert params.level == EvidenceLevel.HIGH
-    assert params.false_positives == ["Administrative scripts"]
-
-    with pytest.raises(ToolError):
-        await _tool(mcp_server.create_hypothesis_card)(
-            workspace_id=workspace_id,
-            slug="sub",
-            title="Sub-technique",
-            mitre_technique="T1059.001",
-        )
-    assert service.create_card.await_count == 1
-
-    await _tool(mcp_server.update_hypothesis_card)(
-        workspace_id=workspace_id,
-        card_id="encoded_powershell",
-        enabled=False,
-        clear=["reference"],
-    )
-    identifier, update = service.update_card.await_args.args
-    assert identifier == "encoded_powershell"
-    assert update.model_dump(exclude_unset=True) == {
-        "enabled": False,
-        "reference": None,
-    }
-
-    with pytest.raises(ToolError, match="both set and in `clear`"):
-        await _tool(mcp_server.update_hypothesis_card)(
-            workspace_id=workspace_id,
-            card_id="encoded_powershell",
-            reference="https://example.com/rule",
-            clear=["reference"],
-        )
-    service.update_card.side_effect = TracecatConflictError(
-        "Built-in hypothesis cards can only be enabled or disabled"
-    )
-    with pytest.raises(ToolError, match="only be enabled or disabled"):
-        await _tool(mcp_server.update_hypothesis_card)(
-            workspace_id=workspace_id, card_id="tc_builtin", title="Changed"
         )

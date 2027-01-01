@@ -1,6 +1,5 @@
 "use client"
 
-import { ArrowRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { VERDICTS } from "@/components/cases/case-categories"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
@@ -37,7 +36,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 /**
  * The Triage section of the case details rail: the agent run's status, the
- * engine's verdict and confidence, prior and posterior, run count and time to
+ * agent's verdict and confidence, chance it is malicious, run count and time to
  * verdict. Renders nothing for a case that was never queued for triage.
  */
 export function CaseTriageSidebarGroup({
@@ -56,17 +55,15 @@ export function CaseTriageSidebarGroup({
   }
   const active = isTriageActive(caseTriage.status)
   const verdict =
-    caseTriage.engine_verdict && caseTriage.status !== "failed"
-      ? VERDICTS[caseTriage.engine_verdict]
+    caseTriage.triage_verdict && caseTriage.status !== "failed"
+      ? VERDICTS[caseTriage.triage_verdict]
       : null
   // A failed run has no result: whatever verdict, confidence or timing the
   // row still carries is not shown, only the error.
   const failed = caseTriage.status === "failed"
   const seconds = failed ? null : caseTriage.time_to_verdict_seconds
   const confidenceBps = failed ? null : caseTriage.confidence_bps
-  const hasOdds =
-    !failed &&
-    (caseTriage.prior_bps !== null || caseTriage.posterior_bps !== null)
+  const hasOdds = !failed && caseTriage.p_malicious_bps !== null
   const statusLabel = isTriageRerun(caseTriage.status, caseTriage.run_count)
     ? "Triage is re-running"
     : TRIAGE_STATUS_LABELS[caseTriage.status]
@@ -100,18 +97,8 @@ export function CaseTriageSidebarGroup({
                 className="flex items-center gap-1.5"
                 title="Chance it is malicious"
               >
-                {confidenceBps === null ? (
-                  <span className="text-muted-foreground">
-                    Chance malicious
-                  </span>
-                ) : null}
-                <span aria-label="Prior" className="text-muted-foreground">
-                  {formatBps(caseTriage.prior_bps)}
-                </span>
-                <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span aria-label="Posterior">
-                  {formatBps(caseTriage.posterior_bps)}
-                </span>
+                <span className="text-muted-foreground">Chance malicious</span>
+                {formatBps(caseTriage.p_malicious_bps)}
               </span>
             ) : null}
             <span className="text-muted-foreground">
@@ -162,13 +149,7 @@ export function CaseTriageSidebarGroup({
           ) : null}
           {hasOdds ? (
             <Row label="Chance it is malicious">
-              <span aria-label="Prior" className="text-muted-foreground">
-                {formatBps(caseTriage.prior_bps)}
-              </span>
-              <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span aria-label="Posterior">
-                {formatBps(caseTriage.posterior_bps)}
-              </span>
+              {formatBps(caseTriage.p_malicious_bps)}
             </Row>
           ) : null}
           <Row label="Runs">{caseTriage.run_count}</Row>

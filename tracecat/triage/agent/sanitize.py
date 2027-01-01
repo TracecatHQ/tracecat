@@ -1,7 +1,7 @@
 """Prompt-injection hardening for everything the triage agent reads.
 
-Case payloads, descriptions, custom fields, table rows, query results, past
-hypotheses and card text are written by people and systems the agent must
+Case payloads, descriptions, custom fields, table rows, query results,
+analyst hypotheses and tool arguments are written by people and systems the agent must
 not take orders from. Every such value reaches the model through
 ``wrap_untrusted``: capped in size, stripped of invisible characters, XML
 escaped so it cannot close its own tag or open a new one, and labelled with
@@ -59,11 +59,11 @@ class UntrustedTag(StrEnum):
     CASE_TAGS = "case_tags"
     CASE_FIELDS = "case_fields"
     LINKED_ROWS = "linked_rows"
-    HYPOTHESES = "hypotheses"
+    ANALYST_HYPOTHESES = "analyst_hypotheses"
     QUERY_RESULT = "query_result"
-    PAST_HYPOTHESES = "past_hypotheses"
-    KNOWN_HYPOTHESES = "known_hypotheses"
     TELEMETRY_SCHEMA = "telemetry_schema"
+    TOOL_CALLS = "tool_calls"
+    PAST_CASES = "past_cases"
 
 
 class InjectionSignal(StrEnum):

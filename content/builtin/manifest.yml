@@ -8,10 +8,9 @@
 # ``requires``; tables have no dependencies. Status is computed on read, never
 # stored.
 #
-# Released identities (skill and agent slugs, workflow aliases, response-action refs,
-# hypothesis-card slugs, table names)
+# Released identities (skill and agent slugs, workflow aliases, response-action refs, table names)
 # are append-only: never remove, rename or reuse one.
-version: 0.0.4
+version: 0.0.3
 categories:
 - id: edr
   name: EDR
@@ -1900,71 +1899,4 @@ response_actions:
 - ref: tc_virustotal_lookup_file_hash_report
 - ref: tc_virustotal_lookup_ip_report
 - ref: tc_virustotal_lookup_url_report
-hypothesis_cards:
-- slug: tc_t1595_net_dns_external_service_interaction_domains
-- slug: tc_t1590_proxy_pua_advanced_ip_scanner_update_check
-- slug: tc_t1588_win_av_relevant_match
-- slug: tc_t1586_okta_suspicious_activity_enduser_report
-- slug: tc_t1190_web_sql_injection_in_access_logs
-- slug: tc_t1566_proc_creation_win_susp_double_extension
-- slug: tc_t1078_azure_identity_protection_impossible_travel
-- slug: tc_t1133_proc_creation_win_susp_add_user_remote_desktop_group
-- slug: tc_t1059_proc_creation_win_powershell_base64_encoded_cmd
-- slug: tc_t1047_proc_creation_win_wmic_process_creation
-- slug: tc_t1053_proc_creation_win_schtasks_creation_temp_folder
-- slug: tc_t1204_proc_creation_win_office_susp_child_processes
-- slug: tc_t1569_win_system_service_install_sysinternals_psexec
-- slug: tc_t1547_proc_creation_win_reg_add_run_key
-- slug: tc_t1543_win_system_service_install_susp
-- slug: tc_t1136_proc_creation_win_net_user_add
-- slug: tc_t1098_aws_iam_backdoor_users_keys
-- slug: tc_t1505_lnx_auditd_web_rce
-- slug: tc_t1546_sysmon_wmi_event_subscription
-- slug: tc_t1548_proc_creation_win_uac_bypass_fodhelper
-- slug: tc_t1134_proc_creation_win_hktl_meterpreter_getsystem
-- slug: tc_t1055_create_remote_thread_win_susp_uncommon_source_image
-- slug: tc_t1068_driver_load_win_vuln_drivers
-- slug: tc_t1685_win_defender_real_time_protection_disabled
-- slug: tc_t1070_file_delete_win_delete_prefetch
-- slug: tc_t1218_proc_creation_win_rundll32_susp_activity
-- slug: tc_t1027_proc_creation_win_certutil_encode
-- slug: tc_t1036_proc_creation_win_susp_execution_path
-- slug: tc_t1112_registry_set_terminal_server_tampering
-- slug: tc_t1003_proc_creation_win_hktl_mimikatz_command_line
-- slug: tc_t1110_azure_ad_suspicious_signin_bypassing_mfa
-- slug: tc_t1558_win_security_kerberoasting_activity
-- slug: tc_t1556_okta_mfa_reset_or_deactivated
-- slug: tc_t1552_proc_creation_win_susp_sysvol_access
-- slug: tc_t1555_proc_creation_win_rundll32_keymgr
-- slug: tc_t1087_proc_creation_win_net_groups_and_accounts_recon
-- slug: tc_t1046_proc_creation_win_pua_nmap_zenmap
-- slug: tc_t1482_proc_creation_win_nltest_recon
-- slug: tc_t1018_proc_creation_win_pua_adfind_susp_usage
-- slug: tc_t1069_proc_creation_win_hktl_bloodhound_sharphound
-- slug: tc_t1021_proc_creation_win_hktl_impacket_lateral_movement
-- slug: tc_t1550_win_security_pass_the_hash_2
-- slug: tc_t1570_win_security_metasploit_or_impacket_smb_psexec_service_install
-- slug: tc_t1560_proc_creation_win_7zip_password_compression
-- slug: tc_t1114_azure_identity_protection_inbox_forwarding_rule
-- slug: tc_t1119_proc_creation_win_susp_recon
-- slug: tc_t1113_posh_ps_capture_screenshots
-- slug: tc_t1071_net_dns_mal_cobaltstrike
-- slug: tc_t1105_proc_creation_win_certutil_download
-- slug: tc_t1572_proc_creation_win_pua_ngrok
-- slug: tc_t1219_proc_creation_win_remote_access_tools_anydesk_silent_install
-- slug: tc_t1090_proc_creation_win_browsers_tor_execution
-- slug: tc_t1567_proc_creation_win_pua_rclone_execution
-- slug: tc_t1048_net_dns_susp_b64_queries
-- slug: tc_t1537_aws_snapshot_backup_exfiltration
-- slug: tc_t1486_av_ransomware
-- slug: tc_t1490_proc_creation_win_susp_shadow_copies_deletion
-- slug: tc_t1485_proc_creation_win_sysinternals_sdelete
-- slug: tc_t1489_proc_creation_win_net_stop_service
-- slug: tc_t1496_net_dns_pua_cryptocoin_mining_xmr
-- slug: tc_t1531_okta_user_account_locked_out
-- slug: tc_benign_scheduled_admin_maintenance
-- slug: tc_benign_approved_vulnerability_scanner
-- slug: tc_benign_known_software_deployment
-- slug: tc_benign_authorised_penetration_test
-- slug: tc_benign_user_travel_or_vpn
 tables: []

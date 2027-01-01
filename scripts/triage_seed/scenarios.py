@@ -144,7 +144,8 @@ def map_verdict(label: str) -> tuple[CaseVerdict, list[CaseVerdict]]:
     """Map a benchmark label to the expected verdict and every accepted one.
 
     Anything that is neither malicious nor benign (inconclusive, needs
-    investigation) is correct when the engine stays undecided or suspicious.
+    investigation) expects no verdict. Triage always answers malicious or benign, so
+    such a scenario is only right when its run fails.
     """
     expected, acceptable = _LABEL_VERDICTS.get(
         label.strip().lower(), (CaseVerdict.UNKNOWN, _UNDECIDED)

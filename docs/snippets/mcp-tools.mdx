@@ -530,6 +530,38 @@
   Needs `case:read`. `fields` holds each custom field's `name`, `type` and `value`; list_case_fields has the definitions. `dropdown_values` is empty without the case add-ons entitlement. Comments, tasks, tags and history have their own tools (list_case_comments, list_case_tasks, list_case_events).
 </ResponseField>
 
+<ResponseField name="get_case_triage" type="tool">
+  Get a case's triage: status, verdict, probability, summary, hypotheses and the tool calls of the run behind them. Requires `case:read`.
+
+  Null when the case was never queued for triage. Each hypothesis cites the tool calls that support or refute it, with the stored query or input and the highlighted result values. `tool_calls` lists every call of the run in order; get_case_triage_tool_call returns one call's raw arguments and result.
+</ResponseField>
+
+<ResponseField name="get_case_triage_tool_call" type="tool">
+  Get one tool call of a case's triage with its stored arguments and result, both capped. Requires `case:read`.
+</ResponseField>
+
+<ResponseField name="add_case_hypothesis" type="tool">
+  Add an analyst hypothesis to a case and queue a triage run that must answer it. Requires `case:update`.
+
+  The next run gets the hypothesis as context and its final answer marks it supported, refuted or inconclusive with the tool calls behind that; read it back with get_case_triage. `triage_queued` is false when the workspace has no triage agent.
+</ResponseField>
+
+<ResponseField name="get_case_triage_settings" type="tool">
+  Get the workspace's case triage settings: the triage agent preset, whether a case needs a payload, whether a payload change re-runs triage, and the auto-close rules. Requires `workspace:read`.
+</ResponseField>
+
+<ResponseField name="update_case_triage_settings" type="tool">
+  Update the workspace's case triage settings. Requires `workspace:update`.
+
+  Auto-close rules close a case when the triage verdict and probability match; `auto_close_rules` replaces the whole list.
+</ResponseField>
+
+<ResponseField name="get_case_triage_eval_metrics" type="tool">
+  Compare triage verdicts with the analysts' final verdicts: accuracy, precision, recall, escalation, override and auto-close rates, Brier score and median time to verdict. Requires `case:read`.
+
+  Ratios are basis points and null when undefined.
+</ResponseField>
+
 <ResponseField name="create_case" type="tool">
   Create a case. Returns its `id` (used by every other case tool) and `short_id`.
 
@@ -640,26 +672,6 @@
   Needs `case:read`. `case` holds `id`, `case_number`, `summary`, `description`, `status`, `priority`, `severity`, `verdict`, `assignee_id`, `parent_id`, `case_type_version_id`, `payload`, `fields` (by field name), `tags` (each `id` and `ref`) and `dropdowns` (by definition ID, each `ref` and `option_id`). Comments, tasks and attachments are not part of the state. A field renamed since keeps its old name. An oversized summary, description or payload reads as `{"truncated": true, "sha256": ..., "bytes": ...}`. A case deleted by `at` has `deleted` true and its last state. `applied_change_ids` lists the changes used, oldest first.
 
   Fails when the case was created after `at`, or when its history cannot be rebuilt: it predates change recording, or its snapshot was too large to store.
-</ResponseField>
-
-<ResponseField name="list_hypothesis_cards" type="tool">
-  List known-hypothesis cards, ordered by slug.
-
-  A card is a reusable hypothesis for case triage: what may have happened (`kind` is `malicious` or `benign`), its MITRE ATT&CK tactic and parent technique, the log source, known false positives and an evidence `level`. Requires `case:read`.
-</ResponseField>
-
-<ResponseField name="get_hypothesis_card" type="tool">
-  Get one known-hypothesis card by slug or ID. Requires `case:read`.
-</ResponseField>
-
-<ResponseField name="create_hypothesis_card" type="tool">
-  Create a custom known-hypothesis card. Requires `case:create`.
-</ResponseField>
-
-<ResponseField name="update_hypothesis_card" type="tool">
-  Update a known-hypothesis card. Omitted fields keep their value.
-
-  A built-in card (`source` is `builtin`) can only be enabled or disabled, or have its `level` set to or from `decisive` (leaving `decisive` restores the shipped level); any other change is refused. `decisive` is the one level evidence can only take from its hypothesis's card. Requires `case:update`.
 </ResponseField>
 
 <ResponseField name="list_response_actions" type="tool">

@@ -25,7 +25,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
-    Computed,
     Enum,
     FetchedValue,
     Float,
@@ -4553,10 +4552,10 @@ class CaseTriageSettings(WorkspaceModel):
     retriage_on_payload_change: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
-    severity_priors_bps: Mapped[dict[str, int]] = mapped_column(
-        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    search_past_cases: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
     )
-    """Overrides of the default prior per case severity, in basis points."""
+    """Whether the agent may search the workspace's past triaged cases."""
     auto_close_rules: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
@@ -4564,14 +4563,14 @@ class CaseTriageSettings(WorkspaceModel):
 
 
 class CaseTriage(WorkspaceModel):
-    """Triage state and Bayesian score of one case. One row per case."""
+    """Triage state and the agent's verdict for one case. One row per case."""
 
     __tablename__ = "case_triage"
     __table_args__ = (
         UniqueConstraint("case_id", name="uq_case_triage_case"),
         CheckConstraint(
-            "posterior_bps IS NULL OR posterior_bps BETWEEN 0 AND 10000",
-            name="posterior_bps_range",
+            "p_malicious_bps IS NULL OR p_malicious_bps BETWEEN 0 AND 10000",
+            name="p_malicious_bps_range",
         ),
         CheckConstraint(
             "confidence_bps IS NULL OR confidence_bps BETWEEN 0 AND 10000",
@@ -4597,14 +4596,21 @@ class CaseTriage(WorkspaceModel):
     agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
     )
-    prior_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    posterior_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    """Probability the case is malicious, in basis points."""
+    """Agent session of the latest run."""
+    answer_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
+    )
+    """Agent session of the run whose final answer the verdict came from."""
+    triage_verdict: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """Verdict of the last accepted final answer; ``case.verdict`` may differ
+    after an analyst override. Null until a run gives a valid answer."""
+    p_malicious_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """The agent's probability that the case is malicious, in basis points."""
     confidence_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    """Probability the engine verdict is right: the posterior, or its complement."""
-    engine_verdict: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    """Verdict the engine last computed; ``case.verdict`` may differ after an override."""
-    engine_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """Probability the triage verdict is right: ``p_malicious_bps``, or its
+    complement for a benign verdict."""
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """The agent's short summary of what it found."""
     auto_closed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
@@ -4620,60 +4626,76 @@ class CaseTriage(WorkspaceModel):
         TIMESTAMP(timezone=True), nullable=True
     )
     """When the first agent run started. Set once."""
-    first_scored_at: Mapped[datetime | None] = mapped_column(
+    first_verdict_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+    """When the first final answer was accepted. Set once."""
 
 
-class HypothesisCard(WorkspaceModel):
-    """A known hypothesis the triage agent can attach to a case hypothesis."""
+class CaseTriageToolCall(WorkspaceModel):
+    """One tool call the triage agent made, stored as it happened.
 
-    __tablename__ = "hypothesis_card"
+    Written by the trusted MCP server around the call itself, for any tool,
+    with no model involvement. ``arguments`` and ``result`` are untrusted
+    data: they are shown to analysts and never put back into a model prompt
+    unescaped.
+    """
+
+    __tablename__ = "case_triage_tool_call"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "slug", name="uq_hypothesis_card_slug"),
-        Index("ix_hypothesis_card_technique", "workspace_id", "mitre_technique"),
-        Index("ix_hypothesis_card_search_tsv", "search_tsv", postgresql_using="gin"),
+        UniqueConstraint(
+            "agent_session_id", "seq", name="uq_case_triage_tool_call_session_seq"
+        ),
+        Index("ix_case_triage_tool_call_case", "workspace_id", "case_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
     )
-    slug: Mapped[str] = mapped_column(String(128), nullable=False)
-    title: Mapped[str] = mapped_column(String(255), nullable=False)
-    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    mitre_tactic: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    log_source: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    false_positives: Mapped[list[str]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
     )
-    level: Mapped[str] = mapped_column(String(32), nullable=False)
-    enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+    agent_session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="CASCADE"), nullable=False
     )
-    source: Mapped[str] = mapped_column(String(32), nullable=False)
-    reference: Mapped[str | None] = mapped_column(Text, nullable=True)
-    """Attribution for cards derived from external rules (for example SigmaHQ)."""
-    search_tsv = Column(
-        TSVECTOR,
-        Computed(
-            "to_tsvector('pg_catalog.simple', "
-            "coalesce(title, '') || ' ' || coalesce(description, ''))",
-            persisted=True,
-        ),
+    """The run the call belongs to."""
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    """Order of the call within its run, from 1, by when it started. The
+    agent cites a call by this number."""
+    tool_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    """Canonical name: a registry action (``tools.x.y``), an internal tool
+    (``internal.x.y``) or a user MCP tool (``mcp__server__tool``)."""
+    arguments: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    arguments_truncated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    result: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    """The capped result: any JSON value, or a string for text."""
+    result_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    result_truncated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    result_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """Rows of a table result, else characters of the result as returned."""
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class CaseHypothesis(WorkspaceModel):
-    """One node of a case's hypothesis graph."""
+    """One hypothesis about a case: the agent's, or one an analyst asked about."""
 
     __tablename__ = "case_hypothesis"
     __table_args__ = (
         Index("ix_case_hypothesis_case", "workspace_id", "case_id", "created_at"),
-        Index("ix_case_hypothesis_created", "workspace_id", "created_at"),
-        Index("ix_case_hypothesis_search_tsv", "search_tsv", postgresql_using="gin"),
-        Index("ix_case_hypothesis_entities", "entities", postgresql_using="gin"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4682,221 +4704,78 @@ class CaseHypothesis(WorkspaceModel):
     case_id: Mapped[uuid.UUID] = mapped_column(
         UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
     )
-    parent_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        # use_alter: the unique index on id is created after the table.
-        ForeignKey(
-            "case_hypothesis.id",
-            ondelete="CASCADE",
-            use_alter=True,
-            name="fk_case_hypothesis_parent_id_case_hypothesis",
-        ),
-        nullable=True,
+    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
     )
-    card_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("hypothesis_card.id", ondelete="SET NULL"), nullable=True
-    )
-    depth: Mapped[int] = mapped_column(
+    """The run whose final answer wrote or last answered it."""
+    position: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    """Order in the final answer."""
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     statement: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    """An analyst's own wording of what would be true; empty for the agent's."""
+    explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    """The agent's one-line reason for the status."""
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     source: Mapped[str] = mapped_column(String(32), nullable=False)
     mitre_tactic: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    entities: Mapped[list[str]] = mapped_column(
-        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
-    )
-    """Lower-cased users, hosts, IPs and hashes, for finding related past cases."""
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )
     """The analyst who wrote it; null for agent hypotheses."""
-    search_tsv = Column(
-        TSVECTOR,
-        Computed(
-            "to_tsvector('pg_catalog.simple', "
-            "coalesce(title, '') || ' ' || coalesce(statement, ''))",
-            persisted=True,
-        ),
-    )
 
-    evidence: Mapped[list[CaseEvidence]] = relationship(
-        "CaseEvidence",
+    tool_calls: Mapped[list[CaseHypothesisToolCall]] = relationship(
+        "CaseHypothesisToolCall",
         back_populates="hypothesis",
         cascade="all, delete-orphan",
         lazy="selectin",
+        order_by="CaseHypothesisToolCall.position",
     )
 
 
-class CaseIntent(WorkspaceModel):
-    """What the triage agent is about to check, stated before the check runs.
+class CaseHypothesisToolCall(WorkspaceModel):
+    """A tool call the agent's final answer cites for or against a hypothesis.
 
-    Saying up front which result would support and which would refute the
-    hypothesis keeps the reading of the result from being fitted afterwards.
+    The display hints are the model's; every one was checked against the
+    stored call before it was saved.
     """
 
-    __tablename__ = "case_intent"
-    __table_args__ = (
-        Index("ix_case_intent_case", "workspace_id", "case_id", "created_at"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    case_id: Mapped[uuid.UUID] = mapped_column(
-        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
-    )
-    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("case_hypothesis.id", ondelete="SET NULL"), nullable=True
-    )
-    """The hypothesis the check tests; null for an exploratory check."""
-    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
-    )
-    question: Mapped[str] = mapped_column(String(200), nullable=False)
-    """What the check asks, in plain language."""
-    supports_if: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    """The result that would support the hypothesis."""
-    refutes_if: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    """The result that would refute the hypothesis."""
-    status: Mapped[str] = mapped_column(String(32), nullable=False)
-    row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    """How many records the check's query returned; null until it completes.
-    Zero means not found in this query, which is not a fact and is not citable."""
-
-
-class CaseFact(WorkspaceModel):
-    """One cited record of a case, stated neutrally. One row per citation.
-
-    A fact says what the record shows, not what it means: direction, strength
-    and MITRE tactic belong to its evidence and their hypotheses.
-    """
-
-    __tablename__ = "case_fact"
-    __table_args__ = (
-        UniqueConstraint("case_id", "citation_key", name="uq_case_fact_citation"),
-        Index("ix_case_fact_case", "workspace_id", "case_id", "created_at"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    case_id: Mapped[uuid.UUID] = mapped_column(
-        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
-    )
-    intent_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("case_intent.id", ondelete="SET NULL"), nullable=True
-    )
-    """The check whose result this fact came from; null for case data."""
-    statement: Mapped[str] = mapped_column(Text, nullable=False)
-    """One neutral line saying what the cited record shows."""
-    citation_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    citation_ref: Mapped[str] = mapped_column(Text, nullable=False)
-    citation_key: Mapped[str] = mapped_column(String(512), nullable=False)
-    """Normalized ``<type>:<ref>``; identifies the fact within its case."""
-    cited: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
-    """False once the cited evidence is gone (for example an unlinked row)."""
-    query_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("case_triage_query.id", ondelete="SET NULL"), nullable=True
-    )
-    """The stored query a ``query_result`` citation points into."""
-    query_row_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    """Index of the cited row in that query's stored ``rows``."""
-
-
-class CaseEvidence(WorkspaceModel):
-    """How one fact bears on one hypothesis.
-
-    Evidence rows are the only input to the Bayesian engine.
-    The MITRE tactic and technique come from the hypothesis.
-    """
-
-    __tablename__ = "case_evidence"
+    __tablename__ = "case_hypothesis_tool_call"
     __table_args__ = (
         UniqueConstraint(
-            "fact_id", "hypothesis_id", name="uq_case_evidence_fact_hypothesis"
+            "hypothesis_id", "tool_call_id", name="uq_case_hypothesis_tool_call"
         ),
-        Index("ix_case_evidence_case", "workspace_id", "case_id"),
-        Index("ix_case_evidence_hypothesis", "hypothesis_id"),
+        Index("ix_case_hypothesis_tool_call_tool_call", "tool_call_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    case_id: Mapped[uuid.UUID] = mapped_column(
-        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
-    )
-    fact_id: Mapped[uuid.UUID] = mapped_column(
-        UUID, ForeignKey("case_fact.id", ondelete="CASCADE"), nullable=False
     )
     hypothesis_id: Mapped[uuid.UUID] = mapped_column(
         UUID, ForeignKey("case_hypothesis.id", ondelete="CASCADE"), nullable=False
     )
+    tool_call_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("case_triage_tool_call.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     stance: Mapped[str] = mapped_column(String(32), nullable=False)
-    level: Mapped[str] = mapped_column(String(32), nullable=False)
-    """How strongly the fact bears on the hypothesis."""
-    reasoning: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    input_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    """Path into the call's stored arguments of its query or input."""
+    input_label: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """Short name for that input, such as ``KQL`` or ``IOC``."""
+    result_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    highlights: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Paths into the call's stored result of the rows or fields that mattered."""
 
-    fact: Mapped[CaseFact] = relationship("CaseFact", lazy="joined", innerjoin=True)
     hypothesis: Mapped[CaseHypothesis] = relationship(
-        "CaseHypothesis", back_populates="evidence"
-    )
-
-
-class CaseTriageQuery(WorkspaceModel):
-    """One telemetry query the triage agent ran, with its capped result.
-
-    ``rows`` is untrusted telemetry: it is shown to analysts as data and is
-    never put back into a model prompt.
-    """
-
-    __tablename__ = "case_triage_query"
-    __table_args__ = (
-        Index("ix_case_triage_query_case", "workspace_id", "case_id", "created_at"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    case_id: Mapped[uuid.UUID] = mapped_column(
-        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=False
-    )
-    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("case_hypothesis.id", ondelete="SET NULL"), nullable=True
-    )
-    """The hypothesis the query tests; null for exploratory queries."""
-    intent_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("case_intent.id", ondelete="SET NULL"), nullable=True
-    )
-    """The intent stated before the query ran."""
-    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("agent_session.id", ondelete="SET NULL"), nullable=True
-    )
-    title: Mapped[str] = mapped_column(String(200), nullable=False)
-    sql: Mapped[str] = mapped_column(Text, nullable=False)
-    columns: Mapped[list[str]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
-    )
-    rows: Mapped[list[list[Any]]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
-    )
-    """Capped result rows, each a list of cells in ``columns`` order."""
-    row_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=text("0")
-    )
-    """Rows the query returned, which can exceed the stored ``rows``."""
-    truncated: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
-    )
-    """Whether rows, columns or cell values were cut to fit the caps."""
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    duration_ms: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default=text("0")
+        "CaseHypothesis", back_populates="tool_calls"
     )
 
 

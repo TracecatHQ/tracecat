@@ -2,12 +2,14 @@
 
 A pass is one run of the workspace's triage agent on the case, in its own
 agent session. ``case_triage`` tracks it: pending -> running -> completed or
-failed. Each pass ends by rescoring the case from whatever was recorded.
+failed. A pass completes only when its final answer passes validation; the
+verdict and hypotheses of the case come from that answer.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -25,17 +27,29 @@ from tracecat.cases.agent_sessions.service import (
 )
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.contexts import ctx_agent_session_id
-from tracecat.db.models import CaseTriage
+from tracecat.db.models import (
+    CaseHypothesisToolCall,
+    CaseTriage,
+    CaseTriageToolCall,
+)
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.service import BaseWorkspaceService
 from tracecat.triage.agent.context import load_case_context
-from tracecat.triage.agent.prompt import build_triage_prompt
+from tracecat.triage.agent.prompt import (
+    build_correction_prompt,
+    build_triage_prompt,
+)
 from tracecat.triage.agent.tools import DUCKDB_ACTION, TRIAGE_TOOL_NAMES
-from tracecat.triage.enums import TriageStatus, TriageTrigger
+from tracecat.triage.answer import (
+    AnswerError,
+    StoredToolCall,
+    ValidatedAnswer,
+    validate_answer,
+)
+from tracecat.triage.enums import ToolCallStatus, TriageStatus, TriageTrigger
 from tracecat.triage.hooks import get_settings_row
-from tracecat.triage.mitre import get_mitre_catalog
-from tracecat.triage.schemas import CaseTriageRead
 from tracecat.triage.service import CaseTriageService
+from tracecat.triage.tool_calls import is_citable
 
 TRIAGE_SESSION_CONTEXT = {"session_origin": "case_triage"}
 MAX_STORED_ERROR_LENGTH = 2_000
@@ -58,11 +72,23 @@ DENIED_ACTIONS: frozenset[str] = frozenset(
 )
 """Actions stripped from the run: they can close the case, change its verdict,
 status or severity, or trigger automatic sub-case closure. The run writes the
-description and custom fields through its own ``update_case`` tool instead."""
+description and custom fields through its own ``update_case`` tool instead,
+and its verdict only through its final answer."""
 
 
 class TriageRunError(TracecatValidationError):
     """The triage run cannot start, and retrying will not help."""
+
+
+@dataclass(frozen=True, slots=True)
+class PassOutcome:
+    """How finishing a pass went."""
+
+    status: str
+    """The triage status after the call."""
+    error: str | None = None
+    problems: Sequence[str] = ()
+    """Why the final answer was rejected, when the pass may still correct it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,15 +218,105 @@ class TriageRunService(BaseWorkspaceService):
                 agent_session_id=session_id,
                 operation=CaseAgentSessionInteractionOperation.UPDATE,
             )
+            await self._drop_stale_tool_calls(case_id, session_id)
             await self.session.commit()
 
         triage_service = CaseTriageService(self.session, self.role)
         context = await load_case_context(triage_service.cases, case_id)
+        analyst_hypotheses = await triage_service.list_analyst_hypotheses(
+            case_id, before=triage.started_at
+        )
         return TriagePass(
             session_id=session_id,
             preset_id=preset_id,
             preset_version_id=preset_version_id,
-            prompt=build_triage_prompt(context, trigger),
+            prompt=build_triage_prompt(context, trigger, analyst_hypotheses),
+        )
+
+    async def _drop_stale_tool_calls(
+        self, case_id: uuid.UUID, session_id: uuid.UUID
+    ) -> None:
+        """Delete tool calls of earlier runs that no hypothesis cites.
+
+        Calls a hypothesis cites stay until a later run's answer replaces
+        that hypothesis, so a failed run never strips the evidence shown.
+        """
+        cited = sa.select(CaseHypothesisToolCall.tool_call_id).where(
+            CaseHypothesisToolCall.workspace_id == self.workspace_id
+        )
+        await self.session.execute(
+            sa.delete(CaseTriageToolCall).where(
+                CaseTriageToolCall.workspace_id == self.workspace_id,
+                CaseTriageToolCall.case_id == case_id,
+                CaseTriageToolCall.agent_session_id != session_id,
+                CaseTriageToolCall.id.not_in(cited),
+            )
+        )
+
+    async def correction_prompt(
+        self, case_id: uuid.UUID, session_id: uuid.UUID, problems: Sequence[str]
+    ) -> TriagePass | None:
+        """The follow-up turn that asks the run to correct a rejected answer.
+
+        Returns:
+            None when the pass no longer owns the case's triage.
+        """
+        triage = await self._locked_triage(case_id)
+        await self.session.commit()
+        if (
+            triage is None
+            or triage.agent_session_id != session_id
+            or triage.status != TriageStatus.RUNNING.value
+        ):
+            return None
+        agent_session = await AgentSessionService(self.session, self.role).get_session(
+            session_id
+        )
+        if (
+            agent_session is None
+            or agent_session.agent_preset_id is None
+            or agent_session.agent_preset_version_id is None
+        ):
+            raise TracecatNotFoundError("Triage agent session not found")
+        calls = await CaseTriageService(self.session, self.role).list_run_tool_calls(
+            case_id, session_id
+        )
+        return TriagePass(
+            session_id=session_id,
+            preset_id=agent_session.agent_preset_id,
+            preset_version_id=agent_session.agent_preset_version_id,
+            prompt=build_correction_prompt(problems, calls),
+        )
+
+    async def _validated_answer(
+        self, triage: CaseTriage, session_id: uuid.UUID, output: object
+    ) -> ValidatedAnswer:
+        """Check the turn's output against the run's recorded tool calls.
+
+        Raises:
+            AnswerError: The output is not a valid final answer.
+        """
+        service = CaseTriageService(self.session, self.role)
+        calls = await service.list_run_tool_calls(triage.case_id, session_id)
+        analyst_hypotheses = await service.list_analyst_hypotheses(
+            triage.case_id, before=triage.started_at
+        )
+        return validate_answer(
+            output,
+            tool_calls={
+                call.seq: StoredToolCall(
+                    id=call.id,
+                    seq=call.seq,
+                    arguments=call.arguments,
+                    result=call.result,
+                    citable=is_citable(call.tool_name),
+                )
+                for call in calls
+            },
+            analyst_hypotheses={
+                number: hypothesis.id
+                for number, hypothesis in enumerate(analyst_hypotheses, start=1)
+            },
         )
 
     async def finish_pass(
@@ -209,54 +325,82 @@ class TriageRunService(BaseWorkspaceService):
         session_id: uuid.UUID,
         *,
         error: str | None,
+        output: object = None,
+        correctable: bool = False,
         prepared: bool = True,
-    ) -> CaseTriage | None:
-        """Rescore the case and mark the pass completed or failed.
+    ) -> PassOutcome | None:
+        """Validate the run's final answer, store it and mark the pass finished.
 
-        A completed pass is rescored from what was recorded, credited to the
-        agent session. A failed pass is not rescored: the case keeps the last
-        score the engine wrote, or none when it was never scored, so a run
-        that broke before gathering evidence does not read as a verdict. A
-        triage that was queued again while the pass ran stays pending for the
-        next pass.
+        A pass completes only with a valid final answer: the verdict,
+        confidence and hypotheses all come from it, credited to the agent
+        session. Anything else fails the pass and writes no verdict, so the
+        case keeps the verdict of its last valid answer, or none. A triage
+        that was queued again while the pass ran stays pending for the next
+        pass.
 
         Args:
             case_id: The case.
             session_id: The pass's agent session.
-            error: Why the pass failed; None when it completed.
+            error: Why the pass failed; None when its turn returned.
+            output: The turn's output, when it returned.
+            correctable: Whether an invalid answer may be sent back once.
+                When it is, the pass stays running and the outcome carries
+                the problems instead of failing.
             prepared: False when the pass failed before it claimed the triage
                 row, so there is no session of its own to credit.
+
+        Returns:
+            None when the case's triage row is gone.
         """
         triage = await self._locked_triage(case_id)
         if triage is None:
             return None
         owns_row = triage.agent_session_id == session_id
-        actor_session_id = triage.agent_session_id
         await self.session.commit()
 
-        if error is None and actor_session_id is not None:
-            # Without a session the rescore would be credited to the person who
-            # triggered the run and read as an analyst override.
-            token = ctx_agent_session_id.set(actor_session_id)
+        if error is None and owns_row:
             try:
-                scored = await CaseTriageService(self.session, self.role).recompute(
-                    case_id
-                )
-                await self._tag_counted_tactics(case_id, scored)
-            except Exception as e:
-                await self.session.rollback()
-                self.logger.warning(
-                    "Failed to rescore case after triage pass",
-                    case_id=str(case_id),
-                    error_type=type(e).__name__,
-                )
-                error = error or f"Scoring failed: {type(e).__name__}"
-            finally:
-                ctx_agent_session_id.reset(token)
+                answer = await self._validated_answer(triage, session_id, output)
+            except AnswerError as e:
+                if correctable:
+                    return PassOutcome(status=triage.status, problems=e.problems)
+                error = f"Final answer rejected: {e}"
+            else:
+                # Without a session the verdict would be credited to the person
+                # who triggered the run and read as an analyst override.
+                token = ctx_agent_session_id.set(session_id)
+                try:
+                    await CaseTriageService(self.session, self.role).apply_answer(
+                        case_id, session_id, answer
+                    )
+                except Exception as e:
+                    await self.session.rollback()
+                    self.logger.warning(
+                        "Failed to store the triage answer",
+                        case_id=str(case_id),
+                        error_type=type(e).__name__,
+                    )
+                    error = f"Storing the final answer failed: {type(e).__name__}"
+                finally:
+                    ctx_agent_session_id.reset(token)
 
         triage = await self._locked_triage(case_id)
         if triage is None:
             return None
+        if owns_row:
+            # A call still running when the turn ended never returned.
+            await self.session.execute(
+                sa.update(CaseTriageToolCall)
+                .where(
+                    CaseTriageToolCall.workspace_id == self.workspace_id,
+                    CaseTriageToolCall.agent_session_id == session_id,
+                    CaseTriageToolCall.status == ToolCallStatus.RUNNING.value,
+                )
+                .values(
+                    status=ToolCallStatus.FAILED.value,
+                    error="The run ended before this call returned",
+                )
+            )
         running = triage.status == TriageStatus.RUNNING.value
         unclaimed = not prepared and triage.status == TriageStatus.PENDING.value
         if (running and owns_row) or unclaimed:
@@ -267,23 +411,4 @@ class TriageRunService(BaseWorkspaceService):
             triage.completed_at = datetime.now(UTC)
         await self.session.commit()
         await self.session.refresh(triage)
-        return triage
-
-    async def _tag_counted_tactics(
-        self, case_id: uuid.UUID, scored: CaseTriageRead
-    ) -> None:
-        """Tag the case with the MITRE tactic of every hypothesis a counted fact supports."""
-        tactics = {
-            hypothesis.mitre_tactic
-            for hypothesis in scored.hypotheses
-            if hypothesis.mitre_tactic is not None
-            and any(evidence_row.counted for evidence_row in hypothesis.evidence)
-        }
-        if not tactics:
-            return
-        names = {key: info.name for key, info in get_mitre_catalog().tactics.items()}
-        tags = CaseTriageService(self.session, self.role).cases.tags
-        for tactic in sorted(tactics):
-            await tags.add_case_tag(
-                case_id, names.get(tactic, tactic.value), create_if_missing=True
-            )
+        return PassOutcome(status=triage.status, error=triage.error)

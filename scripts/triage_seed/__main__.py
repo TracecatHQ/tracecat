@@ -52,6 +52,7 @@ def main() -> int:
     created = 0
     with TracecatClient(settings) as client:
         client.login()
+        client.disable_past_case_search()
         existing = client.seeded_cases()
         for scenario in scenarios:
             if scenario.key in existing:

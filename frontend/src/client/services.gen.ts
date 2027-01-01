@@ -640,8 +640,12 @@ import type {
   CaseTriageGetCaseTriageResponse,
   CaseTriageGetCaseTriageSettingsData,
   CaseTriageGetCaseTriageSettingsResponse,
+  CaseTriageGetCaseTriageToolCallData,
+  CaseTriageGetCaseTriageToolCallResponse,
   CaseTriageListCaseTriageEvalsData,
   CaseTriageListCaseTriageEvalsResponse,
+  CaseTriageListMitreAttackData,
+  CaseTriageListMitreAttackResponse,
   CaseTriageUpdateCaseTriageSettingsData,
   CaseTriageUpdateCaseTriageSettingsResponse,
   CaseViewsCreateCaseViewData,
@@ -753,18 +757,6 @@ import type {
   GraphGetGraphResponse,
   GraphPreviewAutoLayoutData,
   GraphPreviewAutoLayoutResponse,
-  HypothesisCardsCreateHypothesisCardData,
-  HypothesisCardsCreateHypothesisCardResponse,
-  HypothesisCardsDeleteHypothesisCardData,
-  HypothesisCardsDeleteHypothesisCardResponse,
-  HypothesisCardsGetHypothesisCardData,
-  HypothesisCardsGetHypothesisCardResponse,
-  HypothesisCardsListHypothesisCardsData,
-  HypothesisCardsListHypothesisCardsResponse,
-  HypothesisCardsListMitreAttackData,
-  HypothesisCardsListMitreAttackResponse,
-  HypothesisCardsUpdateHypothesisCardData,
-  HypothesisCardsUpdateHypothesisCardResponse,
   InfoGetAppVersionResponse,
   IntegrationsConnectProviderData,
   IntegrationsConnectProviderResponse,
@@ -9004,7 +8996,7 @@ export const caseTriageGetCaseTriageFunnel = (
 
 /**
  * Get Case Triage Eval Metrics
- * Score the engine's verdicts against the analysts' final verdicts.
+ * Compare triage's verdicts with the analysts' final verdicts.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.start Only cases created at or after this time.
@@ -9033,7 +9025,7 @@ export const caseTriageGetCaseTriageEvalMetrics = (
 
 /**
  * List Case Triage Evals
- * List scored cases, newest first, with the engine and final verdicts.
+ * List triaged cases, newest first, with the triage and final verdicts.
  *
  * Values of one filter are alternatives; different filters must all match.
  * @param data The data for the request.
@@ -9043,7 +9035,7 @@ export const caseTriageGetCaseTriageEvalMetrics = (
  * @param data.start Only cases created at or after this time.
  * @param data.end Only cases created before this time.
  * @param data.search Match the case title or short ID.
- * @param data.engineVerdict
+ * @param data.triageVerdict
  * @param data.finalVerdict
  * @param data.outcome
  * @param data.severity
@@ -9067,7 +9059,7 @@ export const caseTriageListCaseTriageEvals = (
       start: data.start,
       end: data.end,
       search: data.search,
-      engine_verdict: data.engineVerdict,
+      triage_verdict: data.triageVerdict,
       final_verdict: data.finalVerdict,
       outcome: data.outcome,
       severity: data.severity,
@@ -9106,8 +9098,64 @@ export const caseTriageGetCaseTriage = (
 }
 
 /**
+ * Get Case Triage Tool Call
+ * Get one tool call of a case's triage with its stored arguments and result.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.toolCallId
+ * @param data.workspaceId
+ * @returns ToolCallDetailRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageToolCall = (
+  data: CaseTriageGetCaseTriageToolCallData
+): CancelablePromise<CaseTriageGetCaseTriageToolCallResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/triage/tool-calls/{tool_call_id}",
+    path: {
+      case_id: data.caseId,
+      tool_call_id: data.toolCallId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Mitre Attack
+ * List the bundled MITRE ATT&CK tactics and parent techniques.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.tactic
+ * @param data.search Match the technique ID or name.
+ * @returns MitreCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageListMitreAttack = (
+  data: CaseTriageListMitreAttackData
+): CancelablePromise<CaseTriageListMitreAttackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/mitre",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      tactic: data.tactic,
+      search: data.search,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Create Case Hypothesis
- * Add an analyst's hypothesis to a case and queue a new triage run.
+ * Add an analyst's hypothesis to a case and queue a triage run that answers it.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId
@@ -11973,183 +12021,6 @@ export const graphPreviewAutoLayout = (
     path: {
       workspace_id: data.workspaceId,
       workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Hypothesis Cards
- * List the workspace's known-hypothesis cards.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.search Words to find in the title or description.
- * @param data.mitreTactic
- * @param data.mitreTechnique Parent technique ID.
- * @param data.level
- * @param data.enabled
- * @param data.source
- * @returns HypothesisCardPage Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsListHypothesisCards = (
-  data: HypothesisCardsListHypothesisCardsData
-): CancelablePromise<HypothesisCardsListHypothesisCardsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/hypothesis-cards",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      search: data.search,
-      mitre_tactic: data.mitreTactic,
-      mitre_technique: data.mitreTechnique,
-      level: data.level,
-      enabled: data.enabled,
-      source: data.source,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Hypothesis Card
- * Create a custom known-hypothesis card.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns HypothesisCardRead Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsCreateHypothesisCard = (
-  data: HypothesisCardsCreateHypothesisCardData
-): CancelablePromise<HypothesisCardsCreateHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/hypothesis-cards",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Mitre Attack
- * List the MITRE ATT&CK Enterprise tactics and parent techniques.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.tactic
- * @param data.search Part of a technique ID or name.
- * @returns MitreCatalogRead Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsListMitreAttack = (
-  data: HypothesisCardsListMitreAttackData
-): CancelablePromise<HypothesisCardsListMitreAttackResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/hypothesis-cards/mitre",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      tactic: data.tactic,
-      search: data.search,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Hypothesis Card
- * Get a known-hypothesis card.
- * @param data The data for the request.
- * @param data.cardId
- * @param data.workspaceId
- * @returns HypothesisCardRead Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsGetHypothesisCard = (
-  data: HypothesisCardsGetHypothesisCardData
-): CancelablePromise<HypothesisCardsGetHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
-    path: {
-      card_id: data.cardId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Hypothesis Card
- * Update a known-hypothesis card.
- *
- * A built-in card can only be enabled or disabled; any other change fails
- * with 409.
- * @param data The data for the request.
- * @param data.cardId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns HypothesisCardRead Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsUpdateHypothesisCard = (
-  data: HypothesisCardsUpdateHypothesisCardData
-): CancelablePromise<HypothesisCardsUpdateHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
-    path: {
-      card_id: data.cardId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Hypothesis Card
- * Delete a custom known-hypothesis card. Built-in cards fail with 409.
- * @param data The data for the request.
- * @param data.cardId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsDeleteHypothesisCard = (
-  data: HypothesisCardsDeleteHypothesisCardData
-): CancelablePromise<HypothesisCardsDeleteHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
-    path: {
-      card_id: data.cardId,
-      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",

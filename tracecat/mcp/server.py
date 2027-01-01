@@ -442,18 +442,17 @@ from tracecat.tags.service import TagsService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.service import OrgLimitsService
-from tracecat.triage.cards.service import HypothesisCardService
-from tracecat.triage.enums import (
-    EvidenceLevel,
-    HypothesisCardSource,
-    HypothesisKind,
-    MitreTactic,
-)
+from tracecat.triage.enums import HypothesisKind, MitreTactic
+from tracecat.triage.metrics import TriageMetricsService
 from tracecat.triage.schemas import (
-    HypothesisCardCreate,
-    HypothesisCardRead,
-    HypothesisCardUpdate,
+    CaseTriageRead,
+    CaseTriageSettingsRead,
+    CaseTriageSettingsUpdate,
+    HypothesisCreate,
+    ToolCallDetailRead,
+    TriageEvalMetricsRead,
 )
+from tracecat.triage.service import CaseTriageService, CaseTriageSettingsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
 from tracecat.triggers.enums import (
     EventSourceKind,
@@ -9756,6 +9755,11 @@ class MCPCaseRef(BaseModel):
     summary: str
 
 
+class MCPCaseHypothesisCreated(BaseModel):
+    id: uuid.UUID
+    triage_queued: bool
+
+
 class MCPCaseField(BaseModel):
     name: str
     type: str
@@ -10118,6 +10122,167 @@ async def get_case(
             )
     except Exception as e:
         raise _case_tool_error(e, "get case") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_case_triage(
+    workspace_id: uuid.UUID,
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+) -> CaseTriageRead | None:
+    """Get a case's triage: status, verdict, probability, summary, hypotheses
+    and the tool calls of the run behind them. Requires `case:read`.
+
+    Null when the case was never queued for triage. Each hypothesis cites the
+    tool calls that support or refute it, with the stored query or input and
+    the highlighted result values. `tool_calls` lists every call of the run
+    in order; get_case_triage_tool_call returns one call's raw arguments and
+    result.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with CaseTriageService.with_session(role=role) as svc:
+            return await svc.get_triage(case_id)
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_case_triage_tool_call(
+    workspace_id: uuid.UUID,
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+    tool_call_id: Annotated[
+        uuid.UUID, Field(description="Tool call `id` from get_case_triage.")
+    ],
+) -> ToolCallDetailRead:
+    """Get one tool call of a case's triage with its stored arguments and
+    result, both capped. Requires `case:read`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with CaseTriageService.with_session(role=role) as svc:
+            return await svc.get_tool_call(case_id, tool_call_id)
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage tool call") from e
+
+
+@mcp.tool(annotations=_ADDITIVE)
+async def add_case_hypothesis(
+    workspace_id: uuid.UUID,
+    case_id: Annotated[
+        uuid.UUID,
+        Field(description="Case UUID (`id` from search_cases), not the short ID."),
+    ],
+    title: Annotated[str, Field(min_length=1, max_length=255)],
+    kind: Annotated[HypothesisKind, Field(description="`malicious` or `benign`.")],
+    statement: Annotated[
+        str, Field(max_length=5000, description="The hypothesis in your own words.")
+    ] = "",
+    mitre_tactic: MitreTactic | None = None,
+    mitre_technique: Annotated[
+        str | None, Field(description="Parent technique ID such as `T1059`.")
+    ] = None,
+) -> MCPCaseHypothesisCreated:
+    """Add an analyst hypothesis to a case and queue a triage run that must
+    answer it. Requires `case:update`.
+
+    The next run gets the hypothesis as context and its final answer marks it
+    supported, refuted or inconclusive with the tool calls behind that; read
+    it back with get_case_triage. `triage_queued` is false when the workspace
+    has no triage agent.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
+        params = HypothesisCreate.model_validate(
+            {
+                "title": title,
+                "statement": statement,
+                "kind": kind,
+                "mitre_tactic": mitre_tactic,
+                "mitre_technique": mitre_technique,
+            }
+        )
+        async with CaseTriageService.with_session(role=role) as svc:
+            created = await svc.create_hypothesis(
+                case_id, params, created_by=role.user_id
+            )
+        return MCPCaseHypothesisCreated(
+            id=created.id, triage_queued=created.triage_queued
+        )
+    except Exception as e:
+        raise _case_tool_error(e, "add case hypothesis") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_case_triage_settings(
+    workspace_id: uuid.UUID,
+) -> CaseTriageSettingsRead:
+    """Get the workspace's case triage settings: the triage agent preset,
+    whether a case needs a payload, whether a payload change re-runs triage,
+    and the auto-close rules. Requires `workspace:read`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:read")
+        async with CaseTriageSettingsService.with_session(role=role) as svc:
+            return await svc.get_settings()
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage settings") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def update_case_triage_settings(
+    workspace_id: uuid.UUID,
+    settings: Annotated[
+        CaseTriageSettingsUpdate,
+        Field(description="The settings to change; omitted fields keep their value."),
+    ],
+) -> CaseTriageSettingsRead:
+    """Update the workspace's case triage settings. Requires
+    `workspace:update`.
+
+    Auto-close rules close a case when the triage verdict and probability
+    match; `auto_close_rules` replaces the whole list.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workspace:update")
+        async with CaseTriageSettingsService.with_session(role=role) as svc:
+            return await svc.update_settings(settings)
+    except Exception as e:
+        raise _case_tool_error(e, "update case triage settings") from e
+
+
+@mcp.tool(annotations=_READ_ONLY)
+async def get_case_triage_eval_metrics(
+    workspace_id: uuid.UUID,
+    start: Annotated[
+        datetime | None,
+        Field(description="Only cases created at or after this time."),
+    ] = None,
+    end: Annotated[
+        datetime | None, Field(description="Only cases created before this time.")
+    ] = None,
+) -> TriageEvalMetricsRead:
+    """Compare triage verdicts with the analysts' final verdicts: accuracy,
+    precision, recall, escalation, override and auto-close rates, Brier score
+    and median time to verdict. Requires `case:read`.
+
+    Ratios are basis points and null when undefined.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with TriageMetricsService.with_session(role=role) as svc:
+            return await svc.get_eval_metrics(start=start, end=end)
+    except Exception as e:
+        raise _case_tool_error(e, "get case triage eval metrics") from e
 
 
 def _case_dropdown_inputs(
@@ -11288,252 +11453,6 @@ def _case_config_page_params(limit: int, cursor: str | None) -> PageParams:
         ),
         cursor=cursor,
     )
-
-
-# ---------------------------------------------------------------------------
-# Hypothesis cards
-# ---------------------------------------------------------------------------
-
-
-class _HypothesisCard(BaseModel):
-    id: uuid.UUID
-    slug: str
-    title: str
-    description: str
-    kind: HypothesisKind
-    mitre_tactic: MitreTactic | None
-    mitre_technique: str | None
-    log_source: str | None
-    false_positives: list[str]
-    level: EvidenceLevel
-    enabled: bool
-    source: HypothesisCardSource
-    reference: str | None
-    created_at: datetime
-    updated_at: datetime
-
-
-_HYPOTHESIS_CARD_ID_DESCRIPTION = "Slug or ID from `list_hypothesis_cards`."
-_HYPOTHESIS_CARD_TECHNIQUE_DESCRIPTION = (
-    "MITRE ATT&CK parent technique ID such as `T1059`. Sub-techniques are not "
-    "accepted. With `mitre_tactic`, the technique must belong to that tactic."
-)
-
-
-def _hypothesis_card_identifier(card_id: str) -> uuid.UUID | str:
-    try:
-        return uuid.UUID(card_id)
-    except ValueError:
-        return card_id
-
-
-def _hypothesis_card_tool_error(e: Exception, action: str) -> ToolError:
-    match e:
-        case ScopeDeniedError():
-            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
-        case (
-            TracecatNotFoundError()
-            | TracecatValidationError()
-            | TracecatConflictError()
-            | PaginationError()
-            | ValidationError()
-            | ValueError()
-        ):
-            return ToolError(str(e))
-        case _:
-            logger.error(f"Failed to {action}", error_type=type(e).__name__)
-            return ToolError(f"Failed to {action}: {e}")
-
-
-@mcp.tool(annotations=_READ_ONLY)
-async def list_hypothesis_cards(
-    workspace_id: uuid.UUID,
-    search: Annotated[
-        str | None,
-        Field(description="Words that must all appear in the title or description."),
-    ] = None,
-    mitre_tactic: MitreTactic | None = None,
-    mitre_technique: Annotated[
-        str | None,
-        Field(description="MITRE ATT&CK parent technique ID such as `T1059`."),
-    ] = None,
-    level: EvidenceLevel | None = None,
-    enabled: bool | None = None,
-    source: Annotated[
-        HypothesisCardSource | None,
-        Field(
-            description="`builtin` for the cards Tracecat ships, `custom` for the rest."
-        ),
-    ] = None,
-    limit: int = config.TRACECAT__LIMIT_DEFAULT,
-    cursor: str | None = None,
-) -> MCPPaginatedResponse[_HypothesisCard]:
-    """List known-hypothesis cards, ordered by slug.
-
-    A card is a reusable hypothesis for case triage: what may have happened
-    (`kind` is `malicious` or `benign`), its MITRE ATT&CK tactic and parent
-    technique, the log source, known false positives and an evidence `level`.
-    Requires `case:read`.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "case:read")
-        async with HypothesisCardService.with_session(role=role) as svc:
-            page = await svc.list_cards(
-                page=_case_config_page_params(limit, cursor),
-                search=search,
-                mitre_tactic=mitre_tactic,
-                mitre_technique=mitre_technique.strip().upper()
-                if mitre_technique
-                else None,
-                level=level,
-                enabled=enabled,
-                source=source,
-            )
-            return _case_config_page(_HypothesisCard, page)
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _hypothesis_card_tool_error(e, "list hypothesis cards") from e
-
-
-@mcp.tool(annotations=_READ_ONLY)
-async def get_hypothesis_card(
-    workspace_id: uuid.UUID,
-    card_id: Annotated[str, Field(description=_HYPOTHESIS_CARD_ID_DESCRIPTION)],
-) -> _HypothesisCard:
-    """Get one known-hypothesis card by slug or ID. Requires `case:read`."""
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "case:read")
-        async with HypothesisCardService.with_session(role=role) as svc:
-            card = await svc.get_card(_hypothesis_card_identifier(card_id))
-            return _case_config_payload(
-                _HypothesisCard, HypothesisCardRead.model_validate(card)
-            )
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _hypothesis_card_tool_error(e, "get hypothesis card") from e
-
-
-@mcp.tool(annotations=_ADDITIVE)
-async def create_hypothesis_card(
-    workspace_id: uuid.UUID,
-    slug: Annotated[
-        str,
-        Field(
-            description="Unique name: lowercase letters, digits, `_` and `-`. "
-            "The `tc_` prefix is reserved for built-in cards."
-        ),
-    ],
-    title: str,
-    description: str = "",
-    kind: HypothesisKind = HypothesisKind.MALICIOUS,
-    mitre_tactic: MitreTactic | None = None,
-    mitre_technique: Annotated[
-        str | None, Field(description=_HYPOTHESIS_CARD_TECHNIQUE_DESCRIPTION)
-    ] = None,
-    log_source: str | None = None,
-    false_positives: list[str] | None = None,
-    level: EvidenceLevel = EvidenceLevel.MEDIUM,
-    enabled: bool = True,
-    reference: Annotated[
-        str | None, Field(description="Link to the rule or document it comes from.")
-    ] = None,
-) -> _HypothesisCard:
-    """Create a custom known-hypothesis card. Requires `case:create`."""
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "case:create")
-        params = HypothesisCardCreate(
-            slug=slug,
-            title=title,
-            description=description,
-            kind=kind,
-            mitre_tactic=mitre_tactic,
-            mitre_technique=mitre_technique,
-            log_source=log_source,
-            false_positives=false_positives or [],
-            level=level,
-            enabled=enabled,
-            reference=reference,
-        )
-        async with HypothesisCardService.with_session(role=role) as svc:
-            card = await svc.create_card(params)
-            return _case_config_payload(
-                _HypothesisCard, HypothesisCardRead.model_validate(card)
-            )
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _hypothesis_card_tool_error(e, "create hypothesis card") from e
-
-
-@mcp.tool(annotations=_IDEMPOTENT)
-async def update_hypothesis_card(
-    workspace_id: uuid.UUID,
-    card_id: Annotated[str, Field(description=_HYPOTHESIS_CARD_ID_DESCRIPTION)],
-    title: str | None = None,
-    description: str | None = None,
-    kind: HypothesisKind | None = None,
-    mitre_tactic: MitreTactic | None = None,
-    mitre_technique: Annotated[
-        str | None, Field(description=_HYPOTHESIS_CARD_TECHNIQUE_DESCRIPTION)
-    ] = None,
-    log_source: str | None = None,
-    false_positives: list[str] | None = None,
-    level: EvidenceLevel | None = None,
-    enabled: bool | None = None,
-    reference: str | None = None,
-    clear: Annotated[
-        list[Literal["mitre_tactic", "mitre_technique", "log_source", "reference"]]
-        | None,
-        Field(description="Fields to empty."),
-    ] = None,
-) -> _HypothesisCard:
-    """Update a known-hypothesis card. Omitted fields keep their value.
-
-    A built-in card (`source` is `builtin`) can only be enabled or disabled,
-    or have its `level` set to or from `decisive` (leaving `decisive`
-    restores the shipped level); any other change is refused. `decisive` is
-    the one level evidence can only take from its hypothesis's card.
-    Requires `case:update`.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        check_scopes(role, "case:update")
-        values: dict[str, Any] = {
-            "title": title,
-            "description": description,
-            "kind": kind,
-            "mitre_tactic": mitre_tactic,
-            "mitre_technique": mitre_technique,
-            "log_source": log_source,
-            "false_positives": false_positives,
-            "level": level,
-            "enabled": enabled,
-            "reference": reference,
-        }
-        fields = {name: value for name, value in values.items() if value is not None}
-        for name in clear or []:
-            if name in fields:
-                raise ToolError(f"`{name}` is both set and in `clear`")
-            fields[name] = None
-        params = HypothesisCardUpdate(**fields)
-        async with HypothesisCardService.with_session(role=role) as svc:
-            card = await svc.update_card(_hypothesis_card_identifier(card_id), params)
-            return _case_config_payload(
-                _HypothesisCard, HypothesisCardRead.model_validate(card)
-            )
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _hypothesis_card_tool_error(e, "update hypothesis card") from e
 
 
 # ---------------------------------------------------------------------------

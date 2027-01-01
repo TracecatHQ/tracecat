@@ -1,12 +1,7 @@
 "use client"
 
 import { type FormEvent, useId, useState } from "react"
-import type {
-  HypothesisCardRead,
-  HypothesisKind,
-  HypothesisRead,
-  MitreTactic,
-} from "@/client"
+import type { HypothesisKind, MitreTactic } from "@/client"
 import { MitreFields } from "@/components/cases/mitre-fields"
 import { Button } from "@/components/ui/button"
 import {
@@ -32,18 +27,12 @@ import { toast } from "@/components/ui/use-toast"
 import { useCreateCaseHypothesis } from "@/hooks/use-case-triage"
 import { HYPOTHESIS_KIND_LABELS, isKeyOf } from "@/lib/triage"
 
-const NONE = "__NONE__"
-
 /** Props for {@link AddHypothesisDialog}. */
 export interface AddHypothesisDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   caseId: string
   workspaceId: string
-  /** The case's hypotheses, offered as parents. */
-  hypotheses: readonly HypothesisRead[]
-  /** Known hypotheses the new one can link to. */
-  cards: readonly HypothesisCardRead[]
 }
 
 /**
@@ -72,8 +61,6 @@ export function AddHypothesisDialog({
 function AddHypothesisForm({
   caseId,
   workspaceId,
-  hypotheses,
-  cards,
   onDone,
 }: Omit<AddHypothesisDialogProps, "open" | "onOpenChange"> & {
   onDone: () => void
@@ -86,23 +73,9 @@ function AddHypothesisForm({
   const [title, setTitle] = useState("")
   const [statement, setStatement] = useState("")
   const [kind, setKind] = useState<HypothesisKind>("malicious")
-  const [parentId, setParentId] = useState<string | null>(null)
-  const [cardId, setCardId] = useState<string | null>(null)
   const [tactic, setTactic] = useState<MitreTactic | null>(null)
   const [technique, setTechnique] = useState<string | null>(null)
   const [error, setError] = useState<string>()
-
-  function handleCardChange(value: string) {
-    const card = cards.find((item) => item.id === value)
-    setCardId(card?.id ?? null)
-    if (card) {
-      // A known hypothesis carries its own kind and MITRE mapping.
-      setKind(card.kind ?? "malicious")
-      setTactic(card.mitre_tactic ?? null)
-      setTechnique(card.mitre_technique ?? null)
-      setTitle((current) => current || card.title)
-    }
-  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -117,8 +90,6 @@ function AddHypothesisForm({
         title: trimmedTitle,
         statement: statement.trim(),
         kind,
-        parent_id: parentId,
-        card_id: cardId,
         mitre_tactic: tactic,
         mitre_technique: technique,
       })
@@ -143,8 +114,8 @@ function AddHypothesisForm({
       <DialogHeader>
         <DialogTitle>Add hypothesis</DialogTitle>
         <DialogDescription>
-          The triage agent looks for evidence for your hypothesis and scores the
-          case again.
+          The triage agent investigates the case again and answers your
+          hypothesis.
         </DialogDescription>
       </DialogHeader>
       <DialogBody>
@@ -175,61 +146,22 @@ function AddHypothesisForm({
               onChange={(event) => setStatement(event.target.value)}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label className="text-xs">Kind</Label>
-              <Select
-                value={kind}
-                onValueChange={(value) => {
-                  if (isKeyOf(HYPOTHESIS_KIND_LABELS, value)) {
-                    setKind(value)
-                  }
-                }}
-              >
-                <SelectTrigger aria-label="Kind" className="h-8">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="malicious">Malicious</SelectItem>
-                  <SelectItem value="benign">Benign</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label className="text-xs">Parent hypothesis</Label>
-              <Select
-                value={parentId ?? NONE}
-                onValueChange={(value) =>
-                  setParentId(value === NONE ? null : value)
-                }
-              >
-                <SelectTrigger aria-label="Parent hypothesis" className="h-8">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>No parent</SelectItem>
-                  {hypotheses.map((hypothesis) => (
-                    <SelectItem key={hypothesis.id} value={hypothesis.id}>
-                      {hypothesis.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
           <div className="flex flex-col gap-1.5">
-            <Label className="text-xs">Known hypothesis</Label>
-            <Select value={cardId ?? NONE} onValueChange={handleCardChange}>
-              <SelectTrigger aria-label="Known hypothesis" className="h-8">
+            <Label className="text-xs">Kind</Label>
+            <Select
+              value={kind}
+              onValueChange={(value) => {
+                if (isKeyOf(HYPOTHESIS_KIND_LABELS, value)) {
+                  setKind(value)
+                }
+              }}
+            >
+              <SelectTrigger aria-label="Kind" className="h-8">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NONE}>No known hypothesis</SelectItem>
-                {cards.map((card) => (
-                  <SelectItem key={card.id} value={card.id}>
-                    {card.title}
-                  </SelectItem>
-                ))}
+                <SelectItem value="malicious">Malicious</SelectItem>
+                <SelectItem value="benign">Benign</SelectItem>
               </SelectContent>
             </Select>
           </div>

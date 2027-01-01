@@ -209,8 +209,6 @@ class InstallStatusRead(BaseModel):
     skill_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     workflow_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     response_action_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
-    hypothesis_card_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
-    """Built-in hypothesis cards by slug."""
     table_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
 
 

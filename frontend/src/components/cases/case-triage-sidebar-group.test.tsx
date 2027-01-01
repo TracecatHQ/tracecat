@@ -13,10 +13,9 @@ const TRIAGE = {
   status: "completed",
   trigger: "case_created",
   run_count: 2,
-  prior_bps: 1000,
-  posterior_bps: 9480,
+  p_malicious_bps: 9480,
   confidence_bps: 9480,
-  engine_verdict: "true_positive",
+  triage_verdict: "true_positive",
   auto_closed: false,
   error: null,
   time_to_verdict_seconds: 102,
@@ -39,15 +38,16 @@ function renderGroup(caseTriage: unknown, compact = false) {
 }
 
 describe("CaseTriageSidebarGroup", () => {
-  it("shows the status, verdict, confidence, prior, posterior, runs and time", () => {
+  it("shows the status, verdict, confidence, chance malicious, runs and time", () => {
     renderGroup(TRIAGE)
     expect(screen.getByRole("status")).toHaveTextContent("Completed")
     expect(screen.getByText("True positive")).toBeInTheDocument()
     expect(screen.getByText("Confidence").parentElement).toHaveTextContent(
       "94.8%"
     )
-    expect(screen.getByLabelText("Prior")).toHaveTextContent("10%")
-    expect(screen.getByLabelText("Posterior")).toHaveTextContent("94.8%")
+    expect(
+      screen.getByText("Chance it is malicious").parentElement
+    ).toHaveTextContent("94.8%")
     expect(screen.getByText("Runs").parentElement).toHaveTextContent("2")
     expect(screen.getByText("Time to verdict").parentElement).toHaveTextContent(
       "1m 42s"
@@ -67,14 +67,14 @@ describe("CaseTriageSidebarGroup", () => {
     expect(screen.queryByText("True positive")).not.toBeInTheDocument()
     expect(screen.queryByText("Confidence")).not.toBeInTheDocument()
     expect(screen.queryByText("Time to verdict")).not.toBeInTheDocument()
-    expect(screen.queryByLabelText("Posterior")).not.toBeInTheDocument()
+    expect(screen.queryByText("Chance it is malicious")).not.toBeInTheDocument()
   })
 
   it("puts the same values on one line when compact", () => {
     renderGroup(TRIAGE, true)
     expect(screen.getByRole("status")).toHaveTextContent("Completed")
     expect(screen.getByText("94.8% confidence")).toBeInTheDocument()
-    expect(screen.getByLabelText("Prior")).toHaveTextContent("10%")
+    expect(screen.getByText("Chance malicious")).toBeInTheDocument()
     expect(screen.getByText("2 runs")).toBeInTheDocument()
     expect(screen.getByText("1m 42s to verdict")).toBeInTheDocument()
     expect(screen.queryByText("Runs")).not.toBeInTheDocument()

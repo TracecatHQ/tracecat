@@ -35,8 +35,6 @@ from scripts.triage_seed.socbench import (
     stratified_sample,
 )
 from tracecat.cases.enums import CaseVerdict
-from tracecat.triage.constants import BENIGN_THRESHOLD_BPS
-from tracecat.triage.engine import confidence_for, verdict_for
 from tracecat.triage.enums import TriageStatus
 
 BASE_URL = "http://minio:9000/tracecat-triage-seed/socbench"
@@ -453,20 +451,16 @@ def _truth(key: str, label: str) -> GroundTruth:
     )
 
 
-def _result(key: str, posterior_bps: int | None, evidence: bool = True) -> CaseResult:
+def _result(key: str, p_malicious_bps: int | None) -> CaseResult:
     return CaseResult(
         key=key,
         case_id=key,
-        verdict=verdict_for(
-            posterior_bps, malicious_evidence=evidence, benign_evidence=evidence
-        )
-        if posterior_bps is not None
+        verdict=verdict_at(p_malicious_bps, 5_000)
+        if p_malicious_bps is not None
         else None,
         confidence_bps=5_000,
-        posterior_bps=posterior_bps,
+        p_malicious_bps=p_malicious_bps,
         status=TriageStatus.COMPLETED,
-        malicious_evidence=evidence,
-        benign_evidence=evidence,
     )
 
 
@@ -501,11 +495,11 @@ def test_calibration_buckets(
     assert sum(bucket.count for bucket in buckets.values()) == 9
     low = buckets[(0, 100)]
     assert (low.count, low.malicious, low.malicious_fraction_bps) == (2, 0, 0)
-    assert low.mean_posterior_bps == 50
+    assert low.mean_p_malicious_bps == 50
     # Lower edge is inclusive: 100 bps lands in [100, 500), 500 in [500, 1000).
     mid = buckets[(100, 500)]
     assert (mid.count, mid.malicious, mid.malicious_fraction_bps) == (2, 1, 5_000)
-    assert mid.mean_posterior_bps == 200
+    assert mid.mean_p_malicious_bps == 200
     assert buckets[(500, 1_000)].count == 1
     half = buckets[(5_000, 7_500)]
     assert (half.count, half.malicious_fraction_bps) == (2, 5_000)
@@ -513,7 +507,7 @@ def test_calibration_buckets(
     top = buckets[(9_900, 10_000)]
     assert (top.count, top.malicious_fraction_bps) == (2, 10_000)
     empty = buckets[(1_000, 2_500)]
-    assert (empty.count, empty.malicious_fraction_bps, empty.mean_posterior_bps) == (
+    assert (empty.count, empty.malicious_fraction_bps, empty.mean_p_malicious_bps) == (
         0,
         None,
         None,
@@ -529,84 +523,28 @@ def test_calibration_skips_untriaged_and_inconclusive() -> None:
     assert sum(bucket.count for bucket in calibration(truths, results)) == 0
 
 
-@pytest.mark.parametrize("posterior_bps", [0, 100, 500, 501, 4_999, 5_000, 9_000])
-@pytest.mark.parametrize("malicious_evidence", [True, False])
-@pytest.mark.parametrize("benign_evidence", [True, False])
-@pytest.mark.parametrize("benign_covered", [True, False])
-def test_verdict_at_matches_the_engine(
-    posterior_bps: int,
-    malicious_evidence: bool,
-    benign_evidence: bool,
-    benign_covered: bool,
-) -> None:
-    evidence = {
-        "malicious_evidence": malicious_evidence,
-        "benign_evidence": benign_evidence,
-        "benign_covered": benign_covered,
-    }
-    assert verdict_at(posterior_bps, BENIGN_THRESHOLD_BPS, **evidence) == verdict_for(
-        posterior_bps, **evidence
-    )
-
-
-def test_re_derived_benign_verdict_needs_benign_evidence() -> None:
-    """A wider benign threshold cannot call a case with no benign fact benign."""
-    truths = [_truth("a", "benign"), _truth("b", "benign")]
-    results = {"a": _result("a", 300), "b": _result("b", 300, evidence=False)}
-    report = evaluate(truths, results, benign_threshold_bps=500)
-    assert [row.verdict for row in report.rows] == [
-        CaseVerdict.BENIGN,
-        CaseVerdict.UNKNOWN,
-    ]
-    assert [row.confidence_bps for row in report.rows] == [9_700, None]
-    assert (report.benign_cases, report.benign_unknown) == (2, 1)
-    assert report.benign_unknown_bps == 5_000
-
-
-def test_benign_threshold_is_re_derived_from_posteriors(
+def test_verdict_is_re_derived_from_stored_probabilities(
     scored: tuple[list[GroundTruth], dict[str, CaseResult]],
 ) -> None:
     truths, results = scored
     stored = evaluate(truths, results)
-    at_500 = evaluate(truths, results, benign_threshold_bps=500)
-    at_100 = evaluate(truths, results, benign_threshold_bps=100)
-    at_engine = evaluate(truths, results, benign_threshold_bps=BENIGN_THRESHOLD_BPS)
-    assert [row.correct for row in at_engine.rows] == [
-        row.correct for row in stored.rows
-    ]
-    # a, b, c, d, e are called benign at 500 bps; c is malicious.
-    assert (at_500.benign_calls, at_500.benign_misses) == (5, 1)
-    assert (at_100.benign_calls, at_100.benign_misses) == (3, 1)
-    assert at_500.correct == 6
-    assert at_100.correct == 4
-    # The malicious threshold does not move, so precision and recall hold.
-    assert at_100.precision_bps == at_500.precision_bps == 10_000
-    assert at_100.recall_bps == at_500.recall_bps == 4_000
-    assert at_100.rows[3].verdict == CaseVerdict.UNKNOWN
+    at_5000 = evaluate(truths, results, malicious_threshold_bps=5_000)
+    at_100 = evaluate(truths, results, malicious_threshold_bps=100)
+    # The product's own cut-off reproduces the stored verdicts.
+    assert [row.correct for row in at_5000.rows] == [row.correct for row in stored.rows]
+    # a-e are benign at 50%; c is malicious.
+    assert (at_5000.benign_calls, at_5000.benign_misses) == (5, 1)
+    assert (at_5000.precision_bps, at_5000.recall_bps) == (7_500, 6_000)
+    # At 1% only a and b stay benign; the failed run is the one miss.
+    assert (at_100.benign_calls, at_100.benign_misses) == (2, 0)
+    assert at_100.recall_bps == 8_000
+    assert at_100.rows[3].verdict == CaseVerdict.TRUE_POSITIVE
     # Confidence follows the re-derived verdict, not the stored value.
-    for report, threshold_bps in ((at_500, 500), (at_100, 100)):
-        for row in report.rows:
-            posterior_bps = row.result.posterior_bps
-            assert row.confidence_bps == (
-                None
-                if posterior_bps is None
-                else confidence_for(
-                    posterior_bps,
-                    verdict_at(
-                        posterior_bps,
-                        threshold_bps,
-                        malicious_evidence=True,
-                        benign_evidence=True,
-                    ),
-                )
-            )
-            assert (row.confidence_bps is None) == (
-                row.verdict not in (CaseVerdict.BENIGN, CaseVerdict.TRUE_POSITIVE)
-            )
-    assert at_100.rows[3].confidence_bps is None
-    assert at_500.rows[3].confidence_bps == 9_700
+    assert at_100.rows[3].confidence_bps == 300
+    assert at_5000.rows[3].confidence_bps == 9_700
+    assert at_5000.rows[9].confidence_bps is None
     assert [row.confidence_bps for row in stored.rows] == [
         row.result.confidence_bps for row in stored.rows
     ]
-    text = format_thresholds({500: at_500, 100: at_100})
-    assert text.index("100 bps") < text.index("500 bps")
+    text = format_thresholds({5_000: at_5000, 100: at_100})
+    assert text.index("100 bps") < text.index("5000 bps")

@@ -1,18 +1,8 @@
 import type {
-  CaseSeverity,
-  CitationType,
-  CoverageGap,
-  EvidenceDirection,
-  EvidenceLevel,
-  EvidenceRead,
-  EvidenceStance,
-  FactRead,
   HypothesisKind,
-  HypothesisRead,
   HypothesisStatus,
-  IntentRead,
   MitreTactic,
-  TriageQueryRead,
+  ToolCallStance,
   TriageStatus,
 } from "@/client"
 
@@ -21,50 +11,6 @@ export const BPS_SCALE = 10_000
 
 /** Shown in place of a ratio whose denominator is zero. */
 export const EMPTY_VALUE = "-"
-
-/** Default prior that a case of each severity is malicious, in basis points. */
-export const DEFAULT_SEVERITY_PRIORS_BPS: Record<CaseSeverity, number> = {
-  unknown: 500,
-  informational: 100,
-  low: 200,
-  medium: 500,
-  high: 1_000,
-  critical: 2_000,
-  fatal: 2_000,
-  other: 500,
-}
-
-/** Severities in the order the prior inputs list them. */
-export const TRIAGE_SEVERITY_ORDER: readonly CaseSeverity[] = [
-  "informational",
-  "low",
-  "medium",
-  "high",
-  "critical",
-  "fatal",
-  "unknown",
-  "other",
-]
-
-/** Levels a known hypothesis or evidence can have, weakest first. */
-export const EVIDENCE_LEVELS: readonly EvidenceLevel[] = [
-  "informational",
-  "low",
-  "medium",
-  "high",
-  "critical",
-  "decisive",
-]
-
-/** Display labels for evidence levels. */
-export const EVIDENCE_LEVEL_LABELS: Record<EvidenceLevel, string> = {
-  informational: "Informational",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  critical: "Critical",
-  decisive: "Decisive",
-}
 
 /** Display labels for the side of the verdict a hypothesis argues for. */
 export const HYPOTHESIS_KIND_LABELS: Record<HypothesisKind, string> = {
@@ -88,36 +34,10 @@ export const TRIAGE_STATUS_LABELS: Record<TriageStatus, string> = {
   failed: "Failed",
 }
 
-/** Display labels for how a fact bears on a hypothesis. */
-export const EVIDENCE_STANCE_LABELS: Record<EvidenceStance, string> = {
+/** Display labels for how a cited tool call bears on a hypothesis. */
+export const TOOL_CALL_STANCE_LABELS: Record<ToolCallStance, string> = {
   supports: "Supports",
   refutes: "Refutes",
-  neutral: "Neutral",
-}
-
-/** Display labels for the side of the case score a counted evidence moved. */
-export const EVIDENCE_DIRECTION_LABELS: Record<EvidenceDirection, string> = {
-  malicious: "Counted toward malicious",
-  benign: "Counted toward benign",
-}
-
-/** Said of refuting and neutral evidence: they inform the hypothesis only. */
-export const NO_SCORE_EFFECT_LABEL = "Does not affect case score"
-
-/** Said of a step whose completed query returned no rows. */
-export const NOT_FOUND_LABEL = "Not found in this query"
-
-/** Why a malicious hypothesis still blocks a benign verdict. */
-export const COVERAGE_GAP_LABELS: Record<CoverageGap, string> = {
-  open: "Still open",
-  not_checked: "No completed check",
-}
-
-/** Display labels for where a fact's evidence lives. */
-export const CITATION_TYPE_LABELS: Record<CitationType, string> = {
-  payload_path: "Payload",
-  linked_row: "Linked row",
-  query_result: "Query result",
 }
 
 /** Display labels for MITRE ATT&CK tactics. */
@@ -182,192 +102,12 @@ export function isTriageActive(
   return status === "pending" || status === "running"
 }
 
-/** One fact as read against one hypothesis. */
-export interface FactReading {
-  evidence: EvidenceRead
-  hypothesis: HypothesisRead
-}
-
-/**
- * Every evidence on a case, grouped by the fact it reads. A fact with more
- * than one reading is shared between hypotheses.
- */
-export function factReadings(
-  hypotheses: readonly HypothesisRead[]
-): Map<string, FactReading[]> {
-  const readings = new Map<string, FactReading[]>()
-  for (const hypothesis of hypotheses) {
-    for (const evidence of hypothesis.evidence ?? []) {
-      const existing = readings.get(evidence.fact_id) ?? []
-      readings.set(evidence.fact_id, [...existing, { evidence, hypothesis }])
-    }
-  }
-  return readings
-}
-
-/** What evidence did to the case score. */
-export interface EvidenceScoreEffect {
-  counted: boolean
-  label: string
-}
-
-/**
- * What evidence did to the case score, in words. Only support for a
- * cited fact moves the score, a fact counts once, and each tactic counts once
- * per side.
- *
- * @param reading The evidence and its hypothesis.
- * @param readings Every reading of the same fact on the case.
- */
-export function evidenceScoreEffect(
-  reading: FactReading,
-  readings: readonly FactReading[]
-): EvidenceScoreEffect {
-  const { evidence, hypothesis } = reading
-  if (evidence.counted) {
-    const direction = evidence.counted_direction ?? hypothesis.kind
-    return { counted: true, label: EVIDENCE_DIRECTION_LABELS[direction] }
-  }
-  if (evidence.stance !== "supports") {
-    return { counted: false, label: NO_SCORE_EFFECT_LABEL }
-  }
-  if (!evidence.fact.cited) {
-    return { counted: false, label: "Not counted: cited evidence is gone" }
-  }
-  const others = readings.filter((other) => other.evidence.id !== evidence.id)
-  const countedElsewhere = others.find((other) => other.evidence.counted)
-  if (countedElsewhere) {
-    return {
-      counted: false,
-      label: `Not counted: counted under ${countedElsewhere.hypothesis.title}`,
-    }
-  }
-  const supportsOtherSide = others.some(
-    (other) =>
-      other.evidence.stance === "supports" &&
-      other.hypothesis.kind !== hypothesis.kind
-  )
-  if (supportsOtherSide) {
-    return {
-      counted: false,
-      label: "Not counted: the fact also supports the other side",
-    }
-  }
-  return {
-    counted: false,
-    label: "Not counted: a stronger fact covers this tactic",
-  }
-}
-
-/**
- * One step of an investigation: the intent stated before a check, the queries
- * run for it, and the facts recorded from them. A query run without an intent
- * is a step of its own.
- */
-export interface InvestigationStep {
-  key: string
-  intent: IntentRead | null
-  queries: TriageQueryRead[]
-  /** Facts recorded from the step, in the order they were recorded. */
-  facts: FactRead[]
-  createdAt: string
-}
-
-/** The title of a step: the intent's question, or the query's title. */
-export function stepTitle(step: InvestigationStep): string {
-  return step.intent?.question || step.queries[0]?.title || "Query"
-}
-
-/**
- * Builds the steps of one hypothesis, or of the exploratory checks, oldest
- * first.
- *
- * @param intents The intents of the hypothesis (or the exploratory ones).
- * @param queries The queries attached to the hypothesis (or to none).
- * @param caseQueries Every query on the case, to find the ones an intent ran.
- * @param caseFacts Every fact on the case.
- */
-export function investigationSteps({
-  intents,
-  queries,
-  caseQueries,
-  caseFacts,
-}: {
-  intents: readonly IntentRead[]
-  queries: readonly TriageQueryRead[]
-  caseQueries: readonly TriageQueryRead[]
-  caseFacts: readonly FactRead[]
-}): InvestigationStep[] {
-  const intentIds = new Set(intents.map((intent) => intent.id))
-  const steps: InvestigationStep[] = intents.map((intent) => ({
-    key: `intent-${intent.id}`,
-    intent,
-    queries: caseQueries.filter((query) => query.intent_id === intent.id),
-    facts: [],
-    createdAt: intent.created_at,
-  }))
-  for (const query of queries) {
-    if (query.intent_id && intentIds.has(query.intent_id)) {
-      continue
-    }
-    steps.push({
-      key: `query-${query.id}`,
-      intent: null,
-      queries: [query],
-      facts: [],
-      createdAt: query.created_at,
-    })
-  }
-  for (const step of steps) {
-    const queryIds = new Set(step.queries.map((query) => query.id))
-    step.facts = caseFacts.filter(
-      (fact) =>
-        (step.intent !== null && fact.intent_id === step.intent.id) ||
-        (fact.query_id ? queryIds.has(fact.query_id) : false)
-    )
-  }
-  return steps.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-}
-
 /** Narrows a string to a key of `record`, for values read back from a select. */
 export function isKeyOf<T extends object>(
   record: T,
   key: PropertyKey
 ): key is keyof T {
   return Object.hasOwn(record, key)
-}
-
-/**
- * Orders hypotheses as a tree: each parent is followed by its children, and
- * siblings keep the order the API returned them in. A hypothesis whose parent
- * is missing is treated as a root.
- */
-export function orderHypothesisTree<
-  T extends { id: string; parent_id?: string | null },
->(hypotheses: readonly T[]): T[] {
-  const ids = new Set(hypotheses.map((hypothesis) => hypothesis.id))
-  const children = new Map<string | null, T[]>()
-  for (const hypothesis of hypotheses) {
-    const parentId =
-      hypothesis.parent_id && ids.has(hypothesis.parent_id)
-        ? hypothesis.parent_id
-        : null
-    children.set(parentId, [...(children.get(parentId) ?? []), hypothesis])
-  }
-  const ordered: T[] = []
-  const visited = new Set<string>()
-  function visit(parentId: string | null) {
-    for (const hypothesis of children.get(parentId) ?? []) {
-      if (visited.has(hypothesis.id)) {
-        continue
-      }
-      visited.add(hypothesis.id)
-      ordered.push(hypothesis)
-      visit(hypothesis.id)
-    }
-  }
-  visit(null)
-  return ordered
 }
 
 /**

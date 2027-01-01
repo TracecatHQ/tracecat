@@ -5,7 +5,7 @@ import { useCaseTriage } from "@/hooks/use-case-triage"
 import { formatBps } from "@/lib/triage"
 
 /**
- * The triage engine's confidence in a case's verdict, shown next to the
+ * The triage agent's confidence in a case's verdict, shown next to the
  * verdict, or the chance the case is malicious when the verdict has no
  * confidence. Renders nothing when the case has no scored triage run, or when
  * an analyst changed the verdict, because the value belongs to the agent's.
@@ -24,15 +24,15 @@ export function CaseTriageConfidence({
   if (
     !caseTriage ||
     caseTriage.status === "failed" ||
-    caseTriage.engine_verdict === null ||
-    caseTriage.engine_verdict !== verdict
+    caseTriage.triage_verdict === null ||
+    caseTriage.triage_verdict !== verdict
   ) {
     return null
   }
   // Unknown and suspicious verdicts have no confidence: the chance the case
   // is malicious is shown in its place.
   if (caseTriage.confidence_bps === null) {
-    if (caseTriage.posterior_bps === null) {
+    if (caseTriage.p_malicious_bps === null) {
       return null
     }
     return (
@@ -40,7 +40,7 @@ export function CaseTriageConfidence({
         className="shrink-0 text-xs tabular-nums text-muted-foreground"
         title="Chance the case is malicious, from triage"
       >
-        Chance malicious {formatBps(caseTriage.posterior_bps)}
+        Chance malicious {formatBps(caseTriage.p_malicious_bps)}
       </span>
     )
   }

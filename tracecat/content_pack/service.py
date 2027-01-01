@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import case, delete, func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -23,11 +23,7 @@ from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
 from tracecat.content_pack.flag import content_pack_enabled
-from tracecat.content_pack.manifest import (
-    load_hypothesis_card_spec,
-    load_manifest,
-    load_response_action_spec,
-)
+from tracecat.content_pack.manifest import load_manifest, load_response_action_spec
 from tracecat.content_pack.schemas import (
     ConnectionTestOutcome,
     ConnectionTestRead,
@@ -63,7 +59,6 @@ from tracecat.db.engine import (
 from tracecat.db.models import (
     AgentPreset,
     AgentPresetSkill,
-    HypothesisCard,
     ManagedPresetSkillBinding,
     ManagedResource,
     ManagedTarget,
@@ -95,7 +90,6 @@ from tracecat.managed_resources.guard import (
 from tracecat.managed_resources.identities import workspace_identities
 from tracecat.managed_resources.presets import preserve_customer_skill_bindings
 from tracecat.service import BaseWorkspaceService
-from tracecat.triage.enums import EvidenceLevel, HypothesisCardSource
 from tracecat.workflow.schedules import bridge as schedules_bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
@@ -368,13 +362,11 @@ class ContentPackService(BaseWorkspaceService):
             ):
                 table_ids[identity] = row.local_id
 
-        hypothesis_card_ids = await self._builtin_hypothesis_card_ids(manifest)
         installed = (
             len(skill_ids) == len(manifest.skills)
             and len(agent_ids) == len(manifest.agents)
             and len(workflow_ids) == len(manifest.workflows)
             and len(response_action_ids) == len(manifest.response_actions)
-            and len(hypothesis_card_ids) == len(manifest.hypothesis_cards)
             and len(table_ids) == len(manifest.tables)
         )
         return InstallStatusRead(
@@ -386,7 +378,6 @@ class ContentPackService(BaseWorkspaceService):
             skill_ids=skill_ids,
             workflow_ids=workflow_ids,
             response_action_ids=response_action_ids,
-            hypothesis_card_ids=hypothesis_card_ids,
             table_ids=table_ids,
         )
 
@@ -606,10 +597,7 @@ class ContentPackService(BaseWorkspaceService):
             workspace.id,
             resource_types=_PACK_RESOURCE_TYPES,
         )
-        cards_installed = len(await self._builtin_hypothesis_card_ids(manifest)) == len(
-            manifest.hypothesis_cards
-        )
-        if cards_installed and _is_complete_and_current_or_newer(
+        if _is_complete_and_current_or_newer(
             manifest,
             managed_rows,
             live_identities,
@@ -621,7 +609,6 @@ class ContentPackService(BaseWorkspaceService):
         collisions.extend(
             await self._find_response_action_ref_collisions(manifest, managed_rows)
         )
-        collisions.extend(await self._find_hypothesis_card_slug_collisions(manifest))
         if collisions:
             collisions = sorted(set(collisions))
             raise TracecatConflictError(
@@ -701,7 +688,6 @@ class ContentPackService(BaseWorkspaceService):
                     content_sha,
                     incoming_keys,
                 )
-            await self._apply_hypothesis_cards(workspace.id, manifest)
             await self._sync_preset_descriptions(workspace.id, manifest)
             async with self._managed_table_rls_bypass():
                 await self._record_package_skills(workspace.id, prepared.snapshot)
@@ -728,106 +714,6 @@ class ContentPackService(BaseWorkspaceService):
             target_workspace_id=workspace.id,
         )
         return True
-
-    async def _builtin_hypothesis_card_ids(
-        self, manifest: ContentPackManifest
-    ) -> dict[str, uuid.UUID]:
-        """Return the manifest's hypothesis cards that exist as built-in cards."""
-        slugs = [card.slug for card in manifest.hypothesis_cards]
-        if not slugs:
-            return {}
-        rows = await self.session.execute(
-            select(HypothesisCard.slug, HypothesisCard.id).where(
-                HypothesisCard.workspace_id == self.workspace_id,
-                HypothesisCard.source == HypothesisCardSource.BUILTIN.value,
-                HypothesisCard.slug.in_(slugs),
-            )
-        )
-        return dict(rows.tuples().all())
-
-    async def _find_hypothesis_card_slug_collisions(
-        self, manifest: ContentPackManifest
-    ) -> list[str]:
-        """Return manifest card slugs that custom cards already use."""
-        slugs = [card.slug for card in manifest.hypothesis_cards]
-        if not slugs:
-            return []
-        rows = await self.session.scalars(
-            select(HypothesisCard.slug).where(
-                HypothesisCard.workspace_id == self.workspace_id,
-                HypothesisCard.source != HypothesisCardSource.BUILTIN.value,
-                HypothesisCard.slug.in_(slugs),
-            )
-        )
-        return list(rows.all())
-
-    async def _apply_hypothesis_cards(
-        self, workspace_id: uuid.UUID, manifest: ContentPackManifest
-    ) -> None:
-        """Upsert the pack's hypothesis cards and release the ones it dropped.
-
-        Cards are owned through ``source=builtin`` and their slug rather than a
-        ``managed_resource`` row. An upgrade rewrites a card's content but keeps
-        its ``enabled`` value and a ``decisive`` level, the fields a user may change. A card
-        dropped from the manifest is kept and becomes a custom card.
-        """
-        rows = [
-            {
-                "workspace_id": workspace_id,
-                "slug": spec.slug,
-                "title": spec.title,
-                "description": spec.description,
-                "kind": spec.kind.value,
-                "mitre_tactic": spec.mitre_tactic.value if spec.mitre_tactic else None,
-                "mitre_technique": spec.mitre_technique,
-                "log_source": spec.log_source,
-                "false_positives": spec.false_positives,
-                "level": spec.level.value,
-                "enabled": spec.enabled,
-                "source": HypothesisCardSource.BUILTIN.value,
-                "reference": spec.reference,
-            }
-            for spec in (
-                load_hypothesis_card_spec(card) for card in manifest.hypothesis_cards
-            )
-        ]
-        if rows:
-            stmt = insert(HypothesisCard).values(rows)
-            await self.session.execute(
-                stmt.on_conflict_do_update(
-                    constraint="uq_hypothesis_card_slug",
-                    set_={
-                        "title": stmt.excluded.title,
-                        "description": stmt.excluded.description,
-                        "kind": stmt.excluded.kind,
-                        "mitre_tactic": stmt.excluded.mitre_tactic,
-                        "mitre_technique": stmt.excluded.mitre_technique,
-                        "log_source": stmt.excluded.log_source,
-                        "false_positives": stmt.excluded.false_positives,
-                        # A person made the card decisive; the pack never does.
-                        "level": case(
-                            (
-                                HypothesisCard.level == EvidenceLevel.DECISIVE.value,
-                                HypothesisCard.level,
-                            ),
-                            else_=stmt.excluded.level,
-                        ),
-                        "reference": stmt.excluded.reference,
-                        "updated_at": func.now(),
-                    },
-                    where=HypothesisCard.source == HypothesisCardSource.BUILTIN.value,
-                )
-            )
-        await self.session.execute(
-            update(HypothesisCard)
-            .where(
-                HypothesisCard.workspace_id == workspace_id,
-                HypothesisCard.source == HypothesisCardSource.BUILTIN.value,
-                HypothesisCard.slug.not_in([row["slug"] for row in rows]),
-            )
-            .values(source=HypothesisCardSource.CUSTOM.value)
-        )
-        await self.session.flush()
 
     async def _sync_content_pack_mappings(
         self,

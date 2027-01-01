@@ -6,7 +6,6 @@ import {
   useCaseTriageSettings,
   useUpdateCaseTriageSettings,
 } from "@/hooks/use-case-triage"
-import { DEFAULT_SEVERITY_PRIORS_BPS } from "@/lib/triage"
 
 jest.mock("@/hooks/use-case-triage", () => ({
   useCaseTriageSettings: jest.fn(),
@@ -30,7 +29,7 @@ function setSettings(overrides: Record<string, unknown> = {}) {
       agent_preset_id: null,
       require_payload: false,
       retriage_on_payload_change: true,
-      severity_priors_bps: { ...DEFAULT_SEVERITY_PRIORS_BPS },
+      search_past_cases: true,
       auto_close_rules: [],
       ...overrides,
     },
@@ -59,46 +58,15 @@ describe("TriageSettingsView", () => {
     expect(updateTriageSettings).toHaveBeenCalledWith({ require_payload: true })
   })
 
-  it("lists auto-close rules above the priors", () => {
-    render(<TriageSettingsView />)
-    const rules = screen.getByText("Auto-close rules")
-    const priors = screen.getByText("Prior by severity")
-    expect(
-      rules.compareDocumentPosition(priors) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-  })
-
-  it("stores a prior typed as a percent in basis points", async () => {
+  it("turns past case search off", async () => {
     setSettings()
-    render(<TriageSettingsView />)
-    const input = screen.getByLabelText("High prior")
-    expect(input).toHaveValue("10")
-    await userEvent.clear(input)
-    await userEvent.type(input, "12.5{Enter}")
-    expect(updateTriageSettings).toHaveBeenCalledWith({
-      severity_priors_bps: { ...DEFAULT_SEVERITY_PRIORS_BPS, high: 1250 },
-    })
-  })
-
-  it("resets priors to the defaults", async () => {
-    setSettings({
-      severity_priors_bps: { ...DEFAULT_SEVERITY_PRIORS_BPS, high: 4000 },
-    })
     render(<TriageSettingsView />)
     await userEvent.click(
-      screen.getByRole("button", { name: "Reset to defaults" })
+      screen.getByRole("switch", { name: "Search past cases" })
     )
     expect(updateTriageSettings).toHaveBeenCalledWith({
-      severity_priors_bps: DEFAULT_SEVERITY_PRIORS_BPS,
+      search_past_cases: false,
     })
-  })
-
-  it("disables reset while priors already match the defaults", () => {
-    setSettings()
-    render(<TriageSettingsView />)
-    expect(
-      screen.getByRole("button", { name: "Reset to defaults" })
-    ).toBeDisabled()
   })
 
   it("adds and removes auto-close rules", async () => {

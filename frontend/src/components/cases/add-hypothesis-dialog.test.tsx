@@ -9,8 +9,6 @@ jest.mock("@/hooks/use-case-triage", () => ({
     createHypothesis: mockCreateHypothesis,
     isCreating: false,
   }),
-}))
-jest.mock("@/hooks/use-hypothesis-cards", () => ({
   useMitreCatalog: () => ({ mitreCatalog: undefined }),
 }))
 jest.mock("@/providers/workspace-id", () => ({
@@ -27,8 +25,6 @@ async function addHypothesis(onOpenChange: (open: boolean) => void) {
       onOpenChange={onOpenChange}
       caseId="case-1"
       workspaceId="workspace-1"
-      hypotheses={[]}
-      cards={[]}
     />
   )
   fireEvent.change(screen.getByLabelText("Title"), {

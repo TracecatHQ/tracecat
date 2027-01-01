@@ -2547,7 +2547,7 @@ export type AuthDiscoverResponse = {
 export type AuthDiscoveryMethod = "basic" | "oidc" | "saml"
 
 /**
- * Close the case when the engine verdict matches at this confidence or higher.
+ * Close the case when the triage verdict matches at this confidence or higher.
  */
 export type AutoCloseRule = {
   verdict: CaseVerdict
@@ -5157,33 +5157,35 @@ export type CaseTriageRead = {
   run_count: number
   agent_preset_id: string | null
   agent_session_id: string | null
-  prior_bps: Bps | null
-  posterior_bps: Bps | null
+  answer_session_id: string | null
+  triage_verdict: CaseVerdict | null
+  p_malicious_bps: Bps | null
   confidence_bps: Bps | null
-  engine_verdict: CaseVerdict | null
-  engine_version: string | null
+  summary: string | null
   auto_closed: boolean
   error: string | null
   started_at: string | null
   completed_at: string | null
   /**
-   * Seconds from the start of the first run to the first score.
+   * Seconds from the start of the first run to the first verdict.
    */
   time_to_verdict_seconds?: number | null
+  /**
+   * Tokens of the latest run; null when none were metered.
+   */
+  usage?: TriageUsageRead | null
   hypotheses?: Array<HypothesisRead>
-  queries?: Array<TriageQueryRead>
-  facts?: Array<FactRead>
-  intents?: Array<IntentRead>
-  untested_malicious?: Array<UntestedHypothesisRead>
+  tool_calls?: Array<ToolCallRead>
 }
 
 export type CaseTriageSettingsRead = {
   agent_preset_id?: string | null
   require_payload?: boolean
   retriage_on_payload_change?: boolean
-  severity_priors_bps: {
-    [key: string]: Bps
-  }
+  /**
+   * Whether the agent may search past triaged cases for leads.
+   */
+  search_past_cases?: boolean
   auto_close_rules?: Array<AutoCloseRule>
 }
 
@@ -5191,9 +5193,7 @@ export type CaseTriageSettingsUpdate = {
   agent_preset_id?: string | null
   require_payload?: boolean | null
   retriage_on_payload_change?: boolean | null
-  severity_priors_bps?: {
-    [key: string]: Bps
-  } | null
+  search_past_cases?: boolean | null
   auto_close_rules?: Array<AutoCloseRule> | null
 }
 
@@ -6106,16 +6106,6 @@ export type ChatReadVercel = {
   messages?: Array<UIMessage>
 }
 
-export type Citation = {
-  type: CitationType
-  ref: string
-}
-
-/**
- * Where the record behind a fact lives.
- */
-export type CitationType = "payload_path" | "linked_row" | "query_result"
-
 /**
  * Event for when a case is closed.
  */
@@ -6592,11 +6582,6 @@ export type ConversationResetMessage = {
   uuid: string
   session_id: string
 }
-
-/**
- * Why a malicious hypothesis still blocks a benign verdict.
- */
-export type CoverageGap = "open" | "not_checked"
 
 /**
  * Event for when a case is created.
@@ -8456,52 +8441,6 @@ export type EventSourceUpdate = {
 }
 
 /**
- * Which way counted evidence moves the chance the case is malicious.
- */
-export type EvidenceDirection = "malicious" | "benign"
-
-/**
- * Strength of a card or of a fact's support for a hypothesis.
- *
- * The first five are the Sigma rule levels, which map one-to-one onto the
- * OCSF severity values ``CaseSeverity`` already uses. Unknown, fatal and
- * other are not valid evidence levels.
- *
- * ``DECISIVE`` is not a Sigma level or a severity. Only a person can give it
- * to a hypothesis card, and evidence can only be decisive when its
- * hypothesis is linked to an enabled decisive card.
- */
-export type EvidenceLevel =
-  | "informational"
-  | "low"
-  | "medium"
-  | "high"
-  | "critical"
-  | "decisive"
-
-/**
- * How one fact bears on one hypothesis.
- */
-export type EvidenceRead = {
-  id: string
-  fact_id: string
-  hypothesis_id: string
-  stance: EvidenceStance
-  level: EvidenceLevel
-  reasoning: string
-  counted?: boolean
-  counted_direction?: EvidenceDirection | null
-  fact: FactRead
-  created_at: string
-  updated_at: string
-}
-
-/**
- * How a fact bears on one hypothesis.
- */
-export type EvidenceStance = "supports" | "refutes" | "neutral"
-
-/**
  * Workflow execution context with typed fields.
  *
  * ACTIONS and TRIGGER are always present. Other fields are optional since
@@ -8628,21 +8567,6 @@ export type ExternalObject = {
   typename?: string | null
   type: "external"
   ref: ObjectRef
-}
-
-/**
- * One cited record of the case. It carries no direction, level or tactic.
- */
-export type FactRead = {
-  id: string
-  intent_id: string | null
-  statement: string
-  citation: Citation
-  cited: boolean
-  counted?: boolean
-  query_id?: string | null
-  query_row_index?: number | null
-  created_at: string
 }
 
 /**
@@ -9807,69 +9731,6 @@ export type HealthResponse = {
   status: string
 }
 
-export type HypothesisCardCreate = {
-  slug: string
-  title: string
-  description?: string
-  kind?: HypothesisKind
-  mitre_tactic?: MitreTactic | null
-  mitre_technique?: MitreTechnique | null
-  log_source?: string | null
-  false_positives?: Array<string>
-  level?: EvidenceLevel
-  enabled?: boolean
-  reference?: string | null
-}
-
-/**
- * A page of cards with the number of cards matching the filters.
- */
-export type HypothesisCardPage = {
-  items: Array<HypothesisCardRead>
-  /**
-   * Next-page cursor
-   */
-  next_cursor?: string | null
-  /**
-   * Previous-page cursor
-   */
-  prev_cursor?: string | null
-  total?: number
-}
-
-export type HypothesisCardRead = {
-  slug: string
-  title: string
-  description?: string
-  kind?: HypothesisKind
-  mitre_tactic?: MitreTactic | null
-  mitre_technique?: MitreTechnique | null
-  log_source?: string | null
-  false_positives?: Array<string>
-  level?: EvidenceLevel
-  enabled?: boolean
-  reference?: string | null
-  id: string
-  source: HypothesisCardSource
-  created_at: string
-  updated_at: string
-}
-
-export type HypothesisCardSource = "builtin" | "custom"
-
-export type HypothesisCardUpdate = {
-  title?: string | null
-  description?: string | null
-  kind?: HypothesisKind | null
-  mitre_tactic?: MitreTactic | null
-  mitre_technique?: MitreTechnique | null
-  log_source?: string | null
-  false_positives?: Array<string> | null
-  level?: EvidenceLevel | null
-  enabled?: boolean | null
-  reference?: string | null
-}
-
 /**
  * Body for an analyst-written hypothesis. Creating one re-runs triage.
  */
@@ -9877,8 +9738,6 @@ export type HypothesisCreate = {
   title: string
   statement?: string
   kind: HypothesisKind
-  parent_id?: string | null
-  card_id?: string | null
   mitre_tactic?: MitreTactic | null
   mitre_technique?: MitreTechnique | null
 }
@@ -9889,22 +9748,20 @@ export type HypothesisCreate = {
 export type HypothesisCreateRead = {
   id: string
   case_id: string
-  parent_id: string | null
-  card_id: string | null
-  depth: number
+  agent_session_id: string | null
+  position: number
   title: string
   statement: string
+  explanation: string
   kind: HypothesisKind
   status: HypothesisStatus
   source: HypothesisSource
   mitre_tactic: MitreTactic | null
   mitre_technique: string | null
-  entities: Array<string>
   created_by: string | null
   created_at: string
   updated_at: string
-  evidence?: Array<EvidenceRead>
-  queries?: Array<TriageQueryRead>
+  tool_calls?: Array<HypothesisToolCallRead>
   triage_queued: boolean
 }
 
@@ -9916,22 +9773,20 @@ export type HypothesisKind = "malicious" | "benign"
 export type HypothesisRead = {
   id: string
   case_id: string
-  parent_id: string | null
-  card_id: string | null
-  depth: number
+  agent_session_id: string | null
+  position: number
   title: string
   statement: string
+  explanation: string
   kind: HypothesisKind
   status: HypothesisStatus
   source: HypothesisSource
   mitre_tactic: MitreTactic | null
   mitre_technique: string | null
-  entities: Array<string>
   created_by: string | null
   created_at: string
   updated_at: string
-  evidence?: Array<EvidenceRead>
-  queries?: Array<TriageQueryRead>
+  tool_calls?: Array<HypothesisToolCallRead>
 }
 
 /**
@@ -9940,6 +9795,17 @@ export type HypothesisRead = {
 export type HypothesisSource = "agent" | "analyst"
 
 export type HypothesisStatus = "open" | "supported" | "refuted" | "inconclusive"
+
+/**
+ * A tool call cited for or against a hypothesis, ready to show as a card.
+ */
+export type HypothesisToolCallRead = {
+  tool_call: ToolCallRead
+  stance: ToolCallStance
+  input: ToolInputRead | null
+  result_summary: string
+  highlights?: Array<ToolCallHighlightRead>
+}
 
 /**
  * A named group of allowed IP addresses or CIDR ranges.
@@ -10018,9 +9884,6 @@ export type InstallStatusRead = {
     [key: string]: string
   }
   response_action_ids?: {
-    [key: string]: string
-  }
-  hypothesis_card_ids?: {
     [key: string]: string
   }
   table_ids?: {
@@ -10183,28 +10046,6 @@ export type IntegrationUpdate = {
    */
   scopes?: Array<string> | null
 }
-
-/**
- * What a completed check returned.
- */
-export type IntentOutcome = "found" | "not_found"
-
-export type IntentRead = {
-  id: string
-  hypothesis_id: string | null
-  question: string
-  supports_if: string
-  refutes_if: string
-  status: IntentStatus
-  row_count?: number | null
-  outcome?: IntentOutcome | null
-  created_at: string
-}
-
-/**
- * Where a stated check stands.
- */
-export type IntentStatus = "pending" | "completed" | "failed"
 
 /**
  * Request body for accepting an invitation via token.
@@ -17891,6 +17732,89 @@ export type ToolApprovedDecision = {
   }
 }
 
+/**
+ * A tool call with its stored arguments and result, for an audit view.
+ */
+export type ToolCallDetailRead = {
+  id: string
+  agent_session_id: string
+  seq: number
+  ref: string
+  tool_name: string
+  tool_kind: ToolCallKind
+  display_name: string
+  integration: string | null
+  status: ToolCallStatus
+  error: string | null
+  started_at: string
+  completed_at: string | null
+  duration_ms: number | null
+  input: ToolInputRead | null
+  arguments_truncated: boolean
+  result_kind: ToolResultKind
+  result_preview: string | null
+  result_size: number | null
+  result_columns?: Array<string>
+  result_truncated: boolean
+  cited: boolean
+  citable: boolean
+  arguments: {
+    [key: string]: unknown
+  }
+  result: unknown | null
+}
+
+/**
+ * A row or field of a tool result the agent marked as what mattered.
+ */
+export type ToolCallHighlightRead = {
+  path: string
+  value: unknown | null
+}
+
+/**
+ * Where a tool the agent called comes from.
+ */
+export type ToolCallKind = "registry_action" | "mcp_tool" | "internal"
+
+/**
+ * One tool call of a triage run, without its raw arguments and result.
+ */
+export type ToolCallRead = {
+  id: string
+  agent_session_id: string
+  seq: number
+  ref: string
+  tool_name: string
+  tool_kind: ToolCallKind
+  display_name: string
+  integration: string | null
+  status: ToolCallStatus
+  error: string | null
+  started_at: string
+  completed_at: string | null
+  duration_ms: number | null
+  input: ToolInputRead | null
+  arguments_truncated: boolean
+  result_kind: ToolResultKind
+  result_preview: string | null
+  result_size: number | null
+  result_columns?: Array<string>
+  result_truncated: boolean
+  cited: boolean
+  citable: boolean
+}
+
+/**
+ * How a cited tool call bears on its hypothesis.
+ */
+export type ToolCallStance = "supports" | "refutes"
+
+/**
+ * Where a recorded tool call stands.
+ */
+export type ToolCallStatus = "running" | "completed" | "failed"
+
 export type ToolDenied = {
   message?: string
   kind?: "tool-denied"
@@ -17907,6 +17831,22 @@ export type ToolDeniedDecision = {
   }
 }
 
+/**
+ * The one argument of a tool call shown as its query or input.
+ */
+export type ToolInputRead = {
+  path: string
+  label: string
+  value: string
+  truncated: boolean
+  source: ToolInputSource
+}
+
+/**
+ * Who chose the argument shown as a tool call's query or input.
+ */
+export type ToolInputSource = "model" | "fallback"
+
 export type ToolResultBlock = {
   tool_use_id: string
   content?:
@@ -17917,6 +17857,11 @@ export type ToolResultBlock = {
     | null
   is_error?: boolean | null
 }
+
+/**
+ * The shape of a stored tool result.
+ */
+export type ToolResultKind = "table" | "object" | "text" | "scalar" | "empty"
 
 /**
  * Tunnel routing diff for a single tool.
@@ -18026,6 +17971,7 @@ export type TriageEvalBucket = {
   mean_confidence_bps: Bps | null
   agent_verdict_rate_bps: Bps | null
   agent_verdict_override_rate_bps: Bps | null
+  brier_score_bps: Bps | null
   median_time_to_verdict_seconds: number | null
   day: string
 }
@@ -18055,13 +18001,14 @@ export type TriageEvalMetricsRead = {
   mean_confidence_bps: Bps | null
   agent_verdict_rate_bps: Bps | null
   agent_verdict_override_rate_bps: Bps | null
+  brier_score_bps: Bps | null
   median_time_to_verdict_seconds: number | null
   previous: TriageEvalTotals | null
   series: Array<TriageEvalBucket>
 }
 
 /**
- * How the engine verdict of a scored case compares with the final verdict.
+ * How the triage verdict of a case compares with its final verdict.
  */
 export type TriageEvalOutcome =
   | "correct"
@@ -18070,7 +18017,7 @@ export type TriageEvalOutcome =
   | "not_reviewed"
 
 /**
- * A page of scored or failed cases with the number matching the filters.
+ * A page of triaged or failed cases with the number matching the filters.
  */
 export type TriageEvalPage = {
   items: Array<TriageEvalRowRead>
@@ -18093,7 +18040,8 @@ export type TriageEvalRowRead = {
   case_status: CaseStatus
   triage_status: TriageStatus
   triage_error: string | null
-  engine_verdict: CaseVerdict | null
+  triage_verdict: CaseVerdict | null
+  p_malicious_bps: Bps | null
   confidence_bps: Bps | null
   final_verdict: CaseVerdict | null
   overridden: boolean
@@ -18101,7 +18049,7 @@ export type TriageEvalRowRead = {
   overridden_at: string | null
   auto_closed: boolean
   hypothesis_count: number
-  fact_count: number
+  tool_call_count: number
   completed_at: string | null
   time_to_verdict_seconds: number | null
 }
@@ -18110,7 +18058,7 @@ export type TriageEvalRowRead = {
  * Agent verdict against the analyst's final verdict over one period.
  *
  * Ratios are basis points and null when their denominator is zero. An
- * engine verdict nobody overrode counts as analyst-confirmed only once the
+ * triage verdict nobody overrode counts as analyst-confirmed only once the
  * case is closed.
  */
 export type TriageEvalTotals = {
@@ -18135,6 +18083,7 @@ export type TriageEvalTotals = {
   mean_confidence_bps: Bps | null
   agent_verdict_rate_bps: Bps | null
   agent_verdict_override_rate_bps: Bps | null
+  brier_score_bps: Bps | null
   median_time_to_verdict_seconds: number | null
 }
 
@@ -18152,27 +18101,6 @@ export type TriageFunnelRead = {
 }
 
 /**
- * One telemetry query the agent ran, with its capped result.
- *
- * ``rows`` is untrusted telemetry: render it as data only.
- */
-export type TriageQueryRead = {
-  id: string
-  hypothesis_id: string | null
-  intent_id?: string | null
-  title: string
-  sql: string
-  columns: Array<string>
-  rows: Array<Array<unknown>>
-  row_count: number
-  truncated: boolean
-  error: string | null
-  duration_ms: number
-  created_at: string
-  cited_row_indexes?: Array<number>
-}
-
-/**
  * Lifecycle of the triage run for one case.
  */
 export type TriageStatus = "pending" | "running" | "completed" | "failed"
@@ -18184,6 +18112,34 @@ export type TriageTrigger =
   | "case_created"
   | "payload_changed"
   | "analyst_hypothesis"
+
+/**
+ * Model tokens the latest triage run used.
+ */
+export type TriageUsageRead = {
+  /**
+   * Input tokens at the input rate, excluding cache reads and writes.
+   */
+  input_tokens: number
+  /**
+   * Input tokens read from the cache.
+   */
+  cached_input_tokens: number
+  /**
+   * Input tokens written to the cache.
+   */
+  cache_write_tokens: number
+  output_tokens: number
+  /**
+   * Output tokens of the run's last model call, the one that gave the final answer. Null when the per-call record is gone.
+   */
+  final_answer_output_tokens?: number | null
+  /**
+   * Model calls of the run still on record.
+   */
+  llm_calls?: number | null
+  cost_usd?: string | null
+}
 
 export type Trigger = {
   type: "schedule" | "webhook"
@@ -18710,15 +18666,6 @@ export type UnreadableTemporalPayload = {
   error_type: string
   encoding: string
   payload_size_bytes: number
-}
-
-/**
- * A malicious hypothesis that still blocks a benign verdict.
- */
-export type UntestedHypothesisRead = {
-  hypothesis_id: string
-  title: string
-  reason: CoverageGap
 }
 
 /**
@@ -23661,7 +23608,6 @@ export type CaseTriageListCaseTriageEvalsData = {
    * Only cases created before this time.
    */
   end?: string | null
-  engineVerdict?: Array<CaseVerdict> | null
   finalVerdict?: Array<CaseVerdict> | null
   limit?: number
   outcome?: Array<TriageEvalOutcome> | null
@@ -23675,6 +23621,7 @@ export type CaseTriageListCaseTriageEvalsData = {
    */
   start?: string | null
   triageStatus?: Array<TriageStatus> | null
+  triageVerdict?: Array<CaseVerdict> | null
   workspaceId: string
 }
 
@@ -23686,6 +23633,25 @@ export type CaseTriageGetCaseTriageData = {
 }
 
 export type CaseTriageGetCaseTriageResponse = CaseTriageRead | null
+
+export type CaseTriageGetCaseTriageToolCallData = {
+  caseId: string
+  toolCallId: string
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageToolCallResponse = ToolCallDetailRead
+
+export type CaseTriageListMitreAttackData = {
+  /**
+   * Match the technique ID or name.
+   */
+  search?: string | null
+  tactic?: MitreTactic | null
+  workspaceId: string
+}
+
+export type CaseTriageListMitreAttackResponse = MitreCatalogRead
 
 export type CaseTriageCreateCaseHypothesisData = {
   caseId: string
@@ -24763,66 +24729,6 @@ export type GraphPreviewAutoLayoutData = {
 }
 
 export type GraphPreviewAutoLayoutResponse = GraphResponse
-
-export type HypothesisCardsListHypothesisCardsData = {
-  cursor?: string | null
-  enabled?: boolean | null
-  level?: EvidenceLevel | null
-  limit?: number
-  mitreTactic?: MitreTactic | null
-  /**
-   * Parent technique ID.
-   */
-  mitreTechnique?: string | null
-  /**
-   * Words to find in the title or description.
-   */
-  search?: string | null
-  source?: HypothesisCardSource | null
-  workspaceId: string
-}
-
-export type HypothesisCardsListHypothesisCardsResponse = HypothesisCardPage
-
-export type HypothesisCardsCreateHypothesisCardData = {
-  requestBody: HypothesisCardCreate
-  workspaceId: string
-}
-
-export type HypothesisCardsCreateHypothesisCardResponse = HypothesisCardRead
-
-export type HypothesisCardsListMitreAttackData = {
-  /**
-   * Part of a technique ID or name.
-   */
-  search?: string | null
-  tactic?: MitreTactic | null
-  workspaceId: string
-}
-
-export type HypothesisCardsListMitreAttackResponse = MitreCatalogRead
-
-export type HypothesisCardsGetHypothesisCardData = {
-  cardId: string
-  workspaceId: string
-}
-
-export type HypothesisCardsGetHypothesisCardResponse = HypothesisCardRead
-
-export type HypothesisCardsUpdateHypothesisCardData = {
-  cardId: string
-  requestBody: HypothesisCardUpdate
-  workspaceId: string
-}
-
-export type HypothesisCardsUpdateHypothesisCardResponse = HypothesisCardRead
-
-export type HypothesisCardsDeleteHypothesisCardData = {
-  cardId: string
-  workspaceId: string
-}
-
-export type HypothesisCardsDeleteHypothesisCardResponse = void
 
 export type InfoGetAppVersionResponse = AppVersionRead
 
@@ -32368,6 +32274,36 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/cases/{case_id}/triage/tool-calls/{tool_call_id}": {
+    get: {
+      req: CaseTriageGetCaseTriageToolCallData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ToolCallDetailRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/mitre": {
+    get: {
+      req: CaseTriageListMitreAttackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MitreCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/cases/{case_id}/hypotheses": {
     post: {
       req: CaseTriageCreateCaseHypothesisData
@@ -33969,90 +33905,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: GraphResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/hypothesis-cards": {
-    get: {
-      req: HypothesisCardsListHypothesisCardsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: HypothesisCardPage
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: HypothesisCardsCreateHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: HypothesisCardRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/hypothesis-cards/mitre": {
-    get: {
-      req: HypothesisCardsListMitreAttackData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: MitreCatalogRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/hypothesis-cards/{card_id}": {
-    get: {
-      req: HypothesisCardsGetHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: HypothesisCardRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: HypothesisCardsUpdateHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: HypothesisCardRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: HypothesisCardsDeleteHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
         /**
          * Validation Error
          */

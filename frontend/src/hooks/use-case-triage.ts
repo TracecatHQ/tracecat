@@ -12,9 +12,11 @@ import {
   caseTriageGetCaseTriageFunnel,
   caseTriageGetCaseTriageSettings,
   caseTriageListCaseTriageEvals,
+  caseTriageListMitreAttack,
   caseTriageUpdateCaseTriageSettings,
   type HypothesisCreate,
   type HypothesisCreateRead,
+  type MitreCatalogRead,
   type TriageEvalMetricsRead,
   type TriageEvalOutcome,
   type TriageEvalPage,
@@ -201,7 +203,7 @@ export function useCaseTriageEvalMetrics({
 export interface TriageEvalFilters {
   /** Matches the case title or short ID. */
   search: string
-  engineVerdict: CaseVerdict[]
+  triageVerdict: CaseVerdict[]
   finalVerdict: CaseVerdict[]
   outcome: TriageEvalOutcome[]
   severity: CaseSeverity[]
@@ -249,7 +251,7 @@ export function useCaseTriageEvals({
         limit,
         cursor,
         search: search || null,
-        engineVerdict: filters.engineVerdict,
+        triageVerdict: filters.triageVerdict,
         finalVerdict: filters.finalVerdict,
         outcome: filters.outcome,
         severity: filters.severity,
@@ -261,4 +263,20 @@ export function useCaseTriageEvals({
     meta: { suppressErrorToast: true },
   })
   return { evalsPage, evalsIsLoading, evalsIsFetching, evalsError }
+}
+
+/** The MITRE ATT&CK tactics and parent techniques bundled with the server. */
+export function useMitreCatalog(workspaceId: string, enabled = true) {
+  const {
+    data: mitreCatalog,
+    isLoading: mitreCatalogIsLoading,
+    error: mitreCatalogError,
+  } = useQuery<MitreCatalogRead, TracecatApiError>({
+    queryKey: ["mitre-attack", workspaceId],
+    queryFn: () => caseTriageListMitreAttack({ workspaceId }),
+    enabled: enabled && Boolean(workspaceId),
+    staleTime: Number.POSITIVE_INFINITY,
+    meta: { suppressErrorToast: true },
+  })
+  return { mitreCatalog, mitreCatalogIsLoading, mitreCatalogError }
 }

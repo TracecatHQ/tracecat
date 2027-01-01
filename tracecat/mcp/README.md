@@ -384,6 +384,16 @@ once the chain reaches the maximum length (10).
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
 - `search_cases(..., exclude_tags=[...], exclude_assignee_id=[...], exclude_dropdown=[...], created_time_of_day={"start": "09:00", "end": "17:00", "timezone": "America/New_York"})` excludes matching tags, assignees (including `"me"` or `"unassigned"`), or dropdown options (keeping untagged/unassigned/unset cases unless explicitly excluded), and filters cases by daily local creation time of day (supporting overnight ranges where `start > end`).
 
+## Case triage tools
+
+- `get_case_triage(workspace_id, case_id)` (`case:read`) returns the case's triage, or null when it was never queued: status, `triage_verdict`, `p_malicious_bps`, `confidence_bps`, `summary`, `usage` (the run's input, cached input, cache write and output tokens), the hypotheses and `tool_calls`, every tool call of the run in order with its short id `ref` (`c1`, `c2`, ...), `cited` and `citable` (false for housekeeping calls such as schema lookups, past-case searches and changes to the case). Each hypothesis cites the calls that support or refute it with the stored query or input (`input.label`, `input.value`), the model's `result_summary` and the highlighted result values.
+- `get_case_triage_tool_call(workspace_id, case_id, tool_call_id)` (`case:read`) returns one call with its stored `arguments` and `result`. Both are capped; `arguments_truncated` and `result_truncated` say when.
+- `add_case_hypothesis(workspace_id, case_id, title, kind, statement="", mitre_tactic=None, mitre_technique=None)` (`case:update`) adds an analyst hypothesis and queues a triage run whose answer must mark it supported, refuted or inconclusive. Returns `id` and `triage_queued`.
+- `get_case_triage_settings(workspace_id)` (`workspace:read`) and `update_case_triage_settings(workspace_id, params)` (`workspace:update`) read and change the triage agent preset, `require_payload`, `retriage_on_payload_change`, `search_past_cases` (whether the triage agent may look up earlier triaged cases in the workspace as leads) and `auto_close_rules`. `auto_close_rules` replaces the whole list.
+- `get_case_triage_eval_metrics(workspace_id, start=None, end=None)` (`case:read`) compares triage verdicts with the analysts' final verdicts: accuracy, precision, recall, escalation, override and auto-close rates, Brier score and median time to verdict.
+
+There are no tools to delete a hypothesis or a triage run.
+
 ## Case closure requirements
 
 - `get_case_closure_requirements(workspace_id)` reads everything a case needs before it can be closed or resolved: built-in `properties`, custom `fields` (by name) and `dropdowns` (by ref). Requires `workspace:read`, `case:read` and the case add-ons entitlement.
@@ -462,15 +472,6 @@ A peer group lets its root agent sessions list each other and send each other me
 - `remove_agent_peer_group_member(workspace_id, group_id, session_id)` removes a session; needs `agent:execute`. The group's owner can remove any member, and a session's owner can take their own session out
 
 There is no MCP tool that deletes a peer group; use the REST API (`DELETE /agent-peer-groups/{group_id}`), which needs `agent:delete` and only the group's owner may call.
-
-## Hypothesis card tools
-
-Known-hypothesis cards are the workspace's library of reusable hypotheses for case triage. A card says what may have happened (`kind` is `malicious` or `benign`), with its MITRE ATT&CK tactic and parent technique, log source, known false positives and an evidence `level` (`informational`, `low`, `medium`, `high`, `critical` or `decisive`). `decisive` is set by a person, never by the content pack: evidence can only be decisive when its hypothesis is linked to an enabled decisive card. Built-in cards (`source` is `builtin`) come from the built-in content pack; they can be enabled or disabled and have their level set to or from `decisive`, but not otherwise edited. There is no delete tool.
-
-- `list_hypothesis_cards(workspace_id, search=None, mitre_tactic=None, mitre_technique=None, level=None, enabled=None, source=None, limit=20, cursor=None)` lists cards ordered by slug; `search` keeps the cards whose title or description contains every word; `mitre_technique` is a parent technique ID such as `T1059`; `source` is `builtin` or `custom`. Requires `case:read`
-- `get_hypothesis_card(workspace_id, card_id)` returns one card by slug or ID. Requires `case:read`
-- `create_hypothesis_card(workspace_id, slug, title, description="", kind="malicious", mitre_tactic=None, mitre_technique=None, log_source=None, false_positives=None, level="medium", enabled=True, reference=None)` creates a custom card; the technique must be a parent technique that exists in the bundled ATT&CK catalog and, when a tactic is given, belongs to that tactic; the `tc_` slug prefix is reserved for built-in cards. Requires `case:create`
-- `update_hypothesis_card(workspace_id, card_id, title=None, description=None, kind=None, mitre_tactic=None, mitre_technique=None, log_source=None, false_positives=None, level=None, enabled=None, reference=None, clear=None)` takes the card's slug or ID and updates the given fields; omitted fields keep their value; `clear` lists the fields to empty (`mitre_tactic`, `mitre_technique`, `log_source`, `reference`); on a built-in card only `enabled` can change, plus `level` to or from `decisive`; leaving `decisive` restores the level the pack ships. Requires `case:update`
 
 ## Response action tools
 

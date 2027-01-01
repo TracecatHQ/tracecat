@@ -29,6 +29,7 @@ class HypothesisKind(StrEnum):
 
 class HypothesisStatus(StrEnum):
     OPEN = "open"
+    """An analyst hypothesis no triage run has answered yet."""
     SUPPORTED = "supported"
     REFUTED = "refuted"
     INCONCLUSIVE = "inconclusive"
@@ -41,87 +42,53 @@ class HypothesisSource(StrEnum):
     ANALYST = "analyst"
 
 
-class EvidenceStance(StrEnum):
-    """How a fact bears on one hypothesis."""
+class ToolCallStance(StrEnum):
+    """How a cited tool call bears on its hypothesis."""
 
     SUPPORTS = "supports"
     REFUTES = "refutes"
-    NEUTRAL = "neutral"
-    """Checked and found to say nothing either way."""
 
 
-class EvidenceDirection(StrEnum):
-    """Which way counted evidence moves the chance the case is malicious."""
+class ToolCallStatus(StrEnum):
+    """Where a recorded tool call stands."""
 
-    MALICIOUS = "malicious"
-    BENIGN = "benign"
-
-
-class IntentStatus(StrEnum):
-    """Where a stated check stands."""
-
-    PENDING = "pending"
-    """Stated; its query has not finished."""
+    RUNNING = "running"
+    """Started; no result yet. Also a call whose run ended before it returned."""
     COMPLETED = "completed"
-    """Its query ran and the result is stored."""
     FAILED = "failed"
-    """Its query failed."""
+    """The tool raised; ``error`` says why."""
 
 
-class IntentOutcome(StrEnum):
-    """What a completed check returned."""
+class ToolCallKind(StrEnum):
+    """Where a tool the agent called comes from."""
 
-    FOUND = "found"
-    """Its query returned at least one record."""
-    NOT_FOUND = "not_found"
-    """Its query returned no records. This is not a fact: it cannot be cited
-    and never moves the case score."""
+    REGISTRY_ACTION = "registry_action"
+    MCP_TOOL = "mcp_tool"
+    INTERNAL = "internal"
 
 
-class CoverageGap(StrEnum):
-    """Why a malicious hypothesis still blocks a benign verdict."""
+class ToolResultKind(StrEnum):
+    """The shape of a stored tool result."""
 
-    OPEN = "open"
-    """Its status is still open."""
-    NOT_CHECKED = "not_checked"
-    """It has no completed check and no evidence."""
-
-
-class CitationType(StrEnum):
-    """Where the record behind a fact lives."""
-
-    PAYLOAD_PATH = "payload_path"
-    """JSONPath-like path into the case payload."""
-    LINKED_ROW = "linked_row"
-    """``case_table_row.id`` of a row linked to the case."""
-    QUERY_RESULT = "query_result"
-    """Stable ID of a log record returned by a telemetry query."""
+    TABLE = "table"
+    """A list of records: ``result`` is a list of objects."""
+    OBJECT = "object"
+    """A single JSON object."""
+    TEXT = "text"
+    """Plain text, or JSON too large to keep structured: ``result`` is a string."""
+    SCALAR = "scalar"
+    """A number, a boolean, or a list of non-objects."""
+    EMPTY = "empty"
+    """Nothing: no result yet, a failed call, null, or an empty list."""
 
 
-class EvidenceLevel(StrEnum):
-    """Strength of a card or of a fact's support for a hypothesis.
+class ToolInputSource(StrEnum):
+    """Who chose the argument shown as a tool call's query or input."""
 
-    The first five are the Sigma rule levels, which map one-to-one onto the
-    OCSF severity values ``CaseSeverity`` already uses. Unknown, fatal and
-    other are not valid evidence levels.
-
-    ``DECISIVE`` is not a Sigma level or a severity. Only a person can give it
-    to a hypothesis card, and evidence can only be decisive when its
-    hypothesis is linked to an enabled decisive card.
-    """
-
-    INFORMATIONAL = "informational"
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    CRITICAL = "critical"
-    DECISIVE = "decisive"
-
-
-class HypothesisCardSource(StrEnum):
-    BUILTIN = "builtin"
-    """Shipped in the built-in content pack; managed, not user-editable."""
-    CUSTOM = "custom"
+    MODEL = "model"
+    """The triage agent named the argument in its final answer."""
+    FALLBACK = "fallback"
+    """Picked by rule from the stored arguments."""
 
 
 class MitreTactic(StrEnum):
@@ -145,13 +112,13 @@ class MitreTactic(StrEnum):
 
 
 class TriageEvalOutcome(StrEnum):
-    """How the engine verdict of a scored case compares with the final verdict."""
+    """How the triage verdict of a case compares with its final verdict."""
 
     CORRECT = "correct"
-    """Reviewed, and the final verdict equals the engine verdict."""
+    """Reviewed, and the final verdict equals the triage verdict."""
     INCORRECT = "incorrect"
-    """Reviewed, and the final verdict differs from the engine verdict."""
+    """Reviewed, and the final verdict differs from the triage verdict."""
     OVERRIDDEN = "overridden"
-    """An analyst changed the verdict after the engine scored the case."""
+    """An analyst changed the verdict after triage gave its verdict."""
     NOT_REVIEWED = "not_reviewed"
     """No analyst has overridden the verdict or closed the case."""

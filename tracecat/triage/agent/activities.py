@@ -39,6 +39,7 @@ from tracecat.triage.agent.schemas import (
     PrepareTriagePassInput,
     PrepareTriagePassResult,
 )
+from tracecat.triage.answer import FINAL_ANSWER_SCHEMA
 
 
 @activity.defn
@@ -48,14 +49,21 @@ async def prepare_triage_pass_activity(
     """Claim the case's triage, create its agent session and prepare the turn.
 
     The turn runs the workspace's triage preset with the triage system prompt
-    in front of the preset's own, the forced tools added and the tools that
-    could close the case or change its verdict removed.
+    in front of the preset's own, the forced tools added, the tools that
+    could close the case or change its verdict removed, and the structured
+    final answer as its output. With ``problems`` it prepares the correction
+    turn on the pass's existing session instead.
     """
     ctx_role.set(input.role)
     try:
         require_triage_tools()
         async with TriageRunService.with_session(role=input.role) as runner:
-            triage_pass = await runner.start_pass(input.case_id, input.session_id)
+            if input.problems is None:
+                triage_pass = await runner.start_pass(input.case_id, input.session_id)
+            else:
+                triage_pass = await runner.correction_prompt(
+                    input.case_id, input.session_id, input.problems
+                )
             if triage_pass is None:
                 return PrepareTriagePassResult()
             session_service = AgentSessionService(runner.session, input.role)
@@ -69,6 +77,8 @@ async def prepare_triage_pass_activity(
                 config = replace(
                     preset_config,
                     instructions=build_system_prompt(preset_config.instructions),
+                    # Every run ends with the same forced structured answer.
+                    output_type=FINAL_ANSWER_SCHEMA,
                     actions=narrow_actions(preset_config.actions),
                     resource_bindings=narrow_resource_bindings(
                         preset_config.resource_bindings
@@ -102,34 +112,48 @@ async def prepare_triage_pass_activity(
 async def complete_triage_pass_activity(
     input: CompleteTriagePassInput,
 ) -> FinishTriagePassResult:
-    """Rescore the case after its agent turn and mark the pass finished."""
+    """Validate and store the turn's final answer and mark the pass finished.
+
+    An invalid answer fails the pass, or, while ``correctable``, leaves it
+    running and returns the problems for one correction turn.
+    """
     ctx_role.set(input.role)
     error: str | None = None
+    output: object = None
     # Read results of a backend that was disabled mid-turn too.
     if (backend := find_agent_backend(input.backend_id)) is None:
         error = "Agent backend is unavailable"
     else:
-        error = backend.parse_turn_result(input.output).error
+        result = backend.parse_turn_result(input.output)
+        error, output = result.error, result.output
     async with TriageRunService.with_session(role=input.role) as runner:
-        triage = await runner.finish_pass(input.case_id, input.session_id, error=error)
-    if triage is None:
+        outcome = await runner.finish_pass(
+            input.case_id,
+            input.session_id,
+            error=error,
+            output=output,
+            correctable=input.correctable,
+        )
+    if outcome is None:
         return FinishTriagePassResult()
-    return FinishTriagePassResult(status=triage.status, error=triage.error)
+    return FinishTriagePassResult(
+        status=outcome.status, error=outcome.error, problems=list(outcome.problems)
+    )
 
 
 @activity.defn
 async def fail_triage_pass_activity(
     input: FailTriagePassInput,
 ) -> FinishTriagePassResult:
-    """Mark the pass failed, leaving the case's last score as it was."""
+    """Mark the pass failed, leaving the case's last verdict as it was."""
     ctx_role.set(input.role)
     async with TriageRunService.with_session(role=input.role) as runner:
-        triage = await runner.finish_pass(
+        outcome = await runner.finish_pass(
             input.case_id,
             input.session_id,
             error=input.error or "Triage run failed",
             prepared=input.prepared,
         )
-    if triage is None:
+    if outcome is None:
         return FinishTriagePassResult()
-    return FinishTriagePassResult(status=triage.status, error=triage.error)
+    return FinishTriagePassResult(status=outcome.status, error=outcome.error)

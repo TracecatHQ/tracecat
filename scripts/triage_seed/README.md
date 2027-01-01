@@ -180,11 +180,11 @@ After triage has finished:
 ```bash
 uv run python -m scripts.triage_seed.evaluate --workspace <workspace-id> [--limit N]
 uv run python -m scripts.triage_seed.evaluate --workspace <workspace-id> --dataset socbench \
-    [--limit N] [--seed S] [--benign-threshold-bps 100 500]
+    [--limit N] [--seed S] [--malicious-threshold-bps 2500 5000 7500]
 ```
 
 Pass the same `--dataset`, `--limit` and `--seed` as the seed. It reads
-`case.verdict` from the case list and `posterior_bps` and `confidence_bps`
+`case.verdict` from the case list and `p_malicious_bps` and `confidence_bps`
 from `GET /cases/{id}/triage`, then prints:
 
 1. Accuracy, precision, recall and a per-scenario table, from the stored
@@ -193,27 +193,24 @@ from `GET /cases/{id}/triage`, then prints:
      that are not malicious;
    - the always-escalate baseline: the accuracy of calling every case
      `true_positive`, which triage has to beat;
-   - the Brier score: the mean squared error of the posterior against the
+   - the Brier score: the mean squared error of the probability against the
      0/1 answer over triaged malicious and benign cases (lower is better;
      always answering 50% scores 0.25);
    - the share of benign cases triage left `unknown`;
-   - the escalated view, where `true_positive` and `suspicious` both count
-     as escalated: escalation recall (malicious cases escalated over
-     malicious cases), escalation precision (escalated cases that are
-     malicious) and the benign cases escalated. The strict figures above
-     still count only `true_positive`.
-2. A calibration table: triaged cases grouped by posterior, with the fraction
-   that is actually malicious next to the mean posterior of the bucket.
-3. One line per `--benign-threshold-bps` value (default `100 500`), with
-   verdicts re-derived from the stored posteriors. This compares benign
-   thresholds without re-running triage; it does not change the posteriors.
-   A re-derived verdict still needs counted evidence on its side: a case
-   with no counted benign fact stays `unknown` at every benign threshold, and
-   so does a case with an untested malicious hypothesis.
+   - the escalated view: escalation recall (malicious cases called
+     `true_positive` over malicious cases), escalation precision and the
+     benign cases escalated.
+2. A calibration table: triaged cases grouped by the model's probability,
+   with the fraction that is actually malicious next to the mean probability
+   of the bucket.
+3. One line per `--malicious-threshold-bps` value (default `2500 5000 7500`),
+   with verdicts re-derived from the stored probabilities: malicious at or
+   above the threshold, benign below. This compares cut-offs without
+   re-running triage; it does not change the probabilities.
 
 - Ground truth `true_positive` expects `true_positive`; `benign` expects
-  `benign`; anything else (`inconclusive`) is correct for `suspicious` or
-  `unknown`.
+  `benign`; anything else (`inconclusive`) is correct only for `suspicious` or
+  `unknown`, which triage no longer answers, so such scenarios score as wrong.
 - Precision and recall use `true_positive` as the positive class.
 - Accuracy divides by all selected scenarios. A case that is missing, or whose
   triage is not `completed`, counts as wrong.
@@ -227,3 +224,10 @@ uv run python -m scripts.triage_seed.build --source /tmp/nano-bench
 
 The checked-in data was built from nano-bench commit
 `ba775a4db22ae8f6c612e912bd645811fa06df3d`.
+
+## Past case search
+
+Seeding turns off the workspace's `search_past_cases` triage setting before it
+creates cases. Eval cases are triaged side by side and share entities, so an
+agent that could search past cases would read another case's verdict. Turn the
+setting back on in the triage settings to use the workspace for anything else.

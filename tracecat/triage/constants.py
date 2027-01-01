@@ -1,86 +1,79 @@
-"""Scoring constants for agentic case triage.
-
-Everything the Bayesian engine needs to turn stored facts and evidence
-into a verdict lives here, so the model can be replaced and every score
-recomputed from the raw records.
+"""Constants for agentic case triage.
 
 Probabilities are stored and compared as integer basis points (0-10000).
-Floats are used only inside the log-odds arithmetic.
 """
 
 from typing import Final
 
-from tracecat.cases.enums import CaseSeverity, CaseVerdict
-from tracecat.triage.enums import EvidenceLevel
-
-ENGINE_VERSION: Final = "bayes-v1"
+from tracecat.cases.enums import CaseVerdict
 
 BPS_SCALE: Final = 10_000
-MIN_BPS: Final = 1
-"""Posteriors are clamped to [MIN_BPS, MAX_BPS] so odds stay finite."""
-MAX_BPS: Final = 9_999
-
-MAX_HYPOTHESIS_DEPTH: Final = 3
-MIN_ROOT_HYPOTHESES: Final = 3
-MAX_ROOT_HYPOTHESES: Final = 5
-
-DEFAULT_SEVERITY_PRIORS_BPS: Final[dict[CaseSeverity, int]] = {
-    CaseSeverity.UNKNOWN: 500,
-    CaseSeverity.INFORMATIONAL: 100,
-    CaseSeverity.LOW: 200,
-    CaseSeverity.MEDIUM: 500,
-    CaseSeverity.HIGH: 1_000,
-    CaseSeverity.CRITICAL: 2_000,
-    CaseSeverity.FATAL: 2_000,
-    CaseSeverity.OTHER: 500,
-}
-"""Prior probability that a case of this severity is malicious."""
-
-LEVEL_LIKELIHOOD_RATIOS: Final[dict[EvidenceLevel, float]] = {
-    EvidenceLevel.INFORMATIONAL: 1.2,
-    EvidenceLevel.LOW: 1.5,
-    EvidenceLevel.MEDIUM: 2.5,
-    EvidenceLevel.HIGH: 6.0,
-    EvidenceLevel.CRITICAL: 12.0,
-    EvidenceLevel.DECISIVE: 100.0,
-}
-"""Likelihood ratio of one counted fact at each level.
-
-A fact that supports a benign hypothesis uses the reciprocal.
-"""
-
-MALICIOUS_THRESHOLD_BPS: Final = 9_000
-BENIGN_THRESHOLD_BPS: Final = 100
-SUSPICIOUS_THRESHOLD_BPS: Final = 5_000
 
 VERDICT_MALICIOUS: Final = CaseVerdict.TRUE_POSITIVE
 VERDICT_BENIGN: Final = CaseVerdict.BENIGN
-VERDICT_SUSPICIOUS: Final = CaseVerdict.SUSPICIOUS
-VERDICT_UNDECIDED: Final = CaseVerdict.UNKNOWN
-ESCALATED_VERDICTS: Final[frozenset[CaseVerdict]] = frozenset(
-    {VERDICT_MALICIOUS, VERDICT_SUSPICIOUS}
-)
-"""Verdicts that hand the case to an analyst instead of closing or parking it."""
+ESCALATED_VERDICTS: Final[frozenset[CaseVerdict]] = frozenset({VERDICT_MALICIOUS})
+"""Triage verdicts that hand the case to an analyst instead of closing it."""
 
 MITRE_TECHNIQUE_PATTERN: Final = r"^T\d{4}$"
 """Parent technique only; sub-techniques are truncated before storage."""
 
-MAX_QUERY_ROWS: Final = 50
-"""Rows of one telemetry query result that are stored and shown to the agent."""
-MAX_QUERY_ROWS_BYTES: Final = 64_000
-"""Serialized size the stored rows of one query stay under."""
-MAX_QUERY_CELL_CHARS: Final = 2_000
-"""Longer cell values are cut before they are stored."""
-MAX_QUERY_COLUMNS: Final = 100
-MAX_QUERY_TITLE_CHARS: Final = 200
-MAX_QUERY_SQL_CHARS: Final = 20_000
-MAX_QUERY_ERROR_CHARS: Final = 2_000
-MAX_INTENT_EXPECTATION_CHARS: Final = 1_000
-"""Longest ``supports_if`` or ``refutes_if`` of an intent."""
-MAX_FACT_STATEMENT_CHARS: Final = 500
-MAX_EVIDENCE_REASONING_CHARS: Final = 2_000
-MAX_FACT_EVIDENCE: Final = 10
-"""Most hypotheses one tool call can weigh a fact against."""
+MAX_TOOL_NAME_CHARS: Final = 255
+MAX_TOOL_ARGUMENTS_BYTES: Final = 16_000
+"""Serialized size the stored arguments of one tool call stay under."""
+MAX_TOOL_RESULT_BYTES: Final = 48_000
+"""Serialized size the stored result of one tool call stays under."""
+MAX_TOOL_RESULT_ROWS: Final = 50
+"""Items of a list kept, at any depth of a stored result."""
+MAX_TOOL_VALUE_CHARS: Final = 4_000
+"""Longer strings inside stored arguments and results are cut."""
+MAX_TOOL_ERROR_CHARS: Final = 2_000
+MAX_TOOL_CALLS_PER_RUN: Final = 500
+"""Calls of one run that are stored; later calls still run, unrecorded."""
+
+MAX_ANSWER_HYPOTHESES: Final = 6
+"""Most hypotheses one final answer can give."""
+MAX_HYPOTHESIS_TOOL_CALLS: Final = 5
+"""Most tool calls one hypothesis can cite."""
+MAX_TOOL_CALL_HIGHLIGHTS: Final = 8
+MAX_SUMMARY_CHARS: Final = 1_000
+MAX_EXPLANATION_CHARS: Final = 500
+MAX_RESULT_SUMMARY_CHARS: Final = 400
+MAX_INPUT_LABEL_CHARS: Final = 24
+MAX_PATH_CHARS: Final = 512
+MAX_DISPLAY_VALUE_CHARS: Final = 4_000
+"""Longest query, input or highlighted value returned for display."""
 
 TRIAGE_EVAL_ERROR_MAX_CHARS: Final = 300
 """Longest run error shown on an evals row."""
+
+MAX_PAST_CASES: Final = 10
+"""Most past cases one search returns."""
+MAX_PAST_CASE_TERMS: Final = 8
+MAX_PAST_CASE_TERM_CHARS: Final = 200
+MAX_PAST_CASE_INPUT_CHARS: Final = 500
+"""Longest query or input shown for a past case's cited tool call."""
+
+TOOL_CALL_ID_PREFIX: Final = "c"
+"""A call is named ``c1``, ``c2``, ... in its run, by its sequence number."""
+HOUSEKEEPING_TOOLS: Final = frozenset(
+    {
+        "internal.triage.describe_telemetry",
+        "internal.triage.list_tool_calls",
+        "internal.triage.search_past_cases",
+        "internal.triage.update_case",
+    }
+)
+"""Triage tools whose calls are stored but cannot be cited as evidence."""
+CASE_ACTION_PREFIX: Final = "core.cases."
+CASE_WRITE_VERBS: Final = (
+    "add_",
+    "assign_",
+    "create_",
+    "delete_",
+    "link_",
+    "remove_",
+    "unlink_",
+    "update_",
+    "upload_",
+)
+"""A case action whose name starts with one of these changes the case."""

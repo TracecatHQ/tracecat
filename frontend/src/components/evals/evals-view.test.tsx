@@ -65,6 +65,7 @@ const TOTALS = {
   mean_confidence_bps: 9012,
   agent_verdict_rate_bps: 7500,
   agent_verdict_override_rate_bps: 1111,
+  brier_score_bps: 400,
   median_time_to_verdict_seconds: 102,
 }
 
@@ -91,6 +92,7 @@ const EMPTY_TOTALS = {
   mean_confidence_bps: null,
   agent_verdict_rate_bps: null,
   agent_verdict_override_rate_bps: null,
+  brier_score_bps: null,
   median_time_to_verdict_seconds: null,
 }
 
@@ -114,7 +116,8 @@ const ROW = {
   case_status: "closed",
   triage_status: "completed",
   triage_error: null,
-  engine_verdict: "false_positive",
+  triage_verdict: "false_positive",
+  p_malicious_bps: 520,
   confidence_bps: 9480,
   final_verdict: "true_positive",
   overridden: true,
@@ -122,7 +125,7 @@ const ROW = {
   overridden_at: "2026-01-02T10:00:00Z",
   auto_closed: false,
   hypothesis_count: 3,
-  fact_count: 5,
+  tool_call_count: 5,
   completed_at: "2026-01-01T10:00:00Z",
   time_to_verdict_seconds: 102,
 }
@@ -277,7 +280,7 @@ describe("EvalsView", () => {
     render(<EvalsView />)
     expect(mockEvals.mock.calls[0]?.[0].filters).toEqual({
       search: "",
-      engineVerdict: [],
+      triageVerdict: [],
       finalVerdict: [],
       outcome: [],
       severity: [],

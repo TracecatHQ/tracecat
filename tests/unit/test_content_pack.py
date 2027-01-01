@@ -35,11 +35,9 @@ from tracecat.content_pack.gate import (
 )
 from tracecat.content_pack.manifest import (
     ContentPackManifestError,
-    load_hypothesis_card_spec,
     load_manifest,
     load_response_action_spec,
     pack_dir,
-    shipped_hypothesis_card_level,
     skill_tools,
     validate_manifest,
 )
@@ -57,7 +55,6 @@ from tracecat.content_pack.service import (
 from tracecat.content_pack.types import (
     ConnectionFacts,
     ConnectionStatus,
-    ContentPackHypothesisCard,
     ContentPackManifest,
     ContentPackResponseAction,
     ContentPackWorkflow,
@@ -73,8 +70,6 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.feature_flags import FeatureFlag
-from tracecat.triage.enums import EvidenceLevel, HypothesisKind, MitreTactic
-from tracecat.triage.mitre import validate_mitre
 from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
 pytestmark = pytest.mark.usefixtures("fixture_content_pack_dir")
@@ -143,10 +138,7 @@ def test_response_action_manifest_validation(
     def _manifest(*refs: str) -> ContentPackManifest:
         return manifest.model_copy(
             update={
-                "response_actions": [
-                    ContentPackResponseAction(ref=ref) for ref in refs
-                ],
-                "hypothesis_cards": [],
+                "response_actions": [ContentPackResponseAction(ref=ref) for ref in refs]
             }
         )
 
@@ -3002,100 +2994,3 @@ def test_load_registry_catalog_accepts_null_secrets_and_extracts_udf_secrets(
     )
     assert "secret-value-123" not in rendered
     assert "oauth-token-456" not in rendered
-
-
-def test_hypothesis_card_manifest_validation(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    manifest = load_manifest()
-    card_dir = tmp_path / "hypothesis_cards"
-    card_dir.mkdir()
-    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path))
-
-    def _check(*slugs: str) -> None:
-        validate_manifest(
-            manifest.model_copy(
-                update={
-                    "response_actions": [],
-                    "hypothesis_cards": [
-                        ContentPackHypothesisCard(slug=slug) for slug in slugs
-                    ],
-                }
-            ),
-            check_skills=False,
-            check_workflows=False,
-        )
-
-    def _write(name: str, /, **values: Any) -> None:
-        slug = name
-        payload = {"slug": slug, "title": "Card", **values}
-        (card_dir / f"{slug}.yml").write_text(yaml.safe_dump(payload), encoding="utf-8")
-
-    with pytest.raises(ContentPackManifestError, match="missing tc_missing.yml"):
-        _check("tc_missing")
-
-    _write("tc_card", mitre_tactic="execution", mitre_technique="T1059", level="high")
-    _check("tc_card")
-    spec = load_hypothesis_card_spec(ContentPackHypothesisCard(slug="tc_card"))
-    assert spec.mitre_technique == "T1059"
-
-    with pytest.raises(ContentPackManifestError, match="duplicate slug"):
-        _check("tc_card", "tc_card")
-
-    _write("card")
-    with pytest.raises(ContentPackManifestError, match="slug needs 'tc_'"):
-        _check("card")
-
-    _write("tc_renamed", slug="tc_other")
-    with pytest.raises(ContentPackManifestError, match="YAML slug is 'tc_other'"):
-        _check("tc_renamed")
-
-    _write("tc_sub", mitre_technique="T1059.001")
-    with pytest.raises(ContentPackManifestError, match="invalid YAML"):
-        _check("tc_sub")
-
-    _write("tc_wrong_tactic", mitre_tactic="impact", mitre_technique="T1059")
-    with pytest.raises(ContentPackManifestError, match="invalid YAML"):
-        _check("tc_wrong_tactic")
-
-    _write("tc_bad_level", level="severe")
-    with pytest.raises(ContentPackManifestError, match="invalid YAML"):
-        _check("tc_bad_level")
-
-
-def test_shipped_hypothesis_cards_cover_every_tactic(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pack = Path(__file__).resolve().parents[2] / "content" / "builtin"
-    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(pack))
-    load_manifest.cache_clear()
-    manifest = load_manifest()
-    specs = [load_hypothesis_card_spec(card) for card in manifest.hypothesis_cards]
-
-    slugs = {spec.slug for spec in specs}
-    files = {path.stem for path in (pack / "hypothesis_cards").glob("*.yml")}
-    assert slugs == files
-    notice = (pack / "hypothesis_cards" / "NOTICE.md").read_text(encoding="utf-8")
-    assert "Detection Rule License (DRL) 1.1" in notice
-
-    malicious = [spec for spec in specs if spec.kind == HypothesisKind.MALICIOUS]
-    benign = [spec for spec in specs if spec.kind == HypothesisKind.BENIGN]
-    assert 40 <= len(malicious) <= 65
-    assert len(benign) >= 5
-    assert {spec.mitre_tactic for spec in malicious} == set(MitreTactic)
-    # Only a person makes a card decisive.
-    assert all(spec.level is not EvidenceLevel.DECISIVE for spec in specs)
-    assert shipped_hypothesis_card_level(specs[0].slug) is specs[0].level
-    assert shipped_hypothesis_card_level("tc_no_such_card") is None
-    techniques = [spec.mitre_technique for spec in malicious]
-    assert len(techniques) == len(set(techniques))
-    for spec in malicious:
-        validate_mitre(spec.mitre_tactic, spec.mitre_technique)
-        assert spec.description
-        assert spec.log_source
-        assert spec.reference is not None
-        assert spec.reference.startswith("https://github.com/SigmaHQ/sigma/blob/")
-        assert f"`{spec.slug}`" in notice
-    for spec in benign:
-        assert spec.mitre_technique is None
-        assert spec.reference is None
