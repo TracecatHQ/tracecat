@@ -240,8 +240,7 @@ describe("CaseHypothesesPanel", () => {
       status: "failed",
       error:
         "action.execution.failed: There was an error in the executor.\n\n\nBinder Error: no such column",
-      result_preview:
-        "action.execution.failed: There was an error in the executor.",
+      result_preview: "Binder Error: no such column",
     })
     setTriage({
       ...TRIAGE,
@@ -265,7 +264,7 @@ describe("CaseHypothesesPanel", () => {
 
     const detail = within(region("C2 beacon"))
     expect(
-      detail.getByText(/^Failed: .*Binder Error: no such column$/)
+      detail.getByText("Failed: Binder Error: no such column")
     ).toBeInTheDocument()
     expect(detail.queryByText("Agent's reading")).not.toBeInTheDocument()
   })
@@ -476,6 +475,9 @@ describe("CaseHypothesesPanel", () => {
       subagent_type: "intel",
       parent_ref: "c3",
       cited: false,
+      status: "failed",
+      error: "Not found",
+      result_preview: "Not found",
     })
     const agent = call({
       id: "call-3",
@@ -514,6 +516,7 @@ describe("CaseHypothesesPanel", () => {
       name: "Calls made by Agent c3",
     })
     expect(otherBranch).toHaveTextContent("Look up IP")
+    expect(otherBranch).toHaveTextContent("Failed: Not found")
     expect(otherBranch).not.toHaveTextContent("Look up domain")
   })
 

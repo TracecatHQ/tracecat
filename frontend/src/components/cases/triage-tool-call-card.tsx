@@ -288,10 +288,7 @@ function ToolResult({ call }: { call: ToolCallRead }) {
           )}
         />
         <span className="line-clamp-4 min-w-0 whitespace-pre-line break-words">
-          Failed:{" "}
-          {/* The preview can hold only the executor's generic first line. */}
-          {(call.error || call.result_preview)?.replace(/\n\s*\n/g, "\n") ||
-            "no error message"}
+          Failed: {call.result_preview || call.error || "no error message"}
         </span>
       </p>
     )

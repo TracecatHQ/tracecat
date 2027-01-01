@@ -66,6 +66,10 @@ jest.mock("@/hooks/use-case-column-visibility", () => ({
     mockUseCaseColumnVisibility(...args),
 }))
 
+jest.mock("@/hooks/use-case-triage", () => ({
+  useCaseTriageSettings: () => ({ triageSettings: undefined }),
+}))
+
 jest.mock("@/hooks/use-cases", () => ({
   useCases: (...args: unknown[]) => mockUseCases(...args),
 }))

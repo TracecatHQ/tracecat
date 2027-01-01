@@ -109,7 +109,7 @@ const FILTER_ICON_CLASS = "size-3.5 text-muted-foreground"
 export const EVAL_OUTCOME_LABELS: Record<TriageEvalOutcome, string> = {
   correct: "Correct",
   incorrect: "Incorrect",
-  overridden: "Overridden",
+  overridden: "Changed by analyst",
   not_reviewed: "Not reviewed",
 }
 
@@ -523,8 +523,8 @@ function EvalRow({
   )
   // A failed run has no verdict, confidence or timing to show.
   const failed = row.triage_status === "failed"
-  const overrideLabel = [
-    "Overridden",
+  const changeLabel = [
+    "Changed",
     overriddenBy ? `by ${overriddenBy.name} (${overriddenBy.email})` : null,
     row.overridden_at ? `on ${formatDateTime(row.overridden_at)}` : null,
   ]
@@ -588,7 +588,7 @@ function EvalRow({
         <span className="flex items-center gap-2">
           <VerdictLabel verdict={row.final_verdict} />
           {row.overridden ? (
-            <span title={overrideLabel} className="text-muted-foreground">
+            <span title={changeLabel} className="text-muted-foreground">
               {overriddenBy ? (
                 <UserAvatar
                   email={overriddenBy.email}
@@ -597,10 +597,10 @@ function EvalRow({
                   fallbackClassName="text-[9px]"
                 />
               ) : (
-                "Overridden"
+                "Changed"
               )}
               {overriddenBy ? (
-                <span className="sr-only">{overrideLabel}</span>
+                <span className="sr-only">{changeLabel}</span>
               ) : null}
             </span>
           ) : null}

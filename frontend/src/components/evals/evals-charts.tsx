@@ -145,8 +145,8 @@ export const EVAL_DEFINITIONS = {
   accuracy: `Share of reviewed cases where the agent's own pick matched the final verdict: malicious against true positive, benign against benign. The confidence cut-offs do not affect it. ${REVIEWED_DEFINITION}`,
   recall: `Share of real attacks the agent caught: reviewed cases the agent picked as malicious, out of reviewed cases whose final verdict is true positive. ${REVIEWED_DEFINITION}`,
   escalationRecall: `Share of cases finally judged malicious that the agent picked as malicious, whatever verdict was saved. Precision is the share of malicious picks that were finally judged malicious. Benign is the number and share of finally benign cases the agent picked as malicious. ${REVIEWED_DEFINITION}`,
-  verdict:
-    "Share of triaged cases with an agent pick on record, malicious or benign. Saved verdicts that need review count too. Bars split each day into verdicts that stood, verdicts an analyst overrode, and cases with no agent pick.",
+  overrideRate:
+    "Share of the agent's picks an analyst overrode, by giving the case a verdict of the other class. True positive and suspicious are malicious; benign and false positive are benign. Changed by analyst counts every verdict an analyst changed, including to one of the same class, such as suspicious confirmed as true positive. Bars split each day into picks that stood, picks an analyst overrode, and cases with no agent pick.",
   time: "Median time from the start of a case's first triage run to its first score. Later re-runs do not count.",
   confirmed: "Triaged cases saved as true positive.",
   needsReview:
@@ -156,7 +156,7 @@ export const EVAL_DEFINITIONS = {
     "Triaged cases saved as benign that are now closed or resolved, by a rule or a person.",
   humanTime: `${HUMAN_TIME_DEFINITION} Review: cases that needed review. Other: the rest.`,
   funnel:
-    "Cases created in the range, and how many reach each stage. Triaged: triage gave the case a verdict. Verdict set by agent: the agent's malicious or benign pick is on record. Auto-closed: an auto-close rule closed the case. Verdict upheld: no analyst overrode the verdict. Each stage is a subset of the one before it. Needs review is counted beside the funnel: triaged cases an analyst must review, which are never auto-closed.",
+    "Cases created in the range, and how many reach each stage. Triaged: triage gave the case a verdict. Verdict set by agent: the agent's malicious or benign pick is on record. Auto-closed: an auto-close rule closed the case. Verdict upheld: no analyst changed the verdict. Each stage is a subset of the one before it. Needs review is counted beside the funnel: triaged cases an analyst must review, which are never auto-closed.",
 } as const
 
 function Definition({ title, text }: { title: string; text: string }) {
@@ -266,8 +266,8 @@ const ESCALATION_RECALL_CONFIG = {
 } satisfies ChartConfig
 
 const VERDICT_CONFIG = {
-  upheld: { label: "Agent verdict upheld", color: PRIMARY },
-  overridden: { label: "Agent verdict overridden", color: PRIMARY_TINT },
+  upheld: { label: "Pick not overridden", color: PRIMARY },
+  overridden: { label: "Pick overridden", color: PRIMARY_TINT },
   none: { label: "No agent pick", color: NEUTRAL },
 } satisfies ChartConfig
 
@@ -385,8 +385,8 @@ export interface EvalWidgetsProps {
 }
 
 /**
- * The five eval widgets: accuracy, recall, escalation recall, verdict set by
- * agent, and median time to verdict. Each shows the value over the whole range, the change
+ * The five eval widgets: accuracy, recall, escalation recall, override rate,
+ * and median time to verdict. Each shows the value over the whole range, the change
  * against the range before it, and one bar or point per day.
  */
 export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
@@ -451,19 +451,23 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
       </Widget>
 
       <Widget
-        title="Verdict set by agent"
-        definition={EVAL_DEFINITIONS.verdict}
+        title="Override rate"
+        definition={EVAL_DEFINITIONS.overrideRate}
         delta={pointsDelta(
-          metrics.agent_verdict_rate_bps,
-          previous?.agent_verdict_rate_bps
+          metrics.agent_verdict_override_rate_bps,
+          previous?.agent_verdict_override_rate_bps
         )}
         deltaTitle={versus}
         value={
-          metrics.agent_verdict_rate_bps === null
+          metrics.agent_verdict_override_rate_bps === null
             ? null
-            : formatBps(metrics.agent_verdict_rate_bps, 0)
+            : formatBps(metrics.agent_verdict_override_rate_bps)
         }
         emptyHint="Needs cases the triage agent has scored."
+        detail={[
+          `${metrics.agent_verdict_overridden.toLocaleString()} overridden`,
+          `${(metrics.agent_verdict_changed ?? 0).toLocaleString()} changed by analyst`,
+        ]}
       >
         <ChartContainer config={VERDICT_CONFIG} className={CHART_CLASS}>
           <BarChart data={points} margin={CHART_MARGIN} barCategoryGap={1}>

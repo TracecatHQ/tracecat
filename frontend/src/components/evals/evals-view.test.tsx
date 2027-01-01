@@ -50,6 +50,7 @@ const TOTALS = {
   agent_verdict: 9,
   agent_verdict_upheld: 8,
   agent_verdict_overridden: 1,
+  agent_verdict_changed: 2,
   no_agent_verdict: 3,
   accuracy_bps: 9640,
   precision_bps: 9480,
@@ -86,6 +87,7 @@ const EMPTY_TOTALS = {
   agent_verdict: 0,
   agent_verdict_upheld: 0,
   agent_verdict_overridden: 0,
+  agent_verdict_changed: 0,
   no_agent_verdict: 0,
   accuracy_bps: null,
   precision_bps: null,
@@ -196,16 +198,17 @@ describe("EvalsView", () => {
     expect(
       screen.queryByRole("region", { name: "Precision" })
     ).not.toBeInTheDocument()
-    const verdict = within(
-      screen.getByRole("region", { name: "Verdict set by agent" })
+    const override = within(
+      screen.getByRole("region", { name: "Override rate" })
     )
-    expect(verdict.getByText("75%")).toBeInTheDocument()
-    expect(verdict.queryByText(/% overridden/)).not.toBeInTheDocument()
+    expect(override.getByText("11.1%")).toBeInTheDocument()
+    expect(override.getByText("1 overridden")).toBeInTheDocument()
+    expect(override.getByText("2 changed by analyst")).toBeInTheDocument()
     for (const title of [
       "Accuracy",
       "Recall",
       "Escalation recall",
-      "Verdict set by agent",
+      "Override rate",
       "Median time to verdict",
       "Triage funnel",
     ]) {
@@ -359,7 +362,7 @@ describe("EvalsView", () => {
     expect(table.getByText("Unknown")).toBeInTheDocument()
     expect(table.getByText("Needs review")).toBeInTheDocument()
     expect(table.getByText("True positive")).toBeInTheDocument()
-    expect(screen.getByText(/Overridden by Test Analyst/)).toBeInTheDocument()
+    expect(screen.getByText(/Changed by Test Analyst/)).toBeInTheDocument()
   })
 
   it("shows a failed run without its verdict, confidence or timing", () => {
@@ -505,7 +508,7 @@ describe("eval chart helpers", () => {
     expect(EVAL_DEFINITIONS.escalationRecall).toMatch(
       /finally judged malicious that the agent picked as malicious/
     )
-    expect(EVAL_DEFINITIONS.verdict).toMatch(/triaged cases/)
+    expect(EVAL_DEFINITIONS.overrideRate).toMatch(/verdict of the other class/)
     expect(EVAL_DEFINITIONS.time).toMatch(/first triage run/)
     expect(EVAL_DEFINITIONS.funnel).toMatch(/Verdict upheld/)
   })
