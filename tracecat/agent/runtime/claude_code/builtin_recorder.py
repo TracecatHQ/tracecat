@@ -36,6 +36,9 @@ class BuiltinToolCall:
     result: object
     error: str | None
     duration_ms: int | None
+    agent_id: str | None = None
+    """The subagent that made the call; None for the run's own calls."""
+    agent_type: str | None = None
 
 
 class BuiltinToolRecorder(Protocol):
@@ -102,6 +105,8 @@ class McpBuiltinToolRecorder:
             "result": _capped(call.result),
             "error": _capped(call.error),
             "duration_ms": call.duration_ms,
+            "agent_id": call.agent_id,
+            "agent_type": call.agent_type,
         }
         transport = StreamableHttpTransport(
             url="http://localhost/mcp",

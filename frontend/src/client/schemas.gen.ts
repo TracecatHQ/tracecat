@@ -55917,6 +55917,28 @@ export const $ToolCallDetailRead = {
       ],
       title: "Duration Ms",
     },
+    subagent_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subagent Type",
+    },
+    parent_ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Ref",
+    },
     input: {
       anyOf: [
         {
@@ -56139,6 +56161,28 @@ export const $ToolCallRead = {
         },
       ],
       title: "Duration Ms",
+    },
+    subagent_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subagent Type",
+    },
+    parent_ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Ref",
     },
     input: {
       anyOf: [

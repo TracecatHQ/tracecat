@@ -4735,6 +4735,13 @@ class CaseTriageToolCall(WorkspaceModel):
     )
     """Prompt-injection patterns seen in the call's result."""
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subagent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    """The harness's id of the subagent that made the call; null for the
+    run's own calls."""
+    subagent_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    parent_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """``seq`` of the call that started the subagent, once that call has
+    finished and named it."""
 
 
 class CaseHypothesis(WorkspaceModel):

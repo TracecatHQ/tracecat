@@ -1142,6 +1142,8 @@ def _tool_call_read(
         started_at=call.started_at,
         completed_at=call.completed_at,
         duration_ms=call.duration_ms,
+        subagent_type=call.subagent_type if call.subagent_id else None,
+        parent_ref=tool_call_ref(call.parent_seq) if call.parent_seq else None,
         input=_input_read(
             fallback_input(call.tool_name, call.arguments), ToolInputSource.FALLBACK
         ),

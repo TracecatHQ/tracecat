@@ -1434,16 +1434,19 @@ class ClaudeAgentRuntime:
     ) -> SyncHookJSONOutput:
         """Report a finished built-in tool call to the session's recorder.
 
-        MCP tools are skipped: the trusted server already sees those. What
-        the recorder replies is added to what the agent reads after the
-        call's result.
+        The run's own MCP calls are skipped: the trusted server already
+        sees those. It cannot tell which subagent made one, though, so a
+        subagent's MCP calls are reported for the recorder to attribute.
+        What the recorder replies is added to what the agent reads after
+        the call's result.
         """
         recorder = self._builtin_tool_recorder
         tool_name: str = input_data.get("tool_name", "")
+        agent_id = input_data.get("agent_id") or None
         if (
             recorder is None
             or not tool_name
-            or tool_name.startswith("mcp__")
+            or (tool_name.startswith("mcp__") and agent_id is None)
             or tool_name in UNRECORDED_BUILTIN_TOOLS
         ):
             return {}
@@ -1464,6 +1467,8 @@ class ClaudeAgentRuntime:
                 result=result,
                 error=error,
                 duration_ms=input_data.get("duration_ms"),
+                agent_id=agent_id,
+                agent_type=input_data.get("agent_type") if agent_id else None,
             )
         )
         if not note:

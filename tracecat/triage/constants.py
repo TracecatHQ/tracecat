@@ -86,8 +86,13 @@ WRITE_VERBS: Final = (
     "write_",
 )
 """A tool whose operation name starts with one of these changes something."""
-CITABLE_BUILTIN_TOOLS: Final = frozenset({"Bash", "Grep"})
-"""Harness built-ins that transform data, so their result can be evidence."""
+CITABLE_BUILTIN_TOOLS: Final = frozenset(
+    {"Bash", "Grep", "Agent", "Task", "WebFetch", "WebSearch"}
+)
+"""Harness built-ins whose result can be evidence: transforms over fetched
+data, reads of the outside world, and what a subagent reported back."""
+SUBAGENT_BUILTIN_TOOLS: Final = frozenset({"Agent", "Task"})
+"""Harness built-ins that start a subagent."""
 
 MAX_QUESTION_CHARS: Final = 150
 """Longest stated purpose of a cited tool call."""

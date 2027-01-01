@@ -110,6 +110,10 @@ class ToolCallRead(Schema):
     started_at: datetime
     completed_at: datetime | None
     duration_ms: int | None
+    subagent_type: str | None = Field(default=None)
+    """Set when a subagent made the call; null for the run's own calls."""
+    parent_ref: str | None = Field(default=None)
+    """Id of the ``Agent`` call that started that subagent, once known."""
     input: ToolInputRead | None
     """The argument picked by rule as the call's input; null when it has none."""
     arguments_truncated: bool

@@ -52,6 +52,7 @@ from tracecat.exceptions import (
 )
 from tracecat.triage.agent.capture import (
     RECORD_BUILTIN_CALL_TOOL,
+    Subagent,
     store_result,
 )
 from tracecat.triage.agent.capture import (
@@ -177,6 +178,8 @@ class _RecordBuiltinCallParams(BaseModel):
     result: Any = Field(default=None)
     error: str | None = Field(default=None)
     duration_ms: int | None = Field(default=None, ge=0)
+    agent_id: str | None = Field(default=None, max_length=255)
+    agent_type: str | None = Field(default=None, max_length=255)
 
 
 def _parse[P: BaseModel](model: type[P], args: dict[str, Any]) -> P:
@@ -346,6 +349,11 @@ async def record_builtin_call(
             result=params.result,
             error=params.error,
             duration_ms=params.duration_ms,
+            subagent=(
+                Subagent(id=params.agent_id, type=params.agent_type)
+                if params.agent_id
+                else None
+            ),
         )
     }
 

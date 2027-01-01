@@ -17780,6 +17780,8 @@ export type ToolCallDetailRead = {
   started_at: string
   completed_at: string | null
   duration_ms: number | null
+  subagent_type?: string | null
+  parent_ref?: string | null
   input: ToolInputRead | null
   arguments_truncated: boolean
   result_kind: ToolResultKind
@@ -17828,6 +17830,8 @@ export type ToolCallRead = {
   started_at: string
   completed_at: string | null
   duration_ms: number | null
+  subagent_type?: string | null
+  parent_ref?: string | null
   input: ToolInputRead | null
   arguments_truncated: boolean
   result_kind: ToolResultKind

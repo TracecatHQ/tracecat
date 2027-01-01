@@ -14,6 +14,7 @@ and the tool still runs.
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -47,6 +48,7 @@ from tracecat.triage.constants import (
     MAX_TOOL_CALLS_PER_RUN,
     MAX_TOOL_ERROR_CHARS,
     MAX_TOOL_NAME_CHARS,
+    SUBAGENT_BUILTIN_TOOLS,
     TRIAGE_TOOL_PREFIX,
 )
 from tracecat.triage.enums import ToolCallStatus, ToolResultKind, TriageStatus
@@ -64,6 +66,7 @@ RECORD_BUILTIN_CALL_TOOL = f"{TRIAGE_TOOL_PREFIX}record_builtin_call"
 UNRECORDED_TOOLS: frozenset[str] = frozenset({RECORD_BUILTIN_CALL_TOOL})
 """Tools that write the record themselves, so are not calls in it."""
 MAX_TAG_FIELDS = 12
+MCP_TOOL_PREFIX = "mcp__"
 
 _UNSET: Any = object()
 
@@ -169,6 +172,14 @@ def builtin_call_tag(seq: int, tool_name: str, result: object) -> str:
     return f"[tool_call_id: {tool_call_ref(seq)}{fields}]"
 
 
+@dataclass(frozen=True, slots=True)
+class Subagent:
+    """The subagent that made a call, as the harness names it."""
+
+    id: str
+    type: str | None
+
+
 ctx_tool_call_capture: ContextVar[ToolCallCapture | None] = ContextVar(
     "ctx_tool_call_capture", default=None
 )
@@ -201,7 +212,11 @@ class _ToolCallRecorder(BaseWorkspaceService):
     service_name = "case_triage_tool_calls"
 
     async def start(
-        self, session_id: uuid.UUID, tool_name: str, arguments: Mapping[str, Any]
+        self,
+        session_id: uuid.UUID,
+        tool_name: str,
+        arguments: Mapping[str, Any],
+        subagent: Subagent | None = None,
     ) -> StartedToolCall | None:
         """Store a starting call. None when the session has no run in flight.
 
@@ -240,10 +255,66 @@ class _ToolCallRecorder(BaseWorkspaceService):
             status=ToolCallStatus.RUNNING.value,
             result_kind=ToolResultKind.EMPTY.value,
             started_at=datetime.now(UTC),
+            subagent_id=subagent.id if subagent else None,
+            subagent_type=subagent.type if subagent else None,
         )
         self.session.add(call)
         await self.session.commit()
         return StartedToolCall(id=call.id, seq=seq)
+
+    async def attribute(
+        self, session_id: uuid.UUID, seq: int, subagent: Subagent
+    ) -> None:
+        """Mark an already stored call as made by ``subagent``."""
+        await self.session.execute(
+            sa.update(CaseTriageToolCall)
+            .where(
+                CaseTriageToolCall.workspace_id == self.workspace_id,
+                CaseTriageToolCall.agent_session_id == session_id,
+                CaseTriageToolCall.seq == seq,
+                CaseTriageToolCall.subagent_id.is_(None),
+            )
+            .values(subagent_id=subagent.id, subagent_type=subagent.type)
+        )
+        await self.session.commit()
+
+    async def link_subagent(
+        self,
+        session_id: uuid.UUID,
+        parent_seq: int,
+        *,
+        subagent_id: str | None,
+        subagent_type: str | None,
+    ) -> None:
+        """Point a subagent's calls at the call that started it.
+
+        The harness names the subagent in the starting call's result. When
+        it does not, the calls are linked only if exactly one subagent of
+        the run, of the requested type, is still without a parent.
+        """
+        unlinked = (
+            CaseTriageToolCall.workspace_id == self.workspace_id,
+            CaseTriageToolCall.agent_session_id == session_id,
+            CaseTriageToolCall.subagent_id.is_not(None),
+            CaseTriageToolCall.parent_seq.is_(None),
+            CaseTriageToolCall.seq < parent_seq,
+        )
+        if subagent_id is None:
+            candidates = sa.select(CaseTriageToolCall.subagent_id).where(*unlinked)
+            if subagent_type:
+                candidates = candidates.where(
+                    CaseTriageToolCall.subagent_type == subagent_type
+                )
+            found = (await self.session.scalars(candidates.distinct().limit(2))).all()
+            if len(found) != 1:
+                return
+            subagent_id = found[0]
+        await self.session.execute(
+            sa.update(CaseTriageToolCall)
+            .where(*unlinked, CaseTriageToolCall.subagent_id == subagent_id)
+            .values(parent_seq=parent_seq)
+        )
+        await self.session.commit()
 
     async def finish(
         self,
@@ -284,7 +355,10 @@ class _ToolCallRecorder(BaseWorkspaceService):
 
 
 async def _start(
-    tool_name: str, arguments: Mapping[str, Any], claims: MCPTokenClaims
+    tool_name: str,
+    arguments: Mapping[str, Any],
+    claims: MCPTokenClaims,
+    subagent: Subagent | None = None,
 ) -> StartedToolCall | None:
     """Store a starting call. None when the session has no run in flight.
 
@@ -301,7 +375,9 @@ async def _start(
         )
         ctx_role.set(role)
         async with _ToolCallRecorder.with_session(role=role) as recorder:
-            return await recorder.start(claims.session_id, tool_name, arguments)
+            return await recorder.start(
+                claims.session_id, tool_name, arguments, subagent
+            )
     except ToolCallLimitError:
         raise ToolError(
             f"This run has made its limit of {MAX_TOOL_CALLS_PER_RUN} tool "
@@ -428,6 +504,7 @@ async def record_builtin_call(
     result: object,
     error: str | None,
     duration_ms: int | None,
+    subagent: Subagent | None = None,
 ) -> str:
     """Store a finished call of a harness built-in tool and return its id line.
 
@@ -437,10 +514,20 @@ async def record_builtin_call(
     ordered however the two kinds interleave. A built-in is numbered when
     it finishes, any other call when it starts.
 
+    A subagent's calls carry the subagent's id. Its MCP calls are already
+    on record, stored by the trusted server, which cannot tell who made
+    them: the runtime reports those again and they are only marked. The
+    ``Agent`` call that started a subagent is reported after the subagent
+    has finished, and links the subagent's calls to itself.
+
     Raises:
         ToolError: The run is at its call limit or the call was not stored.
     """
-    started = await _start(tool_name, arguments, claims)
+    if tool_name.startswith(MCP_TOOL_PREFIX):
+        if subagent is not None:
+            await _attribute(claims, _last_call_seq(result), subagent)
+        return ""
+    started = await _start(tool_name, arguments, claims, subagent)
     if started is None:
         raise ToolError("This session has no case triage run in flight")
     stored = redact_stored(drop_nulls(parse_tool_output(result)))
@@ -454,4 +541,76 @@ async def record_builtin_call(
             signal.value for signal in detect_injection(to_text(error or stored or ""))
         ],
     )
+    if tool_name in SUBAGENT_BUILTIN_TOOLS:
+        await _link_subagent(claims, started.seq, arguments, result)
     return builtin_call_tag(started.seq, tool_name, stored)
+
+
+_CALL_TAG = re.compile(r"\[tool_call_id: c(\d+)")
+
+
+def _last_call_seq(result: object) -> int | None:
+    """The call number in the id line the trusted server put after ``result``.
+
+    The server neutralises id lines inside a result and appends its own
+    last, so the last one is the real one.
+    """
+    found = _CALL_TAG.findall(to_text(result or ""))
+    return int(found[-1]) if found else None
+
+
+def _spawned_subagent_id(result: object) -> str | None:
+    match result:
+        case {"agentId": str(agent_id)} | {"agent_id": str(agent_id)} if agent_id:
+            return agent_id[:MAX_TOOL_NAME_CHARS]
+        case _:
+            return None
+
+
+async def _attribute(
+    claims: MCPTokenClaims, seq: int | None, subagent: Subagent
+) -> None:
+    if seq is None:
+        return
+    try:
+        role = build_tracecat_mcp_role(
+            workspace_id=claims.workspace_id,
+            organization_id=claims.organization_id,
+            user_id=claims.user_id,
+        )
+        async with _ToolCallRecorder.with_session(role=role) as recorder:
+            await recorder.attribute(claims.session_id, seq, subagent)
+    except Exception as e:
+        logger.warning(
+            "Failed to attribute triage tool call to its subagent",
+            session_id=str(claims.session_id),
+            error_type=type(e).__name__,
+        )
+
+
+async def _link_subagent(
+    claims: MCPTokenClaims,
+    parent_seq: int,
+    arguments: Mapping[str, Any],
+    result: object,
+) -> None:
+    requested = arguments.get("subagent_type")
+    try:
+        role = build_tracecat_mcp_role(
+            workspace_id=claims.workspace_id,
+            organization_id=claims.organization_id,
+            user_id=claims.user_id,
+        )
+        async with _ToolCallRecorder.with_session(role=role) as recorder:
+            await recorder.link_subagent(
+                claims.session_id,
+                parent_seq,
+                subagent_id=_spawned_subagent_id(result),
+                subagent_type=requested if isinstance(requested, str) else None,
+            )
+    except Exception as e:
+        logger.warning(
+            "Failed to link subagent tool calls to their parent call",
+            session_id=str(claims.session_id),
+            error_type=type(e).__name__,
+        )

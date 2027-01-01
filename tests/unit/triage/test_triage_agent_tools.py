@@ -1330,6 +1330,94 @@ async def test_builtin_tool_calls_share_the_run_sequence(
     assert RECORD_BUILTIN_CALL_TOOL.replace(".", "__") in build.hidden_tool_names
 
 
+async def test_subagent_calls_are_linked_to_the_agent_call_that_started_them(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+    monkeypatch.setattr(
+        trusted_server, "_execute_registry_action", AsyncMock(return_value="{}")
+    )
+    monkeypatch.setattr(
+        trusted_server, "fetch_tool_definitions_for_lock", AsyncMock(return_value={})
+    )
+
+    async def report(tool_name: str, **call: Any) -> str:
+        reply = await trusted_server.call_token_scoped_tool(
+            RECORD_BUILTIN_CALL_TOOL, {"tool_name": tool_name, **call}, claims
+        )
+        return json.loads(reply)["note"]
+
+    inside = {"agent_id": "a1", "agent_type": "hunter"}
+    # The subagent's MCP call is stored by the trusted server, which cannot
+    # tell who made it; the runtime's report only marks it.
+    shown = await trusted_server.call_token_scoped_tool(
+        VT_ACTION.replace(".", "__"), {"domain": "a.example"}, claims
+    )
+    marked = await report(
+        "mcp__tracecat-registry__tools__virustotal__lookup_domain",
+        arguments={"domain": "a.example"},
+        result=[{"type": "text", "text": f"[tool_call_id: c9]\n{shown}"}],
+        **inside,
+    )
+    bash = await report(
+        "Bash", arguments={"command": "wc -l rows.json"}, result="3", **inside
+    )
+    await report("Bash", arguments={"command": "date"}, result="now")
+    agent = await report(
+        "Agent",
+        arguments={"subagent_type": "hunter", "prompt": "Check the domain"},
+        result={"agentId": "a1", "content": [{"type": "text", "text": "Clean."}]},
+    )
+
+    assert marked == ""
+    assert bash.startswith("[tool_call_id: c2")
+    assert agent.startswith("[tool_call_id: c4")
+    assert "not citable" not in agent
+    calls = await _calls(session, case)
+    assert [(c.seq, c.tool_name, c.subagent_id, c.parent_seq) for c in calls] == [
+        (1, VT_ACTION, "a1", 4),
+        (2, "Bash", "a1", 4),
+        (3, "Bash", None, None),
+        (4, "Agent", None, None),
+    ]
+    triage = await CaseTriageService(session, svc_role).get_triage(case.id)
+    assert triage is not None
+    assert [(c.subagent_type, c.parent_ref) for c in triage.tool_calls] == [
+        ("hunter", "c4"),
+        ("hunter", "c4"),
+        (None, None),
+        (None, None),
+    ]
+    assert triage.tool_calls[3].citable
+
+
+async def test_an_unnamed_subagent_is_linked_only_when_it_is_the_only_candidate(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+
+    async def report(tool_name: str, **call: Any) -> None:
+        await trusted_server.call_token_scoped_tool(
+            RECORD_BUILTIN_CALL_TOOL, {"tool_name": tool_name, **call}, claims
+        )
+
+    for agent_id in ("a1", "a2"):
+        await report(
+            "Bash",
+            arguments={"command": "ls"},
+            result="",
+            agent_id=agent_id,
+            agent_type="hunter",
+        )
+    await report("Agent", arguments={"subagent_type": "hunter"}, result="done")
+
+    # Two parallel subagents of one type: the harness did not say which one
+    # this call started, so neither is guessed.
+    assert [c.parent_seq for c in await _calls(session, case)] == [None, None, None]
+
+
 # === Answers that do not hold up ===
 
 
