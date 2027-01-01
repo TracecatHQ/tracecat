@@ -1,18 +1,18 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { HypothesisCardRead } from "@/client"
-import { HypothesisCardsView } from "@/components/cases/hypothesis-cards-view"
+import { KnowledgeView } from "@/components/cases/knowledge-view"
 import {
   useHypothesisCard,
   useHypothesisCardMutations,
   useHypothesisCards,
-} from "@/hooks/use-hypothesis-cards"
+} from "@/hooks/use-knowledge"
 
 const mockReplace = jest.fn()
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockReplace }),
-  usePathname: () => "/workspaces/ws-1/cases/hypotheses",
+  usePathname: () => "/workspaces/ws-1/cases/knowledge",
   useSearchParams: () => new URLSearchParams(),
 }))
 
@@ -37,7 +37,7 @@ jest.mock("@/hooks/use-case-triage", () => ({
   }),
 }))
 
-jest.mock("@/hooks/use-hypothesis-cards", () => ({
+jest.mock("@/hooks/use-knowledge", () => ({
   useHypothesisCards: jest.fn(),
   useHypothesisCard: jest.fn(),
   useHypothesisCardMutations: jest.fn(),
@@ -110,9 +110,9 @@ beforeEach(() => {
   })
 })
 
-describe("HypothesisCardsView", () => {
+describe("KnowledgeView", () => {
   it("lists built-in and custom cards and hides edit/delete for built-in cards", async () => {
-    render(<HypothesisCardsView />)
+    render(<KnowledgeView />)
 
     expect(screen.getByText("Encoded PowerShell execution")).toBeInTheDocument()
     expect(
@@ -133,7 +133,7 @@ describe("HypothesisCardsView", () => {
   })
 
   it("shows entities and edit/delete controls for custom known-benign cards", async () => {
-    render(<HypothesisCardsView />)
+    render(<KnowledgeView />)
 
     await userEvent.click(
       screen.getByText("Authorized edge vulnerability scanner")

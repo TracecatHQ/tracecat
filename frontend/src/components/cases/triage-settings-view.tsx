@@ -219,11 +219,11 @@ export function TriageSettingsView() {
             />
           </SettingsRow>
           <SettingsRow
-            label="Search hypothesis cards"
-            description="Let the agent search the workspace's hypothesis cards for investigation guidance."
+            label="Search workspace knowledge"
+            description="Let the agent search the workspace's knowledge for guidance. It is checked against each case and never cited as evidence."
           >
             <Switch
-              aria-label="Search hypothesis cards"
+              aria-label="Search workspace knowledge"
               checked={triageSettings.search_hypothesis_cards ?? true}
               disabled={isUpdating}
               onCheckedChange={(checked) =>

@@ -52,7 +52,7 @@ export const HYPOTHESIS_KIND_LABELS: Record<HypothesisKind, string> = {
   benign: "Benign",
 }
 
-/** Severity levels for hypothesis cards, ordered from lowest to highest. */
+/** Severity levels for knowledge entries, ordered from lowest to highest. */
 export const HYPOTHESIS_CARD_LEVELS: readonly HypothesisCardLevel[] = [
   "informational",
   "low",
@@ -61,7 +61,7 @@ export const HYPOTHESIS_CARD_LEVELS: readonly HypothesisCardLevel[] = [
   "critical",
 ] as const
 
-/** Display labels for hypothesis card severity levels. */
+/** Display labels for knowledge entry severity levels. */
 export const HYPOTHESIS_CARD_LEVEL_LABELS: Record<HypothesisCardLevel, string> =
   {
     informational: "Informational",

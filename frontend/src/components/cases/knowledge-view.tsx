@@ -22,8 +22,8 @@ import {
   type CaseFilterProperty,
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
-import { HypothesisCardDialog } from "@/components/cases/hypothesis-card-dialog"
-import { HypothesisCardDrawer } from "@/components/cases/hypothesis-card-drawer"
+import { KnowledgeEntryDialog } from "@/components/cases/knowledge-entry-dialog"
+import { KnowledgeEntryDrawer } from "@/components/cases/knowledge-entry-drawer"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import {
   ListCount,
@@ -65,7 +65,7 @@ import {
   useHypothesisCard,
   useHypothesisCardMutations,
   useHypothesisCards,
-} from "@/hooks/use-hypothesis-cards"
+} from "@/hooks/use-knowledge"
 import {
   HYPOTHESIS_CARD_LEVEL_LABELS,
   HYPOTHESIS_CARD_LEVELS,
@@ -106,14 +106,14 @@ function newestChoice(next: string[], current: string | null): string | null {
 function noMode() {}
 
 /**
- * The workspace's hypothesis cards: read-only built-in cards shipped with the
+ * The workspace's knowledge entries: read-only built-in cards shipped with the
  * content pack, and custom workspace cards that can be created, edited, and
  * deleted.
  */
-export function HypothesisCardsView() {
+export function KnowledgeView() {
   const workspaceId = useWorkspaceId()
   const searchParams = useSearchParams()
-  const linkedCardId = searchParams?.get("card") ?? null
+  const linkedCardId = searchParams?.get("entry") ?? null
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch] = useDebounce(searchQuery, 300)
   const [kind, setKind] = useState<HypothesisKind | null>(null)
@@ -289,7 +289,7 @@ export function HypothesisCardsView() {
         setOpenCardId(null)
       }
       toast({
-        title: "Hypothesis card deleted",
+        title: "Knowledge entry deleted",
         description: pendingDelete.title,
       })
       setPendingDelete(null)
@@ -312,12 +312,12 @@ export function HypothesisCardsView() {
       <ListEmptyState
         icon={ConeIcon}
         title={
-          hasFilters ? "No hypothesis cards found" : "No hypothesis cards yet"
+          hasFilters ? "No knowledge entries found" : "No knowledge entries yet"
         }
         description={
           hasFilters
-            ? "No hypothesis cards match your criteria."
-            : "Create a hypothesis card to give the triage agent reusable guidance."
+            ? "No knowledge entries match your criteria."
+            : "Create a knowledge entry to give the triage agent reusable guidance."
         }
       />
     )
@@ -376,7 +376,7 @@ export function HypothesisCardsView() {
           <>
             <ListCount
               count={totalCards}
-              label={totalCards === 1 ? "card" : "cards"}
+              label={totalCards === 1 ? "entry" : "entries"}
             />
             <ListPagination
               hasPreviousPage={cursors.length > 1}
@@ -396,8 +396,8 @@ export function HypothesisCardsView() {
         }
       >
         <ListHeaderSearch
-          aria-label="Search hypothesis cards"
-          placeholder="Search hypothesis cards..."
+          aria-label="Search workspace knowledge"
+          placeholder="Search knowledge entries..."
           value={searchQuery}
           onChange={(event) => {
             setSearchQuery(event.target.value)
@@ -420,7 +420,7 @@ export function HypothesisCardsView() {
         }
       >
         <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          <legend className="sr-only">Hypothesis card filters</legend>
+          <legend className="sr-only">Knowledge entry filters</legend>
           {filters.map((filter) =>
             filter.value.length > 0 ? (
               <CaseMultiFilterChip
@@ -443,9 +443,13 @@ export function HypothesisCardsView() {
           />
         </fieldset>
       </PageFilterBar>
+      <p className="shrink-0 border-b py-2 pl-[18px] pr-4 text-xs text-muted-foreground">
+        Guidance for triage. The agent checks each entry against the case and
+        never cites it as evidence.
+      </p>
       <div className="flex min-h-0 flex-1 flex-col">{content}</div>
 
-      <HypothesisCardDrawer
+      <KnowledgeEntryDrawer
         card={openCard}
         techniqueName={
           openCard?.mitre_technique
@@ -461,7 +465,7 @@ export function HypothesisCardsView() {
         onEdit={setEditing}
         onDelete={setPendingDelete}
       />
-      <HypothesisCardDialog
+      <KnowledgeEntryDialog
         open={editing !== null}
         onOpenChange={(open) => {
           if (!open) {
@@ -479,8 +483,8 @@ export function HypothesisCardsView() {
         }}
         confirmPhrase={pendingDelete?.slug ?? ""}
         identifier={{ label: "Slug", value: pendingDelete?.slug ?? "" }}
-        title="Delete hypothesis card"
-        description={`${pendingDelete?.title ?? "This hypothesis card"} will be deleted. Existing case hypotheses keep their evidence.`}
+        title="Delete knowledge entry"
+        description={`${pendingDelete?.title ?? "This knowledge entry"} will be deleted. Existing case hypotheses keep their evidence.`}
         isPending={isDeleting}
         onConfirm={confirmDelete}
       />

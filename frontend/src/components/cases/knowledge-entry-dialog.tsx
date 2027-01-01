@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
-import { useHypothesisCardMutations } from "@/hooks/use-hypothesis-cards"
+import { useHypothesisCardMutations } from "@/hooks/use-knowledge"
 import {
   HYPOTHESIS_CARD_LEVEL_LABELS,
   HYPOTHESIS_CARD_LEVELS,
@@ -79,20 +79,20 @@ function slugify(title: string): string {
     .replace(/^-+|-+$/g, "")
 }
 
-/** Props for {@link HypothesisCardDialog}. */
-export interface HypothesisCardDialogProps {
+/** Props for {@link KnowledgeEntryDialog}. */
+export interface KnowledgeEntryDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The custom card to edit. Omit to create a new one. */
   card?: HypothesisCardRead | null
 }
 
-/** Creates or edits a custom workspace hypothesis card. */
-export function HypothesisCardDialog({
+/** Creates or edits a custom workspace knowledge entry. */
+export function KnowledgeEntryDialog({
   open,
   onOpenChange,
   card = null,
-}: HypothesisCardDialogProps) {
+}: KnowledgeEntryDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md">
@@ -166,17 +166,17 @@ function HypothesisCardForm({
     try {
       if (card) {
         await updateCard({ cardId: card.id, requestBody: fields })
-        toast({ title: "Hypothesis card updated", description: title })
+        toast({ title: "Knowledge entry updated", description: title })
       } else {
         await createCard({ ...fields, slug })
-        toast({ title: "Hypothesis card created", description: title })
+        toast({ title: "Knowledge entry created", description: title })
       }
       onDone()
     } catch (submitError) {
       setError(
         submitError instanceof Error
           ? submitError.message
-          : "Could not save the hypothesis card."
+          : "Could not save the knowledge entry."
       )
     }
   }
@@ -185,10 +185,10 @@ function HypothesisCardForm({
     <>
       <DialogHeader>
         <DialogTitle>
-          {isEdit ? "Edit hypothesis card" : "Create hypothesis card"}
+          {isEdit ? "Edit knowledge entry" : "Create knowledge entry"}
         </DialogTitle>
         <DialogDescription>
-          A hypothesis card gives the triage agent reusable detection patterns
+          A knowledge entry gives the triage agent reusable detection patterns
           and investigation guidance.
         </DialogDescription>
       </DialogHeader>

@@ -2,11 +2,11 @@
 
 import { Plus } from "lucide-react"
 import { useState } from "react"
-import { HypothesisCardDialog } from "@/components/cases/hypothesis-card-dialog"
+import { KnowledgeEntryDialog } from "@/components/cases/knowledge-entry-dialog"
 import { Button } from "@/components/ui/button"
 
-/** Header button that opens the dialog to create a custom hypothesis card. */
-export function AddHypothesisCard() {
+/** Header button that opens the dialog to create a custom knowledge entry. */
+export function AddKnowledgeEntry() {
   const [dialogOpen, setDialogOpen] = useState(false)
   return (
     <>
@@ -19,7 +19,7 @@ export function AddHypothesisCard() {
         <Plus className="mr-1 h-3.5 w-3.5" />
         Create card
       </Button>
-      <HypothesisCardDialog open={dialogOpen} onOpenChange={setDialogOpen} />
+      <KnowledgeEntryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
     </>
   )
 }

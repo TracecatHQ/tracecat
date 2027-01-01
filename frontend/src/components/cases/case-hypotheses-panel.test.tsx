@@ -706,11 +706,11 @@ describe("CaseHypothesesPanel", () => {
 
     expect(
       within(region("C2 beacon")).getByRole("link", {
-        name: "Card: DNS beaconing",
+        name: "Knowledge: DNS beaconing",
       })
     ).toHaveAttribute(
       "href",
-      "/workspaces/workspace-1/cases/hypotheses?card=card-1"
+      "/workspaces/workspace-1/cases/knowledge?entry=card-1"
     )
   })
 })

@@ -18,7 +18,7 @@ import {
 import type { TracecatApiError } from "@/lib/errors"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 
-/** Filters for the workspace's hypothesis cards list. */
+/** Filters for the workspace's knowledge entries list. */
 export interface HypothesisCardFilters {
   search?: string | null
   mitreTactic?: MitreTactic | null
@@ -30,7 +30,7 @@ export interface HypothesisCardFilters {
 
 const HYPOTHESIS_CARDS_KEY = "hypothesis-cards"
 
-/** One cursor-paginated page of the workspace's hypothesis cards. */
+/** One cursor-paginated page of the workspace's knowledge entries. */
 export function useHypothesisCards({
   workspaceId,
   filters,
@@ -86,7 +86,7 @@ export function useHypothesisCards({
   return { cardsPage, cardsIsLoading, cardsError }
 }
 
-/** Fetches a single hypothesis card by ID or slug when deep-linked. */
+/** Fetches a single knowledge entry by ID or slug when deep-linked. */
 export function useHypothesisCard({
   workspaceId,
   cardId,
@@ -113,7 +113,7 @@ export function useHypothesisCard({
   return { card, cardIsLoading, cardError }
 }
 
-/** Create, update, and delete mutations for custom hypothesis cards. */
+/** Create, update, and delete mutations for custom knowledge entries. */
 export function useHypothesisCardMutations(workspaceId: string) {
   const queryClient = useQueryClient()
   const invalidate = () =>

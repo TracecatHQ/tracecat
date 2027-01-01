@@ -40,10 +40,10 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /**
- * Right-side drawer displaying a hypothesis card's full details.
+ * Right-side drawer displaying a knowledge entry's full details.
  * Built-in cards are read-only; custom cards can be edited or deleted.
  */
-export function HypothesisCardDrawer({
+export function KnowledgeEntryDrawer({
   card,
   techniqueName,
   sourceLabel,
@@ -178,7 +178,7 @@ export function HypothesisCardDrawer({
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Built-in hypothesis cards are read-only.
+                Built-in knowledge entries are read-only.
               </p>
             )}
           </>

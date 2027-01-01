@@ -296,12 +296,12 @@ function HypothesisBlock({
           ) : null}
           {hypothesis.card_id ? (
             <Link
-              href={`/workspaces/${workspaceId}/cases/hypotheses?card=${encodeURIComponent(hypothesis.card_id)}`}
+              href={`/workspaces/${workspaceId}/cases/knowledge?entry=${encodeURIComponent(hypothesis.card_id)}`}
               className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <LibraryIcon aria-hidden className="size-3 shrink-0" />
               <span className="truncate">
-                Card: {hypothesis.card_title ?? "Hypothesis card"}
+                Knowledge: {hypothesis.card_title ?? "Knowledge entry"}
               </span>
             </Link>
           ) : null}
