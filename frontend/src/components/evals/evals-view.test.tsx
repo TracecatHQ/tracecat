@@ -453,7 +453,7 @@ describe("eval chart helpers", () => {
     expect(EVAL_DEFINITIONS.accuracy).toMatch(/reviewed cases/)
     expect(EVAL_DEFINITIONS.recall).toMatch(/final verdict is true positive/)
     expect(EVAL_DEFINITIONS.escalationRecall).toMatch(
-      /finally judged malicious that the engine called true positive or suspicious/
+      /finally judged malicious that the agent called true positive or suspicious/
     )
     expect(EVAL_DEFINITIONS.verdict).toMatch(/triaged cases/)
     expect(EVAL_DEFINITIONS.time).toMatch(/first triage run/)

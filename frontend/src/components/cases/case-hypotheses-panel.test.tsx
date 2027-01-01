@@ -1,9 +1,18 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
+import type { CaseVerdict } from "@/client"
 import { CaseHypothesesPanel } from "@/components/cases/case-hypotheses-panel"
-import { useCaseTriage } from "@/hooks/use-case-triage"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { useCaseTriage, useCaseTriageToolCall } from "@/hooks/use-case-triage"
+
+jest.mock("@/components/json-viewer", () => ({
+  JsonViewWithControls: ({ src }: { src: unknown }) => (
+    <pre>{JSON.stringify(src)}</pre>
+  ),
+}))
 
 jest.mock("@/hooks/use-case-triage", () => ({
   useCaseTriage: jest.fn(),
+  useCaseTriageToolCall: jest.fn(),
   useCreateCaseHypothesis: () => ({
     createHypothesis: jest.fn(),
     isCreating: false,
@@ -12,12 +21,14 @@ jest.mock("@/hooks/use-case-triage", () => ({
 }))
 
 const mockTriage = jest.mocked(useCaseTriage)
+const mockToolCall = jest.mocked(useCaseTriageToolCall)
 
 function call(overrides: Record<string, unknown>) {
   return {
     id: "call-1",
     agent_session_id: "session-1",
     seq: 1,
+    ref: "c1",
     tool_name: "tools.virustotal.lookup_domain",
     tool_kind: "registry_action",
     display_name: "Look up domain",
@@ -49,6 +60,7 @@ const VT_CALL = call({})
 const SCHEMA_CALL = call({
   id: "call-2",
   seq: 2,
+  ref: "c2",
   tool_name: "internal.triage.describe_telemetry",
   tool_kind: "internal",
   display_name: "Describe telemetry",
@@ -125,28 +137,112 @@ function setTriage(caseTriage: object | null) {
   } as ReturnType<typeof useCaseTriage>)
 }
 
-function renderPanel() {
-  render(<CaseHypothesesPanel caseId="case-1" workspaceId="workspace-1" />)
+const onVerdictChange = jest.fn()
+
+function renderPanel(verdict: CaseVerdict | null = "true_positive") {
+  render(
+    <TooltipProvider>
+      <CaseHypothesesPanel
+        caseId="case-1"
+        workspaceId="workspace-1"
+        verdict={verdict}
+        onVerdictChange={onVerdictChange}
+      />
+    </TooltipProvider>
+  )
+}
+
+function region(name: string) {
+  return screen.getByRole("region", { name })
 }
 
 describe("CaseHypothesesPanel", () => {
-  it("shows a cited call as its stored input and result summary", () => {
+  it("leads with the verdict, the chance malicious and the summary", () => {
+    setTriage({ ...TRIAGE, time_to_verdict_seconds: 102 })
+    renderPanel()
+
+    const result = within(region("Triage result"))
+    expect(
+      result.getByRole("heading", { name: "True positive" })
+    ).toBeInTheDocument()
+    expect(result.getByText("94.8% chance malicious")).toBeInTheDocument()
+    expect(
+      result.getByText("The host reached a known bad domain.")
+    ).toBeInTheDocument()
+    expect(result.getByRole("status")).toHaveTextContent("Completed in 1m 42s")
+    expect(result.queryByText("Changed by an analyst")).not.toBeInTheDocument()
+  })
+
+  it("says when an analyst changed the verdict", () => {
+    setTriage(TRIAGE)
+    renderPanel("benign")
+
+    expect(screen.getByText("Changed by an analyst")).toBeInTheDocument()
+  })
+
+  it("shows a cited call as its stored input, summary and fields", () => {
     setTriage(TRIAGE)
     renderPanel()
 
-    const detail = screen.getByRole("region", { name: "C2 beacon" })
-    expect(within(detail).getByText("Look up domain")).toBeInTheDocument()
-    expect(within(detail).getByText("VirusTotal")).toBeInTheDocument()
-    expect(within(detail).getByText("IOC")).toBeInTheDocument()
-    expect(within(detail).getByText("evil.example")).toBeInTheDocument()
-    expect(within(detail).getByText("Supports")).toBeInTheDocument()
-    expect(
-      within(detail).getByText("61 engines flag the domain.")
-    ).toBeInTheDocument()
-    expect(within(detail).getByText("61")).toBeInTheDocument()
-    expect(
-      screen.getByText("The host reached a known bad domain.")
-    ).toBeInTheDocument()
+    const detail = within(region("C2 beacon"))
+    expect(detail.getByText("Look up domain")).toBeInTheDocument()
+    expect(detail.getByText("VirusTotal")).toBeInTheDocument()
+    expect(detail.getByText("IOC")).toBeInTheDocument()
+    expect(detail.getByText("evil.example")).toBeInTheDocument()
+    expect(detail.getByText("Supports")).toBeInTheDocument()
+    expect(detail.getByText("61 engines flag the domain.")).toBeInTheDocument()
+    expect(detail.getByText("malicious")).toBeInTheDocument()
+    expect(detail.getByText("61")).toBeInTheDocument()
+    expect(mockToolCall).not.toHaveBeenCalled()
+  })
+
+  it("reads the raw call only when it is opened", () => {
+    mockToolCall.mockReturnValue({
+      toolCall: {
+        ...VT_CALL,
+        arguments: { domain: "evil.example", verbose: true },
+        result: { data: { id: "raw-result-id" } },
+        result_truncated: true,
+      },
+      toolCallIsLoading: false,
+      toolCallError: null,
+    } as unknown as ReturnType<typeof useCaseTriageToolCall>)
+    setTriage(TRIAGE)
+    renderPanel()
+
+    fireEvent.click(screen.getByRole("button", { name: "Raw call" }))
+
+    const raw = within(region("Raw call c1"))
+    expect(raw.getByText(/"verbose":true/)).toBeInTheDocument()
+    expect(raw.getByText(/raw-result-id/)).toBeInTheDocument()
+    expect(raw.getByText("Cut to the stored size")).toBeInTheDocument()
+  })
+
+  it("shows the error of a failed call", () => {
+    const failed = call({ status: "failed", error: "Rate limit exceeded" })
+    setTriage({
+      ...TRIAGE,
+      hypotheses: [
+        {
+          ...TRIAGE.hypotheses[0],
+          tool_calls: [
+            {
+              tool_call: failed,
+              stance: "supports",
+              input: null,
+              result_summary: "",
+              highlights: [],
+            },
+          ],
+        },
+      ],
+      tool_calls: [failed],
+    })
+    renderPanel()
+
+    const detail = within(region("C2 beacon"))
+    expect(detail.getByText("Failed")).toBeInTheDocument()
+    expect(detail.getByText("Rate limit exceeded")).toBeInTheDocument()
   })
 
   it("says when a hypothesis cites no tool call", () => {
@@ -155,22 +251,25 @@ describe("CaseHypothesesPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Scanner noise/ }))
 
-    const detail = screen.getByRole("region", { name: "Scanner noise" })
+    const detail = within(region("Scanner noise"))
     expect(
-      within(detail).getByText("No tool call is cited for this hypothesis.")
+      detail.getByText("No tool call is cited for this hypothesis.")
     ).toBeInTheDocument()
-    expect(within(detail).getByText("Added by an analyst")).toBeInTheDocument()
+    expect(detail.getByText("Added by an analyst")).toBeInTheDocument()
+    expect(detail.getByText("Refuted")).toBeInTheDocument()
   })
 
-  it("lists the calls no hypothesis cites", () => {
+  it("keeps the calls no hypothesis cites folded until opened", () => {
     setTriage(TRIAGE)
     renderPanel()
 
-    fireEvent.click(screen.getByRole("button", { name: /Other tool calls/ }))
+    const others = within(region("Other calls"))
+    expect(others.queryByText("Describe telemetry")).not.toBeInTheDocument()
 
-    const others = screen.getByRole("region", { name: "Other tool calls" })
-    expect(within(others).getByText("Describe telemetry")).toBeInTheDocument()
-    expect(within(others).queryByText("Look up domain")).not.toBeInTheDocument()
+    fireEvent.click(others.getByRole("button", { name: /Other calls/ }))
+
+    expect(others.getByText("Describe telemetry")).toBeInTheDocument()
+    expect(others.queryByText("Look up domain")).not.toBeInTheDocument()
   })
 
   it("shows an empty state for a case that was never triaged", () => {
@@ -183,7 +282,7 @@ describe("CaseHypothesesPanel", () => {
     ).toBeInTheDocument()
   })
 
-  it("says why a failed run has no hypotheses", () => {
+  it("says why a run failed and shows no verdict", () => {
     setTriage({
       ...TRIAGE,
       status: "failed",
@@ -191,10 +290,22 @@ describe("CaseHypothesesPanel", () => {
       hypotheses: [],
       tool_calls: [],
     })
+    renderPanel(null)
+
+    const result = within(region("Triage result"))
+    expect(result.getByRole("alert")).toHaveTextContent("No final answer")
+    expect(
+      result.getByRole("heading", { name: "No verdict" })
+    ).toBeInTheDocument()
+    expect(result.queryByText(/chance malicious/)).not.toBeInTheDocument()
+  })
+
+  it("says the agent is still working on a re-run", () => {
+    setTriage({ ...TRIAGE, status: "running", run_count: 2 })
     renderPanel()
 
-    expect(
-      screen.getByText("Triage failed: No final answer")
-    ).toBeInTheDocument()
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Triage is running again"
+    )
   })
 })

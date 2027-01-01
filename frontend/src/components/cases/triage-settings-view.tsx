@@ -93,8 +93,8 @@ function PercentInput({
 }
 
 /**
- * Workspace settings for agentic case triage: the agent, when it runs, the
- * prior per severity, and the rules that close a case without an analyst.
+ * Workspace settings for agentic case triage: the agent, when it runs,
+ * and the rules that close a case without an analyst.
  */
 export function TriageSettingsView() {
   const workspaceId = useWorkspaceId()

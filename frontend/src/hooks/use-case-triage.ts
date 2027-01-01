@@ -11,12 +11,14 @@ import {
   caseTriageGetCaseTriageEvalMetrics,
   caseTriageGetCaseTriageFunnel,
   caseTriageGetCaseTriageSettings,
+  caseTriageGetCaseTriageToolCall,
   caseTriageListCaseTriageEvals,
   caseTriageListMitreAttack,
   caseTriageUpdateCaseTriageSettings,
   type HypothesisCreate,
   type HypothesisCreateRead,
   type MitreCatalogRead,
+  type ToolCallDetailRead,
   type TriageEvalMetricsRead,
   type TriageEvalOutcome,
   type TriageEvalPage,
@@ -148,6 +150,39 @@ export function useCreateCaseHypothesis({
     },
   })
   return { createHypothesis, isCreating }
+}
+
+/**
+ * One tool call with its stored arguments and result. Only read when an
+ * analyst opens the raw call, so `enabled` follows that state.
+ */
+export function useCaseTriageToolCall({
+  workspaceId,
+  caseId,
+  toolCallId,
+  enabled,
+}: {
+  workspaceId: string
+  caseId: string
+  toolCallId: string
+  enabled: boolean
+}) {
+  const {
+    data: toolCall,
+    isLoading: toolCallIsLoading,
+    error: toolCallError,
+  } = useQuery<ToolCallDetailRead, TracecatApiError>({
+    queryKey: [
+      ...caseTriageQueryKey(workspaceId, caseId),
+      "tool-calls",
+      toolCallId,
+    ],
+    queryFn: () =>
+      caseTriageGetCaseTriageToolCall({ workspaceId, caseId, toolCallId }),
+    enabled: enabled && Boolean(workspaceId && caseId && toolCallId),
+    meta: { suppressErrorToast: true },
+  })
+  return { toolCall, toolCallIsLoading, toolCallError }
 }
 
 /** Counts for the triage funnel over a created-at window. */

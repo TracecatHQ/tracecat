@@ -139,7 +139,7 @@ const REVIEWED_DEFINITION =
 export const EVAL_DEFINITIONS = {
   accuracy: `Share of reviewed cases where the agent's verdict matched the final verdict. ${REVIEWED_DEFINITION}`,
   recall: `Share of real attacks the agent caught: reviewed cases where the agent and the final verdict are both true positive, out of reviewed cases whose final verdict is true positive. ${REVIEWED_DEFINITION}`,
-  escalationRecall: `Share of cases finally judged malicious that the engine called true positive or suspicious. Precision is the share of those calls that were finally judged malicious. Benign is the number and share of finally benign cases the engine escalated. ${REVIEWED_DEFINITION}`,
+  escalationRecall: `Share of cases finally judged malicious that the agent called true positive or suspicious. Precision is the share of those calls that were finally judged malicious. Benign is the number and share of finally benign cases the agent escalated. ${REVIEWED_DEFINITION}`,
   verdict:
     "Share of triaged cases where the agent reached a benign or true positive verdict, rather than unknown or suspicious. Bars split each day into verdicts that stood, verdicts an analyst overrode, and cases with no agent verdict.",
   time: "Median time from the start of a case's first triage run to its first score. Later re-runs do not count.",
@@ -340,7 +340,7 @@ function RateLine({
 }
 
 /**
- * Escalation precision and the benign cases the engine escalated, one line
+ * Escalation precision and the benign cases the agent escalated, one line
  * each; empty when the range has neither figure.
  */
 export function escalationDetail(

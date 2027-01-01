@@ -86,7 +86,14 @@ export function CasePanelContent({
         />
       )
     case "hypotheses":
-      return <CaseHypothesesPanel caseId={caseId} workspaceId={workspaceId} />
+      return (
+        <CaseHypothesesPanel
+          caseId={caseId}
+          workspaceId={workspaceId}
+          verdict={caseData.verdict}
+          onVerdictChange={(verdict) => updateCase({ verdict })}
+        />
+      )
     case "agent-sessions":
       return (
         <CaseAgentSessionsPanel

@@ -91,7 +91,7 @@ const COLUMNS = [
   "Time to verdict",
   "Final verdict",
   "Overridden",
-  "Evidence",
+  "Hypotheses / tool calls",
 ] as const
 
 const RANGE_DAYS = [7, 30, 90] as const
@@ -207,7 +207,7 @@ export function EvalsView() {
     filters.autoClosed === null ? [] : [`${filters.autoClosed}`]
   const chips = [
     {
-      key: "engine-verdict",
+      key: "agent-verdict",
       label: "Agent verdict",
       noun: "verdicts",
       icon: <ScaleIcon className={FILTER_ICON_CLASS} />,
