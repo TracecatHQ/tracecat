@@ -8,7 +8,7 @@ import {
   closeCompletion,
   completionStatus,
 } from "@codemirror/autocomplete"
-import { syntaxTree } from "@codemirror/language"
+import { jsonLanguage } from "@codemirror/lang-json"
 import { lintGutter, setDiagnostics } from "@codemirror/lint"
 import type { Extension } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
@@ -23,12 +23,12 @@ import {
 import { type EntityProblem, formatEntities } from "@/lib/knowledge-entities"
 import { isKeyOf } from "@/lib/triage"
 
-const PLACEHOLDER = formatEntities([
-  {
-    type: "resource_uid",
-    value: KNOWLEDGE_ENTITY_TYPES.resource_uid.placeholder,
-  },
-])
+const PLACEHOLDER = formatEntities(
+  (["resource_uid", "subnet"] as const).map((type) => ({
+    type,
+    value: KNOWLEDGE_ENTITY_TYPES[type].placeholder,
+  }))
+)
 
 const TYPES: KnowledgeEntityType[] = Object.keys(KNOWLEDGE_ENTITY_TYPES).filter(
   (type) => isKeyOf(KNOWLEDGE_ENTITY_TYPES, type)
@@ -52,18 +52,13 @@ function typeCompletions(
 
 const TYPE_NAMES = typeCompletions((type) => type)
 
-/** Writes a whole entity and leaves the cursor in its empty value. */
-const WHOLE_ENTITIES = typeCompletions((type) => (view, _, from, to) => {
-  const before = view.state.sliceDoc(from - 1, from) === "{" ? from - 1 : from
-  const after = view.state.sliceDoc(to, to + 1) === "}" ? to + 1 : to
-  const entity = `{"type": "${type}", "value": ""}`
-  const { doc } = view.state
-  const rest = doc.sliceString(0, before) + doc.sliceString(after)
-  const insert = rest.trim() === "" ? `[\n  ${entity}\n]` : entity
-  const end = before + insert.lastIndexOf('""') + 1
+/** Turns the line into an entity and leaves the cursor in its empty value. */
+const WHOLE_ENTITIES = typeCompletions((type) => (view, _, from) => {
+  const line = view.state.doc.lineAt(from)
+  const insert = `{"type": "${type}", "value": ""}`
   view.dispatch({
-    changes: { from: before, to: after, insert },
-    selection: { anchor: end },
+    changes: { from: line.from, to: line.to, insert },
+    selection: { anchor: line.from + insert.length - 2 },
     userEvent: "input.complete",
   })
 })
@@ -81,36 +76,38 @@ function matching(
   return found.length > 0 ? { from, options: found, filter: false } : null
 }
 
-/** Completes the 20 types, inside `"type": ""` or as a whole new entity. */
+/** Completes the 20 types, inside `"type": ""` or as a whole line. */
 export function completeEntityTypes(
   context: CompletionContext
 ): CompletionResult | null {
   const { state, pos } = context
-  const node = syntaxTree(state).resolveInner(pos, -1)
-  if (node.name === "String" && node.parent?.name === "Property") {
-    const key = node.parent.getChild("PropertyName")
-    if (!key || state.sliceDoc(key.from, key.to) !== '"type"') {
-      return null
-    }
-    const from = node.from + 1
-    return matching(TYPE_NAMES, from, state.sliceDoc(from, pos))
+  const line = state.doc.lineAt(pos)
+  const before = line.text.slice(0, pos - line.from)
+  const after = line.text.slice(pos - line.from)
+
+  const start = /^\s*(\{?)\s*([\w ]*)$/.exec(before)
+  if (start) {
+    const [, brace, typed] = start
+    const isNewEntity = /^\s*\}?\s*$/.test(after)
+    return isNewEntity && (brace || typed || context.explicit)
+      ? matching(WHOLE_ENTITIES, pos - typed.length, typed)
+      : null
   }
-  // A bare word is never valid here, so it can only be a type being looked up.
-  const start = /(^|[[,{])\s*(\w*)$/.exec(state.sliceDoc(0, pos))
-  if (!start) {
+
+  // Parsed on its own, so a broken line above cannot hide this one.
+  const node = jsonLanguage.parser
+    .parse(line.text)
+    .resolveInner(pos - line.from, -1)
+  const key = node.parent?.getChild("PropertyName")
+  if (
+    node.name !== "String" ||
+    !key ||
+    line.text.slice(key.from, key.to) !== '"type"'
+  ) {
     return null
   }
-  const [, opener, typed] = start
-  let parent: typeof node | null = node
-  while (parent && parent.name !== "Object" && parent.name !== "Array") {
-    parent = parent.parent
-  }
-  if (opener !== "{" && parent?.name === "Object") {
-    return null
-  }
-  return opener === "{" || typed !== "" || context.explicit
-    ? matching(WHOLE_ENTITIES, pos - typed.length, typed)
-    : null
+  const from = line.from + node.from + 1
+  return matching(TYPE_NAMES, from, state.sliceDoc(from, pos))
 }
 
 /**
@@ -144,7 +141,7 @@ export interface KnowledgeEntitiesEditorProps {
   problems: readonly EntityProblem[]
 }
 
-/** The values an entry matches on, as a JSON list of `{type, value}`. */
+/** The values an entry matches on, as one `{type, value}` JSON object per line. */
 export function KnowledgeEntitiesEditor({
   value,
   onChange,
@@ -157,16 +154,16 @@ export function KnowledgeEntitiesEditor({
     if (!view) {
       return
     }
-    const { length } = view.state.doc
+    const { doc } = view.state
     view.dispatch(
       setDiagnostics(
         view.state,
-        shown.map(({ from, to, message }) => ({
-          from: Math.min(from, length),
-          to: Math.min(to, length),
-          severity: "error",
-          message,
-        }))
+        shown
+          .filter(({ line }) => line <= doc.lines)
+          .map(({ line, message }) => {
+            const { from, to } = doc.line(line)
+            return { from, to, severity: "error", message }
+          })
       )
     )
   }, [view, shown])
@@ -190,12 +187,10 @@ export function KnowledgeEntitiesEditor({
           aria-label="Problems in entities"
           className="flex flex-col gap-1 text-xs text-red-600 dark:text-red-400"
         >
-          {shown.map(({ index, line, message }) => (
-            <li key={`${index}:${message}`} className="flex gap-2">
+          {shown.map(({ line, message }) => (
+            <li key={line} className="flex gap-2">
               <span className="shrink-0 font-medium tabular-nums">
-                {index === null
-                  ? `Line ${line}`
-                  : `Entity ${index + 1}, line ${line}`}
+                Line {line}
               </span>
               <span className="min-w-0 break-words">{message}</span>
             </li>

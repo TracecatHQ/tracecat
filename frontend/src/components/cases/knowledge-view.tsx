@@ -422,10 +422,6 @@ export function KnowledgeView() {
           />
         </fieldset>
       </PageFilterBar>
-      <p className="shrink-0 border-b py-2 pl-[18px] pr-4 text-xs text-muted-foreground">
-        Guidance for triage. The agent checks each entry against the case and
-        never cites it as evidence.
-      </p>
       <div className="flex min-h-0 flex-1 flex-col">{content}</div>
 
       <KnowledgeEntryDrawer

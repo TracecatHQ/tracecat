@@ -307,7 +307,7 @@ describe("KnowledgeView", () => {
 })
 
 describe("KnowledgeEntryDialog", () => {
-  it("lists a refused range by its place in the JSON and keeps the form", async () => {
+  it("lists a refused range by its line and keeps the form", async () => {
     createEntry.mockRejectedValue(
       Object.assign(new Error("Unprocessable"), {
         status: 422,
@@ -327,23 +327,19 @@ describe("KnowledgeEntryDialog", () => {
 
     await userEvent.type(screen.getByLabelText("Title"), "Lab range")
     const other = '{"type": "hostname", "value": "scan-01.corp.example"}'
-    editEntities(
-      `[\n  ${other},\n  {"type": "subnet", "value": "0.0.0.0/0"}\n]`
-    )
+    editEntities(`${other}\n\n{"type": "subnet", "value": "0.0.0.0/0"}`)
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
 
     const problems = await screen.findByRole("alert", {
       name: "Problems in entities",
     })
-    expect(problems).toHaveTextContent(
-      "Entity 2, line 3'0.0.0.0/0' is too broad"
-    )
+    expect(problems).toHaveTextContent("Line 3'0.0.0.0/0' is too broad")
     expect(
       screen.getByText("Fix the marked fields to save.")
     ).toBeInTheDocument()
     expect(onOpenChange).not.toHaveBeenCalled()
 
-    editEntities(`[${other}]`)
+    editEntities(other)
     await waitFor(() => expect(problems).not.toBeInTheDocument())
     expect(
       screen.queryByText("Fix the marked fields to save.")
@@ -355,12 +351,12 @@ describe("KnowledgeEntryDialog", () => {
     render(<KnowledgeEntryDialog open onOpenChange={jest.fn()} />)
     await userEvent.type(screen.getByLabelText("Title"), "CI roles")
     const role = "arn:aws:iam::123456789012:role/ci-*"
-    editEntities(`[{"type": "resource_uid", "value": "${role}"`)
+    editEntities(`{"type": "resource_uid", "value": "${role}"`)
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
     expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument()
     expect(createEntry).not.toHaveBeenCalled()
 
-    editEntities(`[{"type": "resource_uid", "value": "${role}"}]`)
+    editEntities(`{"type": "resource_uid", "value": "${role}"}`)
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
     expect(createEntry).toHaveBeenCalledWith(
       expect.objectContaining({

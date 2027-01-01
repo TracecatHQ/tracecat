@@ -1,17 +1,12 @@
-import { jsonLanguage } from "@codemirror/lang-json"
 import type { KnowledgeEntity } from "@/client"
 import { parseJson } from "@/lib/json"
 import { KNOWLEDGE_ENTITY_TYPES } from "@/lib/knowledge"
 import { isKeyOf } from "@/lib/triage"
 
-/** Something wrong in the entities JSON, and where it is in the text. */
+/** Something wrong on one line of the entities text. */
 export interface EntityProblem {
-  from: number
-  to: number
-  /** 1-based line the problem starts on. */
+  /** 1-based, counting blank lines, as the editor numbers them. */
   line: number
-  /** Position in the array, or null when the text as a whole is at fault. */
-  index: number | null
   message: string
 }
 
@@ -20,53 +15,31 @@ export interface RefusedEntity extends KnowledgeEntity {
   message: string
 }
 
-/** Entities as editable JSON, one per line. Empty when there are none. */
+/** Entities as JSON Lines: one object per line. Empty when there are none. */
 export function formatEntities(entities: readonly KnowledgeEntity[]): string {
-  if (entities.length === 0) {
-    return ""
+  return entities
+    .map(
+      ({ type, value }) =>
+        `{"type": ${JSON.stringify(type)}, "value": ${JSON.stringify(value)}}`
+    )
+    .join("\n")
+}
+
+/** What is wrong with one line, or the entity it holds. */
+function readLine(line: string): KnowledgeEntity | string {
+  if (/^[[\]]/.test(line)) {
+    return "Remove the square brackets. Write one entity per line."
   }
-  const lines = entities.map(
-    ({ type, value }) =>
-      `  {"type": ${JSON.stringify(type)}, "value": ${JSON.stringify(value)}}`
-  )
-  return `[\n${lines.join(",\n")}\n]`
-}
-
-interface Span {
-  from: number
-  to: number
-}
-
-/** Where each item of the top-level array sits in the text. */
-function itemSpans(text: string): Span[] {
-  const array = jsonLanguage.parser.parse(text).topNode.getChild("Array")
-  const spans: Span[] = []
-  for (let node = array?.firstChild; node; node = node.nextSibling) {
-    // Values are named nodes; brackets and commas are not.
-    if (/^[A-Z]/.test(node.name)) {
-      spans.push({ from: node.from, to: node.to })
-    }
+  if (line.endsWith(",")) {
+    return "Remove the comma at the end of the line."
   }
-  return spans
-}
-
-/** Where the JSON first breaks. */
-function syntaxErrorSpan(text: string): Span {
-  let found: Span | undefined
-  jsonLanguage.parser.parse(text).iterate({
-    enter: (node) => {
-      if (!found && node.type.isError) {
-        found = { from: node.from, to: node.to }
-      }
-      return !found
-    },
-  })
-  return found ?? { from: text.length, to: text.length }
-}
-
-/** What is wrong with one item, or the entity it holds. */
-function readEntity(item: unknown): KnowledgeEntity | string {
-  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+  let item: unknown
+  try {
+    item = parseJson(line)
+  } catch {
+    return "This is not valid JSON. Check for a missing comma, quote or brace."
+  }
+  if (typeof item !== "object" || item === null) {
     return 'Write each entity as {"type": "...", "value": "..."}.'
   }
   const extra = Object.keys(item).find((key) => !/^(type|value)$/.test(key))
@@ -89,56 +62,27 @@ function readEntity(item: unknown): KnowledgeEntity | string {
 }
 
 /**
- * Read the entities JSON. `entities` is null while anything in the text cannot
- * be sent; entities the API refused are sent again, since it has the last word.
+ * Read the entities, one per line, skipping blank lines. `entities` is null
+ * while any line cannot be sent; entities the API refused are sent again, since
+ * it has the last word.
  */
 export function parseEntities(
   text: string,
   refused: readonly RefusedEntity[] = []
 ): { entities: KnowledgeEntity[] | null; problems: EntityProblem[] } {
-  if (!text.trim()) {
-    return { entities: [], problems: [] }
-  }
-  const problemAt = (
-    { from, to }: Span,
-    index: number | null,
-    message: string
-  ): EntityProblem => ({
-    from,
-    to,
-    line: text.slice(0, from).split("\n").length,
-    index,
-    message,
-  })
-
-  let parsed: unknown
-  try {
-    parsed = parseJson(text)
-  } catch {
-    const problem = problemAt(
-      syntaxErrorSpan(text),
-      null,
-      "This is not valid JSON. Check for a missing comma, quote or bracket."
-    )
-    return { entities: null, problems: [problem] }
-  }
-  if (!Array.isArray(parsed)) {
-    const all = { from: 0, to: text.length }
-    return {
-      entities: null,
-      problems: [problemAt(all, null, "Put the entities in a list: [ ... ].")],
-    }
-  }
-
-  const items: unknown[] = parsed
-  const spans = itemSpans(text)
   const entities: KnowledgeEntity[] = []
   const problems: EntityProblem[] = []
-  items.forEach((item, index) => {
-    const span = spans[index] ?? { from: 0, to: 0 }
-    const entity = readEntity(item)
+  let isReadable = true
+  text.split("\n").forEach((raw, index) => {
+    const content = raw.trim()
+    if (!content) {
+      return
+    }
+    const line = index + 1
+    const entity = readLine(content)
     if (typeof entity === "string") {
-      problems.push(problemAt(span, index, entity))
+      isReadable = false
+      problems.push({ line, message: entity })
       return
     }
     entities.push(entity)
@@ -146,11 +90,8 @@ export function parseEntities(
       ({ type, value }) => type === entity.type && value === entity.value
     )
     if (refusal) {
-      problems.push(problemAt(span, index, refusal.message))
+      problems.push({ line, message: refusal.message })
     }
   })
-  return {
-    entities: entities.length === items.length ? entities : null,
-    problems,
-  }
+  return { entities: isReadable ? entities : null, problems }
 }

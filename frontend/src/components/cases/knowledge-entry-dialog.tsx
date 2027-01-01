@@ -81,7 +81,7 @@ interface EntryDraft {
   body: string
   kind: KnowledgeKind
   signal: KnowledgeSignal
-  /** JSON as typed, so a half-finished edit survives. */
+  /** JSON Lines as typed, so a half-finished edit survives. */
   entities: string
   alternatives: string
   attack: string[]
@@ -449,7 +449,7 @@ function KnowledgeEntryForm({
           </div>
           <FormField
             label="Entities"
-            hint="Each value matches exactly, except subnets and * wildcards in names and cloud resources. Type { for a new entity."
+            hint="One per line. Type { to add one. Values match exactly, except subnets and * wildcards in names and cloud resources."
             error={fieldErrors.entities}
           >
             <KnowledgeEntitiesEditor
