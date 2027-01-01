@@ -1,16 +1,19 @@
 "use client"
 
 import { PlusIcon, Trash2Icon } from "lucide-react"
+import { useState } from "react"
 import type {
   AutoCloseRule,
+  CaseTriageSettingsRead,
   CaseTriageSettingsUpdate,
   CaseVerdict,
 } from "@/client"
 import { VERDICTS } from "@/components/cases/case-categories"
+import { TriagePercentInput } from "@/components/cases/triage-percent-input"
 import { TriagePromptEditor } from "@/components/cases/triage-prompt-editor"
+import { TriageVerdictSettings } from "@/components/cases/triage-verdict-settings"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { AutoSaveInput } from "@/components/settings/auto-save-input"
 import {
   SettingsCard,
   SettingsPage,
@@ -32,7 +35,8 @@ import {
   useCaseTriageSettings,
   useUpdateCaseTriageSettings,
 } from "@/hooks/use-case-triage"
-import { bpsToPercent, isKeyOf, percentToBps } from "@/lib/triage"
+import { getApiErrorDetail } from "@/lib/errors"
+import { DEFAULT_NEEDS_REVIEW_VERDICTS, isKeyOf } from "@/lib/triage"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /** Select value for "no triage agent", which turns auto triage off. */
@@ -51,48 +55,6 @@ const AUTO_CLOSE_VERDICTS: readonly CaseVerdict[] = [
   "test",
 ]
 
-function validatePercent(value: string): string | undefined {
-  return percentToBps(value) === null
-    ? "Enter a number from 0 to 100."
-    : undefined
-}
-
-/** A percent input that saves basis points on Enter or blur. */
-function PercentInput({
-  label,
-  bps,
-  disabled,
-  onSave,
-}: {
-  label: string
-  bps: number
-  disabled?: boolean
-  onSave: (bps: number) => Promise<void>
-}) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <AutoSaveInput
-        aria-label={label}
-        inputMode="decimal"
-        className="h-8 w-20 text-right tabular-nums"
-        value={String(bpsToPercent(bps))}
-        disabled={disabled}
-        validate={validatePercent}
-        normalize={(value) => value.trim().replace(/%$/, "").trim()}
-        onSave={async (value) => {
-          const next = percentToBps(value)
-          if (next === null) {
-            throw new Error("Invalid percent")
-          }
-          await onSave(next)
-          return String(bpsToPercent(next))
-        }}
-      />
-      <span className="text-xs text-muted-foreground">%</span>
-    </div>
-  )
-}
-
 /**
  * Workspace settings for agentic case triage: the agent, when it runs, the
  * prompt it starts from, and the rules that close a case without an analyst.
@@ -104,6 +66,15 @@ export function TriageSettingsView() {
   const { updateTriageSettings, isUpdating } =
     useUpdateCaseTriageSettings(workspaceId)
   const { presets, presetsIsLoading } = useAgentPresets(workspaceId)
+  const [rulesFailure, setRulesFailure] = useState<{
+    settings: CaseTriageSettingsRead | undefined
+    message: string
+  }>()
+  // Any saved change, here or in another section, may have resolved it.
+  const rulesError =
+    rulesFailure?.settings === triageSettings
+      ? rulesFailure?.message
+      : undefined
 
   if (triageSettingsIsLoading) {
     return <CenteredSpinner />
@@ -142,12 +113,28 @@ export function TriageSettingsView() {
     !presetsIsLoading &&
     !presets?.some((preset) => preset.id === triageSettings.agent_preset_id)
 
-  function saveRules(next: AutoCloseRule[]) {
-    return save({ auto_close_rules: next })
+  // The API names every rule it refuses, so its words go under the rules.
+  async function saveRules(next: AutoCloseRule[]) {
+    setRulesFailure(undefined)
+    try {
+      await updateTriageSettings({ auto_close_rules: next })
+    } catch (error) {
+      setRulesFailure({
+        settings: triageSettings,
+        message:
+          getApiErrorDetail(error) ?? "Could not save the auto-close rules.",
+      })
+      throw error
+    }
   }
 
   function addRule() {
-    const used = new Set(rules.map((rule) => rule.verdict))
+    // A rule on a needs-review verdict is refused, so never start with one.
+    const used = new Set([
+      ...rules.map((rule) => rule.verdict),
+      ...(triageSettings?.needs_review_verdicts ??
+        DEFAULT_NEEDS_REVIEW_VERDICTS),
+    ])
     const verdict =
       AUTO_CLOSE_VERDICTS.find((candidate) => !used.has(candidate)) ??
       AUTO_CLOSE_VERDICTS[0]
@@ -254,9 +241,15 @@ export function TriageSettingsView() {
         }
       />
 
+      <TriageVerdictSettings
+        settings={triageSettings}
+        disabled={isUpdating}
+        onSave={updateTriageSettings}
+      />
+
       <SettingsSection
         title="Auto-close rules"
-        description="Close a case without an analyst when the agent's verdict matches a rule and its confidence is at least the minimum."
+        description="Close a case without an analyst when the saved verdict matches a rule and the agent's confidence is at least the minimum. Verdicts that need review cannot have a rule."
         action={
           <Button
             variant="outline"
@@ -314,7 +307,7 @@ export function TriageSettingsView() {
                 <span className="text-xs text-muted-foreground">
                   and confidence is at least
                 </span>
-                <PercentInput
+                <TriagePercentInput
                   label={`Rule ${index + 1} minimum confidence`}
                   bps={rule.min_confidence_bps}
                   onSave={(bps) =>
@@ -344,6 +337,14 @@ export function TriageSettingsView() {
               </div>
             ))
           )}
+          {rulesError ? (
+            <p
+              role="alert"
+              className="break-words px-4 py-3 text-xs text-red-600 dark:text-red-400"
+            >
+              {rulesError}
+            </p>
+          ) : null}
         </SettingsCard>
       </SettingsSection>
     </SettingsPage>

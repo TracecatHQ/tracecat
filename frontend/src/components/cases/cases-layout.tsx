@@ -17,6 +17,7 @@ import type {
   CasesSearchCasesData,
   CaseTagRead,
   CaseUpdate,
+  CaseVerdict,
   WorkspaceMember,
 } from "@/client"
 import { CaseItem } from "@/components/cases/case-item"
@@ -88,6 +89,9 @@ interface CasesLayoutProps {
   onSeverityChange: (severity: CaseSeverity[]) => void
   onSeverityModeChange: (mode: FilterMode) => void
   onSeveritySortDirectionChange: (direction: SortDirection) => void
+  onVerdictChange: (verdict: CaseVerdict[]) => void
+  /** Verdicts the triage settings mark as needing review, once loaded. */
+  needsReviewVerdicts?: readonly CaseVerdict[]
   onAssigneeChange: (assignee: string[]) => void
   onAssigneeModeChange: (mode: FilterMode) => void
   onAssigneeSortDirectionChange: (direction: SortDirection) => void
@@ -150,6 +154,8 @@ export function CasesLayout({
   onSeverityChange,
   onSeverityModeChange,
   onSeveritySortDirectionChange,
+  onVerdictChange,
+  needsReviewVerdicts,
   onAssigneeChange,
   onAssigneeModeChange,
   onAssigneeSortDirectionChange,
@@ -465,6 +471,9 @@ export function CasesLayout({
     onSeverityModeChange,
     severitySortDirection: filters.severitySortDirection,
     onSeveritySortDirectionChange,
+    verdictFilter: filters.verdictFilter,
+    onVerdictChange,
+    needsReviewVerdicts,
     assigneeFilter: filters.assigneeFilter,
     onAssigneeChange,
     assigneeMode: filters.assigneeMode,

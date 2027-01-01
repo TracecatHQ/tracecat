@@ -67,6 +67,15 @@ const TOTALS = {
   agent_verdict_override_rate_bps: 1111,
   brier_score_bps: 400,
   median_time_to_verdict_seconds: 102,
+  confirmed: 5,
+  needs_review: 3,
+  needs_review_rate_bps: 2500,
+  needs_review_malicious: 1,
+  needs_review_benign: 1,
+  closed_benign: 4,
+  median_time_to_human_verdict_seconds: 600,
+  median_time_to_human_verdict_needs_review_seconds: 900,
+  median_time_to_human_verdict_other_seconds: 300,
 }
 
 const EMPTY_TOTALS = {
@@ -94,6 +103,15 @@ const EMPTY_TOTALS = {
   agent_verdict_override_rate_bps: null,
   brier_score_bps: null,
   median_time_to_verdict_seconds: null,
+  confirmed: 0,
+  needs_review: 0,
+  needs_review_rate_bps: null,
+  needs_review_malicious: 0,
+  needs_review_benign: 0,
+  closed_benign: 0,
+  median_time_to_human_verdict_seconds: null,
+  median_time_to_human_verdict_needs_review_seconds: null,
+  median_time_to_human_verdict_other_seconds: null,
 }
 
 function setMetrics(metrics: object) {
@@ -116,7 +134,9 @@ const ROW = {
   case_status: "closed",
   triage_status: "completed",
   triage_error: null,
-  triage_verdict: "false_positive",
+  triage_verdict: "unknown",
+  triage_class: "benign",
+  needs_review: true,
   p_malicious_bps: 520,
   confidence_bps: 9480,
   final_verdict: "true_positive",
@@ -128,6 +148,7 @@ const ROW = {
   tool_call_count: 5,
   completed_at: "2026-01-01T10:00:00Z",
   time_to_verdict_seconds: 102,
+  time_to_human_verdict_seconds: 720,
 }
 
 beforeEach(() => {
@@ -146,6 +167,7 @@ beforeEach(() => {
     cases: 20,
     triaged: 12,
     verdict_by_agent: 9,
+    needs_review: 3,
     auto_closed: 6,
     verdict_upheld: 5,
   })
@@ -205,6 +227,7 @@ describe("EvalsView", () => {
       cases: 0,
       triaged: 0,
       verdict_by_agent: 0,
+      needs_review: 0,
       auto_closed: 0,
       verdict_upheld: 0,
     })
@@ -255,6 +278,28 @@ describe("EvalsView", () => {
     ).toHaveLength(1)
   })
 
+  it("counts confirmed, needs review and closed benign cases and the analyst time", () => {
+    render(<EvalsView />)
+    const cards = within(screen.getByLabelText("Review metrics"))
+    const card = (name: string) => cards.getByRole("region", { name })
+    expect(card("Confirmed")).toHaveTextContent("5")
+    expect(card("Needs review")).toHaveTextContent("325% of triaged")
+    expect(card("Needs review, decided")).toHaveTextContent(
+      "21 malicious1 benign"
+    )
+    expect(card("Closed benign")).toHaveTextContent("4")
+    expect(card("Median analyst time")).toHaveTextContent(
+      "10m 0sReview 15m 0sOther 5m 0s"
+    )
+  })
+
+  it("counts needs review beside the funnel, not as a stage", () => {
+    render(<EvalsView />)
+    const funnel = screen.getByLabelText("Triage funnel")
+    expect(funnel).toHaveTextContent("Needs review3 of 12 triaged")
+    expect(within(funnel).getAllByRole("listitem")).toHaveLength(5)
+  })
+
   it("shows the funnel stages with their drop-off", () => {
     render(<EvalsView />)
     const funnel = within(screen.getByLabelText("Triage funnel"))
@@ -281,6 +326,7 @@ describe("EvalsView", () => {
     expect(mockEvals.mock.calls[0]?.[0].filters).toEqual({
       search: "",
       triageVerdict: [],
+      needsReview: null,
       finalVerdict: [],
       outcome: [],
       severity: [],
@@ -308,9 +354,12 @@ describe("EvalsView", () => {
     const table = within(screen.getByRole("table"))
     expect(table.getByText("94.8%")).toBeInTheDocument()
     expect(table.getByText("1m 42s")).toBeInTheDocument()
-    expect(screen.getByText("False positive")).toBeInTheDocument()
-    expect(screen.getByText("True positive")).toBeInTheDocument()
-    expect(screen.getByText("Test Analyst")).toBeInTheDocument()
+    expect(table.getByText("12m 0s")).toBeInTheDocument()
+    expect(table.getByText("Benign")).toBeInTheDocument()
+    expect(table.getByText("Unknown")).toBeInTheDocument()
+    expect(table.getByText("Needs review")).toBeInTheDocument()
+    expect(table.getByText("True positive")).toBeInTheDocument()
+    expect(screen.getByText(/Overridden by Test Analyst/)).toBeInTheDocument()
   })
 
   it("shows a failed run without its verdict, confidence or timing", () => {
@@ -454,7 +503,7 @@ describe("eval chart helpers", () => {
     expect(EVAL_DEFINITIONS.accuracy).toMatch(/reviewed cases/)
     expect(EVAL_DEFINITIONS.recall).toMatch(/final verdict is true positive/)
     expect(EVAL_DEFINITIONS.escalationRecall).toMatch(
-      /finally judged malicious that the agent called true positive or suspicious/
+      /finally judged malicious that the agent picked as malicious/
     )
     expect(EVAL_DEFINITIONS.verdict).toMatch(/triaged cases/)
     expect(EVAL_DEFINITIONS.time).toMatch(/first triage run/)

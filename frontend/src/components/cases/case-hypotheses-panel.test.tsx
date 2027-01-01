@@ -517,24 +517,93 @@ describe("CaseHypothesesPanel", () => {
     expect(otherBranch).not.toHaveTextContent("Look up domain")
   })
 
-  it("says which case fields triage set and which it left to a person", () => {
+  it("shows the saved verdict, the agent's pick, needs review and the cut-offs used", () => {
+    setTriage({
+      ...TRIAGE,
+      triage_class: "malicious",
+      triage_verdict: "suspicious",
+      confidence_bps: 6500,
+      p_malicious_bps: 6500,
+      needs_review: true,
+      verdict_mapping: {
+        malicious_min_confidence_bps: 9000,
+        benign_min_confidence_bps: 8550,
+        needs_review_verdicts: ["suspicious", "unknown"],
+      },
+    })
+    renderPanel("suspicious")
+
+    const result = within(region("Triage result"))
+    expect(
+      result.getByRole("heading", { name: "Suspicious" })
+    ).toBeInTheDocument()
+    expect(result.getByText("Needs review")).toBeInTheDocument()
+    expect(result.getByText(/Agent pick/)).toHaveTextContent(
+      "Agent pick: Malicious, 65% confident"
+    )
+    expect(result.getByText(/Cut-offs for this run/)).toHaveTextContent(
+      "Cut-offs for this run: malicious 90%, benign 85.5%. Verdicts that need review: Suspicious, Unknown."
+    )
+  })
+
+  it("takes needs review from the API, never from the verdict", () => {
+    setTriage({
+      ...TRIAGE,
+      triage_class: "benign",
+      triage_verdict: "unknown",
+      needs_review: false,
+    })
+    renderPanel("unknown")
+
+    expect(
+      within(region("Triage result")).queryByText("Needs review")
+    ).not.toBeInTheDocument()
+  })
+
+  it("warns when something else closed the case during the run", () => {
+    setTriage({ ...TRIAGE, closed_outside_auto_close: true })
+    renderPanel()
+
+    expect(
+      screen.getByRole("list", { name: "Verdict notices" })
+    ).toHaveTextContent(
+      /closed during this run, but not by an auto-close rule or directly by a person/
+    )
+  })
+
+  it("says which case fields triage set and why it left the others", () => {
     setTriage({
       ...TRIAGE,
       case_writes: [
         { field: "severity", value: "high", skipped_person_edit: false },
-        { field: "priority", value: "low", skipped_person_edit: true },
+        {
+          field: "priority",
+          value: "low",
+          skipped_person_edit: true,
+          skipped_reason: "person_edit",
+        },
+        {
+          field: "description",
+          value: "A new description",
+          skipped_person_edit: false,
+          skipped_reason: "already_set",
+        },
       ],
     })
     renderPanel()
 
-    const [severity, priority] = within(
+    const [severity, priority, description] = within(
       region("Case fields set by triage")
     ).getAllByRole("listitem")
     expect(severity).toHaveTextContent("Severity")
     expect(severity).toHaveTextContent("Set by triage: High")
     expect(priority).toHaveTextContent(
-      "Kept as is, because it was already set. Triage suggested Low"
+      "Kept as is, because a person had edited it. Triage suggested Low"
     )
+    expect(description).toHaveTextContent(
+      "Kept as is, because it already had a value"
+    )
+    expect(description).toHaveTextContent("Suggested description")
   })
 
   it("names the case a refused case update was aimed at", () => {

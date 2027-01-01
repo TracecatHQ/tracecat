@@ -242,7 +242,9 @@ export function useCaseTriageEvalMetrics({
 export interface TriageEvalFilters {
   /** Matches the case title or short ID. */
   search: string
+  /** The verdict triage saved, not the agent's own pick. */
   triageVerdict: CaseVerdict[]
+  needsReview: boolean | null
   finalVerdict: CaseVerdict[]
   outcome: TriageEvalOutcome[]
   severity: CaseSeverity[]
@@ -291,6 +293,7 @@ export function useCaseTriageEvals({
         cursor,
         search: search || null,
         triageVerdict: filters.triageVerdict,
+        needsReview: filters.needsReview,
         finalVerdict: filters.finalVerdict,
         outcome: filters.outcome,
         severity: filters.severity,

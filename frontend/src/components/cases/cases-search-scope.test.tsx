@@ -143,6 +143,8 @@ function Harness({
       onSeverityChange={search.setSeverityFilter}
       onSeverityModeChange={search.setSeverityMode}
       onSeveritySortDirectionChange={search.setSeveritySortDirection}
+      onVerdictChange={search.setVerdictFilter}
+      needsReviewVerdicts={["suspicious", "unknown"]}
       onAssigneeChange={search.setAssigneeFilter}
       onAssigneeModeChange={search.setAssigneeMode}
       onAssigneeSortDirectionChange={search.setAssigneeSortDirection}
@@ -304,6 +306,37 @@ describe("exact-first case search UI", () => {
         })
       )
     )
+  })
+
+  it("filters to the configured needs-review verdicts with one click", async () => {
+    setup()
+    await waitFor(() => expect(casesQueryCases).toHaveBeenCalledTimes(1))
+    const preset = screen.getByRole("button", { name: "Needs review" })
+    expect(preset).toHaveAttribute("aria-pressed", "false")
+
+    fireEvent.click(preset)
+    await waitFor(() =>
+      expect(casesQueryCases).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          requestBody: expect.objectContaining({
+            filters: {
+              field: "verdict",
+              op: "in",
+              value: ["suspicious", "unknown"],
+            },
+          }),
+        })
+      )
+    )
+    expect(preset).toHaveAttribute("aria-pressed", "true")
+
+    fireEvent.click(preset)
+    await waitFor(() =>
+      expect(
+        jest.mocked(casesQueryCases).mock.calls.at(-1)?.[0].requestBody
+      ).not.toHaveProperty("filters")
+    )
+    expect(preset).toHaveAttribute("aria-pressed", "false")
   })
 
   it("uses one search request for a complete ID and keeps the view constraints", async () => {

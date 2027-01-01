@@ -25,6 +25,7 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
 import { useCaseColumnVisibility } from "@/hooks/use-case-column-visibility"
 import { usePersonalCaseListLayout } from "@/hooks/use-case-list-layout"
+import { useCaseTriageSettings } from "@/hooks/use-case-triage"
 import {
   type ActiveCaseView,
   useActiveCaseView,
@@ -293,6 +294,7 @@ function CasesPageBody({
     personalLayout,
   })
   const viewEditor = useCaseViewEditor()
+  const { triageSettings } = useCaseTriageSettings(workspaceId)
   const {
     cases,
     isLoading,
@@ -312,6 +314,7 @@ function CasesPageBody({
     setSeverityFilter,
     setSeverityMode,
     setSeveritySortDirection,
+    setVerdictFilter,
     setAssigneeFilter,
     setAssigneeMode,
     setAssigneeSortDirection,
@@ -394,6 +397,8 @@ function CasesPageBody({
         onSeverityChange={setSeverityFilter}
         onSeverityModeChange={setSeverityMode}
         onSeveritySortDirectionChange={setSeveritySortDirection}
+        onVerdictChange={setVerdictFilter}
+        needsReviewVerdicts={triageSettings?.needs_review_verdicts}
         onAssigneeChange={setAssigneeFilter}
         onAssigneeModeChange={setAssigneeMode}
         onAssigneeSortDirectionChange={setAssigneeSortDirection}

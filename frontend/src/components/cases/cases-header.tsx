@@ -7,7 +7,9 @@ import {
   Check,
   CircleSlashIcon,
   ClockIcon,
+  EyeIcon,
   ListIcon,
+  ScaleIcon,
   SearchIcon,
   ShieldAlertIcon,
   SignalHighIcon,
@@ -28,6 +30,7 @@ import type {
   CaseStatus,
   CasesSearchCasesData,
   CaseTagRead,
+  CaseVerdict,
   WorkspaceMember,
 } from "@/client"
 
@@ -36,6 +39,7 @@ import {
   PRIORITIES,
   SEVERITIES,
   STATUSES,
+  VERDICTS,
 } from "@/components/cases/case-categories"
 import { CaseColumnPicker } from "@/components/cases/case-column-picker"
 import {
@@ -80,6 +84,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import {
+  ALL_CASE_VERDICTS,
   type CaseDateFilterValue,
   type CaseTimeOfDayFilter,
   CURRENT_USER,
@@ -108,6 +113,43 @@ function isDefaultCaseSort(value: CaseSortValue): boolean {
   return (
     value.field === DEFAULT_CASE_SORT.field &&
     value.direction === DEFAULT_CASE_SORT.direction
+  )
+}
+
+function toVerdicts(values: string[]): CaseVerdict[] {
+  return ALL_CASE_VERDICTS.filter((verdict) => values.includes(verdict))
+}
+
+/** The verdict filter only includes, so its chip has no mode to change. */
+function noMode() {}
+
+/** Filters the list to the verdicts that need review; again to remove it. */
+function NeedsReviewPreset({
+  verdicts,
+  value,
+  onChange,
+}: {
+  verdicts: readonly CaseVerdict[]
+  value: CaseVerdict[]
+  onChange: (value: CaseVerdict[]) => void
+}) {
+  const active =
+    value.length === verdicts.length &&
+    verdicts.every((verdict) => value.includes(verdict))
+  const labels = verdicts.map((verdict) => VERDICTS[verdict].label).join(", ")
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-pressed={active}
+      title={`Cases with a verdict set to need review in triage settings: ${labels}`}
+      onClick={() => onChange(active ? [] : [...verdicts])}
+      className="h-6 gap-1.5 px-2 text-xs font-medium shadow-none aria-pressed:bg-accent"
+    >
+      <EyeIcon aria-hidden className="size-3.5 text-muted-foreground" />
+      Needs review
+    </Button>
   )
 }
 
@@ -250,6 +292,10 @@ interface CasesHeaderProps {
   onSeverityModeChange: (mode: FilterMode) => void
   severitySortDirection?: SortDirection
   onSeveritySortDirectionChange?: (direction: SortDirection) => void
+  verdictFilter: CaseVerdict[]
+  onVerdictChange: (value: CaseVerdict[]) => void
+  /** Verdicts the Needs review preset filters to; no preset without them. */
+  needsReviewVerdicts?: readonly CaseVerdict[]
   assigneeFilter: string[]
   onAssigneeChange: (value: string[]) => void
   assigneeMode: FilterMode
@@ -336,6 +382,9 @@ export function CasesHeader({
   onSeverityModeChange,
   severitySortDirection,
   onSeveritySortDirectionChange,
+  verdictFilter,
+  onVerdictChange,
+  needsReviewVerdicts,
   assigneeFilter,
   onAssigneeChange,
   assigneeMode,
@@ -402,6 +451,15 @@ export function CasesHeader({
       label: severity.label,
       icon: severity.icon,
       iconClassName: getCategoryTextClass(severity.color),
+    }))
+  }, [])
+
+  const verdictOptions = useMemo<FilterOption<CaseVerdict>[]>(() => {
+    return Object.values(VERDICTS).map((verdict) => ({
+      value: verdict.value,
+      label: verdict.label,
+      icon: verdict.icon,
+      iconClassName: getCategoryTextClass(verdict.color),
     }))
   }, [])
 
@@ -480,6 +538,7 @@ export function CasesHeader({
     statusFilter.length > 0 ||
     priorityFilter.length > 0 ||
     severityFilter.length > 0 ||
+    verdictFilter.length > 0 ||
     assigneeFilter.length > 0 ||
     tagFilter.length > 0 ||
     hasDropdownFilters ||
@@ -499,6 +558,7 @@ export function CasesHeader({
     onSeverityChange([])
     onSeverityModeChange("include")
     onSeveritySortDirectionChange?.(null)
+    onVerdictChange([])
     onAssigneeChange([])
     onAssigneeModeChange("include")
     onAssigneeSortDirectionChange?.(null)
@@ -556,6 +616,15 @@ export function CasesHeader({
       options: severityOptions,
       value: severityFilter,
       onChange: (value) => onSeverityChange(value as CaseSeverity[]),
+    },
+    {
+      kind: "multi",
+      key: "verdict",
+      label: "Verdict",
+      icon: <ScaleIcon className="size-3.5 text-muted-foreground" />,
+      options: verdictOptions,
+      value: verdictFilter,
+      onChange: (value) => onVerdictChange(toVerdicts(value)),
     },
     {
       kind: "multi",
@@ -625,6 +694,7 @@ export function CasesHeader({
     statusFilter.length > 0 ||
     priorityFilter.length > 0 ||
     severityFilter.length > 0 ||
+    verdictFilter.length > 0 ||
     assigneeFilter.length > 0 ||
     tagFilter.length > 0 ||
     hasDropdownFilters ||
@@ -729,6 +799,13 @@ export function CasesHeader({
 
         <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <legend className="sr-only">Current view filters</legend>
+          {needsReviewVerdicts && needsReviewVerdicts.length > 0 && (
+            <NeedsReviewPreset
+              verdicts={needsReviewVerdicts}
+              value={verdictFilter}
+              onChange={onVerdictChange}
+            />
+          )}
           {statusFilter.length > 0 && (
             <CaseMultiFilterChip
               key="status"
@@ -770,6 +847,20 @@ export function CasesHeader({
               onChange={(value) => onSeverityChange(value as CaseSeverity[])}
               mode={severityMode}
               onModeChange={onSeverityModeChange}
+            />
+          )}
+          {verdictFilter.length > 0 && (
+            <CaseMultiFilterChip
+              key="verdict"
+              label="Verdict"
+              noun="verdicts"
+              icon={<ScaleIcon className="size-3.5 text-muted-foreground" />}
+              options={verdictOptions}
+              value={verdictFilter}
+              onChange={(value) => onVerdictChange(toVerdicts(value))}
+              mode="include"
+              onModeChange={noMode}
+              allowExclude={false}
             />
           )}
           {assigneeFilter.length > 0 && (

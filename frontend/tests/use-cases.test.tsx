@@ -42,6 +42,7 @@ function createPersistedFilters(overrides: Record<string, unknown> = {}) {
     severityFilter: [],
     severityMode: "include",
     severitySortDirection: null,
+    verdictFilter: [],
     assigneeFilter: [],
     assigneeMode: "include",
     assigneeSortDirection: null,

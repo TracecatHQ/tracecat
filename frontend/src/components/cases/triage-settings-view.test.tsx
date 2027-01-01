@@ -90,4 +90,76 @@ describe("TriageSettingsView", () => {
       auto_close_rules: [],
     })
   })
+
+  it("saves a cut-off in basis points and refuses one below 50%", async () => {
+    setSettings({ malicious_min_confidence_bps: 9000 })
+    render(<TriageSettingsView />)
+    const input = screen.getByLabelText("Malicious cut-off")
+    expect(input).toHaveValue("90")
+
+    await userEvent.clear(input)
+    await userEvent.type(input, "40{Enter}")
+    expect(
+      screen.getByText("Enter a number from 50 to 100.")
+    ).toBeInTheDocument()
+    expect(updateTriageSettings).not.toHaveBeenCalled()
+
+    await userEvent.clear(input)
+    await userEvent.type(input, "85.5{Enter}")
+    expect(updateTriageSettings).toHaveBeenCalledWith({
+      malicious_min_confidence_bps: 8550,
+    })
+  })
+
+  it("picks needs-review verdicts with unknown always on", async () => {
+    setSettings({ needs_review_verdicts: ["suspicious", "unknown"] })
+    render(<TriageSettingsView />)
+    expect(screen.getAllByRole("checkbox")).toHaveLength(4)
+    const unknown = screen.getByRole("checkbox", {
+      name: "Unknown needs review",
+    })
+    expect(unknown).toBeChecked()
+    expect(unknown).toBeDisabled()
+
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "True positive needs review" })
+    )
+    expect(updateTriageSettings).toHaveBeenLastCalledWith({
+      needs_review_verdicts: ["true_positive", "suspicious", "unknown"],
+    })
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Suspicious needs review" })
+    )
+    expect(updateTriageSettings).toHaveBeenLastCalledWith({
+      needs_review_verdicts: ["unknown"],
+    })
+  })
+
+  it("shows the server's reason when a verdict conflicts with an auto-close rule", async () => {
+    const detail =
+      "Invalid triage settings: auto-close rule 1 (benign at 9500 bps) targets a needs-review verdict"
+    updateTriageSettings.mockRejectedValue(
+      Object.assign(new Error("Bad Request"), { body: { detail } })
+    )
+    setSettings({
+      auto_close_rules: [{ verdict: "benign", min_confidence_bps: 9500 }],
+    })
+    render(<TriageSettingsView />)
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Benign needs review" })
+    )
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
+  })
+
+  it("shows a refused auto-close rule under the rules", async () => {
+    const detail =
+      "Invalid triage settings: auto-close rule 1 (suspicious at 9900 bps) targets a needs-review verdict"
+    updateTriageSettings.mockRejectedValue(
+      Object.assign(new Error("Bad Request"), { body: { detail } })
+    )
+    setSettings()
+    render(<TriageSettingsView />)
+    await userEvent.click(screen.getByRole("button", { name: "Add rule" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
+  })
 })

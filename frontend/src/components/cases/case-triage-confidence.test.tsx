@@ -25,6 +25,22 @@ describe("CaseTriageConfidence", () => {
     expect(screen.getByText("94.8% confidence")).toBeInTheDocument()
   })
 
+  it("names the agent's pick, which can differ from the saved verdict", () => {
+    setTriage({
+      confidence_bps: 6500,
+      triage_class: "malicious",
+      triage_verdict: "suspicious",
+    })
+    render(
+      <CaseTriageConfidence
+        caseId="case-1"
+        workspaceId="ws-1"
+        verdict="suspicious"
+      />
+    )
+    expect(screen.getByText("Agent: malicious 65%")).toBeInTheDocument()
+  })
+
   it("shows the chance it is malicious when the verdict has no confidence", () => {
     setTriage({
       confidence_bps: null,

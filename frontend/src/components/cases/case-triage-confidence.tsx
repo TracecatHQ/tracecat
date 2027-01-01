@@ -2,13 +2,14 @@
 
 import type { CaseVerdict } from "@/client"
 import { useCaseTriage } from "@/hooks/use-case-triage"
-import { formatBps } from "@/lib/triage"
+import { formatBps, TRIAGE_CLASS_LABELS } from "@/lib/triage"
 
 /**
- * The triage agent's confidence in a case's verdict, shown next to the
- * verdict, or the chance the case is malicious when the verdict has no
- * confidence. Renders nothing when the case has no scored triage run, or when
- * an analyst changed the verdict, because the value belongs to the agent's.
+ * The triage agent's own pick and its confidence, shown next to the case
+ * verdict it was saved as, or the chance the case is malicious when the run has
+ * no confidence. The pick is named because the saved verdict can differ: a
+ * malicious pick below the cut-off is saved as suspicious. Renders nothing when
+ * the case has no scored triage run, or when an analyst changed the verdict.
  */
 export function CaseTriageConfidence({
   caseId,
@@ -29,8 +30,6 @@ export function CaseTriageConfidence({
   ) {
     return null
   }
-  // Unknown and suspicious verdicts have no confidence: the chance the case
-  // is malicious is shown in its place.
   if (caseTriage.confidence_bps === null) {
     if (caseTriage.p_malicious_bps === null) {
       return null
@@ -47,9 +46,11 @@ export function CaseTriageConfidence({
   return (
     <span
       className="shrink-0 text-xs tabular-nums text-muted-foreground"
-      title="Triage confidence in the agent's verdict"
+      title="The agent's own pick and its confidence in it"
     >
-      {formatBps(caseTriage.confidence_bps)} confidence
+      {caseTriage.triage_class
+        ? `Agent: ${TRIAGE_CLASS_LABELS[caseTriage.triage_class].toLowerCase()} ${formatBps(caseTriage.confidence_bps)}`
+        : `${formatBps(caseTriage.confidence_bps)} confidence`}
     </span>
   )
 }

@@ -3,6 +3,7 @@ import type {
   CasePriority,
   CaseSeverity,
   CaseStatus,
+  CaseVerdict,
   CaseViewEmptyRules,
   RelativeTimeWindow,
   SearchMode,
@@ -53,6 +54,17 @@ export const ALL_CASE_SEVERITIES: ReadonlyArray<CaseSeverity> = [
   "critical",
   "fatal",
   "other",
+]
+
+/** Every case verdict, in display order. */
+export const ALL_CASE_VERDICTS: ReadonlyArray<CaseVerdict> = [
+  "unknown",
+  "false_positive",
+  "true_positive",
+  "disregard",
+  "suspicious",
+  "benign",
+  "test",
 ]
 
 // Preset date filter values (relative time periods)
@@ -131,6 +143,8 @@ export interface UseCasesFilters {
   severityFilter: CaseSeverity[]
   severityMode: FilterMode
   severitySortDirection: SortDirection
+  /** Cases with any of these verdicts; empty matches every case. */
+  verdictFilter: CaseVerdict[]
   assigneeFilter: string[]
   assigneeMode: FilterMode
   assigneeSortDirection: SortDirection
@@ -196,6 +210,7 @@ export const DEFAULT_CASES_FILTERS: UseCasesFilters = {
   severityFilter: [],
   severityMode: "include",
   severitySortDirection: null,
+  verdictFilter: [],
   assigneeFilter: [],
   assigneeMode: "include",
   assigneeSortDirection: null,

@@ -9,6 +9,7 @@ import type {
   RecommendedActionRead,
   ToolCallRead,
   TriageEntityRead,
+  VerdictMappingRead,
 } from "@/client"
 import {
   PRIORITIES,
@@ -16,6 +17,7 @@ import {
   VERDICTS,
 } from "@/components/cases/case-categories"
 import { VerdictSelect } from "@/components/cases/case-panel-selectors"
+import { TriageNeedsReviewBadge } from "@/components/cases/triage-needs-review-badge"
 import {
   TriageStatusIcon,
   TriageVerdictIcon,
@@ -30,6 +32,7 @@ import {
   isKeyOf,
   isTriageActive,
   isTriageRerun,
+  TRIAGE_CLASS_LABELS,
 } from "@/lib/triage"
 
 const CASE_WRITE_LABELS: Record<CaseWriteRead["field"], string> = {
@@ -49,10 +52,10 @@ export interface CaseTriageHeaderProps {
 }
 
 /**
- * The outcome of a case's triage run, above its hypotheses: the agent's
- * verdict, the chance the case is malicious, how the run is going, what limits
- * the verdict, the summary, the recommended actions and the entities involved.
- * The verdict select changes the case verdict over the agent's.
+ * The outcome of a case's triage run, above its hypotheses: the saved verdict
+ * and whether it needs review, the agent's own pick, how the run is going, what
+ * limits the verdict, the summary, the recommended actions and the entities
+ * involved. The verdict select changes the case verdict over the saved one.
  */
 export function CaseTriageHeader({
   caseTriage,
@@ -63,11 +66,11 @@ export function CaseTriageHeader({
   // A failed run has no result of its own; an earlier run's answer may remain.
   const failed = caseTriage.status === "failed" && !caseTriage.answer_stale
   const active = isTriageActive(caseTriage.status)
-  const agentVerdict = failed ? null : caseTriage.triage_verdict
+  const savedVerdict = failed ? null : caseTriage.triage_verdict
   const overridden =
-    agentVerdict !== null && Boolean(verdict) && verdict !== agentVerdict
-  let title = agentVerdict ? VERDICTS[agentVerdict].label : "No verdict"
-  if (active && !agentVerdict) {
+    savedVerdict !== null && Boolean(verdict) && verdict !== savedVerdict
+  let title = savedVerdict ? VERDICTS[savedVerdict].label : "No verdict"
+  if (active && !savedVerdict) {
     title = "No verdict yet"
   }
 
@@ -78,14 +81,13 @@ export function CaseTriageHeader({
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
-          <TriageVerdictIcon verdict={agentVerdict} className="size-4" />
+          <TriageVerdictIcon verdict={savedVerdict} className="size-4" />
           <h3 className="text-sm font-medium">{title}</h3>
+          {!failed && caseTriage.needs_review ? (
+            <TriageNeedsReviewBadge />
+          ) : null}
         </div>
-        {!failed && caseTriage.p_malicious_bps !== null ? (
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {formatBps(caseTriage.p_malicious_bps)} chance malicious
-          </span>
-        ) : null}
+        {failed ? null : <AgentPick caseTriage={caseTriage} />}
         <RunStatus caseTriage={caseTriage} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {overridden ? (
@@ -116,6 +118,44 @@ export function CaseTriageHeader({
   )
 }
 
+/** The agent's own malicious or benign pick, before the cut-offs are applied. */
+function AgentPick({ caseTriage }: { caseTriage: CaseTriageRead }) {
+  const { triage_class, confidence_bps, p_malicious_bps } = caseTriage
+  if (!triage_class) {
+    return p_malicious_bps === null ? null : (
+      <span className="text-xs tabular-nums text-muted-foreground">
+        {formatBps(p_malicious_bps)} chance malicious
+      </span>
+    )
+  }
+  return (
+    <span className="text-xs tabular-nums text-muted-foreground">
+      Agent pick:{" "}
+      <span className="font-medium text-foreground">
+        {TRIAGE_CLASS_LABELS[triage_class]}
+      </span>
+      {confidence_bps === null
+        ? null
+        : `, ${formatBps(confidence_bps)} confident`}
+    </span>
+  )
+}
+
+/** The settings this run's pick was turned into a verdict with. */
+function VerdictMapping({ mapping }: { mapping: VerdictMappingRead }) {
+  const needsReview = mapping.needs_review_verdicts
+    .map((verdict) => VERDICTS[verdict].label)
+    .join(", ")
+  return (
+    <p className="text-xs leading-5 text-muted-foreground">
+      Cut-offs for this run: malicious{" "}
+      {formatBps(mapping.malicious_min_confidence_bps, 2)}, benign{" "}
+      {formatBps(mapping.benign_min_confidence_bps, 2)}. Verdicts that need
+      review: {needsReview}.
+    </p>
+  )
+}
+
 /** The answer's limits, summary, recommended actions and entities. */
 function TriageAnswer({ caseTriage }: { caseTriage: CaseTriageRead }) {
   const notices = answerNotices(caseTriage)
@@ -124,6 +164,9 @@ function TriageAnswer({ caseTriage }: { caseTriage: CaseTriageRead }) {
   const writes = caseTriage.case_writes ?? []
   return (
     <>
+      {caseTriage.verdict_mapping ? (
+        <VerdictMapping mapping={caseTriage.verdict_mapping} />
+      ) : null}
       {notices.length > 0 ? (
         <ul aria-label="Verdict notices" className="flex flex-col gap-1">
           {notices.map((notice) => (
@@ -159,9 +202,16 @@ function answerNotices(caseTriage: CaseTriageRead): string[] {
       "Triage had closed this case as benign. A later run found it malicious and opened it again."
     )
   }
+  if (caseTriage.closed_outside_auto_close) {
+    notices.push(
+      "The case was closed during this run, but not by an auto-close rule or directly by a person. A tool or workflow the agent ran may have closed it."
+    )
+  }
   if (caseTriage.triage_verdict && caseTriage.verdict_supported === false) {
     notices.push(
-      "No cited tool call backs this verdict, so triage does not close the case on it."
+      caseTriage.triage_verdict === "unknown"
+        ? "No cited tool call backs the agent's pick, so the verdict was saved as unknown."
+        : "No cited tool call backs this verdict, so triage does not close the case on it."
     )
   }
   const signals = caseTriage.injection_signals ?? []
@@ -289,7 +339,17 @@ function caseWriteValue({ field, value }: CaseWriteRead): string {
   return value
 }
 
-/** The case fields triage filled in, and those it left to a person's value. */
+/** What triage did with a field: set it, or why it left the field alone. */
+function caseWriteReason(write: CaseWriteRead): string {
+  if (write.skipped_person_edit || write.skipped_reason === "person_edit") {
+    return "Kept as is, because a person had edited it"
+  }
+  return write.skipped_reason === "already_set"
+    ? "Kept as is, because it already had a value"
+    : "Set by triage"
+}
+
+/** The case fields triage filled in, and those it left as they were. */
 function CaseWrites({ writes }: { writes: CaseWriteRead[] }) {
   return (
     <section
@@ -300,6 +360,8 @@ function CaseWrites({ writes }: { writes: CaseWriteRead[] }) {
       <ul className="flex max-w-prose flex-col gap-1">
         {writes.map((write) => {
           const value = caseWriteValue(write)
+          const skipped =
+            write.skipped_person_edit || Boolean(write.skipped_reason)
           return (
             <li
               key={write.field}
@@ -309,18 +371,14 @@ function CaseWrites({ writes }: { writes: CaseWriteRead[] }) {
                 {CASE_WRITE_LABELS[write.field]}
               </span>
               <div className="min-w-0">
-                <span>
-                  {write.skipped_person_edit
-                    ? "Kept as is, because it was already set"
-                    : "Set by triage"}
-                </span>
+                <span>{caseWriteReason(write)}</span>
                 {write.field === "description" ? null : (
                   <span>
-                    {write.skipped_person_edit ? ". Triage suggested " : ": "}
+                    {skipped ? ". Triage suggested " : ": "}
                     <span className="font-medium">{value}</span>
                   </span>
                 )}
-                {write.field === "description" && write.skipped_person_edit ? (
+                {write.field === "description" && skipped ? (
                   <details className="text-muted-foreground">
                     <summary className="w-fit cursor-pointer hover:text-foreground">
                       Suggested description

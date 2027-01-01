@@ -55,6 +55,29 @@ describe("CaseTriageSidebarGroup", () => {
     expect(screen.queryByText("Auto-closed")).not.toBeInTheDocument()
   })
 
+  it("separates the agent's pick from the verdict saved for it", () => {
+    const triage = {
+      ...TRIAGE,
+      triage_class: "malicious",
+      triage_verdict: "suspicious",
+      needs_review: true,
+    }
+    const { unmount } = renderGroup(triage)
+    expect(screen.getByText("Saved verdict").parentElement).toHaveTextContent(
+      "Suspicious"
+    )
+    expect(screen.getByText("Agent pick").parentElement).toHaveTextContent(
+      "Malicious"
+    )
+    expect(screen.getByText("Needs review")).toBeInTheDocument()
+    unmount()
+
+    renderGroup(triage, true)
+    expect(screen.getByText("Suspicious")).toBeInTheDocument()
+    expect(screen.getByText("Malicious")).toBeInTheDocument()
+    expect(screen.getByText("Needs review")).toBeInTheDocument()
+  })
+
   it("says triage is re-running while a later run is active", () => {
     renderGroup({ ...TRIAGE, status: "running" })
     expect(screen.getByRole("status")).toHaveTextContent("Triage is re-running")
@@ -63,7 +86,7 @@ describe("CaseTriageSidebarGroup", () => {
   it("shows the error of a failed run", () => {
     renderGroup({ ...TRIAGE, status: "failed", error: "Agent preset is gone" })
     expect(screen.getByRole("alert")).toHaveTextContent("Agent preset is gone")
-    expect(screen.queryByText("Agent verdict")).not.toBeInTheDocument()
+    expect(screen.queryByText("Saved verdict")).not.toBeInTheDocument()
     expect(screen.queryByText("True positive")).not.toBeInTheDocument()
     expect(screen.queryByText("Confidence")).not.toBeInTheDocument()
     expect(screen.queryByText("Time to verdict")).not.toBeInTheDocument()

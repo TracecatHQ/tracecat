@@ -8,6 +8,7 @@ import type {
   TriageEvalMetricsRead,
   TriageFunnelRead,
 } from "@/client"
+import { TriageNeedsReviewBadge } from "@/components/cases/triage-needs-review-badge"
 import {
   type ChartConfig,
   ChartContainer,
@@ -21,6 +22,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { BPS_SCALE, formatBps, formatDuration } from "@/lib/triage"
+import { cn } from "@/lib/utils"
 
 const DAY_MS = 86_400_000
 
@@ -135,16 +137,26 @@ function bpsTooltip(value: unknown): string {
 const REVIEWED_DEFINITION =
   "A case is reviewed once an analyst changed its verdict, or closed it without auto-close."
 
+const HUMAN_TIME_DEFINITION =
+  "Median time from the agent's first verdict to the first time a person changed the verdict, or closed or resolved the case. Cases no person acted on are left out."
+
 /** What each widget and the funnel measure, shown behind the info icon. */
 export const EVAL_DEFINITIONS = {
-  accuracy: `Share of reviewed cases where the agent's verdict matched the final verdict. ${REVIEWED_DEFINITION}`,
-  recall: `Share of real attacks the agent caught: reviewed cases where the agent and the final verdict are both true positive, out of reviewed cases whose final verdict is true positive. ${REVIEWED_DEFINITION}`,
-  escalationRecall: `Share of cases finally judged malicious that the agent called true positive or suspicious. Precision is the share of those calls that were finally judged malicious. Benign is the number and share of finally benign cases the agent escalated. ${REVIEWED_DEFINITION}`,
+  accuracy: `Share of reviewed cases where the agent's own pick matched the final verdict: malicious against true positive, benign against benign. The confidence cut-offs do not affect it. ${REVIEWED_DEFINITION}`,
+  recall: `Share of real attacks the agent caught: reviewed cases the agent picked as malicious, out of reviewed cases whose final verdict is true positive. ${REVIEWED_DEFINITION}`,
+  escalationRecall: `Share of cases finally judged malicious that the agent picked as malicious, whatever verdict was saved. Precision is the share of malicious picks that were finally judged malicious. Benign is the number and share of finally benign cases the agent picked as malicious. ${REVIEWED_DEFINITION}`,
   verdict:
-    "Share of triaged cases where the agent reached a benign or true positive verdict, rather than unknown or suspicious. Bars split each day into verdicts that stood, verdicts an analyst overrode, and cases with no agent verdict.",
+    "Share of triaged cases with an agent pick on record, malicious or benign. Saved verdicts that need review count too. Bars split each day into verdicts that stood, verdicts an analyst overrode, and cases with no agent pick.",
   time: "Median time from the start of a case's first triage run to its first score. Later re-runs do not count.",
+  confirmed: "Triaged cases saved as true positive.",
+  needsReview:
+    "Triaged cases whose saved verdict needed review when they were triaged, and their share of all triaged cases.",
+  needsReviewOutcome: `Reviewed cases that needed review, by final verdict: true positive or benign. Other final verdicts are not counted. ${REVIEWED_DEFINITION}`,
+  closedBenign:
+    "Triaged cases saved as benign that are now closed or resolved, by a rule or a person.",
+  humanTime: `${HUMAN_TIME_DEFINITION} Review: cases that needed review. Other: the rest.`,
   funnel:
-    "Cases created in the range, and how many reach each stage. Triaged: the agent run scored the case. Verdict set by agent: the verdict is benign or true positive. Auto-closed: an auto-close rule closed the case. Verdict upheld: no analyst overrode the verdict. Each stage is a subset of the one before it.",
+    "Cases created in the range, and how many reach each stage. Triaged: triage gave the case a verdict. Verdict set by agent: the agent's malicious or benign pick is on record. Auto-closed: an auto-close rule closed the case. Verdict upheld: no analyst overrode the verdict. Each stage is a subset of the one before it. Needs review is counted beside the funnel: triaged cases an analyst must review, which are never auto-closed.",
 } as const
 
 function Definition({ title, text }: { title: string; text: string }) {
@@ -189,7 +201,8 @@ function Widget({
   emptyHint: string
   /** Related figures, one short line each, beside the value. */
   detail?: string[]
-  children: ReactNode
+  /** The daily chart; leave out for a figure alone. */
+  children?: ReactNode
 }) {
   return (
     <section
@@ -209,7 +222,7 @@ function Widget({
         ) : null}
       </div>
       {value === null ? (
-        <div className="flex h-[116px] flex-col gap-1">
+        <div className={cn("flex flex-col gap-1", children && "h-[116px]")}>
           <span className="text-sm text-muted-foreground">No data yet</span>
           <span className="text-xs text-muted-foreground/70">{emptyHint}</span>
         </div>
@@ -222,7 +235,9 @@ function Widget({
             {detail && detail.length > 0 ? (
               <span className="flex min-w-0 flex-col text-[11px] leading-[14px] tabular-nums text-muted-foreground">
                 {detail.map((line) => (
-                  <span key={line}>{line}</span>
+                  <span key={line} className="whitespace-nowrap">
+                    {line}
+                  </span>
                 ))}
               </span>
             ) : null}
@@ -253,7 +268,7 @@ const ESCALATION_RECALL_CONFIG = {
 const VERDICT_CONFIG = {
   upheld: { label: "Agent verdict upheld", color: PRIMARY },
   overridden: { label: "Agent verdict overridden", color: PRIMARY_TINT },
-  none: { label: "No agent verdict", color: NEUTRAL },
+  none: { label: "No agent pick", color: NEUTRAL },
 } satisfies ChartConfig
 
 const TIME_CONFIG = {
@@ -521,6 +536,111 @@ export function EvalWidgets({ metrics, range, days }: EvalWidgetsProps) {
   )
 }
 
+/** The analyst time split by needs review, one line per side that has a value. */
+export function humanTimeDetail(
+  totals: Pick<
+    TriageEvalMetricsRead,
+    | "median_time_to_human_verdict_needs_review_seconds"
+    | "median_time_to_human_verdict_other_seconds"
+  >
+): string[] {
+  const parts: string[] = []
+  const needsReview = totals.median_time_to_human_verdict_needs_review_seconds
+  const other = totals.median_time_to_human_verdict_other_seconds
+  if (typeof needsReview === "number") {
+    parts.push(`Review ${formatDuration(needsReview)}`)
+  }
+  if (typeof other === "number") {
+    parts.push(`Other ${formatDuration(other)}`)
+  }
+  return parts
+}
+
+/**
+ * What became of the saved verdicts, under the agent's own scores: confirmed,
+ * needs review and its final verdicts, closed benign, and how long analysts
+ * took.
+ */
+export function ReviewWidgets({
+  metrics,
+  days,
+}: Pick<EvalWidgetsProps, "metrics" | "days">) {
+  const previous = metrics.previous
+  const versus = `Compared with the previous ${days} days`
+  const scored = metrics.triaged > 0
+  const needsScored = "Needs cases the triage agent has scored."
+  const count = (value: number | undefined) =>
+    scored ? (value ?? 0).toLocaleString() : null
+  const rate = metrics.needs_review_rate_bps
+  const humanSeconds = metrics.median_time_to_human_verdict_seconds
+
+  return (
+    <div
+      aria-label="Review metrics"
+      className="grid shrink-0 grid-cols-5 border-b"
+    >
+      <Widget
+        title="Confirmed"
+        definition={EVAL_DEFINITIONS.confirmed}
+        delta={percentDelta(metrics.confirmed, previous?.confirmed)}
+        deltaTitle={versus}
+        value={count(metrics.confirmed)}
+        emptyHint={needsScored}
+      />
+      <Widget
+        title="Needs review"
+        definition={EVAL_DEFINITIONS.needsReview}
+        delta={pointsDelta(rate, previous?.needs_review_rate_bps)}
+        deltaTitle={versus}
+        value={count(metrics.needs_review)}
+        emptyHint={needsScored}
+        detail={
+          typeof rate === "number"
+            ? [`${formatBps(rate, 0)} of triaged`]
+            : undefined
+        }
+      />
+      <Widget
+        title="Needs review, decided"
+        definition={EVAL_DEFINITIONS.needsReviewOutcome}
+        delta={null}
+        deltaTitle={versus}
+        value={count(
+          (metrics.needs_review_malicious ?? 0) +
+            (metrics.needs_review_benign ?? 0)
+        )}
+        emptyHint={needsScored}
+        detail={[
+          `${(metrics.needs_review_malicious ?? 0).toLocaleString()} malicious`,
+          `${(metrics.needs_review_benign ?? 0).toLocaleString()} benign`,
+        ]}
+      />
+      <Widget
+        title="Closed benign"
+        definition={EVAL_DEFINITIONS.closedBenign}
+        delta={percentDelta(metrics.closed_benign, previous?.closed_benign)}
+        deltaTitle={versus}
+        value={count(metrics.closed_benign)}
+        emptyHint={needsScored}
+      />
+      <Widget
+        title="Median analyst time"
+        definition={EVAL_DEFINITIONS.humanTime}
+        delta={percentDelta(
+          humanSeconds,
+          previous?.median_time_to_human_verdict_seconds
+        )}
+        deltaTitle={versus}
+        value={
+          typeof humanSeconds === "number" ? formatDuration(humanSeconds) : null
+        }
+        emptyHint="Needs cases a person has decided."
+        detail={humanTimeDetail(metrics)}
+      />
+    </div>
+  )
+}
+
 /** One funnel stage and its count. */
 interface FunnelStage {
   stage: string
@@ -600,7 +720,8 @@ export function funnelBandPath(counts: number[]): string {
 /**
  * The triage funnel under the widgets: one band that narrows from cases
  * created through triaged, verdict set by agent and auto-closed to verdict
- * upheld, with the change at each stage.
+ * upheld, with the change at each stage. Needs review is counted beside it,
+ * because those cases are not a step towards auto-close.
  */
 export function EvalFunnel({ funnel }: { funnel: TriageFunnelRead }) {
   const stages = funnelStages(funnel)
@@ -612,6 +733,17 @@ export function EvalFunnel({ funnel }: { funnel: TriageFunnelRead }) {
       <div className="flex items-center gap-1.5">
         <h2 className="text-xs text-muted-foreground">Triage funnel</h2>
         <Definition title="Triage funnel" text={EVAL_DEFINITIONS.funnel} />
+        {funnel.cases > 0 ? (
+          <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <TriageNeedsReviewBadge />
+            <span>
+              <span className="font-medium tabular-nums text-foreground">
+                {funnel.needs_review.toLocaleString()}
+              </span>{" "}
+              of {funnel.triaged.toLocaleString()} triaged
+            </span>
+          </span>
+        ) : null}
       </div>
       {funnel.cases === 0 ? (
         <div className="flex flex-col gap-1 pt-2">

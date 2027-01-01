@@ -1,4 +1,5 @@
 import type {
+  CaseVerdict,
   EntityRole,
   EntityType,
   HypothesisCardLevel,
@@ -6,11 +7,41 @@ import type {
   HypothesisStatus,
   MitreTactic,
   ToolCallStance,
+  TriageClass,
   TriageStatus,
 } from "@/client"
 
 /** Basis points in 100%. Triage probabilities are integers from 0 to this. */
 export const BPS_SCALE = 10_000
+
+/** The verdicts triage can save, in the API's order. */
+export const TRIAGE_VERDICTS = [
+  "true_positive",
+  "suspicious",
+  "benign",
+  "unknown",
+] as const satisfies readonly CaseVerdict[]
+
+/** What the agent's own malicious or benign pick is called. */
+export const TRIAGE_CLASS_LABELS: Record<TriageClass, string> = {
+  malicious: "Malicious",
+  benign: "Benign",
+}
+
+/** The saved verdict that always needs an analyst. */
+export const ALWAYS_NEEDS_REVIEW_VERDICT: CaseVerdict = "unknown"
+
+/** Needs-review verdicts of a workspace that never changed the setting. */
+export const DEFAULT_NEEDS_REVIEW_VERDICTS: readonly CaseVerdict[] = [
+  "suspicious",
+  "unknown",
+]
+
+/** Default confidence cut-off, in basis points. */
+export const DEFAULT_MIN_CONFIDENCE_BPS = 9_000
+
+/** Lowest confidence cut-off the API accepts, in basis points. */
+export const MIN_CUTOFF_BPS = 5_000
 
 /** Shown in place of a ratio whose denominator is zero. */
 export const EMPTY_VALUE = "-"

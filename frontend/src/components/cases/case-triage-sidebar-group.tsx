@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import { VERDICTS } from "@/components/cases/case-categories"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
+import { TriageNeedsReviewBadge } from "@/components/cases/triage-needs-review-badge"
 import {
   TriageStatusIcon,
   TriageVerdictIcon,
@@ -18,6 +19,7 @@ import {
   formatDuration,
   isTriageActive,
   isTriageRerun,
+  TRIAGE_CLASS_LABELS,
   TRIAGE_STATUS_LABELS,
 } from "@/lib/triage"
 
@@ -36,8 +38,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 /**
  * The Triage section of the case details rail: the agent run's status, the
- * agent's verdict and confidence, chance it is malicious, run count and time to
- * verdict. Renders nothing for a case that was never queued for triage.
+ * agent's pick and confidence, the verdict saved from it and whether that needs
+ * review, chance it is malicious, run count and time to verdict. Renders nothing for a case that was never queued for triage.
  */
 export function CaseTriageSidebarGroup({
   caseId,
@@ -62,6 +64,11 @@ export function CaseTriageSidebarGroup({
     caseTriage.triage_verdict && !failed
       ? VERDICTS[caseTriage.triage_verdict]
       : null
+  const pick =
+    caseTriage.triage_class && !failed
+      ? TRIAGE_CLASS_LABELS[caseTriage.triage_class]
+      : null
+  const needsReview = !failed && caseTriage.needs_review
   const seconds = failed ? null : caseTriage.time_to_verdict_seconds
   const confidenceBps = failed ? null : caseTriage.confidence_bps
   const hasOdds = !failed && caseTriage.p_malicious_bps !== null
@@ -86,13 +93,24 @@ export function CaseTriageSidebarGroup({
               <span className="flex items-center gap-1.5">
                 <TriageVerdictIcon verdict={verdict?.value} />
                 {verdict?.label ?? "No verdict"}
+                {needsReview ? <TriageNeedsReviewBadge /> : null}
+              </span>
+            )}
+            {pick || confidenceBps !== null ? (
+              <span className="flex items-center gap-1.5">
+                {pick ? (
+                  <>
+                    <span className="text-muted-foreground">Agent pick</span>
+                    {pick}
+                  </>
+                ) : null}
                 {confidenceBps !== null ? (
                   <span className="text-muted-foreground">
                     {formatBps(confidenceBps)} confidence
                   </span>
                 ) : null}
               </span>
-            )}
+            ) : null}
             {hasOdds ? (
               <span
                 className="flex items-center gap-1.5"
@@ -148,11 +166,17 @@ export function CaseTriageSidebarGroup({
             </span>
           </Row>
           {failed ? null : (
-            <Row label="Agent verdict">
+            <Row label="Saved verdict">
               <TriageVerdictIcon verdict={verdict?.value} />
               <span className="truncate">{verdict?.label ?? "No verdict"}</span>
             </Row>
           )}
+          {needsReview ? (
+            <Row label="Review">
+              <TriageNeedsReviewBadge />
+            </Row>
+          ) : null}
+          {pick ? <Row label="Agent pick">{pick}</Row> : null}
           {confidenceBps !== null ? (
             <Row label="Confidence">{formatBps(confidenceBps)}</Row>
           ) : null}

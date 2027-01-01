@@ -3,6 +3,7 @@
 import {
   CalendarIcon,
   CircleCheckIcon,
+  EyeIcon,
   FlagIcon,
   GaugeIcon,
   LoaderIcon,
@@ -23,6 +24,7 @@ import {
   type CaseFilterProperty,
   CaseMultiFilterChip,
 } from "@/components/cases/case-filter-chips"
+import { TriageNeedsReviewBadge } from "@/components/cases/triage-needs-review-badge"
 import {
   TriageStatusIcon,
   TriageVerdictIcon,
@@ -36,6 +38,7 @@ import {
   EvalFunnel,
   EvalWidgets,
   evalRange,
+  ReviewWidgets,
 } from "@/components/evals/evals-charts"
 import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { ListEmptyState } from "@/components/list-empty-state"
@@ -78,7 +81,9 @@ import {
   formatBps,
   formatDuration,
   isKeyOf,
+  TRIAGE_CLASS_LABELS,
   TRIAGE_STATUS_LABELS,
+  TRIAGE_VERDICTS,
 } from "@/lib/triage"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -87,10 +92,11 @@ const DEFAULT_LIMIT = 50
 
 const COLUMNS = [
   "Case",
-  "Agent verdict",
-  "Time to verdict",
+  "Agent pick",
+  "Saved verdict",
   "Final verdict",
-  "Overridden",
+  "Agent time",
+  "Analyst time",
   "Hypotheses / calls",
 ] as const
 
@@ -107,7 +113,7 @@ export const EVAL_OUTCOME_LABELS: Record<TriageEvalOutcome, string> = {
   not_reviewed: "Not reviewed",
 }
 
-const AUTO_CLOSED_LABELS = { true: "Yes", false: "No" } as const
+const YES_NO_LABELS = { true: "Yes", false: "No" } as const
 
 function labelOptions(labels: Record<string, string>): FilterOption<string>[] {
   return Object.entries(labels).map(([value, label]) => ({ value, label }))
@@ -120,14 +126,19 @@ function badgeOptions(
 }
 
 const VERDICT_OPTIONS = badgeOptions(VERDICTS)
+/** Triage can only save four of the case verdicts. */
+const SAVED_VERDICT_OPTIONS = VERDICT_OPTIONS.filter((option) =>
+  TRIAGE_VERDICTS.some((verdict) => verdict === option.value)
+)
 const SEVERITY_OPTIONS = badgeOptions(SEVERITIES)
 const OUTCOME_OPTIONS = labelOptions(EVAL_OUTCOME_LABELS)
 const STATUS_OPTIONS = labelOptions(TRIAGE_STATUS_LABELS)
-const AUTO_CLOSED_OPTIONS = labelOptions(AUTO_CLOSED_LABELS)
+const YES_NO_OPTIONS = labelOptions(YES_NO_LABELS)
 
 const NO_FILTERS: TriageEvalFilters = {
   search: "",
   triageVerdict: [],
+  needsReview: null,
   finalVerdict: [],
   outcome: [],
   severity: [],
@@ -139,6 +150,17 @@ function keysOf<T extends object>(record: T, values: string[]): (keyof T)[] {
   return values.filter((value): value is string & keyof T =>
     isKeyOf(record, value)
   )
+}
+
+/** A yes/no filter as the chip's list of selected values. */
+function yesNoValue(filter: boolean | null): string[] {
+  return filter === null ? [] : [`${filter}`]
+}
+
+/** One choice at a time: picking the other value replaces the first. */
+function nextYesNo(current: boolean | null, next: string[]): boolean | null {
+  const choice = next.find((value) => value !== `${current}`)
+  return choice ? choice === "true" : null
 }
 
 function noMode() {}
@@ -173,8 +195,15 @@ function VerdictLabel({
   )
 }
 
+function Duration({ seconds }: { seconds: number | null | undefined }) {
+  if (seconds === null || seconds === undefined) {
+    return <span className="text-muted-foreground">{EMPTY_VALUE}</span>
+  }
+  return formatDuration(seconds)
+}
+
 /**
- * The evals page: how the triage agent's verdicts compare with the analysts'
+ * The evals page: how the triage agent's picks compare with the analysts'
  * final verdicts, and the triaged cases behind the numbers.
  */
 export function EvalsView() {
@@ -203,15 +232,23 @@ export function EvalsView() {
     setFilters((current) => ({ ...current, ...next }))
     setCursors([null])
   }
-  const autoClosedValue =
-    filters.autoClosed === null ? [] : [`${filters.autoClosed}`]
   const chips = [
     {
-      key: "agent-verdict",
-      label: "Agent verdict",
+      key: "needs-review",
+      label: "Needs review",
+      noun: "options",
+      icon: <EyeIcon className={FILTER_ICON_CLASS} />,
+      options: YES_NO_OPTIONS,
+      value: yesNoValue(filters.needsReview),
+      onChange: (next: string[]) =>
+        changeFilters({ needsReview: nextYesNo(filters.needsReview, next) }),
+    },
+    {
+      key: "saved-verdict",
+      label: "Saved verdict",
       noun: "verdicts",
       icon: <ScaleIcon className={FILTER_ICON_CLASS} />,
-      options: VERDICT_OPTIONS,
+      options: SAVED_VERDICT_OPTIONS,
       value: filters.triageVerdict,
       onChange: (next: string[]) =>
         changeFilters({ triageVerdict: keysOf(VERDICTS, next) }),
@@ -251,13 +288,10 @@ export function EvalsView() {
       label: "Auto-closed",
       noun: "options",
       icon: <ZapIcon className={FILTER_ICON_CLASS} />,
-      options: AUTO_CLOSED_OPTIONS,
-      value: autoClosedValue,
-      onChange: (next: string[]) => {
-        // One choice at a time: picking the other value replaces the first.
-        const choice = next.find((value) => value !== autoClosedValue[0])
-        changeFilters({ autoClosed: choice ? choice === "true" : null })
-      },
+      options: YES_NO_OPTIONS,
+      value: yesNoValue(filters.autoClosed),
+      onChange: (next: string[]) =>
+        changeFilters({ autoClosed: nextYesNo(filters.autoClosed, next) }),
     },
     {
       key: "triage-status",
@@ -351,7 +385,10 @@ export function EvalsView() {
   return (
     <TablePage>
       {metrics ? (
-        <EvalWidgets metrics={metrics} range={range} days={days} />
+        <>
+          <EvalWidgets metrics={metrics} range={range} days={days} />
+          <ReviewWidgets metrics={metrics} days={days} />
+        </>
       ) : null}
       {funnel ? <EvalFunnel funnel={funnel} /> : null}
       {chartsError ? (
@@ -486,6 +523,13 @@ function EvalRow({
   )
   // A failed run has no verdict, confidence or timing to show.
   const failed = row.triage_status === "failed"
+  const overrideLabel = [
+    "Overridden",
+    overriddenBy ? `by ${overriddenBy.name} (${overriddenBy.email})` : null,
+    row.overridden_at ? `on ${formatDateTime(row.overridden_at)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" ")
   const severity = SEVERITIES[row.severity]
   const SeverityIcon = severity.icon
   return (
@@ -518,11 +562,15 @@ function EvalRow({
           </span>
         ) : (
           <span className="flex items-center gap-2">
-            <VerdictLabel verdict={row.triage_verdict} />
+            {row.triage_class ? (
+              TRIAGE_CLASS_LABELS[row.triage_class]
+            ) : (
+              <span className="text-muted-foreground">{EMPTY_VALUE}</span>
+            )}
             {row.confidence_bps !== null ? (
               <span
                 className="tabular-nums text-muted-foreground"
-                title="Confidence in the agent's verdict"
+                title="The agent's confidence in its pick"
               >
                 {formatBps(row.confidence_bps)}
               </span>
@@ -530,53 +578,42 @@ function EvalRow({
           </span>
         )}
       </TableCell>
-      <TableCell className={cn(cellClass, "tabular-nums")}>
-        {failed || row.time_to_verdict_seconds === null ? (
-          <span className="text-muted-foreground">{EMPTY_VALUE}</span>
-        ) : (
-          formatDuration(row.time_to_verdict_seconds)
-        )}
+      <TableCell className={cellClass}>
+        <span className="flex items-center gap-2">
+          <VerdictLabel verdict={failed ? null : row.triage_verdict} />
+          {!failed && row.needs_review ? <TriageNeedsReviewBadge /> : null}
+        </span>
       </TableCell>
       <TableCell className={cellClass}>
         <span className="flex items-center gap-2">
           <VerdictLabel verdict={row.final_verdict} />
+          {row.overridden ? (
+            <span title={overrideLabel} className="text-muted-foreground">
+              {overriddenBy ? (
+                <UserAvatar
+                  email={overriddenBy.email}
+                  firstName={overriddenBy.firstName}
+                  className="size-5 shrink-0"
+                  fallbackClassName="text-[9px]"
+                />
+              ) : (
+                "Overridden"
+              )}
+              {overriddenBy ? (
+                <span className="sr-only">{overrideLabel}</span>
+              ) : null}
+            </span>
+          ) : null}
           {row.auto_closed ? (
             <span className="text-muted-foreground">Auto-closed</span>
           ) : null}
         </span>
       </TableCell>
-      <TableCell className={cellClass}>
-        {row.overridden ? (
-          <span
-            className="flex max-w-[240px] items-center gap-2"
-            title={
-              overriddenBy
-                ? `Overridden by ${overriddenBy.name} (${overriddenBy.email})`
-                : undefined
-            }
-          >
-            {overriddenBy ? (
-              <UserAvatar
-                email={overriddenBy.email}
-                firstName={overriddenBy.firstName}
-                className="size-5 shrink-0"
-                fallbackClassName="text-[9px]"
-              />
-            ) : null}
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate font-medium">
-                {overriddenBy ? overriddenBy.name : "Yes"}
-              </span>
-              {row.overridden_at ? (
-                <span className="truncate text-muted-foreground">
-                  {formatDateTime(row.overridden_at)}
-                </span>
-              ) : null}
-            </span>
-          </span>
-        ) : (
-          <span className="text-muted-foreground">No</span>
-        )}
+      <TableCell className={cn(cellClass, "tabular-nums")}>
+        <Duration seconds={failed ? null : row.time_to_verdict_seconds} />
+      </TableCell>
+      <TableCell className={cn(cellClass, "tabular-nums")}>
+        <Duration seconds={row.time_to_human_verdict_seconds} />
       </TableCell>
       <TableCell
         className={cn(cellClass, "tabular-nums")}
