@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { EditorView } from "@codemirror/view"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { KnowledgeEntryRead } from "@/client"
 import { KnowledgeEntryDialog } from "@/components/cases/knowledge-entry-dialog"
@@ -107,6 +108,23 @@ const BUILTIN = entry({
   usage_count: 0,
   last_used_at: null,
 })
+
+// CodeMirror measures text, which jsdom cannot.
+Range.prototype.getClientRects = () => document.body.getClientRects()
+
+/** Replace the JSON in the entities editor. */
+function editEntities(text: string) {
+  const view = EditorView.findFromDOM(screen.getByLabelText("Entities"))
+  if (!view) {
+    throw new Error("No editor")
+  }
+  act(() => {
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      userEvent: "input",
+    })
+  })
+}
 
 const createEntry = jest.fn()
 const updateEntry = jest.fn()
@@ -292,7 +310,7 @@ describe("KnowledgeView", () => {
 })
 
 describe("KnowledgeEntryDialog", () => {
-  it("puts a refused range under its own row and keeps the form", async () => {
+  it("lists a refused range by its place in the JSON and keeps the form", async () => {
     createEntry.mockRejectedValue(
       Object.assign(new Error("Unprocessable"), {
         status: 422,
@@ -300,7 +318,7 @@ describe("KnowledgeEntryDialog", () => {
           detail: [
             {
               type: "value_error",
-              loc: ["body", "entities", 0],
+              loc: ["body", "entities", 1],
               msg: "Value error, '0.0.0.0/0' is too broad",
             },
           ],
@@ -311,57 +329,41 @@ describe("KnowledgeEntryDialog", () => {
     render(<KnowledgeEntryDialog open onOpenChange={onOpenChange} />)
 
     await userEvent.type(screen.getByLabelText("Title"), "Lab range")
-    await userEvent.click(screen.getByRole("button", { name: "Add entity" }))
-    await userEvent.click(screen.getByRole("button", { name: "Add entity" }))
-    // The blank first row is not sent, so the error belongs to the second.
-    await userEvent.type(screen.getByLabelText("Entity 2 value"), "0.0.0.0/0")
+    const other = '{"type": "hostname", "value": "scan-01.corp.example"}'
+    editEntities(
+      `[\n  ${other},\n  {"type": "subnet", "value": "0.0.0.0/0"}\n]`
+    )
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
 
-    const message = await screen.findByText("'0.0.0.0/0' is too broad")
-    expect(screen.getByLabelText("Entity 2 value")).toHaveAttribute(
-      "aria-describedby",
-      message.id
+    const problems = await screen.findByRole("alert", {
+      name: "Problems in entities",
+    })
+    expect(problems).toHaveTextContent(
+      "Entity 2, line 3'0.0.0.0/0' is too broad"
     )
-    expect(screen.getByLabelText("Entity 1 value")).toHaveAttribute(
-      "aria-invalid",
-      "false"
-    )
+    expect(
+      screen.getByText("Fix the marked fields to save.")
+    ).toBeInTheDocument()
     expect(onOpenChange).not.toHaveBeenCalled()
 
-    await userEvent.type(screen.getByLabelText("Entity 2 value"), "{Backspace}")
-    expect(message).not.toBeInTheDocument()
+    editEntities(`[${other}]`)
+    await waitFor(() => expect(problems).not.toBeInTheDocument())
     expect(
       screen.queryByText("Fix the marked fields to save.")
     ).not.toBeInTheDocument()
   })
 
-  it("groups the entity types and shows an example of the chosen one", async () => {
+  it("does not send JSON it cannot read, and sends it once fixed", async () => {
     createEntry.mockResolvedValue(CUSTOM)
     render(<KnowledgeEntryDialog open onOpenChange={jest.fn()} />)
     await userEvent.type(screen.getByLabelText("Title"), "CI roles")
-    await userEvent.click(screen.getByRole("button", { name: "Add entity" }))
-
-    screen.getByLabelText("Entity 1 type").focus()
-    await userEvent.keyboard("{Enter}")
-    expect(
-      screen
-        .getAllByRole("group")
-        .map((group) => group.firstElementChild?.textContent)
-    ).toEqual(["Endpoint", "Network", "Identity", "Cloud", "Email", "Other"])
-    expect(
-      within(screen.getByRole("group", { name: "Cloud" })).getByRole("option", {
-        name: "Cloud resource (ARN / Azure / GCP)",
-      })
-    ).toBeInTheDocument()
-    await userEvent.keyboard("Cloud resource{Enter}")
-
-    expect(screen.getByLabelText("Entity 1 type")).toHaveTextContent(
-      /^Cloud resource$/
-    )
     const role = "arn:aws:iam::123456789012:role/ci-*"
-    const value = screen.getByLabelText("Entity 1 value")
-    expect(value).toHaveAttribute("placeholder", role)
-    await userEvent.type(value, role)
+    editEntities(`[{"type": "resource_uid", "value": "${role}"`)
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+    expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument()
+    expect(createEntry).not.toHaveBeenCalled()
+
+    editEntities(`[{"type": "resource_uid", "value": "${role}"}]`)
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
     expect(createEntry).toHaveBeenCalledWith(
       expect.objectContaining({

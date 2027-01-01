@@ -2101,16 +2101,19 @@ export const pillKeybinds: KeyBinding[] = [
   },
 ]
 
+const coreKeybinds: KeyBinding[] = [
+  ...closeBracketsKeymap,
+  ...standardKeymap,
+  ...historyKeymap,
+  ...completionKeymap,
+]
+
 export function createCoreKeymap(...extraKeymaps: KeyBinding[]) {
-  return keymap.of([
-    ...closeBracketsKeymap,
-    ...standardKeymap,
-    ...historyKeymap,
-    ...completionKeymap,
-    indentWithTab,
-    ...extraKeymaps,
-  ])
+  return keymap.of([...coreKeybinds, indentWithTab, ...extraKeymaps])
 }
+
+/** The core keys without Tab, which then moves to the next field. */
+export const proseKeymap = keymap.of(coreKeybinds)
 
 export function createAutocomplete({
   workspaceId,

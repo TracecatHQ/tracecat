@@ -19,9 +19,18 @@ import {
   createAutocomplete,
   createCoreKeymap,
   EDITOR_STYLE,
+  proseKeymap,
   templatePillTheme,
 } from "@/components/editor/codemirror/common"
-import { createSimpleTemplatePlugin } from "@/components/editor/codemirror/highlight-plugin"
+import {
+  createSimpleTemplatePlugin,
+  createTemplateHighlightPlugin,
+} from "@/components/editor/codemirror/highlight-plugin"
+import {
+  createNamedExpressionCompletion,
+  createNamedExpressionHover,
+  type NamedExpression,
+} from "@/components/editor/codemirror/named-expressions"
 import { ExpressionErrorBoundary } from "@/components/error-boundaries"
 import { Input } from "@/components/ui/input"
 import { createTemplateRegex } from "@/lib/expressions"
@@ -127,10 +136,16 @@ interface ExpressionEditorProps extends ExpressionInputProps {
     actions: Record<string, ActionRead>
     forEach: string | string[] | null | undefined
   }
+  /** The only expressions this field takes, in place of the workflow's. */
+  expressions?: readonly NamedExpression[]
   /** Wrap long lines for prose instead of scrolling sideways. */
   wrap?: boolean
   /** Accessible name when no label element is tied to the editor. */
   ariaLabel?: string
+  ariaDescribedBy?: string
+  ariaInvalid?: boolean
+  /** Called once with the editor view, for callers that insert text. */
+  onCreateEditor?: (view: EditorView) => void
 }
 
 // The editor itself, with no dependency on the workflow builder.
@@ -142,8 +157,12 @@ function ExpressionEditor({
   disabled = false,
   defaultHeight = "input",
   completion,
+  expressions,
   wrap = false,
   ariaLabel,
+  ariaDescribedBy,
+  ariaInvalid,
+  onCreateEditor,
 }: ExpressionEditorProps) {
   const { resolvedTheme } = useTheme()
   const codeMirrorTheme = resolvedTheme === "dark" ? "dark" : "light"
@@ -192,7 +211,12 @@ function ExpressionEditor({
   }, [value])
 
   const extensions = useMemo(() => {
-    const templatePlugin = createSimpleTemplatePlugin(workspaceId)
+    const templatePlugin = expressions
+      ? [
+          createTemplateHighlightPlugin(),
+          createNamedExpressionHover(expressions),
+        ]
+      : createSimpleTemplatePlugin(workspaceId)
 
     const editorVisualTheme = EditorView.theme({
       // Input-specific styling to match shadcn Input
@@ -283,18 +307,31 @@ function ExpressionEditor({
       ...(completion
         ? [createAutocomplete({ workspaceId, ...completion })]
         : []),
+      ...(expressions ? [createNamedExpressionCompletion(expressions)] : []),
       placeholder(placeholderText),
       templatePlugin,
       templatePillTheme,
       editorVisualTheme,
       ...(wrap ? [EditorView.lineWrapping, PROSE_THEME] : []),
-      ...(ariaLabel
-        ? [EditorView.contentAttributes.of({ "aria-label": ariaLabel })]
-        : []),
+      EditorView.contentAttributes.of({
+        ...(ariaLabel && { "aria-label": ariaLabel }),
+        ...(ariaDescribedBy && { "aria-describedby": ariaDescribedBy }),
+        ...(ariaInvalid && { "aria-invalid": "true" }),
+      }),
     ]
 
-    return baseExtensions.concat([createCoreKeymap()])
-  }, [workspaceId, completion, placeholderText, defaultHeight, wrap, ariaLabel])
+    return baseExtensions.concat([wrap ? proseKeymap : createCoreKeymap()])
+  }, [
+    workspaceId,
+    completion,
+    expressions,
+    placeholderText,
+    defaultHeight,
+    wrap,
+    ariaLabel,
+    ariaDescribedBy,
+    ariaInvalid,
+  ])
 
   const handleChange = useCallback(
     (val: string) => {
@@ -314,6 +351,7 @@ function ExpressionEditor({
           theme={codeMirrorTheme}
           extensions={extensions}
           onChange={handleChange}
+          onCreateEditor={onCreateEditor}
           editable={!disabled}
           basicSetup={false} // We're handling setup manually
           indentWithTab={!wrap} // Tab leaves a prose field
@@ -347,10 +385,10 @@ export function ExpressionInput(props: ExpressionInputProps) {
 /**
  * Multi-line text with `${{ ... }}` expressions shown as pills, the same way
  * the workflow builder shows them. Works outside the builder, so it does not
- * complete workflow actions.
+ * complete workflow actions; pass `expressions` to complete a fixed list.
  */
 export function ExpressionTextArea(
-  props: Omit<ExpressionInputProps, "defaultHeight"> & { ariaLabel?: string }
+  props: Omit<ExpressionEditorProps, "defaultHeight" | "completion" | "wrap">
 ) {
   return (
     <ExpressionErrorBoundary

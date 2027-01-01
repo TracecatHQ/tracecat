@@ -1,6 +1,6 @@
 "use client"
 
-import { type FormEvent, type ReactNode, useId, useState } from "react"
+import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react"
 import type {
   KnowledgeEntryRead,
   KnowledgeKind,
@@ -8,9 +8,9 @@ import type {
   KnowledgeSignal,
 } from "@/client"
 import {
-  type EntityDraft,
-  KnowledgeEntityRows,
-} from "@/components/cases/knowledge-entity-rows"
+  closeCompletionOnEscape,
+  KnowledgeEntitiesEditor,
+} from "@/components/cases/knowledge-entities-editor"
 import { KnowledgeWarnings } from "@/components/cases/knowledge-entry-drawer"
 import { KnowledgeEntryIcon } from "@/components/cases/knowledge-entry-icon"
 import {
@@ -30,6 +30,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  isCodeEditorPanelEscape,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -54,6 +55,11 @@ import {
   knowledgeSaveErrors,
   toDateInput,
 } from "@/lib/knowledge"
+import {
+  formatEntities,
+  parseEntities,
+  type RefusedEntity,
+} from "@/lib/knowledge-entities"
 import { isKeyOf } from "@/lib/triage"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -74,7 +80,8 @@ interface EntryDraft {
   body: string
   kind: KnowledgeKind
   signal: KnowledgeSignal
-  entities: EntityDraft[]
+  /** JSON as typed, so a half-finished edit survives. */
+  entities: string
   alternatives: string
   attack: string[]
   d3fend: string[]
@@ -93,10 +100,7 @@ function draftFrom(entry: KnowledgeEntryRead | null): EntryDraft {
     body: entry?.body ?? "",
     kind: entry?.kind ?? "fact",
     signal: entry?.signal ?? "expected",
-    entities: (entry?.entities ?? []).map((entity) => ({
-      key: crypto.randomUUID(),
-      ...entity,
-    })),
+    entities: formatEntities(entry?.entities ?? []),
     alternatives: (entry?.alternatives ?? []).join("\n"),
     attack: entry?.classification?.attack ?? [],
     d3fend: entry?.classification?.d3fend ?? [],
@@ -137,7 +141,18 @@ export function KnowledgeEntryDialog({
 }: KnowledgeEntryDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg">
+      <DialogContent
+        size="xl"
+        className="max-w-4xl"
+        onEscapeKeyDown={(event) => {
+          if (
+            isCodeEditorPanelEscape(event) ||
+            closeCompletionOnEscape(event)
+          ) {
+            event.preventDefault()
+          }
+        }}
+      >
         {open ? (
           <KnowledgeEntryForm
             key={entry?.id ?? "new"}
@@ -172,7 +187,7 @@ function FormField({
       </Label>
       {children}
       {error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
           {error}
         </p>
       ) : null}
@@ -203,6 +218,13 @@ function KnowledgeEntryForm({
   const [iconOpen, setIconOpen] = useState(false)
   const [errors, setErrors] = useState<KnowledgeSaveErrors>(NO_ERRORS)
   const [warnings, setWarnings] = useState<readonly string[]>([])
+  const [refused, setRefused] = useState<readonly RefusedEntity[]>([])
+  // Set by a save the entities stopped, until they are fixed.
+  const [entitiesBlocked, setEntitiesBlocked] = useState(false)
+  const { entities, problems } = useMemo(
+    () => parseEntities(draft.entities, refused),
+    [draft.entities, refused]
+  )
   const isPending = isCreating || isUpdating
   const {
     icon,
@@ -233,18 +255,17 @@ function KnowledgeEntryForm({
       return
     }
     setErrors(NO_ERRORS)
-    setDraft((current) => ({
-      ...current,
-      entities: current.entities.map((row) => ({ ...row, error: undefined })),
-    }))
-    const rows = draft.entities.filter((row) => row.value.trim() !== "")
+    setEntitiesBlocked(entities === null)
+    if (entities === null) {
+      return
+    }
     const savedValidUntil = entry?.valid_until ?? null
     const fields = {
       title,
       body: draft.body.trim(),
       kind: draft.kind,
       signal: draft.signal,
-      entities: rows.map(({ type, value }) => ({ type, value: value.trim() })),
+      entities,
       alternatives: draft.alternatives
         .split("\n")
         .map((line) => line.trim())
@@ -282,16 +303,13 @@ function KnowledgeEntryForm({
     } catch (error) {
       const next = knowledgeSaveErrors(error)
       setErrors(next)
-      const refused = new Map(
-        rows.map((row, index) => [row.key, next.entities[index]])
+      setRefused(
+        entities.flatMap((entity, index) => {
+          const message = next.entities[index]
+          return message ? [{ ...entity, message }] : []
+        })
       )
-      setDraft((current) => ({
-        ...current,
-        entities: current.entities.map((row) => ({
-          ...row,
-          error: refused.get(row.key),
-        })),
-      }))
+      setEntitiesBlocked(Object.keys(next.entities).length > 0)
     }
   }
 
@@ -390,7 +408,7 @@ function KnowledgeEntryForm({
             </div>
           ) : null}
           {fieldErrors.icon || fieldErrors.icon_color ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
               {fieldErrors.icon ?? fieldErrors.icon_color}
             </p>
           ) : null}
@@ -430,12 +448,13 @@ function KnowledgeEntryForm({
           </div>
           <FormField
             label="Entities"
-            hint="Exact match, except subnets and * wildcards in names and cloud resources."
+            hint="Each value matches exactly, except subnets and * wildcards in names and cloud resources. Type { for a new entity."
             error={fieldErrors.entities}
           >
-            <KnowledgeEntityRows
-              rows={draft.entities}
-              onRowsChange={(rows) => set("entities", rows)}
+            <KnowledgeEntitiesEditor
+              value={draft.entities}
+              onChange={(value) => set("entities", value)}
+              problems={problems}
             />
           </FormField>
           <FormField
@@ -447,10 +466,10 @@ function KnowledgeEntryForm({
             <Textarea
               id={`${formId}-body`}
               value={draft.body}
-              rows={8}
+              rows={12}
               maxLength={MAX_BODY_CHARS}
               placeholder={"## Description\n\n## Guidance"}
-              className="font-mono text-xs"
+              className="text-xs leading-5"
               onChange={(event) => set("body", event.target.value)}
             />
           </FormField>
@@ -559,7 +578,7 @@ function KnowledgeEntryForm({
       </DialogBody>
       <SaveNotice
         errors={errors}
-        hasEntityErrors={draft.entities.some((row) => row.error)}
+        hasEntityErrors={entitiesBlocked && problems.length > 0}
         warnings={warnings}
       />
       <DialogFooter>
@@ -609,7 +628,7 @@ function SaveNotice({
   return message ? (
     <p
       role="alert"
-      className="shrink-0 border-t px-4 py-2 text-xs text-destructive"
+      className="shrink-0 border-t px-4 py-2 text-xs text-red-600 dark:text-red-400"
     >
       {message}
     </p>

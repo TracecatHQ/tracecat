@@ -1,10 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { EditorView } from "@codemirror/view"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { CaseTriageSettingsRead } from "@/client"
 import {
   MAX_PROMPT_CHARS,
   TriagePromptEditor,
 } from "@/components/cases/triage-prompt-editor"
+
+jest.mock("@/providers/workspace-id", () => ({
+  useWorkspaceId: () => "workspace-1",
+}))
 
 const DEFAULT = "Triage case ${{ case.id }}."
 const onSave = jest.fn()
@@ -38,6 +43,30 @@ function renderEditor(prompt_template: string | null = null) {
   return screen.getByRole("textbox", { name: "Triage prompt" })
 }
 
+function viewOf(editor: HTMLElement): EditorView {
+  const view = EditorView.findFromDOM(editor)
+  if (!view) {
+    throw new Error("No editor")
+  }
+  return view
+}
+
+function textOf(editor: HTMLElement): string {
+  return viewOf(editor).state.doc.toString()
+}
+
+/** Focus the editor, replace its text and optionally leave it. */
+function edit(editor: HTMLElement, text: string) {
+  const view = viewOf(editor)
+  act(() => {
+    view.focus()
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      userEvent: "input",
+    })
+  })
+}
+
 beforeEach(() => {
   jest.clearAllMocks()
   onSave.mockResolvedValue({})
@@ -46,21 +75,26 @@ beforeEach(() => {
 describe("TriagePromptEditor", () => {
   it("starts from the default and saves an edit on blur", async () => {
     const editor = renderEditor()
-    expect(editor).toHaveValue(DEFAULT)
+    expect(textOf(editor)).toBe(DEFAULT)
+    expect(
+      document.querySelector(".template-expression-highlight")
+    ).toHaveTextContent("${{ case.id }}")
     expect(
       screen.getByRole("button", { name: "Reset to default" })
     ).toBeDisabled()
-    await userEvent.type(editor, " Be brief.")
+    edit(editor, `${DEFAULT} Be brief.`)
     expect(onSave).not.toHaveBeenCalled()
-    await userEvent.tab()
+    fireEvent.blur(editor)
     expect(onSave).toHaveBeenCalledWith(`${DEFAULT} Be brief.`)
+    expect(await screen.findByText("Default prompt")).toBeInTheDocument()
   })
 
   it("saves null when the text is the default again", async () => {
     const editor = renderEditor("Custom")
-    fireEvent.change(editor, { target: { value: DEFAULT } })
+    edit(editor, DEFAULT)
     fireEvent.blur(editor)
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith(null))
+    expect(onSave).toHaveBeenCalledWith(null)
+    expect(await screen.findByText("Custom prompt")).toBeInTheDocument()
   })
 
   it("inserts an expression without saving, and marks untrusted ones", async () => {
@@ -68,7 +102,7 @@ describe("TriagePromptEditor", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Insert case.title" })
     )
-    expect(editor).toHaveValue(DEFAULT + "${{ case.title }}")
+    expect(textOf(editor)).toBe(DEFAULT + "${{ case.title }}")
     expect(editor).toHaveFocus()
     expect(onSave).not.toHaveBeenCalled()
     expect(
@@ -85,19 +119,27 @@ describe("TriagePromptEditor", () => {
       })
     )
     const editor = renderEditor()
-    fireEvent.change(editor, { target: { value: "${{ case.nope }}" } })
+    edit(editor, "${{ case.nope }}")
     fireEvent.blur(editor)
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Expression 'case.nope' is not allowed"
     )
-    expect(editor).toHaveValue("${{ case.nope }}")
+    expect(textOf(editor)).toBe("${{ case.nope }}")
+    expect(editor).toHaveAttribute("aria-invalid", "true")
+  })
+
+  it("discards an edit on Escape", () => {
+    const editor = renderEditor()
+    edit(editor, "Something else")
+    fireEvent.keyDown(editor, { key: "Escape" })
+    expect(textOf(editor)).toBe(DEFAULT)
+    fireEvent.blur(editor)
+    expect(onSave).not.toHaveBeenCalled()
   })
 
   it("blocks a prompt over the limit before sending it", () => {
     const editor = renderEditor()
-    fireEvent.change(editor, {
-      target: { value: "x".repeat(MAX_PROMPT_CHARS + 1) },
-    })
+    edit(editor, "x".repeat(MAX_PROMPT_CHARS + 1))
     fireEvent.blur(editor)
     expect(screen.getByText("8,001 / 8,000")).toBeInTheDocument()
     expect(screen.getByRole("alert")).toHaveTextContent("longer than 8,000")

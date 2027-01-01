@@ -1,7 +1,10 @@
 "use client"
 
+import { completionStatus } from "@codemirror/autocomplete"
+import type { EditorView } from "@codemirror/view"
 import { useId, useRef, useState } from "react"
 import type { CaseTriageSettingsRead, PromptExpressionRead } from "@/client"
+import { ExpressionTextArea } from "@/components/editor/expression-input"
 import {
   SettingsCard,
   SettingsSection,
@@ -17,12 +20,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
 import { getApiErrorDetail } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
 /** Longest prompt the API stores. */
 export const MAX_PROMPT_CHARS = 8_000
+
+const NO_EXPRESSIONS: PromptExpressionRead[] = []
 
 /** Props for {@link TriagePromptEditor}. */
 export interface TriagePromptEditorProps {
@@ -47,7 +51,7 @@ export function TriagePromptEditor({
   const [error, setError] = useState<string>()
   const [pending, setPending] = useState(false)
   const [resetOpen, setResetOpen] = useState(false)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const viewRef = useRef<EditorView | null>(null)
   const visited = useRef(false)
   const countId = useId()
   const errorId = useId()
@@ -57,7 +61,7 @@ export function TriagePromptEditor({
   const length = [...value].length
   const tooLong = length > MAX_PROMPT_CHARS
   const edited = draft !== undefined && draft !== saved
-  const expressions = settings.prompt_expressions ?? []
+  const expressions = settings.prompt_expressions ?? NO_EXPRESSIONS
 
   async function save(template: string | null) {
     setPending(true)
@@ -90,20 +94,34 @@ export function TriagePromptEditor({
     void save(draft === defaultTemplate ? null : draft)
   }
 
+  function discard() {
+    const view = viewRef.current
+    // The editor holds back a new value for a second after typing, so put the
+    // saved text in directly.
+    view?.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: saved },
+      selection: { anchor: saved.length },
+    })
+    setDraft(undefined)
+    setError(undefined)
+  }
+
   function insert(expression: string) {
-    const textarea = textareaRef.current
-    if (!textarea || pending) {
+    const view = viewRef.current
+    if (!view || pending) {
       return
     }
     // Before the first visit the caret sits at the start, which nobody chose.
-    const start = visited.current
-      ? textarea.selectionStart
-      : textarea.value.length
-    const end = visited.current ? textarea.selectionEnd : start
-    textarea.focus()
-    textarea.setRangeText(expression, start, end, "end")
-    setDraft(textarea.value)
-    setError(undefined)
+    const { from, to } = visited.current
+      ? view.state.selection.main
+      : { from: view.state.doc.length, to: view.state.doc.length }
+    view.focus()
+    view.dispatch({
+      changes: { from, to, insert: expression },
+      selection: { anchor: from + expression.length },
+      scrollIntoView: true,
+      userEvent: "input",
+    })
   }
 
   let status = custom === null ? "Default prompt" : "Custom prompt"
@@ -126,8 +144,7 @@ export function TriagePromptEditor({
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             if (custom === null) {
-              setDraft(undefined)
-              setError(undefined)
+              discard()
             } else {
               setResetOpen(true)
             }
@@ -139,30 +156,41 @@ export function TriagePromptEditor({
     >
       <SettingsCard>
         <div className="space-y-2 p-4">
-          <Textarea
-            ref={textareaRef}
-            aria-label="Triage prompt"
-            aria-invalid={Boolean(error) || tooLong}
-            aria-describedby={error ? `${countId} ${errorId}` : countId}
-            spellCheck={false}
-            readOnly={pending}
-            value={value}
-            className="min-h-56 resize-y bg-background font-mono text-xs leading-5"
+          <div
             onFocus={() => {
               visited.current = true
             }}
-            onChange={(event) => {
-              setDraft(event.currentTarget.value)
-              setError(undefined)
-            }}
             onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                setDraft(undefined)
-                setError(undefined)
+            onKeyDownCapture={(event) => {
+              const view = viewRef.current
+              // An open completion list takes the Escape instead.
+              if (
+                event.key === "Escape" &&
+                !event.nativeEvent.isComposing &&
+                view &&
+                completionStatus(view.state) !== "active"
+              ) {
+                discard()
               }
             }}
-          />
+          >
+            <ExpressionTextArea
+              value={value}
+              disabled={pending}
+              expressions={expressions}
+              placeholder="Type @ to add an expression..."
+              ariaLabel="Triage prompt"
+              ariaDescribedBy={error ? `${countId} ${errorId}` : countId}
+              ariaInvalid={Boolean(error) || tooLong}
+              onCreateEditor={(view) => {
+                viewRef.current = view
+              }}
+              onChange={(next) => {
+                setDraft(next)
+                setError(undefined)
+              }}
+            />
+          </div>
           <div
             id={countId}
             className="flex justify-between gap-4 text-xs text-muted-foreground"
@@ -196,13 +224,11 @@ export function TriagePromptEditor({
         <ExpressionGroup
           title="Case details"
           expressions={expressions.filter(({ untrusted }) => !untrusted)}
-          disabled={pending}
           onInsert={insert}
         />
         <ExpressionGroup
           title="Case data, always wrapped as untrusted data"
           expressions={expressions.filter(({ untrusted }) => untrusted)}
-          disabled={pending}
           onInsert={insert}
         />
       </SettingsCard>
@@ -229,12 +255,10 @@ export function TriagePromptEditor({
 function ExpressionGroup({
   title,
   expressions,
-  disabled,
   onInsert,
 }: {
   title: string
   expressions: PromptExpressionRead[]
-  disabled: boolean
   onInsert: (expression: string) => void
 }) {
   if (expressions.length === 0) {
@@ -252,7 +276,6 @@ function ExpressionGroup({
             <button
               type="button"
               aria-label={`Insert ${name}`}
-              disabled={disabled}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onInsert(expression)}
               className="w-fit max-w-full break-all rounded-sm border bg-background px-1.5 py-0.5 text-left font-mono text-[11px] hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
