@@ -201,9 +201,7 @@ function citationLabel(hypothesis: HypothesisRead): string {
   if (refutes > 0) {
     parts.push(`${refutes} against`)
   }
-  return parts.length > 0
-    ? `${countLabel(citations.length, "call")}: ${parts.join(", ")}`
-    : "No calls"
+  return parts.length > 0 ? parts.join(", ") : "No calls"
 }
 
 /** What an analyst hypothesis says while the agent has not answered it. */

@@ -35,7 +35,6 @@ import { TOOL_CALL_STANCE_LABELS } from "@/lib/triage"
 import {
   buildHighlightView,
   buildInputView,
-  EMPTY_CELL,
   filledColumns,
   formatCallDuration,
   type ResultField,
@@ -88,8 +87,9 @@ export function TriageToolCallCard({
   const rawId = useId()
   const input = citation?.input ?? call.input
   const failed = call.status === "failed"
-  const summary =
+  const shownText =
     citation?.result_summary || (failed ? null : call.result_preview)
+  const summary = failed && shownText === call.error ? null : shownText
   const sizeLabel = citation?.result_summary ? resultSizeLabel(call) : null
 
   const rawToggle = (
@@ -164,9 +164,7 @@ export function TriageToolCallCard({
       <Highlights citation={citation} />
       <div className="flex items-center gap-3 text-muted-foreground">
         {rawToggle}
-        {sizeLabel ? (
-          <span className="tabular-nums">{sizeLabel} returned</span>
-        ) : null}
+        {sizeLabel ? <span className="tabular-nums">{sizeLabel}</span> : null}
       </div>
       {raw}
     </div>
@@ -323,7 +321,7 @@ function HighlightTable({ table }: { table: ResultTable }) {
           {table.rows.map((row) => (
             <TableRow key={row.key} className="hover:bg-transparent">
               {columns.map((column) => {
-                const value = row.cells[column] ?? EMPTY_CELL
+                const value = row.cells[column]
                 return (
                   <TableCell
                     key={column}

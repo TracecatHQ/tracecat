@@ -6,6 +6,7 @@ import {
   formatCallDuration,
   formatResultValue,
   parseResultPath,
+  resultSizeLabel,
   truncatedResultNote,
 } from "@/lib/triage-tool-calls"
 
@@ -158,6 +159,24 @@ describe("truncatedResultNote", () => {
     expect(truncatedResultNote(call, "text")).toBe("Cut to the stored size")
     expect(
       truncatedResultNote({ ...call, result_truncated: false }, [])
+    ).toBeNull()
+  })
+})
+
+describe("resultSizeLabel", () => {
+  const call = { status: "completed", result_kind: "table", result_size: 1 }
+
+  it("counts rows and names an empty result", () => {
+    expect(resultSizeLabel(call as ToolCallRead)).toBe("1 row returned")
+    expect(
+      resultSizeLabel({
+        ...call,
+        result_kind: "empty",
+        result_size: 0,
+      } as ToolCallRead)
+    ).toBe("No results")
+    expect(
+      resultSizeLabel({ ...call, status: "failed" } as ToolCallRead)
     ).toBeNull()
   })
 })

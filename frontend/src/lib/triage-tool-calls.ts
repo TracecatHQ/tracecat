@@ -299,10 +299,14 @@ export function formatCallDuration(durationMs: number): string {
 
 /** The size of a table result, said next to the agent's own summary. */
 export function resultSizeLabel(call: ToolCallRead): string | null {
-  return call.status === "completed" &&
-    call.result_kind === "table" &&
-    call.result_size !== null
-    ? countLabel(call.result_size, "row")
+  if (call.status !== "completed") {
+    return null
+  }
+  if (call.result_kind === "empty") {
+    return "No results"
+  }
+  return call.result_kind === "table" && call.result_size !== null
+    ? `${countLabel(call.result_size, "row")} returned`
     : null
 }
 

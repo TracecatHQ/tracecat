@@ -230,7 +230,7 @@ describe("CaseHypothesesPanel", () => {
               tool_call: failed,
               stance: "supports",
               input: null,
-              result_summary: "",
+              result_summary: "Rate limit exceeded",
               highlights: [],
             },
           ],
