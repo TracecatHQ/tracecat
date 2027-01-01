@@ -57,7 +57,7 @@ from tracecat.agent.mcp.utils import (
 )
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.resources.exceptions import ResourceToolError
-from tracecat.agent.resources.kinds import granted_actions
+from tracecat.agent.resources.kinds import granted_actions, granted_operation
 from tracecat.agent.resources.policy import resource_tool_approvals
 from tracecat.agent.resources.tools import ResourceToolBuild, build_resource_tools
 from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
@@ -141,8 +141,13 @@ class BuildAgentScopeToolDefsArgs(BaseModel):
     """Bound resources to generate pinned resource tools for."""
     session_id: uuid.UUID | None = None
     """The root agent's session, which plugins grant internal tools by.
-    Unset for subagent scopes, which get no plugin tools but drop the root's
-    superseded namespaces."""
+    Unset for subagent scopes, which drop the root's superseded namespaces
+    and get only the plugin tools in ``inherited_internal_tools``."""
+    inherited_internal_tools: list[str] | None = Field(default=None)
+    """Plugin tools of the root's grant this subagent scope gets too."""
+    denied_actions: list[str] | None = Field(default=None)
+    """Registry actions withheld from this subagent scope, with any pinned
+    resource tool that runs one."""
     fail_on_mcp_discovery_error: bool = False
     """If true, fail closed when configured user MCP tools cannot be discovered."""
     include_stdio_mcp_servers: bool = False
@@ -557,8 +562,13 @@ class AgentActivities:
         # Convert to dict[str, MCPToolDefinition] keyed by canonical action name
         # Tools already have canonical names (with dots, e.g., "core.cases.list_cases")
         defs: dict[str, MCPToolDefinition] = {}
-        registry_tool_names = {tool.name for tool in result.tools}
-        for tool in result.tools:
+        # A namespace selection can pull in an action the root withholds.
+        denied_actions = frozenset(args.denied_actions or ())
+        registry_tools = [
+            tool for tool in result.tools if tool.name not in denied_actions
+        ]
+        registry_tool_names = {tool.name for tool in registry_tools}
+        for tool in registry_tools:
             defs[tool.name] = MCPToolDefinition(
                 name=tool.name,
                 description=tool.description,
@@ -576,9 +586,30 @@ class AgentActivities:
                 role=role,
                 tool_approvals=effective_tool_approvals,
             )
-            defs.update(resource_build.definitions)
-            resource_grants = resource_build.grants
-            effective_tool_approvals.update(resource_approvals)
+            withheld = {
+                name
+                for name, grant in resource_build.grants.items()
+                if granted_operation(grant).action in denied_actions
+            }
+            defs.update(
+                {
+                    name: definition
+                    for name, definition in resource_build.definitions.items()
+                    if name not in withheld
+                }
+            )
+            resource_grants = {
+                name: grant
+                for name, grant in resource_build.grants.items()
+                if name not in withheld
+            }
+            effective_tool_approvals.update(
+                {
+                    name: required
+                    for name, required in resource_approvals.items()
+                    if name not in withheld
+                }
+            )
 
         # Add internal tools for builder assistant
         allowed_internal_tools: list[str] | None = None
@@ -1060,10 +1091,17 @@ class AgentActivities:
             (scope.session_id for scope in args.scopes if scope.session_id), None
         )
         root_grant = await _plugin_grant_or_empty(args.role, root_session_id)
-        # Subagents get no plugin tools, but drop what the root's connection supersedes.
-        subagent_grant = SessionPluginGrant(
-            superseded_namespaces=root_grant.superseded_namespaces
-        )
+
+        def subagent_grant(scope: BuildAgentScopeToolDefsArgs) -> SessionPluginGrant:
+            # A subagent drops what the root's connection supersedes, and gets
+            # only the plugin tools the root was granted and passes on.
+            inherited = frozenset(scope.inherited_internal_tools or ())
+            return SessionPluginGrant(
+                tools=tuple(
+                    tool for tool in root_grant.tools if tool.name in inherited
+                ),
+                superseded_namespaces=root_grant.superseded_namespaces,
+            )
 
         http_mcp_coordinator = build_http_mcp_compile_coordinator(
             args.scopes,
@@ -1075,7 +1113,9 @@ class AgentActivities:
                     self._build_scope_tool_definitions(
                         scope,
                         role=args.role,
-                        plugin_grant=root_grant if scope.session_id else subagent_grant,
+                        plugin_grant=(
+                            root_grant if scope.session_id else subagent_grant(scope)
+                        ),
                         http_mcp_coordinator=http_mcp_coordinator,
                     )
                     for scope in args.scopes

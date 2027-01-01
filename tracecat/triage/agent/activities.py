@@ -39,9 +39,12 @@ from tracecat.triage.agent.schemas import (
     PrepareTriagePassInput,
     PrepareTriagePassResult,
 )
+from tracecat.triage.agent.tools import SUBAGENT_TRIAGE_TOOLS
 from tracecat.triage.answer import FINAL_ANSWER_SCHEMA
 from tracecat.triage.constants import (
+    CASE_WRITE_ACTIONS,
     CORRECTION_TOOL_REFUSAL,
+    SUBAGENT_READ_ACTIONS,
 )
 
 
@@ -88,6 +91,11 @@ async def prepare_triage_pass_activity(
                     # stay listed, so the cached prefix still matches.
                     refuse_tool_calls=CORRECTION_TOOL_REFUSAL if correcting else None,
                     builtin_tool_recorder=RECORD_BUILTIN_CALL_TOOL,
+                    # Subagents investigate with the read-only triage tools
+                    # and never edit a case.
+                    subagent_internal_tools=list(SUBAGENT_TRIAGE_TOOLS),
+                    subagent_actions=list(SUBAGENT_READ_ACTIONS),
+                    subagent_denied_actions=list(CASE_WRITE_ACTIONS),
                 )
                 prepared_turn = await session_service.prepare_new_turn(
                     triage_pass.session_id, triage_pass.prompt, config=config

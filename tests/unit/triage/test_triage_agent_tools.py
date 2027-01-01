@@ -2,6 +2,7 @@
 
 import contextlib
 import html
+import inspect
 import json
 import re
 import uuid
@@ -15,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 from fastmcp.exceptions import ToolError
 from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_registry.core import cases as registry_cases
 
 from tracecat import config
 from tracecat.agent.mcp import trusted_server
@@ -22,6 +24,8 @@ from tracecat.agent.mcp.executor import ActionExecutionError
 from tracecat.agent.mcp.plugin_tools import session_plugin_grant
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.tool_search import ANTHROPIC_ALWAYS_LOAD_META_KEY
+from tracecat.agent.types import AgentConfig
+from tracecat.agent.workflow_config import with_root_subagent_tools
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CasePriority,
@@ -42,7 +46,11 @@ from tracecat.db.models import (
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.triage.agent import capture, runner
 from tracecat.triage.agent import tools as triage_tools
-from tracecat.triage.agent.capture import RECORD_BUILTIN_CALL_TOOL, render_result
+from tracecat.triage.agent.capture import (
+    RECORD_BUILTIN_CALL_TOOL,
+    is_triage_session,
+    render_result,
+)
 from tracecat.triage.agent.prompt import (
     TRIAGE_SYSTEM_PROMPT,
 )
@@ -58,12 +66,18 @@ from tracecat.triage.agent.tools import (
     DUCKDB_ACTION,
     EXECUTE_SQL_TOOL,
     GET_CASE_CONTEXT_TOOL,
+    SEARCH_HYPOTHESIS_CARDS_TOOL,
     SEARCH_PAST_CASES_TOOL,
+    SUBAGENT_TRIAGE_TOOLS,
     TRIAGE_TOOL_NAMES,
     summarize_tool_call,
 )
 from tracecat.triage.answer import AnswerError, StoredToolCall, validate_answer
-from tracecat.triage.constants import MAX_MODEL_RESULT_ROWS
+from tracecat.triage.constants import (
+    CASE_WRITE_ACTIONS,
+    MAX_MODEL_RESULT_ROWS,
+    SUBAGENT_READ_ACTIONS,
+)
 from tracecat.triage.enums import (
     EntitySource,
     HypothesisStatus,
@@ -1759,3 +1773,212 @@ async def test_grouping_sub_cases_is_recorded_and_stops_auto_close(
     # Closing a parent closes its sub-cases, so a rule never closes a case
     # whose run put sub-cases under a parent.
     assert await triage._grouped_sub_cases(claims.session_id)
+
+
+# === Subagents ===
+
+
+def _subagent_claims(claims: MCPTokenClaims, granted: set[str]) -> MCPTokenClaims:
+    """The token of a subagent scope, as a triage run compiles it."""
+    assert claims.registry_lock is not None
+    return claims.model_copy(
+        update={
+            "allowed_actions": list(SUBAGENT_READ_ACTIONS),
+            "allowed_internal_tools": [
+                name for name in SUBAGENT_TRIAGE_TOOLS if name in granted
+            ],
+            "registry_lock": RegistryLock(
+                origins=claims.registry_lock.origins,
+                actions=dict.fromkeys(SUBAGENT_READ_ACTIONS, "tracecat_registry"),
+            ),
+        }
+    )
+
+
+def test_subagents_get_the_read_tools_and_no_case_write() -> None:
+    # Every subagent tool is one the run itself has, and none writes.
+    assert set(SUBAGENT_TRIAGE_TOOLS) < set(TRIAGE_TOOL_NAMES)
+    assert RECORD_BUILTIN_CALL_TOOL not in SUBAGENT_TRIAGE_TOOLS
+    assert set(SUBAGENT_READ_ACTIONS) <= set(FORCED_ACTIONS)
+    assert not set(SUBAGENT_READ_ACTIONS) & set(CASE_WRITE_ACTIONS)
+    # The write list names every core.cases action that is not a read, so a
+    # new one cannot slip through to a subagent.
+    reads = ("get_", "list_", "search_", "aggregate_", "download_")
+    writes = {
+        f"core.cases.{name}"
+        for name, member in inspect.getmembers(
+            registry_cases, inspect.iscoroutinefunction
+        )
+        if member.__module__ == registry_cases.__name__
+        and not name.startswith(("_", *reads))
+    }
+    assert writes == set(CASE_WRITE_ACTIONS)
+    root_writes = {
+        "core.cases.update_case",
+        "core.cases.add_sub_cases",
+        "core.cases.remove_sub_cases",
+        "core.cases.add_case_tag",
+        "core.cases.link_row",
+    }
+    assert root_writes <= set(CASE_WRITE_ACTIONS)
+
+    root = AgentConfig(
+        model_name="m",
+        model_provider="p",
+        subagent_actions=list(SUBAGENT_READ_ACTIONS),
+        subagent_denied_actions=list(CASE_WRITE_ACTIONS),
+    )
+    child = AgentConfig(
+        model_name="m",
+        model_provider="p",
+        actions=["core.http_request", "core.cases.update_case", "core.cases.get_case"],
+    )
+    scoped = with_root_subagent_tools(child, root)
+    assert scoped.actions == [
+        "core.http_request",
+        "core.cases.get_case",
+        *SUBAGENT_READ_ACTIONS,
+    ]
+    # Outside triage a root sets neither list, and the subagent is untouched.
+    plain_root = AgentConfig(model_name="m", model_provider="p")
+    assert with_root_subagent_tools(child, plain_root) is child
+
+
+async def test_a_subagent_calls_the_read_tools_and_is_recorded_under_its_agent_call(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+    granted = {
+        tool.name
+        for tool in (await session_plugin_grant(svc_role, claims.session_id)).tools
+    }
+    child = _subagent_claims(claims, granted)
+    assert is_triage_session(child)
+    ran = AsyncMock(return_value="[]")
+    monkeypatch.setattr(trusted_server, "_run_registry_action", ran)
+    handler = AsyncMock(return_value={"ok": True})
+    real_handler = trusted_server.plugin_internal_tool_handler
+    monkeypatch.setattr(
+        trusted_server,
+        "plugin_internal_tool_handler",
+        lambda name: handler if name in SUBAGENT_TRIAGE_TOOLS else real_handler(name),
+    )
+
+    read_tools = [*SUBAGENT_TRIAGE_TOOLS, *SUBAGENT_READ_ACTIONS]
+    shown: list[str] = []
+    for name in read_tools:
+        shown.append(
+            await trusted_server.call_token_scoped_tool(
+                name.replace(".", "__"), {}, child
+            )
+        )
+
+    assert handler.await_count == len(SUBAGENT_TRIAGE_TOOLS)
+    assert ran.await_count == len(SUBAGENT_READ_ACTIONS)
+    # Each result carries the next id of the run's one sequence.
+    assert [
+        int(re.findall(r"\[tool_call_id: c(\d+)", text)[-1]) for text in shown
+    ] == list(range(1, len(read_tools) + 1))
+
+    # The runtime reports who made each call, then the Agent call itself.
+    async def report(tool_name: str, **call: Any) -> None:
+        await trusted_server.call_token_scoped_tool(
+            RECORD_BUILTIN_CALL_TOOL, {"tool_name": tool_name, **call}, claims
+        )
+
+    inside = {"agent_id": "a1", "agent_type": "hunter"}
+    for name, text in zip(read_tools, shown, strict=True):
+        await report(
+            f"mcp__tracecat-subagent-hunter__{name.replace('.', '__')}",
+            arguments={},
+            result=[{"type": "text", "text": text}],
+            **inside,
+        )
+    await report(
+        "Agent",
+        arguments={"subagent_type": "hunter", "prompt": "Query the telemetry"},
+        result={"agentId": "a1", "content": [{"type": "text", "text": "Done."}]},
+    )
+
+    calls = await _calls(session, case)
+    agent_seq = len(read_tools) + 1
+    assert [(c.seq, c.tool_name, c.subagent_id, c.parent_seq) for c in calls] == [
+        *((n, name, "a1", agent_seq) for n, name in enumerate(read_tools, start=1)),
+        (agent_seq, "Agent", None, None),
+    ]
+    triage = await CaseTriageService(session, svc_role).get_triage(case.id)
+    assert triage is not None
+    by_name = {c.tool_name: c for c in triage.tool_calls}
+    assert by_name[EXECUTE_SQL_TOOL].parent_ref == f"c{agent_seq}"
+    assert by_name[EXECUTE_SQL_TOOL].subagent_type == "hunter"
+    # Citable under the same rules as the run's own calls.
+    for name in read_tools:
+        assert by_name[name].citable is is_citable(name)
+    assert by_name[DUCKDB_ACTION].citable
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        *CASE_WRITE_ACTIONS,
+        RECORD_BUILTIN_CALL_TOOL,
+        VT_ACTION,
+    ],
+)
+async def test_a_subagent_cannot_call_a_case_write_tool(
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+) -> None:
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+    child = _subagent_claims(claims, set(SUBAGENT_TRIAGE_TOOLS))
+    ran = AsyncMock(return_value="{}")
+    monkeypatch.setattr(trusted_server, "_run_registry_action", ran)
+
+    with pytest.raises(ToolError, match="not authorized"):
+        await trusted_server.call_token_scoped_tool(
+            tool_name.replace(".", "__"), {"case_id": str(case.id)}, child
+        )
+
+    ran.assert_not_awaited()
+
+
+async def test_a_subagent_gets_no_search_tool_the_workspace_switched_off(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    await CaseTriageSettingsService(session, svc_role).update_settings(
+        CaseTriageSettingsUpdate(search_past_cases=False, search_hypothesis_cards=False)
+    )
+    case = await _case(session, svc_role)
+    claims = await _running_triage(session, svc_role, case)
+    granted = {
+        tool.name
+        for tool in (await session_plugin_grant(svc_role, claims.session_id)).tools
+    }
+
+    # A subagent inherits from what the run was granted, so a switched-off
+    # search never reaches it.
+    child = _subagent_claims(claims, granted)
+    assert SEARCH_PAST_CASES_TOOL not in child.allowed_internal_tools
+    assert SEARCH_HYPOTHESIS_CARDS_TOOL not in child.allowed_internal_tools
+    assert GET_CASE_CONTEXT_TOOL in child.allowed_internal_tools
+    with pytest.raises(ToolError, match="not authorized"):
+        await trusted_server.call_token_scoped_tool(
+            SEARCH_PAST_CASES_TOOL.replace(".", "__"), {"terms": ["x"]}, child
+        )
+
+
+async def test_a_session_that_is_not_triage_shares_nothing_with_subagents(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    # No triage run is in flight for this session: the plugin grants no
+    # tools, so there is nothing for a subagent to inherit.
+    grant = await session_plugin_grant(svc_role, uuid.uuid4())
+    assert grant.tools == ()
+    config = AgentConfig(model_name="m", model_provider="p")
+    assert config.subagent_internal_tools is None
+    assert config.subagent_actions is None
+    assert config.subagent_denied_actions is None

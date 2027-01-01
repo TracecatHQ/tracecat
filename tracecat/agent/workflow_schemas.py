@@ -154,3 +154,6 @@ class AgentConfigPayload(BaseModel):
     resource_bindings: list[ResourceBinding] | None = Field(default=None)
     refuse_tool_calls: str | None = Field(default=None)
     builtin_tool_recorder: str | None = Field(default=None)
+    subagent_internal_tools: list[str] | None = Field(default=None)
+    subagent_actions: list[str] | None = Field(default=None)
+    subagent_denied_actions: list[str] | None = Field(default=None)

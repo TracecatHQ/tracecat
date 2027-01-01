@@ -179,3 +179,33 @@ MAX_HYPOTHESIS_CARD_ENTITIES: Final = 50
 """Maximum entity identifiers (IP/CIDR, hostname, domain, process) on a card."""
 MAX_HYPOTHESIS_CARD_ENTITY_CHARS: Final = 256
 MAX_HYPOTHESIS_CARD_QUERY_ENTITIES: Final = 16
+
+SUBAGENT_READ_ACTIONS: Final[tuple[str, ...]] = (
+    "core.duckdb.execute_sql",
+    "core.cases.get_linked_case_rows",
+)
+"""Registry actions every subagent of a triage run gets on top of its own."""
+CASE_WRITE_ACTIONS: Final[tuple[str, ...]] = (
+    "core.cases.create_case",
+    "core.cases.update_case",
+    "core.cases.delete_case",
+    "core.cases.create_comment",
+    "core.cases.reply_to_comment",
+    "core.cases.update_comment",
+    "core.cases.delete_comment",
+    "core.cases.add_sub_cases",
+    "core.cases.remove_sub_cases",
+    "core.cases.assign_user",
+    "core.cases.assign_user_by_email",
+    "core.cases.add_case_tag",
+    "core.cases.remove_case_tag",
+    "core.cases.delete_case_tag",
+    "core.cases.upload_attachment",
+    "core.cases.upload_attachment_from_url",
+    "core.cases.delete_attachment",
+    "core.cases.link_row",
+    "core.cases.unlink_row",
+    "core.cases.insert_row",
+)
+"""Every ``core.cases`` action that changes a case. A triage run's subagents
+get none of them: only the run's own agent edits cases."""

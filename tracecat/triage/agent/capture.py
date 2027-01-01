@@ -546,7 +546,8 @@ async def record_builtin_call(
     """
     if tool_name.startswith(MCP_TOOL_PREFIX):
         if subagent is not None:
-            await _attribute(claims, _last_call_seq(result), subagent)
+            # A failed call carries its id line in the error.
+            await _attribute(claims, _last_call_seq(result or error), subagent)
         return ""
     started = await _start(tool_name, arguments, claims, subagent)
     if started is None:
