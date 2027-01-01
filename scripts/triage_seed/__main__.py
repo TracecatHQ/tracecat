@@ -30,9 +30,9 @@ def main() -> int:
         "--skip-upload", action="store_true", help="Do not upload telemetry"
     )
     parser.add_argument(
-        "--no-hypothesis-cards",
+        "--no-knowledge",
         action="store_true",
-        help="Turn off hypothesis card search in this workspace before seeding",
+        help="Turn off knowledge entry search in this workspace before seeding",
     )
     args = parser.parse_args()
 
@@ -58,8 +58,8 @@ def main() -> int:
     with TracecatClient(settings) as client:
         client.login()
         client.disable_past_case_search()
-        if args.no_hypothesis_cards:
-            client.disable_hypothesis_card_search()
+        if args.no_knowledge:
+            client.disable_knowledge_entry_search()
         existing = client.seeded_cases()
         for scenario in scenarios:
             if scenario.key in existing:

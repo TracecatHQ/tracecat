@@ -33,7 +33,7 @@ from tracecat.db.models import (
     CaseTriageSettings,
     CaseTriageToolCall,
     ChangeSet,
-    HypothesisCard,
+    KnowledgeEntry,
     PlatformRegistryIndex,
     PlatformRegistryRepository,
     PlatformRegistryVersion,
@@ -126,7 +126,7 @@ def _settings_read(row: CaseTriageSettings | None) -> CaseTriageSettingsRead:
         require_payload=row.require_payload,
         retriage_on_payload_change=row.retriage_on_payload_change,
         search_past_cases=row.search_past_cases,
-        search_hypothesis_cards=row.search_hypothesis_cards,
+        search_knowledge_enabled=row.search_knowledge_enabled,
         auto_close_rules=[
             AutoCloseRule.model_validate(rule) for rule in row.auto_close_rules
         ],
@@ -528,20 +528,20 @@ class CaseTriageService(BaseWorkspaceService):
             calls = list(result.all())
         titles = await self._registry_titles([call.tool_name for call in calls])
         by_id = {call.id: call for call in calls}
-        card_ids = {
-            hypothesis.card_id
+        knowledge_entry_ids = {
+            hypothesis.knowledge_entry_id
             for hypothesis in hypotheses
-            if hypothesis.card_id is not None
+            if hypothesis.knowledge_entry_id is not None
         }
-        card_titles: dict[uuid.UUID, str] = {}
-        if card_ids:
+        knowledge_entry_titles: dict[uuid.UUID, str] = {}
+        if knowledge_entry_ids:
             card_rows = await self.session.execute(
-                sa.select(HypothesisCard.id, HypothesisCard.title).where(
-                    HypothesisCard.workspace_id == self.workspace_id,
-                    HypothesisCard.id.in_(card_ids),
+                sa.select(KnowledgeEntry.id, KnowledgeEntry.title).where(
+                    KnowledgeEntry.workspace_id == self.workspace_id,
+                    KnowledgeEntry.id.in_(knowledge_entry_ids),
                 )
             )
-            card_titles = dict(card_rows.tuples().all())
+            knowledge_entry_titles = dict(card_rows.tuples().all())
         usage = (
             await self._run_usage(triage.agent_session_id)
             if triage.agent_session_id is not None
@@ -610,7 +610,7 @@ class CaseTriageService(BaseWorkspaceService):
                     by_id,
                     cited=cited_ids,
                     titles=titles,
-                    card_titles=card_titles,
+                    knowledge_entry_titles=knowledge_entry_titles,
                 )
                 for hypothesis in hypotheses
             ],
@@ -669,10 +669,10 @@ class CaseTriageService(BaseWorkspaceService):
         row = await get_settings_row(self.session, self.workspace_id)
         return True if row is None else row.search_past_cases
 
-    async def hypothesis_card_search_enabled(self) -> bool:
-        """Whether this workspace lets the agent search its hypothesis cards."""
+    async def knowledge_search_enabled(self) -> bool:
+        """Whether this workspace lets the agent search its knowledge entries."""
         row = await get_settings_row(self.session, self.workspace_id)
-        return True if row is None else row.search_hypothesis_cards
+        return True if row is None else row.search_knowledge_enabled
 
     @require_scope("case:read")
     async def search_past_cases(
@@ -1173,7 +1173,7 @@ class CaseTriageService(BaseWorkspaceService):
                         else None
                     ),
                     mitre_technique=hypothesis.mitre_technique,
-                    card_id=hypothesis.card_id,
+                    knowledge_entry_id=hypothesis.knowledge_entry_id,
                 )
                 self.session.add(row)
             row.agent_session_id = agent_session_id
@@ -1512,12 +1512,13 @@ def _hypothesis_read(
     *,
     cited: Sequence[uuid.UUID] | set[uuid.UUID],
     titles: RegistryTitles | None = None,
-    card_titles: Mapping[uuid.UUID, str] | None = None,
+    knowledge_entry_titles: Mapping[uuid.UUID, str] | None = None,
 ) -> HypothesisRead:
     citations = hypothesis.tool_calls if cited else []
-    card_title = (
-        card_titles.get(hypothesis.card_id)
-        if hypothesis.card_id is not None and card_titles is not None
+    knowledge_entry_title = (
+        knowledge_entry_titles.get(hypothesis.knowledge_entry_id)
+        if hypothesis.knowledge_entry_id is not None
+        and knowledge_entry_titles is not None
         else None
     )
     return HypothesisRead(
@@ -1533,8 +1534,8 @@ def _hypothesis_read(
         source=hypothesis.source,
         mitre_tactic=hypothesis.mitre_tactic,
         mitre_technique=hypothesis.mitre_technique,
-        card_id=hypothesis.card_id,
-        card_title=card_title,
+        knowledge_entry_id=hypothesis.knowledge_entry_id,
+        knowledge_entry_title=knowledge_entry_title,
         created_by=hypothesis.created_by,
         created_at=hypothesis.created_at,
         updated_at=hypothesis.updated_at,

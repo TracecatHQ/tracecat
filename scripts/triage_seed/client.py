@@ -145,10 +145,10 @@ class TracecatClient:
         )
         response.raise_for_status()
 
-    def disable_hypothesis_card_search(self) -> None:
-        """Stop the triage agent searching hypothesis cards in this workspace."""
+    def disable_knowledge_entry_search(self) -> None:
+        """Stop the triage agent searching knowledge entries in this workspace."""
         response = self._http.patch(
-            "/case-triage/settings", json={"search_hypothesis_cards": False}
+            "/case-triage/settings", json={"search_knowledge_enabled": False}
         )
         response.raise_for_status()
 

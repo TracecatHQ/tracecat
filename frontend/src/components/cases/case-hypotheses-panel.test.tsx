@@ -697,8 +697,8 @@ describe("CaseHypothesesPanel", () => {
       hypotheses: [
         {
           ...TRIAGE.hypotheses[0],
-          card_id: "card-1",
-          card_title: "DNS beaconing",
+          knowledge_entry_id: "entry-1",
+          knowledge_entry_title: "DNS beaconing",
         },
       ],
     })
@@ -710,7 +710,7 @@ describe("CaseHypothesesPanel", () => {
       })
     ).toHaveAttribute(
       "href",
-      "/workspaces/workspace-1/cases/knowledge?entry=card-1"
+      "/workspaces/workspace-1/cases/knowledge?entry=entry-1"
     )
   })
 })

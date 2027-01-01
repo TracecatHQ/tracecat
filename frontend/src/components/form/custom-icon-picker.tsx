@@ -166,6 +166,7 @@ export function CustomIconPicker({
                 }
                 placeholder="#ef4444"
                 maxLength={7}
+                disabled={icon?.kind !== "lucide"}
                 aria-invalid={colorInvalid}
                 className="h-9 font-mono text-xs"
               />
@@ -178,7 +179,9 @@ export function CustomIconPicker({
           </p>
         ) : (
           <p className="mt-2 text-xs text-muted-foreground">
-            Leave the color empty to use the default text color.
+            {icon?.kind === "lucide"
+              ? "Leave the color empty to use the default text color."
+              : "Pick an icon to give it a color."}
           </p>
         )}
       </TabsContent>

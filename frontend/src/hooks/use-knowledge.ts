@@ -1,37 +1,38 @@
 "use client"
 
 import {
-  type HypothesisCardCreate,
-  type HypothesisCardLevel,
-  type HypothesisCardPage,
-  type HypothesisCardRead,
-  type HypothesisCardSource,
-  type HypothesisCardUpdate,
-  type HypothesisKind,
-  hypothesisCardsCreateHypothesisCard,
-  hypothesisCardsDeleteHypothesisCard,
-  hypothesisCardsGetHypothesisCard,
-  hypothesisCardsListHypothesisCards,
-  hypothesisCardsUpdateHypothesisCard,
-  type MitreTactic,
+  type KnowledgeEntryCasePage,
+  type KnowledgeEntryCreate,
+  type KnowledgeEntryPage,
+  type KnowledgeEntryRead,
+  type KnowledgeEntryUpdate,
+  type KnowledgeKind,
+  type KnowledgeSignal,
+  type KnowledgeSource,
+  type KnowledgeStatus,
+  knowledgeCreateKnowledgeEntry,
+  knowledgeDeleteKnowledgeEntry,
+  knowledgeGetKnowledgeEntry,
+  knowledgeListKnowledgeEntries,
+  knowledgeListKnowledgeEntryCases,
+  knowledgeUpdateKnowledgeEntry,
 } from "@/client"
 import type { TracecatApiError } from "@/lib/errors"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 
-/** Filters for the workspace's knowledge entries list. */
-export interface HypothesisCardFilters {
+/** Filters for the workspace's knowledge list. */
+export interface KnowledgeFilters {
   search?: string | null
-  mitreTactic?: MitreTactic | null
-  mitreTechnique?: string | null
-  kind?: HypothesisKind | null
-  level?: HypothesisCardLevel | null
-  source?: HypothesisCardSource | null
+  kind?: KnowledgeKind | null
+  signal?: KnowledgeSignal | null
+  source?: KnowledgeSource | null
+  status?: KnowledgeStatus | null
 }
 
-const HYPOTHESIS_CARDS_KEY = "hypothesis-cards"
+const KNOWLEDGE_KEY = "knowledge"
 
 /** One cursor-paginated page of the workspace's knowledge entries. */
-export function useHypothesisCards({
+export function useKnowledgeEntries({
   workspaceId,
   filters,
   limit,
@@ -39,122 +40,127 @@ export function useHypothesisCards({
   enabled = true,
 }: {
   workspaceId: string
-  filters?: HypothesisCardFilters
+  filters?: KnowledgeFilters
   limit: number
   cursor?: string | null
   enabled?: boolean
 }) {
-  const search = filters?.search?.trim() || null
-  const mitreTactic = filters?.mitreTactic ?? null
-  const mitreTechnique = filters?.mitreTechnique ?? null
-  const kind = filters?.kind ?? null
-  const level = filters?.level ?? null
-  const source = filters?.source ?? null
+  const params = {
+    search: filters?.search?.trim() || null,
+    kind: filters?.kind ?? null,
+    signal: filters?.signal ?? null,
+    source: filters?.source ?? null,
+    status: filters?.status ?? null,
+    limit,
+    cursor,
+  }
   const {
-    data: cardsPage,
-    isLoading: cardsIsLoading,
-    error: cardsError,
-  } = useQuery<HypothesisCardPage, TracecatApiError>({
-    queryKey: [
-      HYPOTHESIS_CARDS_KEY,
-      workspaceId,
-      search,
-      mitreTactic,
-      mitreTechnique,
-      kind,
-      level,
-      source,
-      limit,
-      cursor,
-    ],
-    queryFn: () =>
-      hypothesisCardsListHypothesisCards({
-        workspaceId,
-        search,
-        mitreTactic,
-        mitreTechnique,
-        kind,
-        level,
-        source,
-        limit,
-        cursor,
-      }),
+    data: entriesPage,
+    isLoading: entriesIsLoading,
+    error: entriesError,
+  } = useQuery<KnowledgeEntryPage, TracecatApiError>({
+    queryKey: [KNOWLEDGE_KEY, workspaceId, "list", params],
+    queryFn: () => knowledgeListKnowledgeEntries({ workspaceId, ...params }),
     enabled: enabled && Boolean(workspaceId),
     placeholderData: (previous) => previous,
     meta: { suppressErrorToast: true },
   })
-  return { cardsPage, cardsIsLoading, cardsError }
+  return { entriesPage, entriesIsLoading, entriesError }
 }
 
-/** Fetches a single knowledge entry by ID or slug when deep-linked. */
-export function useHypothesisCard({
+/** Fetches one knowledge entry, for a link or a search result that names it. */
+export function useKnowledgeEntry({
   workspaceId,
-  cardId,
+  entryId,
   enabled = true,
 }: {
   workspaceId: string
-  cardId: string | null
+  entryId: string | null
   enabled?: boolean
 }) {
   const {
-    data: card,
-    isLoading: cardIsLoading,
-    error: cardError,
-  } = useQuery<HypothesisCardRead, TracecatApiError>({
-    queryKey: [HYPOTHESIS_CARDS_KEY, workspaceId, "detail", cardId],
+    data: entry,
+    isLoading: entryIsLoading,
+    error: entryError,
+  } = useQuery<KnowledgeEntryRead, TracecatApiError>({
+    queryKey: [KNOWLEDGE_KEY, workspaceId, "detail", entryId],
     queryFn: () =>
-      hypothesisCardsGetHypothesisCard({
-        workspaceId,
-        cardId: cardId ?? "",
-      }),
-    enabled: enabled && Boolean(workspaceId) && Boolean(cardId),
+      knowledgeGetKnowledgeEntry({ workspaceId, entryId: entryId ?? "" }),
+    enabled: enabled && Boolean(workspaceId) && Boolean(entryId),
     meta: { suppressErrorToast: true },
   })
-  return { card, cardIsLoading, cardError }
+  return { entry, entryIsLoading, entryError }
+}
+
+/** The newest cases whose triage followed an entry. */
+export function useKnowledgeEntryCases({
+  workspaceId,
+  entryId,
+  limit,
+  enabled = true,
+}: {
+  workspaceId: string
+  entryId: string
+  limit: number
+  enabled?: boolean
+}) {
+  const {
+    data: casesPage,
+    isLoading: casesIsLoading,
+    error: casesError,
+  } = useQuery<KnowledgeEntryCasePage, TracecatApiError>({
+    queryKey: [KNOWLEDGE_KEY, workspaceId, "cases", entryId, limit],
+    queryFn: () =>
+      knowledgeListKnowledgeEntryCases({ workspaceId, entryId, limit }),
+    enabled: enabled && Boolean(workspaceId),
+    meta: { suppressErrorToast: true },
+  })
+  return { casesPage, casesIsLoading, casesError }
 }
 
 /** Create, update, and delete mutations for custom knowledge entries. */
-export function useHypothesisCardMutations(workspaceId: string) {
+export function useKnowledgeMutations(workspaceId: string) {
   const queryClient = useQueryClient()
   const invalidate = () =>
-    queryClient.invalidateQueries({
-      queryKey: [HYPOTHESIS_CARDS_KEY, workspaceId],
-    })
+    queryClient.invalidateQueries({ queryKey: [KNOWLEDGE_KEY, workspaceId] })
 
-  const { mutateAsync: createCard, isPending: isCreating } = useMutation<
-    HypothesisCardRead,
+  const { mutateAsync: createEntry, isPending: isCreating } = useMutation<
+    KnowledgeEntryRead,
     TracecatApiError,
-    HypothesisCardCreate
+    KnowledgeEntryCreate
   >({
     mutationFn: (requestBody) =>
-      hypothesisCardsCreateHypothesisCard({ workspaceId, requestBody }),
+      knowledgeCreateKnowledgeEntry({ workspaceId, requestBody }),
     onSuccess: invalidate,
+    meta: { suppressErrorToast: true },
   })
 
-  const { mutateAsync: updateCard, isPending: isUpdating } = useMutation<
-    HypothesisCardRead,
+  const { mutateAsync: updateEntry, isPending: isUpdating } = useMutation<
+    KnowledgeEntryRead,
     TracecatApiError,
-    { cardId: string; requestBody: HypothesisCardUpdate }
+    { entryId: string; requestBody: KnowledgeEntryUpdate }
   >({
-    mutationFn: ({ cardId, requestBody }) =>
-      hypothesisCardsUpdateHypothesisCard({ workspaceId, cardId, requestBody }),
+    mutationFn: ({ entryId, requestBody }) =>
+      knowledgeUpdateKnowledgeEntry({ workspaceId, entryId, requestBody }),
     onSuccess: invalidate,
+    meta: { suppressErrorToast: true },
   })
 
-  const { mutateAsync: deleteCard, isPending: isDeleting } = useMutation<
+  const { mutateAsync: deleteEntry, isPending: isDeleting } = useMutation<
     void,
     TracecatApiError,
     string
   >({
-    mutationFn: (cardId) =>
-      hypothesisCardsDeleteHypothesisCard({ workspaceId, cardId }),
+    mutationFn: (entryId) =>
+      knowledgeDeleteKnowledgeEntry({ workspaceId, entryId }),
     onSuccess: invalidate,
+    meta: { suppressErrorToast: true },
   })
 
   return {
-    createCard,
-    updateCard,
-    deleteCard,
+    createEntry,
+    updateEntry,
+    deleteEntry,
     isCreating,
     isUpdating,
     isDeleting,

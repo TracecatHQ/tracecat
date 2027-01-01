@@ -1,0 +1,17 @@
+slug: tc_t1059_encoded_powershell
+title: Encoded PowerShell command line
+body: |
+  ## Description
+
+  A PowerShell process started with a base64 encoded command.
+kind: pattern
+signal: concerning
+classification:
+  attack:
+  - T1059.001
+log_source: windows / process_creation
+alternatives:
+- Administrative scripts
+level: high
+reference: https://example.com/rules/encoded_powershell.yml
+icon: lucide:terminal

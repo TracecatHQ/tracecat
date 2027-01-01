@@ -1,0 +1,21 @@
+slug: tc_t1021_proc_creation_win_hktl_impacket_lateral_movement
+title: HackTool - Potential Impacket Lateral Movement Activity
+body: |
+  ## Description
+
+  Detects wmiexec/dcomexec/atexec/smbexec from Impacket framework
+
+  ## Guidance
+
+  Look for: selection_other (ParentImage|endswith: \wmiprvse.exe, \mmc.exe, \explorer.exe, \services.exe; CommandLine|contains|all: cmd.exe, /Q, /c, \\\\127.0.0.1\\, &1); selection_atexec (ParentCommandLine|contains: svchost.exe -k netsvcs, taskeng.exe; CommandLine|contains|all: cmd.exe, /C, Windows\Temp\, &1). Condition: 1 of selection_*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1021.003
+  - T1047
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_hktl_impacket_lateral_movement.yml
+icon: lucide:monitor

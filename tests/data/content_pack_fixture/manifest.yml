@@ -273,6 +273,6 @@ tables:
       - {name: source, type: TEXT}
       - {name: source_id, type: TEXT, unique: true}
       - {name: last_seen_at, type: TIMESTAMPTZ}
-hypothesis_cards:
+knowledge:
   - slug: tc_t1059_encoded_powershell
   - slug: tc_benign_scheduled_admin_maintenance

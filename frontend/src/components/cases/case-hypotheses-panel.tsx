@@ -294,14 +294,15 @@ function HypothesisBlock({
               {hypothesis.mitre_technique}
             </Badge>
           ) : null}
-          {hypothesis.card_id ? (
+          {hypothesis.knowledge_entry_id ? (
             <Link
-              href={`/workspaces/${workspaceId}/cases/knowledge?entry=${encodeURIComponent(hypothesis.card_id)}`}
+              href={`/workspaces/${workspaceId}/cases/knowledge?entry=${encodeURIComponent(hypothesis.knowledge_entry_id)}`}
               className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <LibraryIcon aria-hidden className="size-3 shrink-0" />
               <span className="truncate">
-                Knowledge: {hypothesis.card_title ?? "Knowledge entry"}
+                Knowledge:{" "}
+                {hypothesis.knowledge_entry_title ?? "Knowledge entry"}
               </span>
             </Link>
           ) : null}

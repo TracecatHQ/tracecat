@@ -26,6 +26,10 @@ import {
   isCaseTool,
   TriageCaseCallInput,
 } from "@/components/cases/triage-case-call-input"
+import {
+  isKnowledgeSearch,
+  TriageKnowledgeResults,
+} from "@/components/cases/triage-knowledge-results"
 import { TriageText } from "@/components/cases/triage-text"
 import { CopyButton } from "@/components/copy-button"
 import { getIcon, getMcpProviderIconId, ProviderIcon } from "@/components/icons"
@@ -117,6 +121,16 @@ export function TriageToolCallCard({
     input && <ToolInput input={input} />
   )
 
+  const resultView = isKnowledgeSearch(call) ? (
+    <TriageKnowledgeResults
+      call={call}
+      caseId={caseId}
+      workspaceId={workspaceId}
+    />
+  ) : (
+    <ToolResult call={call} />
+  )
+
   const rawToggle = (
     <button
       type="button"
@@ -160,7 +174,7 @@ export function TriageToolCallCard({
         </div>
         <div className="flex min-w-0 flex-col gap-1.5 pl-7">
           {inputView}
-          <ToolResult call={call} />
+          {resultView}
           {raw}
         </div>
       </div>
@@ -181,9 +195,7 @@ export function TriageToolCallCard({
       ) : null}
       {inputView}
       <div className="flex min-w-0 flex-col gap-1">
-        <LabelledText label="Result">
-          <ToolResult call={call} />
-        </LabelledText>
+        <LabelledText label="Result">{resultView}</LabelledText>
         {reading ? (
           <LabelledText label="Agent's reading">
             <TriageText text={reading} />

@@ -1,0 +1,21 @@
+slug: tc_t1105_proc_creation_win_certutil_download
+title: Suspicious Download Via Certutil.EXE
+body: |
+  ## Description
+
+  Detects the execution of certutil with certain flags that allow the utility to download files.
+
+  ## Guidance
+
+  Look for: selection_img (Image|endswith: \certutil.exe OR OriginalFileName: CertUtil.exe); selection_flags (CommandLine|contains: urlcache , verifyctl , URL ); selection_http (CommandLine|contains: http). Condition: all of selection_*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1027
+  - T1105
+log_source: windows / process_creation
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_certutil_download.yml
+icon: lucide:monitor

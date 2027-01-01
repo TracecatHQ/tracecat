@@ -1,0 +1,20 @@
+slug: tc_t1059_proc_creation_win_powershell_base64_encoded_cmd
+title: Suspicious Encoded PowerShell Command Line
+body: |
+  ## Description
+
+  Detects suspicious powershell process starts with base64 encoded commands (e.g. Emotet)
+
+  ## Guidance
+
+  Look for: selection_img (Image|endswith: \powershell.exe, \pwsh.exe OR OriginalFileName: PowerShell.EXE, pwsh.dll); selection_cli_enc (CommandLine|contains:  -e); selection_cli_content (CommandLine|contains:  JAB,  SUVYI,  SQBFAFgA,  aQBlAHgA,  aWV4I (+4 more)); selection_standalone (CommandLine|contains: .exe -ENCOD ,  BA^J e-). Exclude: filter_optional_remote_signed (CommandLine|contains:  -ExecutionPolicy remotesigned ). Condition: selection_img and (all of selection_cli_* or selection_standalone) and not 1 of filter_optional_*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1059.001
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_powershell_base64_encoded_cmd.yml
+icon: lucide:monitor

@@ -2143,6 +2143,8 @@ export type AlertArtifact = {
   type?: "alert"
 }
 
+export type Alternative = string
+
 /**
  * A conjunction of one or more filters.
  */
@@ -2450,6 +2452,8 @@ export type AttachmentDeletedEventRead = {
    */
   is_override?: boolean
 }
+
+export type AttackTechniqueID = string
 
 /**
  * Explicitly revealed custom JSON payload for an audit webhook.
@@ -5197,9 +5201,9 @@ export type CaseTriageSettingsRead = {
    */
   search_past_cases?: boolean
   /**
-   * Whether the agent may search hypothesis cards for guidance.
+   * Whether the agent may search the workspace's knowledge entries.
    */
-  search_hypothesis_cards?: boolean
+  search_knowledge_enabled?: boolean
   auto_close_rules?: Array<AutoCloseRule>
   prompt_template?: string | null
   malicious_min_confidence_bps?: CutoffBps
@@ -5214,7 +5218,7 @@ export type CaseTriageSettingsUpdate = {
   require_payload?: boolean | null
   retriage_on_payload_change?: boolean | null
   search_past_cases?: boolean | null
-  search_hypothesis_cards?: boolean | null
+  search_knowledge_enabled?: boolean | null
   auto_close_rules?: Array<AutoCloseRule> | null
   prompt_template?: string | null
   malicious_min_confidence_bps?: CutoffBps | null
@@ -7580,6 +7584,8 @@ export type CustomOAuthProviderCreate = {
 
 export type CutoffBps = number
 
+export type CveID = string
+
 /**
  * This is the runtime configuration for the workflow.
  *
@@ -8625,8 +8631,6 @@ export type ExternalObject = {
   type: "external"
   ref: ObjectRef
 }
-
-export type FalsePositiveItem = string
 
 /**
  * Feature flag enum reserved for engineering rollouts.
@@ -9791,90 +9795,6 @@ export type HealthResponse = {
 }
 
 /**
- * Body for creating a custom hypothesis card.
- */
-export type HypothesisCardCreate = {
-  slug: HypothesisCardSlug
-  title: string
-  description?: string
-  guidance?: string
-  kind?: HypothesisKind
-  mitre_tactic?: MitreTactic | null
-  mitre_technique?: MitreTechnique | null
-  log_source?: string | null
-  false_positives?: Array<FalsePositiveItem>
-  entities?: Array<string>
-  level?: HypothesisCardLevel
-  reference?: string | null
-}
-
-export type HypothesisCardLevel =
-  | "informational"
-  | "low"
-  | "medium"
-  | "high"
-  | "critical"
-
-/**
- * A page of hypothesis cards with the number matching the filters.
- */
-export type HypothesisCardPage = {
-  items: Array<HypothesisCardRead>
-  /**
-   * Next-page cursor
-   */
-  next_cursor?: string | null
-  /**
-   * Previous-page cursor
-   */
-  prev_cursor?: string | null
-  total?: number
-}
-
-/**
- * One hypothesis card of the workspace.
- */
-export type HypothesisCardRead = {
-  id: string
-  slug: string
-  title: string
-  description: string
-  guidance?: string
-  kind: HypothesisKind
-  mitre_tactic: MitreTactic | null
-  mitre_technique: string | null
-  log_source: string | null
-  false_positives?: Array<string>
-  entities?: Array<string>
-  level: HypothesisCardLevel
-  source: HypothesisCardSource
-  reference: string | null
-  created_at: string
-  updated_at: string
-}
-
-export type HypothesisCardSlug = string
-
-export type HypothesisCardSource = "builtin" | "custom"
-
-/**
- * Fields to change on a custom hypothesis card. Built-in cards are read-only.
- */
-export type HypothesisCardUpdate = {
-  title?: string | null
-  description?: string | null
-  guidance?: string | null
-  kind?: HypothesisKind | null
-  mitre_tactic?: MitreTactic | null
-  mitre_technique?: MitreTechnique | null
-  log_source?: string | null
-  false_positives?: Array<FalsePositiveItem> | null
-  entities?: Array<string> | null
-  level?: HypothesisCardLevel | null
-  reference?: string | null
-}
-
-/**
  * Body for an analyst-written hypothesis. Creating one re-runs triage.
  */
 export type HypothesisCreate = {
@@ -9901,8 +9821,8 @@ export type HypothesisCreateRead = {
   source: HypothesisSource
   mitre_tactic: MitreTactic | null
   mitre_technique: string | null
-  card_id?: string | null
-  card_title?: string | null
+  knowledge_entry_id?: string | null
+  knowledge_entry_title?: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -9925,8 +9845,8 @@ export type HypothesisRead = {
   source: HypothesisSource
   mitre_tactic: MitreTactic | null
   mitre_technique: string | null
-  card_id?: string | null
-  card_title?: string | null
+  knowledge_entry_id?: string | null
+  knowledge_entry_title?: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -10025,7 +9945,7 @@ export type InstallStatusRead = {
   response_action_ids?: {
     [key: string]: string
   }
-  hypothesis_card_ids?: {
+  knowledge_entry_ids?: {
     [key: string]: string
   }
   table_ids?: {
@@ -10299,6 +10219,219 @@ export type JsonPatchValue =
 export type JsonValue = unknown
 
 export type JwksPasteFormat = "document" | "keys_array"
+
+/**
+ * Framework IDs an entry maps to, one list per framework.
+ */
+export type KnowledgeClassification = {
+  /**
+   * MITRE ATT&CK technique IDs, sub-techniques included, for example `T1059.001`.
+   */
+  attack?: Array<AttackTechniqueID>
+  /**
+   * MITRE D3FEND technique IDs, for example `D3-NI`.
+   */
+  d3fend?: Array<string>
+  /**
+   * CVE IDs, for example `CVE-2021-44228`.
+   */
+  cve?: Array<CveID>
+}
+
+/**
+ * A value an entry is about, matched exactly in its canonical form.
+ *
+ * An `ip` also matches a `cidr` of the same family that contains it, and a
+ * `domain` or `host` also matches a stored `*.` wildcard above it
+ * (`*.example.com` matches `a.example.com`, not `example.com`).
+ */
+export type KnowledgeEntity = {
+  type: KnowledgeEntityType
+  value: string
+}
+
+export type KnowledgeEntityType =
+  | "host"
+  | "user"
+  | "ip"
+  | "cidr"
+  | "domain"
+  | "url"
+  | "email"
+  | "hash"
+  | "file"
+  | "process"
+  | "other"
+
+/**
+ * A page of the cases that used a knowledge entry, newest case first.
+ */
+export type KnowledgeEntryCasePage = {
+  items: Array<KnowledgeEntryCaseRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+/**
+ * A case with a triage hypothesis that followed a knowledge entry.
+ */
+export type KnowledgeEntryCaseRead = {
+  id: string
+  short_id: string
+  summary: string
+  created_at: string
+}
+
+/**
+ * Body for creating a custom knowledge entry.
+ */
+export type KnowledgeEntryCreate = {
+  slug: KnowledgeSlug
+  title: string
+  /**
+   * Markdown. Use headings such as `## Description` and `## Guidance`.
+   */
+  body?: string
+  kind?: KnowledgeKind
+  signal?: KnowledgeSignal
+  entities?: Array<KnowledgeEntity>
+  /**
+   * Other explanations to rule out before relying on the entry.
+   */
+  alternatives?: Array<Alternative>
+  classification?: KnowledgeClassification
+  log_source?: string | null
+  level?: KnowledgeLevel | null
+  /**
+   * When the entry stops applying. It is compared with the time of the case being triaged, not with now: an agent is not shown an entry that had expired at the time of the case's event (its creation time when the payload has none).
+   */
+  valid_until?: string | null
+  reference?: string | null
+  /**
+   * `lucide:<icon name>` (for example `lucide:network`) or `logo:<icon key>` (for example `logo:tools.okta`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
+}
+
+/**
+ * A page of knowledge entries with the number matching the filters.
+ */
+export type KnowledgeEntryPage = {
+  items: Array<KnowledgeEntryRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+  total?: number
+}
+
+/**
+ * One knowledge entry of the workspace.
+ */
+export type KnowledgeEntryRead = {
+  id: string
+  slug: string
+  title: string
+  body: string
+  kind: KnowledgeKind
+  signal: KnowledgeSignal
+  entities?: Array<KnowledgeEntity>
+  alternatives?: Array<string>
+  classification?: KnowledgeClassification
+  /**
+   * ATT&CK tactics of `classification.attack`, derived from the catalog bundled with Tracecat. Not stored.
+   */
+  tactics?: Array<MitreTactic>
+  log_source: string | null
+  level: KnowledgeLevel | null
+  valid_until: string | null
+  /**
+   * `valid_until` has passed as of this read.
+   */
+  expired?: boolean
+  source: KnowledgeSource
+  status: KnowledgeStatus
+  reference: string | null
+  icon: string | null
+  icon_color: string | null
+  created_by: string | null
+  /**
+   * Triage hypotheses that followed this entry.
+   */
+  usage_count?: number
+  /**
+   * When a triage hypothesis last followed it.
+   */
+  last_used_at?: string | null
+  /**
+   * Prompt-injection patterns found in the entry's text. The entry is still saved and still shown to agents, inside an untrusted-data block; reword it if the match is unintended.
+   */
+  warnings?: Array<string>
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * Fields to change on a custom knowledge entry. Built-in entries are read-only.
+ *
+ * `icon_color` is checked against the icon the entry ends up with.
+ */
+export type KnowledgeEntryUpdate = {
+  title?: string | null
+  body?: string | null
+  kind?: KnowledgeKind | null
+  signal?: KnowledgeSignal | null
+  entities?: Array<KnowledgeEntity> | null
+  alternatives?: Array<Alternative> | null
+  classification?: KnowledgeClassification | null
+  log_source?: string | null
+  level?: KnowledgeLevel | null
+  /**
+   * When the entry stops applying. It is compared with the time of the case being triaged, not with now: an agent is not shown an entry that had expired at the time of the case's event (its creation time when the payload has none).
+   */
+  valid_until?: string | null
+  status?: KnowledgeStatus | null
+  reference?: string | null
+  /**
+   * `lucide:<icon name>` (for example `lucide:network`) or `logo:<icon key>` (for example `logo:tools.okta`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
+}
+
+export type KnowledgeKind = "fact" | "pattern"
+
+export type KnowledgeLevel =
+  | "informational"
+  | "low"
+  | "medium"
+  | "high"
+  | "critical"
+
+export type KnowledgeSignal = "expected" | "concerning"
+
+export type KnowledgeSlug = string
+
+export type KnowledgeSource = "builtin" | "custom"
+
+export type KnowledgeStatus = "active" | "archived"
 
 export type LayoutActionPosition = {
   ref: string
@@ -24905,55 +25038,6 @@ export type GraphPreviewAutoLayoutData = {
 
 export type GraphPreviewAutoLayoutResponse = GraphResponse
 
-export type HypothesisCardsListHypothesisCardsData = {
-  cursor?: string | null
-  kind?: HypothesisKind | null
-  level?: HypothesisCardLevel | null
-  limit?: number
-  mitreTactic?: MitreTactic | null
-  /**
-   * Parent technique ID.
-   */
-  mitreTechnique?: string | null
-  /**
-   * Words to find in the title, description or guidance.
-   */
-  search?: string | null
-  source?: HypothesisCardSource | null
-  workspaceId: string
-}
-
-export type HypothesisCardsListHypothesisCardsResponse = HypothesisCardPage
-
-export type HypothesisCardsCreateHypothesisCardData = {
-  requestBody: HypothesisCardCreate
-  workspaceId: string
-}
-
-export type HypothesisCardsCreateHypothesisCardResponse = HypothesisCardRead
-
-export type HypothesisCardsGetHypothesisCardData = {
-  cardId: string
-  workspaceId: string
-}
-
-export type HypothesisCardsGetHypothesisCardResponse = HypothesisCardRead
-
-export type HypothesisCardsUpdateHypothesisCardData = {
-  cardId: string
-  requestBody: HypothesisCardUpdate
-  workspaceId: string
-}
-
-export type HypothesisCardsUpdateHypothesisCardResponse = HypothesisCardRead
-
-export type HypothesisCardsDeleteHypothesisCardData = {
-  cardId: string
-  workspaceId: string
-}
-
-export type HypothesisCardsDeleteHypothesisCardResponse = void
-
 export type InfoGetAppVersionResponse = AppVersionRead
 
 export type IntegrationsOauthCallbackData = {
@@ -25063,6 +25147,69 @@ export type InvitationsGetInvitationTokenData = {
 }
 
 export type InvitationsGetInvitationTokenResponse = InvitationTokenRead
+
+export type KnowledgeListKnowledgeEntriesData = {
+  cursor?: string | null
+  kind?: KnowledgeKind | null
+  level?: KnowledgeLevel | null
+  limit?: number
+  /**
+   * Words to find in the title, body or alternatives, or an entity value to match exactly.
+   */
+  search?: string | null
+  signal?: KnowledgeSignal | null
+  source?: KnowledgeSource | null
+  status?: KnowledgeStatus | null
+  /**
+   * ATT&CK tactic, derived from `classification.attack`.
+   */
+  tactic?: MitreTactic | null
+  /**
+   * ATT&CK technique ID in `classification.attack`. A parent ID such as `T1059` also matches its sub-techniques.
+   */
+  technique?: string | null
+  workspaceId: string
+}
+
+export type KnowledgeListKnowledgeEntriesResponse = KnowledgeEntryPage
+
+export type KnowledgeCreateKnowledgeEntryData = {
+  requestBody: KnowledgeEntryCreate
+  workspaceId: string
+}
+
+export type KnowledgeCreateKnowledgeEntryResponse = KnowledgeEntryRead
+
+export type KnowledgeGetKnowledgeEntryData = {
+  entryId: string
+  workspaceId: string
+}
+
+export type KnowledgeGetKnowledgeEntryResponse = KnowledgeEntryRead
+
+export type KnowledgeUpdateKnowledgeEntryData = {
+  entryId: string
+  requestBody: KnowledgeEntryUpdate
+  workspaceId: string
+}
+
+export type KnowledgeUpdateKnowledgeEntryResponse = KnowledgeEntryRead
+
+export type KnowledgeDeleteKnowledgeEntryData = {
+  entryId: string
+  workspaceId: string
+}
+
+export type KnowledgeDeleteKnowledgeEntryResponse = void
+
+export type KnowledgeListKnowledgeEntryCasesData = {
+  cursor?: string | null
+  entryId: string
+  limit?: number
+  workspaceId: string
+}
+
+export type KnowledgeListKnowledgeEntryCasesResponse = KnowledgeEntryCasePage
 
 export type ManagedResourcesListManagedResourcesData = {
   cursor?: string | null
@@ -34136,75 +34283,6 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/hypothesis-cards": {
-    get: {
-      req: HypothesisCardsListHypothesisCardsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: HypothesisCardPage
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: HypothesisCardsCreateHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: HypothesisCardRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/hypothesis-cards/{card_id}": {
-    get: {
-      req: HypothesisCardsGetHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: HypothesisCardRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: HypothesisCardsUpdateHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: HypothesisCardRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: HypothesisCardsDeleteHypothesisCardData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
   "/version": {
     get: {
       res: {
@@ -34426,6 +34504,90 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: InvitationTokenRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/knowledge": {
+    get: {
+      req: KnowledgeListKnowledgeEntriesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryPage
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: KnowledgeCreateKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: KnowledgeEntryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/knowledge/{entry_id}": {
+    get: {
+      req: KnowledgeGetKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: KnowledgeUpdateKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: KnowledgeDeleteKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/knowledge/{entry_id}/cases": {
+    get: {
+      req: KnowledgeListKnowledgeEntryCasesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryCasePage
         /**
          * Validation Error
          */

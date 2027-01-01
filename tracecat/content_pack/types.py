@@ -178,8 +178,8 @@ class ContentPackResponseAction(_Model):
     ref: ResponseActionRef
 
 
-class ContentPackHypothesisCard(_Model):
-    """A builtin hypothesis card for case triage. Cards are static."""
+class ContentPackKnowledgeEntry(_Model):
+    """A builtin knowledge entry for case triage. Entries are static."""
 
     slug: str
 
@@ -208,7 +208,7 @@ class ContentPackManifest(_Model):
     agents: list[ContentPackAgent]
     workflows: list[ContentPackWorkflow]
     response_actions: list[ContentPackResponseAction] = Field(default_factory=list)
-    hypothesis_cards: list[ContentPackHypothesisCard] = Field(default_factory=list)
+    knowledge: list[ContentPackKnowledgeEntry] = Field(default_factory=list)
     tables: list[ContentPackTable]
 
 

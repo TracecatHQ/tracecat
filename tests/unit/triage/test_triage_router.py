@@ -250,7 +250,7 @@ async def test_settings_routes(
         "require_payload",
         "retriage_on_payload_change",
         "search_past_cases",
-        "search_hypothesis_cards",
+        "search_knowledge_enabled",
         "prompt_template",
         "default_prompt_template",
         "prompt_expressions",

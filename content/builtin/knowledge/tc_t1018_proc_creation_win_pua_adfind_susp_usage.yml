@@ -1,0 +1,24 @@
+slug: tc_t1018_proc_creation_win_pua_adfind_susp_usage
+title: PUA - AdFind Suspicious Execution
+body: |
+  ## Description
+
+  Detects AdFind execution with common flags seen used during attacks
+
+  ## Guidance
+
+  Look for: selection (CommandLine|contains: domainlist, trustdmp, dcmodes, adinfo, -sc dclist (+14 more)). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Legitimate admin activity
+classification:
+  attack:
+  - T1018
+  - T1069.002
+  - T1087.002
+  - T1482
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_pua_adfind_susp_usage.yml
+icon: lucide:monitor

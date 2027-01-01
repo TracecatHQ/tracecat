@@ -1,0 +1,22 @@
+slug: tc_t1505_lnx_auditd_web_rce
+title: Webshell Remote Command Execution
+body: |
+  ## Description
+
+  Detects possible command execution by web application/web shell
+
+  ## Guidance
+
+  Look for: selection (type: SYSCALL; SYSCALL: execve, execveat; euid: 33). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Admin activity
+- Crazy web applications
+classification:
+  attack:
+  - T1505.003
+log_source: linux / auditd
+level: critical
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/linux/auditd/syscall/lnx_auditd_web_rce.yml
+icon: lucide:terminal

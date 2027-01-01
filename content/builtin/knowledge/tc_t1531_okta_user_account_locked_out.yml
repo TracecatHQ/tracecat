@@ -1,0 +1,20 @@
+slug: tc_t1531_okta_user_account_locked_out
+title: Okta User Account Locked Out
+body: |
+  ## Description
+
+  Detects when an user account is locked out.
+
+  ## Guidance
+
+  Look for: selection (displayMessage: Max sign in attempts exceeded). Condition: selection
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1531
+log_source: okta / okta
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/identity/okta/okta_user_account_locked_out.yml
+icon: logo:tools.okta

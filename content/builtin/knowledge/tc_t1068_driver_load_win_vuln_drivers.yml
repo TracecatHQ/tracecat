@@ -1,0 +1,21 @@
+slug: tc_t1068_driver_load_win_vuln_drivers
+title: Vulnerable Driver Load
+body: |
+  ## Description
+
+  Detects loading of known vulnerable drivers via their hash.
+
+  ## Guidance
+
+  Look for: selection (Hashes|contains: MD5=c996d7971c49252c582171d9380360f2, MD5=da7e98b23b49b7293ee06713032c74f6, MD5=9496585198d726000ea505abc39dbfe9, MD5=649ff59b8e571c1fc6535b31662407aa, MD5=4429f85e2415742c7cf8c9f54905c4b9 (+4427 more)). Condition: selection
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1068
+  - T1543.003
+log_source: windows / driver_load
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/driver_load/driver_load_win_vuln_drivers.yml
+icon: lucide:monitor

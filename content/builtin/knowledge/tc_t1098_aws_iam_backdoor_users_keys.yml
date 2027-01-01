@@ -1,0 +1,22 @@
+slug: tc_t1098_aws_iam_backdoor_users_keys
+title: AWS IAM Backdoor Users Keys
+body: |
+  ## Description
+
+  Detects AWS API key creation for a user by another user. Backdoored users can be used to obtain persistence in the AWS environment. Also with this alert, you can detect a flow of AWS keys in your org.
+
+  ## Guidance
+
+  Look for: selection_source (eventSource: iam.amazonaws.com; eventName: CreateAccessKey). Exclude: filter (userIdentity.arn|contains: responseElements.accessKey.userName). Condition: selection_source and not filter
+kind: pattern
+signal: concerning
+alternatives:
+- Adding user keys to their own accounts (the filter cannot cover all possible variants of user naming)
+- AWS API keys legitimate exchange workflows
+classification:
+  attack:
+  - T1098
+log_source: aws / cloudtrail
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/cloud/aws/cloudtrail/aws_iam_backdoor_users_keys.yml
+icon: logo:tools.aws_boto3

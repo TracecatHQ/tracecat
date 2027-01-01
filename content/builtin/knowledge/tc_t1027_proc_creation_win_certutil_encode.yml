@@ -1,0 +1,22 @@
+slug: tc_t1027_proc_creation_win_certutil_encode
+title: File Encoded To Base64 Via Certutil.EXE
+body: |
+  ## Description
+
+  Detects the execution of certutil with the "encode" flag to encode a file to base64. This can be abused by threat actors and attackers for data exfiltration
+
+  ## Guidance
+
+  Look for: selection_img (Image|endswith: \certutil.exe OR OriginalFileName: CertUtil.exe); selection_cli (CommandLine|contains|windash: -encode). Condition: all of selection_*
+kind: pattern
+signal: concerning
+alternatives:
+- As this is a general purpose rule, legitimate usage of the encode functionality will trigger some false
+  positives. Apply additional filters accordingly
+classification:
+  attack:
+  - T1027
+log_source: windows / process_creation
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_certutil_encode.yml
+icon: lucide:monitor

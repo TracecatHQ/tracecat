@@ -568,24 +568,30 @@
   Ratios are basis points and null when undefined.
 </ResponseField>
 
-<ResponseField name="list_hypothesis_cards" type="tool">
-  List known-hypothesis cards by slug (`kind`: malicious|benign, `source`: builtin|custom). Requires `case:read`.
+<ResponseField name="list_knowledge_entries" type="tool">
+  List the workspace's knowledge entries by slug: facts and patterns agents read as leads.
+
+  `search` finds words in the title, body or alternatives, or an exact entity value. `technique` is an ATT&CK ID in `classification.attack`; a parent ID (`T1059`) also matches its sub-techniques. `kind`: fact|pattern, `signal`: expected|concerning, `source`: builtin|custom, `status`: active|archived. Each entry has `tactics` (derived), `expired`, `usage_count`, `last_used_at` and `warnings`. Requires `knowledge:read`.
 </ResponseField>
 
-<ResponseField name="get_hypothesis_card" type="tool">
-  Get a hypothesis card by slug or UUID. Requires `case:read`.
+<ResponseField name="get_knowledge_entry" type="tool">
+  Get a knowledge entry by slug or UUID. Requires `knowledge:read`.
 </ResponseField>
 
-<ResponseField name="create_hypothesis_card" type="tool">
-  Create a custom hypothesis card (`tc_` slug prefix is reserved; `entities` accepts IP/CIDR, hostname, domain, process). Requires `case:create`.
+<ResponseField name="create_knowledge_entry" type="tool">
+  Create a custom knowledge entry. Requires `knowledge:create`.
+
+  `entry` keys: `slug` (`tc_` prefix reserved), `title`, `body` (Markdown), `kind` (fact|pattern), `signal` (expected|concerning), `entities` ([{type, value}]; type: host|user|ip|cidr|domain|url|email|hash|file| process|other; matched exactly, an ip also inside a cidr, a name also under a `*.` wildcard; over-broad values are rejected), `alternatives` ([str]), `classification` ({attack: [T1059.001], d3fend: [D3-NI], cve: [CVE-...]}), `log_source`, `level` (informational|low|medium|high|critical), `valid_until` (compared with the case's time, not now), `reference`, `icon` (`lucide:` or `logo:`), `icon_color` (Lucide only). The result's `warnings` lists prompt-injection patterns found in the text; it is saved either way.
 </ResponseField>
 
-<ResponseField name="update_hypothesis_card" type="tool">
-  Update a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:update`.
+<ResponseField name="update_knowledge_entry" type="tool">
+  Update a custom knowledge entry by slug or UUID; built-in entries are read-only. Requires `knowledge:update`.
+
+  `updates` takes the `create_knowledge_entry` keys except `slug`, plus `status` (active|archived; an archived entry is never shown to an agent). The result's `warnings` lists prompt-injection patterns found in the text.
 </ResponseField>
 
-<ResponseField name="delete_hypothesis_card" type="tool">
-  Delete a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:delete`.
+<ResponseField name="delete_knowledge_entry" type="tool">
+  Delete a custom knowledge entry by slug or UUID; built-in entries are read-only. Requires `knowledge:delete`.
 </ResponseField>
 
 <ResponseField name="create_case" type="tool">

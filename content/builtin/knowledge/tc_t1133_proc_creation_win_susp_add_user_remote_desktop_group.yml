@@ -1,0 +1,23 @@
+slug: tc_t1133_proc_creation_win_susp_add_user_remote_desktop_group
+title: User Added to Remote Desktop Users Group
+body: |
+  ## Description
+
+  Detects addition of users to the local Remote Desktop Users group via "Net" or "Add-LocalGroupMember".
+
+  ## Guidance
+
+  Look for: selection_main (CommandLine|contains|all: localgroup ,  /add OR CommandLine|contains|all: Add-LocalGroupMember ,  -Group); selection_group (CommandLine|contains: Remote Desktop Users, Utilisateurs du Bureau à distance, Usuarios de escritorio remoto). Condition: all of selection_*
+kind: pattern
+signal: concerning
+alternatives:
+- Administrative activity
+classification:
+  attack:
+  - T1021.001
+  - T1133
+  - T1136.001
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_susp_add_user_remote_desktop_group.yml
+icon: lucide:monitor

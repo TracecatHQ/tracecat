@@ -531,6 +531,7 @@ export function AppSidebar({
   const canViewServiceAccounts = useScopeCheck("workspace:service_account:read")
   const canViewMcpAccess = useScopeCheck("workspace:read")
   const canViewCases = useScopeCheck("case:read")
+  const canViewKnowledge = useScopeCheck("knowledge:read")
   // The builder pages need one of these on top of `form:read`; a requester
   // who can only fill in forms has no use for the list.
   const canReadForms = useScopeCheck("form:read")
@@ -718,7 +719,7 @@ export function AppSidebar({
           url: `${basePath}/cases/knowledge`,
           icon: LibraryIcon,
           isActive: under("/cases/knowledge"),
-          visible: canViewCases === true,
+          visible: canViewCases === true && canViewKnowledge === true,
         },
         {
           title: "Fields",

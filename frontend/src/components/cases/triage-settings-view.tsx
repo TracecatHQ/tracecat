@@ -224,10 +224,10 @@ export function TriageSettingsView() {
           >
             <Switch
               aria-label="Search workspace knowledge"
-              checked={triageSettings.search_hypothesis_cards ?? true}
+              checked={triageSettings.search_knowledge_enabled ?? true}
               disabled={isUpdating}
               onCheckedChange={(checked) =>
-                saveQuietly({ search_hypothesis_cards: checked })
+                saveQuietly({ search_knowledge_enabled: checked })
               }
             />
           </SettingsRow>

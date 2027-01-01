@@ -21,12 +21,6 @@ from tracecat.triage.constants import (
     BPS_SCALE,
     DEFAULT_MIN_CONFIDENCE_BPS,
     DEFAULT_NEEDS_REVIEW_VERDICTS,
-    HYPOTHESIS_CARD_SLUG_PATTERN,
-    MAX_HYPOTHESIS_CARD_ENTITIES,
-    MAX_HYPOTHESIS_CARD_ENTITY_CHARS,
-    MAX_HYPOTHESIS_CARD_FALSE_POSITIVE_CHARS,
-    MAX_HYPOTHESIS_CARD_FALSE_POSITIVES,
-    MAX_HYPOTHESIS_CARD_GUIDANCE_CHARS,
     MIN_CONFIDENCE_CUTOFF_BPS,
     MITRE_TECHNIQUE_PATTERN,
 )
@@ -36,8 +30,6 @@ from tracecat.triage.enums import (
     EntityRole,
     EntitySource,
     EntityType,
-    HypothesisCardLevel,
-    HypothesisCardSource,
     HypothesisKind,
     HypothesisSource,
     HypothesisStatus,
@@ -61,17 +53,6 @@ from tracecat.triage.prompt_template import (
 
 type Bps = Annotated[int, Field(ge=0, le=10_000)]
 type MitreTechnique = Annotated[str, StringConstraints(pattern=MITRE_TECHNIQUE_PATTERN)]
-type HypothesisCardSlug = Annotated[
-    str, StringConstraints(pattern=HYPOTHESIS_CARD_SLUG_PATTERN)
-]
-type FalsePositiveItem = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=MAX_HYPOTHESIS_CARD_FALSE_POSITIVE_CHARS,
-    ),
-]
 
 
 # === Settings ===
@@ -156,9 +137,9 @@ class CaseTriageSettingsRead(Schema):
         default=True,
         description="Whether the agent may search past triaged cases for leads.",
     )
-    search_hypothesis_cards: bool = Field(
+    search_knowledge_enabled: bool = Field(
         default=True,
-        description="Whether the agent may search hypothesis cards for guidance.",
+        description="Whether the agent may search the workspace's knowledge entries.",
     )
     auto_close_rules: list[AutoCloseRule] = Field(default_factory=list)
     # Null while `default_prompt_template` is in use.
@@ -185,7 +166,7 @@ class CaseTriageSettingsUpdate(Schema):
     require_payload: bool | None = Field(default=None)
     retriage_on_payload_change: bool | None = Field(default=None)
     search_past_cases: bool | None = Field(default=None)
-    search_hypothesis_cards: bool | None = Field(default=None)
+    search_knowledge_enabled: bool | None = Field(default=None)
     auto_close_rules: list[AutoCloseRule] | None = Field(default=None)
     prompt_template: str | None = Field(
         default=None,
@@ -328,10 +309,10 @@ class HypothesisRead(Schema):
     source: HypothesisSource
     mitre_tactic: MitreTactic | None
     mitre_technique: str | None
-    card_id: uuid.UUID | None = Field(default=None)
-    """Optional hypothesis card this hypothesis follows."""
-    card_title: str | None = Field(default=None)
-    """Title of the linked hypothesis card, when it still exists."""
+    knowledge_entry_id: uuid.UUID | None = Field(default=None)
+    """Knowledge entry this hypothesis follows, when the agent named one."""
+    knowledge_entry_title: str | None = Field(default=None)
+    """Title of that knowledge entry, when it still exists."""
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -478,99 +459,6 @@ class CaseTriageRead(Schema):
     hypotheses: list[HypothesisRead] = Field(default_factory=list)
     tool_calls: list[ToolCallRead] = Field(default_factory=list)
     """Every tool call of the latest run, in order, cited or not."""
-
-
-# === Hypothesis cards ===
-
-
-class HypothesisCardCreate(Schema):
-    """Body for creating a custom hypothesis card."""
-
-    slug: HypothesisCardSlug
-    title: str = Field(min_length=1, max_length=255)
-    description: str = Field(default="", max_length=5000)
-    guidance: str = Field(default="", max_length=MAX_HYPOTHESIS_CARD_GUIDANCE_CHARS)
-    """Detection summary or investigation guidance for the triage agent."""
-    kind: HypothesisKind = Field(default=HypothesisKind.MALICIOUS)
-    mitre_tactic: MitreTactic | None = Field(default=None)
-    mitre_technique: MitreTechnique | None = Field(default=None)
-    log_source: str | None = Field(default=None, max_length=255)
-    false_positives: list[FalsePositiveItem] = Field(
-        default_factory=list, max_length=MAX_HYPOTHESIS_CARD_FALSE_POSITIVES
-    )
-    """Known benign alternatives to consider."""
-    entities: list[
-        Annotated[
-            str,
-            StringConstraints(
-                strip_whitespace=True,
-                min_length=1,
-                max_length=MAX_HYPOTHESIS_CARD_ENTITY_CHARS,
-            ),
-        ]
-    ] = Field(default_factory=list, max_length=MAX_HYPOTHESIS_CARD_ENTITIES)
-    """Entity values (IP/CIDR, hostname, domain, process) that identify this pattern."""
-    level: HypothesisCardLevel = Field(default=HypothesisCardLevel.MEDIUM)
-    reference: str | None = Field(default=None, max_length=2048)
-
-
-class HypothesisCardUpdate(Schema):
-    """Fields to change on a custom hypothesis card. Built-in cards are read-only."""
-
-    title: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = Field(default=None, max_length=5000)
-    guidance: str | None = Field(
-        default=None, max_length=MAX_HYPOTHESIS_CARD_GUIDANCE_CHARS
-    )
-    kind: HypothesisKind | None = Field(default=None)
-    mitre_tactic: MitreTactic | None = Field(default=None)
-    mitre_technique: MitreTechnique | None = Field(default=None)
-    log_source: str | None = Field(default=None, max_length=255)
-    false_positives: list[FalsePositiveItem] | None = Field(
-        default=None, max_length=MAX_HYPOTHESIS_CARD_FALSE_POSITIVES
-    )
-    entities: (
-        list[
-            Annotated[
-                str,
-                StringConstraints(
-                    strip_whitespace=True,
-                    min_length=1,
-                    max_length=MAX_HYPOTHESIS_CARD_ENTITY_CHARS,
-                ),
-            ]
-        ]
-        | None
-    ) = Field(default=None, max_length=MAX_HYPOTHESIS_CARD_ENTITIES)
-    level: HypothesisCardLevel | None = Field(default=None)
-    reference: str | None = Field(default=None, max_length=2048)
-
-
-class HypothesisCardRead(Schema):
-    """One hypothesis card of the workspace."""
-
-    id: uuid.UUID
-    slug: str
-    title: str
-    description: str
-    guidance: str = Field(default="")
-    kind: HypothesisKind
-    mitre_tactic: MitreTactic | None
-    mitre_technique: str | None
-    log_source: str | None
-    false_positives: list[str] = Field(default_factory=list)
-    entities: list[str] = Field(default_factory=list)
-    level: HypothesisCardLevel
-    source: HypothesisCardSource
-    reference: str | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class HypothesisCardPage(Page[HypothesisCardRead]):
-    """A page of hypothesis cards with the number matching the filters."""
-
-    total: int = Field(default=0)
 
 
 # === MITRE ATT&CK ===

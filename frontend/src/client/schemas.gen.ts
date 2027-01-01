@@ -7662,6 +7662,12 @@ export const $AlertArtifact = {
   description: "Alert artifact stub. Extend when alert surfaces are wired.",
 } as const
 
+export const $Alternative = {
+  type: "string",
+  maxLength: 500,
+  minLength: 1,
+} as const
+
 export const $AndClause_Input = {
   properties: {
     and: {
@@ -8673,6 +8679,11 @@ export const $AttachmentDeletedEventRead = {
   required: ["attachment_id", "file_name", "created_at", "actor"],
   title: "AttachmentDeletedEventRead",
   description: "Event for when an attachment is deleted from a case.",
+} as const
+
+export const $AttackTechniqueID = {
+  type: "string",
+  pattern: "^T\\d{4}(\\.\\d{3})?$",
 } as const
 
 export const $AuditCustomPayloadReveal = {
@@ -17909,11 +17920,11 @@ export const $CaseTriageSettingsRead = {
       description: "Whether the agent may search past triaged cases for leads.",
       default: true,
     },
-    search_hypothesis_cards: {
+    search_knowledge_enabled: {
       type: "boolean",
-      title: "Search Hypothesis Cards",
+      title: "Search Knowledge Enabled",
       description:
-        "Whether the agent may search hypothesis cards for guidance.",
+        "Whether the agent may search the workspace's knowledge entries.",
       default: true,
     },
     auto_close_rules: {
@@ -18012,7 +18023,7 @@ export const $CaseTriageSettingsUpdate = {
       ],
       title: "Search Past Cases",
     },
-    search_hypothesis_cards: {
+    search_knowledge_enabled: {
       anyOf: [
         {
           type: "boolean",
@@ -18021,7 +18032,7 @@ export const $CaseTriageSettingsUpdate = {
           type: "null",
         },
       ],
-      title: "Search Hypothesis Cards",
+      title: "Search Knowledge Enabled",
     },
     auto_close_rules: {
       anyOf: [
@@ -24572,6 +24583,11 @@ export const $CutoffBps = {
   minimum: 5000,
 } as const
 
+export const $CveID = {
+  type: "string",
+  pattern: "^CVE-\\d{4}-\\d{4,}$",
+} as const
+
 export const $DSLConfig_Input = {
   properties: {
     scheduler: {
@@ -27298,12 +27314,6 @@ export const $ExternalObject = {
   required: ["type", "ref"],
   title: "ExternalObject",
   description: "Data externalized to blob storage.",
-} as const
-
-export const $FalsePositiveItem = {
-  type: "string",
-  maxLength: 500,
-  minLength: 1,
 } as const
 
 export const $FeatureFlag = {
@@ -30702,432 +30712,6 @@ export const $HealthResponse = {
   title: "HealthResponse",
 } as const
 
-export const $HypothesisCardCreate = {
-  properties: {
-    slug: {
-      $ref: "#/components/schemas/HypothesisCardSlug",
-    },
-    title: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Title",
-    },
-    description: {
-      type: "string",
-      maxLength: 5000,
-      title: "Description",
-      default: "",
-    },
-    guidance: {
-      type: "string",
-      maxLength: 5000,
-      title: "Guidance",
-      default: "",
-    },
-    kind: {
-      $ref: "#/components/schemas/HypothesisKind",
-      default: "malicious",
-    },
-    mitre_tactic: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTactic",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_technique: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTechnique",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    log_source: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Log Source",
-    },
-    false_positives: {
-      items: {
-        $ref: "#/components/schemas/FalsePositiveItem",
-      },
-      type: "array",
-      maxItems: 20,
-      title: "False Positives",
-    },
-    entities: {
-      items: {
-        type: "string",
-        maxLength: 256,
-        minLength: 1,
-      },
-      type: "array",
-      maxItems: 50,
-      title: "Entities",
-    },
-    level: {
-      $ref: "#/components/schemas/HypothesisCardLevel",
-      default: "medium",
-    },
-    reference: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 2048,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reference",
-    },
-  },
-  type: "object",
-  required: ["slug", "title"],
-  title: "HypothesisCardCreate",
-  description: "Body for creating a custom hypothesis card.",
-} as const
-
-export const $HypothesisCardLevel = {
-  type: "string",
-  enum: ["informational", "low", "medium", "high", "critical"],
-  title: "HypothesisCardLevel",
-} as const
-
-export const $HypothesisCardPage = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/HypothesisCardRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-      description: "Next-page cursor",
-    },
-    prev_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Prev Cursor",
-      description: "Previous-page cursor",
-    },
-    total: {
-      type: "integer",
-      title: "Total",
-      default: 0,
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "HypothesisCardPage",
-  description:
-    "A page of hypothesis cards with the number matching the filters.",
-} as const
-
-export const $HypothesisCardRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    slug: {
-      type: "string",
-      title: "Slug",
-    },
-    title: {
-      type: "string",
-      title: "Title",
-    },
-    description: {
-      type: "string",
-      title: "Description",
-    },
-    guidance: {
-      type: "string",
-      title: "Guidance",
-      default: "",
-    },
-    kind: {
-      $ref: "#/components/schemas/HypothesisKind",
-    },
-    mitre_tactic: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTactic",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_technique: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Mitre Technique",
-    },
-    log_source: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Log Source",
-    },
-    false_positives: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "False Positives",
-    },
-    entities: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Entities",
-    },
-    level: {
-      $ref: "#/components/schemas/HypothesisCardLevel",
-    },
-    source: {
-      $ref: "#/components/schemas/HypothesisCardSource",
-    },
-    reference: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reference",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-    },
-    updated_at: {
-      type: "string",
-      format: "date-time",
-      title: "Updated At",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "slug",
-    "title",
-    "description",
-    "kind",
-    "mitre_tactic",
-    "mitre_technique",
-    "log_source",
-    "level",
-    "source",
-    "reference",
-    "created_at",
-    "updated_at",
-  ],
-  title: "HypothesisCardRead",
-  description: "One hypothesis card of the workspace.",
-} as const
-
-export const $HypothesisCardSlug = {
-  type: "string",
-  pattern: "^[a-z0-9][a-z0-9_-]{0,127}$",
-} as const
-
-export const $HypothesisCardSource = {
-  type: "string",
-  enum: ["builtin", "custom"],
-  title: "HypothesisCardSource",
-} as const
-
-export const $HypothesisCardUpdate = {
-  properties: {
-    title: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Title",
-    },
-    description: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 5000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Description",
-    },
-    guidance: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 5000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Guidance",
-    },
-    kind: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/HypothesisKind",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_tactic: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTactic",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    mitre_technique: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/MitreTechnique",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    log_source: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 255,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Log Source",
-    },
-    false_positives: {
-      anyOf: [
-        {
-          items: {
-            $ref: "#/components/schemas/FalsePositiveItem",
-          },
-          type: "array",
-          maxItems: 20,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "False Positives",
-    },
-    entities: {
-      anyOf: [
-        {
-          items: {
-            type: "string",
-            maxLength: 256,
-            minLength: 1,
-          },
-          type: "array",
-          maxItems: 50,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Entities",
-    },
-    level: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/HypothesisCardLevel",
-        },
-        {
-          type: "null",
-        },
-      ],
-    },
-    reference: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 2048,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reference",
-    },
-  },
-  type: "object",
-  title: "HypothesisCardUpdate",
-  description:
-    "Fields to change on a custom hypothesis card. Built-in cards are read-only.",
-} as const
-
 export const $HypothesisCreate = {
   properties: {
     title: {
@@ -31243,7 +30827,7 @@ export const $HypothesisCreateRead = {
       ],
       title: "Mitre Technique",
     },
-    card_id: {
+    knowledge_entry_id: {
       anyOf: [
         {
           type: "string",
@@ -31253,9 +30837,9 @@ export const $HypothesisCreateRead = {
           type: "null",
         },
       ],
-      title: "Card Id",
+      title: "Knowledge Entry Id",
     },
-    card_title: {
+    knowledge_entry_title: {
       anyOf: [
         {
           type: "string",
@@ -31264,7 +30848,7 @@ export const $HypothesisCreateRead = {
           type: "null",
         },
       ],
-      title: "Card Title",
+      title: "Knowledge Entry Title",
     },
     created_by: {
       anyOf: [
@@ -31399,7 +30983,7 @@ export const $HypothesisRead = {
       ],
       title: "Mitre Technique",
     },
-    card_id: {
+    knowledge_entry_id: {
       anyOf: [
         {
           type: "string",
@@ -31409,9 +30993,9 @@ export const $HypothesisRead = {
           type: "null",
         },
       ],
-      title: "Card Id",
+      title: "Knowledge Entry Id",
     },
-    card_title: {
+    knowledge_entry_title: {
       anyOf: [
         {
           type: "string",
@@ -31420,7 +31004,7 @@ export const $HypothesisRead = {
           type: "null",
         },
       ],
-      title: "Card Title",
+      title: "Knowledge Entry Title",
     },
     created_by: {
       anyOf: [
@@ -31734,13 +31318,13 @@ export const $InstallStatusRead = {
       type: "object",
       title: "Response Action Ids",
     },
-    hypothesis_card_ids: {
+    knowledge_entry_ids: {
       additionalProperties: {
         type: "string",
         format: "uuid",
       },
       type: "object",
-      title: "Hypothesis Card Ids",
+      title: "Knowledge Entry Ids",
     },
     table_ids: {
       additionalProperties: {
@@ -32566,6 +32150,749 @@ export const $JsonValue = {} as const
 export const $JwksPasteFormat = {
   type: "string",
   enum: ["document", "keys_array"],
+} as const
+
+export const $KnowledgeClassification = {
+  properties: {
+    attack: {
+      items: {
+        $ref: "#/components/schemas/AttackTechniqueID",
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Attack",
+      description:
+        "MITRE ATT&CK technique IDs, sub-techniques included, for example `T1059.001`.",
+    },
+    d3fend: {
+      items: {
+        type: "string",
+        maxLength: 16,
+        pattern: "^D3-[A-Z0-9]+$",
+      },
+      type: "array",
+      maxItems: 50,
+      title: "D3Fend",
+      description: "MITRE D3FEND technique IDs, for example `D3-NI`.",
+    },
+    cve: {
+      items: {
+        $ref: "#/components/schemas/CveID",
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Cve",
+      description: "CVE IDs, for example `CVE-2021-44228`.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "KnowledgeClassification",
+  description: "Framework IDs an entry maps to, one list per framework.",
+} as const
+
+export const $KnowledgeEntity = {
+  properties: {
+    type: {
+      $ref: "#/components/schemas/KnowledgeEntityType",
+    },
+    value: {
+      type: "string",
+      maxLength: 256,
+      minLength: 1,
+      title: "Value",
+    },
+  },
+  type: "object",
+  required: ["type", "value"],
+  title: "KnowledgeEntity",
+  description: `A value an entry is about, matched exactly in its canonical form.
+
+An \`ip\` also matches a \`cidr\` of the same family that contains it, and a
+\`domain\` or \`host\` also matches a stored \`*.\` wildcard above it
+(\`*.example.com\` matches \`a.example.com\`, not \`example.com\`).`,
+} as const
+
+export const $KnowledgeEntityType = {
+  type: "string",
+  enum: [
+    "host",
+    "user",
+    "ip",
+    "cidr",
+    "domain",
+    "url",
+    "email",
+    "hash",
+    "file",
+    "process",
+    "other",
+  ],
+  title: "KnowledgeEntityType",
+} as const
+
+export const $KnowledgeEntryCasePage = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/KnowledgeEntryCaseRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "KnowledgeEntryCasePage",
+  description:
+    "A page of the cases that used a knowledge entry, newest case first.",
+} as const
+
+export const $KnowledgeEntryCaseRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    short_id: {
+      type: "string",
+      title: "Short Id",
+    },
+    summary: {
+      type: "string",
+      title: "Summary",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+  },
+  type: "object",
+  required: ["id", "short_id", "summary", "created_at"],
+  title: "KnowledgeEntryCaseRead",
+  description:
+    "A case with a triage hypothesis that followed a knowledge entry.",
+} as const
+
+export const $KnowledgeEntryCreate = {
+  properties: {
+    slug: {
+      $ref: "#/components/schemas/KnowledgeSlug",
+    },
+    title: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Title",
+    },
+    body: {
+      type: "string",
+      maxLength: 10000,
+      title: "Body",
+      description:
+        "Markdown. Use headings such as `## Description` and `## Guidance`.",
+      default: "",
+    },
+    kind: {
+      $ref: "#/components/schemas/KnowledgeKind",
+      default: "fact",
+    },
+    signal: {
+      $ref: "#/components/schemas/KnowledgeSignal",
+      default: "expected",
+    },
+    entities: {
+      items: {
+        $ref: "#/components/schemas/KnowledgeEntity",
+      },
+      type: "array",
+      maxItems: 50,
+      title: "Entities",
+    },
+    alternatives: {
+      items: {
+        $ref: "#/components/schemas/Alternative",
+      },
+      type: "array",
+      maxItems: 20,
+      title: "Alternatives",
+      description:
+        "Other explanations to rule out before relying on the entry.",
+    },
+    classification: {
+      $ref: "#/components/schemas/KnowledgeClassification",
+    },
+    log_source: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Log Source",
+    },
+    level: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/KnowledgeLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    valid_until: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Valid Until",
+      description:
+        "When the entry stops applying. It is compared with the time of the case being triaged, not with now: an agent is not shown an entry that had expired at the time of the case's event (its creation time when the payload has none).",
+    },
+    reference: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reference",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description: `\`lucide:<icon name>\` (for example \`lucide:network\`) or \`logo:<icon key>\` (for example \`logo:tools.okta\`).`,
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+  },
+  type: "object",
+  required: ["slug", "title"],
+  title: "KnowledgeEntryCreate",
+  description: "Body for creating a custom knowledge entry.",
+} as const
+
+export const $KnowledgeEntryPage = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/KnowledgeEntryRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+    total: {
+      type: "integer",
+      title: "Total",
+      default: 0,
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "KnowledgeEntryPage",
+  description:
+    "A page of knowledge entries with the number matching the filters.",
+} as const
+
+export const $KnowledgeEntryRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    slug: {
+      type: "string",
+      title: "Slug",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    body: {
+      type: "string",
+      title: "Body",
+    },
+    kind: {
+      $ref: "#/components/schemas/KnowledgeKind",
+    },
+    signal: {
+      $ref: "#/components/schemas/KnowledgeSignal",
+    },
+    entities: {
+      items: {
+        $ref: "#/components/schemas/KnowledgeEntity",
+      },
+      type: "array",
+      title: "Entities",
+    },
+    alternatives: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Alternatives",
+    },
+    classification: {
+      $ref: "#/components/schemas/KnowledgeClassification",
+    },
+    tactics: {
+      items: {
+        $ref: "#/components/schemas/MitreTactic",
+      },
+      type: "array",
+      title: "Tactics",
+      description:
+        "ATT&CK tactics of `classification.attack`, derived from the catalog bundled with Tracecat. Not stored.",
+    },
+    log_source: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Log Source",
+    },
+    level: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/KnowledgeLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    valid_until: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Valid Until",
+    },
+    expired: {
+      type: "boolean",
+      title: "Expired",
+      description: `\`valid_until\` has passed as of this read.`,
+      default: false,
+    },
+    source: {
+      $ref: "#/components/schemas/KnowledgeSource",
+    },
+    status: {
+      $ref: "#/components/schemas/KnowledgeStatus",
+    },
+    reference: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reference",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+    },
+    usage_count: {
+      type: "integer",
+      title: "Usage Count",
+      description: "Triage hypotheses that followed this entry.",
+      default: 0,
+    },
+    last_used_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Used At",
+      description: "When a triage hypothesis last followed it.",
+    },
+    warnings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Warnings",
+      description:
+        "Prompt-injection patterns found in the entry's text. The entry is still saved and still shown to agents, inside an untrusted-data block; reword it if the match is unintended.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "slug",
+    "title",
+    "body",
+    "kind",
+    "signal",
+    "log_source",
+    "level",
+    "valid_until",
+    "source",
+    "status",
+    "reference",
+    "icon",
+    "icon_color",
+    "created_by",
+    "created_at",
+    "updated_at",
+  ],
+  title: "KnowledgeEntryRead",
+  description: "One knowledge entry of the workspace.",
+} as const
+
+export const $KnowledgeEntryUpdate = {
+  properties: {
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    body: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 10000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Body",
+    },
+    kind: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/KnowledgeKind",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    signal: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/KnowledgeSignal",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    entities: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/KnowledgeEntity",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Entities",
+    },
+    alternatives: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/Alternative",
+          },
+          type: "array",
+          maxItems: 20,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Alternatives",
+    },
+    classification: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/KnowledgeClassification",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    log_source: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Log Source",
+    },
+    level: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/KnowledgeLevel",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    valid_until: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Valid Until",
+      description:
+        "When the entry stops applying. It is compared with the time of the case being triaged, not with now: an agent is not shown an entry that had expired at the time of the case's event (its creation time when the payload has none).",
+    },
+    status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/KnowledgeStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    reference: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reference",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description: `\`lucide:<icon name>\` (for example \`lucide:network\`) or \`logo:<icon key>\` (for example \`logo:tools.okta\`).`,
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+  },
+  type: "object",
+  title: "KnowledgeEntryUpdate",
+  description: `Fields to change on a custom knowledge entry. Built-in entries are read-only.
+
+\`icon_color\` is checked against the icon the entry ends up with.`,
+} as const
+
+export const $KnowledgeKind = {
+  type: "string",
+  enum: ["fact", "pattern"],
+  title: "KnowledgeKind",
+} as const
+
+export const $KnowledgeLevel = {
+  type: "string",
+  enum: ["informational", "low", "medium", "high", "critical"],
+  title: "KnowledgeLevel",
+} as const
+
+export const $KnowledgeSignal = {
+  type: "string",
+  enum: ["expected", "concerning"],
+  title: "KnowledgeSignal",
+} as const
+
+export const $KnowledgeSlug = {
+  type: "string",
+  pattern: "^[a-z0-9][a-z0-9_-]{0,127}$",
+} as const
+
+export const $KnowledgeSource = {
+  type: "string",
+  enum: ["builtin", "custom"],
+  title: "KnowledgeSource",
+} as const
+
+export const $KnowledgeStatus = {
+  type: "string",
+  enum: ["active", "archived"],
+  title: "KnowledgeStatus",
 } as const
 
 export const $LayoutActionPosition = {

@@ -1,13 +1,26 @@
 "use client"
 
-import { type FormEvent, useId, useState } from "react"
+import { type FormEvent, type ReactNode, useId, useState } from "react"
 import type {
-  HypothesisCardLevel,
-  HypothesisCardRead,
-  HypothesisKind,
-  MitreTactic,
+  KnowledgeEntryRead,
+  KnowledgeKind,
+  KnowledgeLevel,
+  KnowledgeSignal,
 } from "@/client"
-import { MitreFields } from "@/components/cases/mitre-fields"
+import {
+  type EntityDraft,
+  KnowledgeEntityRows,
+} from "@/components/cases/knowledge-entity-rows"
+import { KnowledgeWarnings } from "@/components/cases/knowledge-entry-drawer"
+import { KnowledgeEntryIcon } from "@/components/cases/knowledge-entry-icon"
+import {
+  type CustomIconDraft,
+  CustomIconPicker,
+  customIconDraft,
+  resolveCustomIconDraft,
+} from "@/components/form/custom-icon-picker"
+import { DefendTechniquePicker } from "@/components/response-actions/defend-techniques"
+import { MultiTagCommandInput } from "@/components/tags-input"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -29,46 +42,70 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
-import { useHypothesisCardMutations } from "@/hooks/use-knowledge"
+import { useMitreCatalog } from "@/hooks/use-case-triage"
+import { useKnowledgeMutations } from "@/hooks/use-knowledge"
+import { useDefendCatalog } from "@/hooks/use-response-actions"
 import {
-  HYPOTHESIS_CARD_LEVEL_LABELS,
-  HYPOTHESIS_CARD_LEVELS,
-  HYPOTHESIS_KIND_LABELS,
-  isKeyOf,
-} from "@/lib/triage"
+  endOfDateInput,
+  KNOWLEDGE_KIND_LABELS,
+  KNOWLEDGE_LEVEL_LABELS,
+  KNOWLEDGE_SIGNAL_LABELS,
+  type KnowledgeSaveErrors,
+  knowledgeSaveErrors,
+  toDateInput,
+} from "@/lib/knowledge"
+import { isKeyOf } from "@/lib/triage"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-const SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,127}$/
+const MAX_BODY_CHARS = 10_000
+const NO_LEVEL = "none"
+const NO_ERRORS: KnowledgeSaveErrors = { fields: {}, entities: {}, form: null }
 
-interface CardDraft {
-  slug: string
-  title: string
-  description: string
-  guidance: string
-  kind: HypothesisKind
-  mitreTactic: MitreTactic | null
-  mitreTechnique: string | null
-  level: HypothesisCardLevel
-  logSource: string
-  falsePositives: string
-  entities: string
-  reference: string
+const KIND_HINTS: Record<KnowledgeKind, string> = {
+  fact: "Something true of this environment, such as a range or an account.",
+  pattern: "A recurring behavior and how to tell it apart.",
 }
 
-function draftFrom(card: HypothesisCardRead | null): CardDraft {
+interface EntryDraft {
+  slug: string
+  title: string
+  body: string
+  kind: KnowledgeKind
+  signal: KnowledgeSignal
+  entities: EntityDraft[]
+  alternatives: string
+  attack: string[]
+  d3fend: string[]
+  cve: string[]
+  logSource: string
+  level: KnowledgeLevel | null
+  validUntil: string
+  reference: string
+  icon: CustomIconDraft
+}
+
+function draftFrom(entry: KnowledgeEntryRead | null): EntryDraft {
   return {
-    slug: card?.slug ?? "",
-    title: card?.title ?? "",
-    description: card?.description ?? "",
-    guidance: card?.guidance ?? "",
-    kind: card?.kind ?? "malicious",
-    mitreTactic: card?.mitre_tactic ?? null,
-    mitreTechnique: card?.mitre_technique ?? null,
-    level: card?.level ?? "medium",
-    logSource: card?.log_source ?? "",
-    falsePositives: (card?.false_positives ?? []).join("\n"),
-    entities: (card?.entities ?? []).join("\n"),
-    reference: card?.reference ?? "",
+    slug: entry?.slug ?? "",
+    title: entry?.title ?? "",
+    body: entry?.body ?? "",
+    kind: entry?.kind ?? "fact",
+    signal: entry?.signal ?? "expected",
+    entities: (entry?.entities ?? []).map((entity) => ({
+      key: crypto.randomUUID(),
+      ...entity,
+    })),
+    alternatives: (entry?.alternatives ?? []).join("\n"),
+    attack: entry?.classification?.attack ?? [],
+    d3fend: entry?.classification?.d3fend ?? [],
+    cve: entry?.classification?.cve ?? [],
+    logSource: entry?.log_source ?? "",
+    level: entry?.level ?? null,
+    validUntil: toDateInput(entry?.valid_until ?? null),
+    reference: entry?.reference ?? "",
+    icon: customIconDraft(entry?.icon, entry?.icon_color),
   }
 }
 
@@ -77,29 +114,34 @@ function slugify(title: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
+    .slice(0, 128)
+}
+
+function upperCased(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim().toUpperCase()))]
 }
 
 /** Props for {@link KnowledgeEntryDialog}. */
 export interface KnowledgeEntryDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The custom card to edit. Omit to create a new one. */
-  card?: HypothesisCardRead | null
+  /** The custom entry to edit. Omit to create a new one. */
+  entry?: KnowledgeEntryRead | null
 }
 
-/** Creates or edits a custom workspace knowledge entry. */
+/** Creates or edits a custom knowledge entry. */
 export function KnowledgeEntryDialog({
   open,
   onOpenChange,
-  card = null,
+  entry = null,
 }: KnowledgeEntryDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md">
+      <DialogContent size="lg">
         {open ? (
-          <HypothesisCardForm
-            key={card?.id ?? "new"}
-            card={card}
+          <KnowledgeEntryForm
+            key={entry?.id ?? "new"}
+            initialEntry={entry}
             onDone={() => onOpenChange(false)}
           />
         ) : null}
@@ -108,88 +150,156 @@ export function KnowledgeEntryDialog({
   )
 }
 
-function HypothesisCardForm({
-  card,
+function FormField({
+  label,
+  htmlFor,
+  hint,
+  error,
+  className,
+  children,
+}: {
+  label: string
+  htmlFor?: string
+  hint?: string
+  error?: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+      <Label htmlFor={htmlFor} className="text-xs">
+        {label}
+      </Label>
+      {children}
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {!error && hint ? (
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      ) : null}
+    </div>
+  )
+}
+
+function KnowledgeEntryForm({
+  initialEntry,
   onDone,
 }: {
-  card: HypothesisCardRead | null
+  initialEntry: KnowledgeEntryRead | null
   onDone: () => void
 }) {
   const workspaceId = useWorkspaceId()
   const formId = useId()
-  const { createCard, updateCard, isCreating, isUpdating } =
-    useHypothesisCardMutations(workspaceId)
-  const [draft, setDraft] = useState<CardDraft>(() => draftFrom(card))
+  const { createEntry, updateEntry, isCreating, isUpdating } =
+    useKnowledgeMutations(workspaceId)
+  const { mitreCatalog } = useMitreCatalog(workspaceId)
+  const { catalog: defendCatalog } = useDefendCatalog(workspaceId)
+  // Set once created, so saving again after a warning edits the same entry.
+  const [entry, setEntry] = useState(initialEntry)
+  const [draft, setDraft] = useState<EntryDraft>(() => draftFrom(initialEntry))
   const [slugEdited, setSlugEdited] = useState(false)
-  const [error, setError] = useState<string>()
-  const isEdit = card !== null
+  const [iconOpen, setIconOpen] = useState(false)
+  const [errors, setErrors] = useState<KnowledgeSaveErrors>(NO_ERRORS)
+  const [entityErrors, setEntityErrors] = useState<
+    Partial<Record<string, string>>
+  >({})
+  const [warnings, setWarnings] = useState<readonly string[]>([])
   const isPending = isCreating || isUpdating
+  const {
+    icon,
+    iconColor,
+    invalid: iconInvalid,
+  } = resolveCustomIconDraft(draft.icon)
 
-  function set<K extends keyof CardDraft>(key: K, value: CardDraft[K]) {
+  function set<K extends keyof EntryDraft>(key: K, value: EntryDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }))
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    setEntityErrors({})
+    setWarnings([])
     const title = draft.title.trim()
     const slug = draft.slug.trim()
     if (!title) {
-      setError("Enter a title.")
+      setErrors({ ...NO_ERRORS, fields: { title: "Enter a title." } })
       return
     }
-    if (!isEdit && !SLUG_PATTERN.test(slug)) {
-      setError(
-        "The slug uses lowercase letters, numbers, underscores, and dashes."
-      )
+    if (!entry && !SLUG_PATTERN.test(slug)) {
+      setErrors({
+        ...NO_ERRORS,
+        fields: {
+          slug: "Use lowercase letters, numbers, underscores and dashes.",
+        },
+      })
       return
     }
-    setError(undefined)
+    setErrors(NO_ERRORS)
+    const rows = draft.entities.filter((row) => row.value.trim() !== "")
+    const savedValidUntil = entry?.valid_until ?? null
     const fields = {
       title,
-      description: draft.description.trim(),
-      guidance: draft.guidance.trim(),
+      body: draft.body.trim(),
       kind: draft.kind,
-      mitre_tactic: draft.mitreTactic,
-      mitre_technique: draft.mitreTechnique,
-      level: draft.level,
+      signal: draft.signal,
+      entities: rows.map(({ type, value }) => ({ type, value: value.trim() })),
+      alternatives: draft.alternatives
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+      classification: {
+        attack: upperCased(draft.attack),
+        d3fend: draft.d3fend,
+        cve: upperCased(draft.cve),
+      },
       log_source: draft.logSource.trim() || null,
-      false_positives: draft.falsePositives
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-      entities: draft.entities
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
+      level: draft.level,
+      // An untouched date keeps the time it was saved with.
+      valid_until:
+        draft.validUntil === toDateInput(savedValidUntil)
+          ? savedValidUntil
+          : endOfDateInput(draft.validUntil),
       reference: draft.reference.trim() || null,
+      icon,
+      icon_color: iconColor,
     }
     try {
-      if (card) {
-        await updateCard({ cardId: card.id, requestBody: fields })
-        toast({ title: "Knowledge entry updated", description: title })
-      } else {
-        await createCard({ ...fields, slug })
-        toast({ title: "Knowledge entry created", description: title })
+      const saved = entry
+        ? await updateEntry({ entryId: entry.id, requestBody: fields })
+        : await createEntry({ ...fields, slug })
+      if (saved.warnings && saved.warnings.length > 0) {
+        setEntry(saved)
+        setWarnings(saved.warnings)
+        return
       }
+      toast({
+        title: entry ? "Knowledge entry updated" : "Knowledge entry created",
+        description: title,
+      })
       onDone()
-    } catch (submitError) {
-      setError(
-        submitError instanceof Error
-          ? submitError.message
-          : "Could not save the knowledge entry."
+    } catch (error) {
+      const next = knowledgeSaveErrors(error)
+      setErrors(next)
+      setEntityErrors(
+        Object.fromEntries(
+          rows.map((row, index) => [row.key, next.entities[index]])
+        )
       )
     }
   }
 
+  const { fields: fieldErrors } = errors
   return (
     <>
       <DialogHeader>
         <DialogTitle>
-          {isEdit ? "Edit knowledge entry" : "Create knowledge entry"}
+          {entry ? "Edit knowledge entry" : "Create knowledge entry"}
         </DialogTitle>
         <DialogDescription>
-          A knowledge entry gives the triage agent reusable detection patterns
-          and investigation guidance.
+          Guidance for triage. The agent checks it against each case and never
+          cites it as evidence.
         </DialogDescription>
       </DialogHeader>
       <DialogBody>
@@ -198,172 +308,337 @@ function HypothesisCardForm({
           className="flex flex-col gap-4"
           onSubmit={handleSubmit}
         >
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-title`} className="text-xs">
-              Title
-            </Label>
-            <Input
-              id={`${formId}-title`}
-              value={draft.title}
-              maxLength={255}
-              onChange={(event) => {
-                const title = event.target.value
-                setDraft((current) => ({
-                  ...current,
-                  title,
-                  slug: isEdit || slugEdited ? current.slug : slugify(title),
-                }))
-              }}
-            />
+          <div className="flex items-start gap-3">
+            <button
+              type="button"
+              aria-label="Change icon"
+              aria-expanded={iconOpen}
+              onClick={() => setIconOpen((open) => !open)}
+              className="mt-[22px] shrink-0 rounded hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <KnowledgeEntryIcon
+                entry={{
+                  kind: draft.kind,
+                  signal: draft.signal,
+                  icon,
+                  icon_color: iconColor,
+                }}
+                className="size-8"
+              />
+            </button>
+            <FormField
+              label="Title"
+              htmlFor={`${formId}-title`}
+              error={fieldErrors.title}
+              className="flex-1"
+            >
+              <Input
+                id={`${formId}-title`}
+                value={draft.title}
+                maxLength={255}
+                className="h-8 text-xs"
+                onChange={(event) => {
+                  const title = event.target.value
+                  setDraft((current) => ({
+                    ...current,
+                    title,
+                    slug: entry || slugEdited ? current.slug : slugify(title),
+                  }))
+                }}
+              />
+            </FormField>
+            <FormField
+              label="Slug"
+              htmlFor={`${formId}-slug`}
+              error={fieldErrors.slug}
+              className="flex-1"
+            >
+              <Input
+                id={`${formId}-slug`}
+                value={draft.slug}
+                maxLength={128}
+                disabled={entry !== null}
+                className="h-8 font-mono text-xs"
+                onChange={(event) => {
+                  setSlugEdited(true)
+                  set("slug", event.target.value)
+                }}
+              />
+            </FormField>
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-slug`} className="text-xs">
-              Slug
-            </Label>
-            <Input
-              id={`${formId}-slug`}
-              value={draft.slug}
-              disabled={isEdit}
-              className="font-mono text-xs"
-              onChange={(event) => {
-                setSlugEdited(true)
-                set("slug", event.target.value)
-              }}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-description`} className="text-xs">
-              Description
-            </Label>
-            <Textarea
-              id={`${formId}-description`}
-              value={draft.description}
-              rows={3}
-              onChange={(event) => set("description", event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-guidance`} className="text-xs">
-              Investigation guidance
-            </Label>
-            <Textarea
-              id={`${formId}-guidance`}
-              value={draft.guidance}
-              rows={4}
-              placeholder="What to look for in logs or telemetry, and how to confirm or rule it out."
-              onChange={(event) => set("guidance", event.target.value)}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label className="text-xs">Kind</Label>
-              <Select
+          {iconOpen ? (
+            <div className="flex flex-col gap-2 border-b pb-4">
+              <CustomIconPicker
+                draft={draft.icon}
+                onDraftChange={(next) => set("icon", next)}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 w-fit"
+                disabled={!icon}
+                onClick={() => set("icon", customIconDraft(null, null))}
+              >
+                Use default icon
+              </Button>
+            </div>
+          ) : null}
+          {fieldErrors.icon || fieldErrors.icon_color ? (
+            <p role="alert" className="text-xs text-destructive">
+              {fieldErrors.icon ?? fieldErrors.icon_color}
+            </p>
+          ) : null}
+          <div className="grid grid-cols-3 gap-3">
+            <FormField label="Kind" error={fieldErrors.kind}>
+              <LabelSelect
+                label="Kind"
                 value={draft.kind}
-                onValueChange={(value) => {
-                  if (isKeyOf(HYPOTHESIS_KIND_LABELS, value)) {
-                    set("kind", value)
-                  }
-                }}
-              >
-                <SelectTrigger aria-label="Kind" className="h-8">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="malicious">Malicious</SelectItem>
-                  <SelectItem value="benign">Benign</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label className="text-xs">Level</Label>
-              <Select
-                value={draft.level}
-                onValueChange={(value) => {
-                  if (isKeyOf(HYPOTHESIS_CARD_LEVEL_LABELS, value)) {
-                    set("level", value)
-                  }
-                }}
-              >
-                <SelectTrigger aria-label="Level" className="h-8">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {HYPOTHESIS_CARD_LEVELS.map((level) => (
-                    <SelectItem key={level} value={level}>
-                      {HYPOTHESIS_CARD_LEVEL_LABELS[level]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                labels={KNOWLEDGE_KIND_LABELS}
+                onChange={(kind) => set("kind", kind)}
+              />
+            </FormField>
+            <FormField label="A match is" error={fieldErrors.signal}>
+              <LabelSelect
+                label="Signal"
+                value={draft.signal}
+                labels={KNOWLEDGE_SIGNAL_LABELS}
+                onChange={(signal) => set("signal", signal)}
+              />
+            </FormField>
+            <FormField label="Level" error={fieldErrors.level}>
+              <LabelSelect
+                label="Level"
+                value={draft.level ?? NO_LEVEL}
+                labels={{ [NO_LEVEL]: "Not set", ...KNOWLEDGE_LEVEL_LABELS }}
+                onChange={(level) =>
+                  set(
+                    "level",
+                    isKeyOf(KNOWLEDGE_LEVEL_LABELS, level) ? level : null
+                  )
+                }
+              />
+            </FormField>
+            <p className="col-span-3 -mt-1.5 text-xs text-muted-foreground">
+              {KIND_HINTS[draft.kind]}
+            </p>
           </div>
-          <MitreFields
-            tactic={draft.mitreTactic}
-            technique={draft.mitreTechnique}
-            onChange={({ tactic, technique }) =>
-              setDraft((current) => ({
-                ...current,
-                mitreTactic: tactic,
-                mitreTechnique: technique,
-              }))
-            }
-          />
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-log-source`} className="text-xs">
-              Log source
-            </Label>
-            <Input
-              id={`${formId}-log-source`}
-              value={draft.logSource}
-              onChange={(event) => set("logSource", event.target.value)}
+          <FormField
+            label="Entities"
+            hint="Matched exactly, except IP ranges and *. wildcards."
+            error={fieldErrors.entities}
+          >
+            <KnowledgeEntityRows
+              rows={draft.entities}
+              onRowsChange={(rows) => set("entities", rows)}
+              errors={entityErrors}
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-false-positives`} className="text-xs">
-              Benign alternatives / false positives
-            </Label>
+          </FormField>
+          <FormField
+            label="Body"
+            htmlFor={`${formId}-body`}
+            hint="Markdown. What is true, and how to check it in a case."
+            error={fieldErrors.body}
+          >
             <Textarea
-              id={`${formId}-false-positives`}
-              value={draft.falsePositives}
-              rows={3}
-              placeholder="One per line"
-              onChange={(event) => set("falsePositives", event.target.value)}
+              id={`${formId}-body`}
+              value={draft.body}
+              rows={8}
+              maxLength={MAX_BODY_CHARS}
+              placeholder={"## Description\n\n## Guidance"}
+              className="font-mono text-xs"
+              onChange={(event) => set("body", event.target.value)}
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-entities`} className="text-xs">
-              Matching entities
-            </Label>
+          </FormField>
+          <FormField
+            label="Alternatives to rule out"
+            htmlFor={`${formId}-alternatives`}
+            hint="One per line."
+            error={fieldErrors.alternatives}
+          >
             <Textarea
-              id={`${formId}-entities`}
-              value={draft.entities}
+              id={`${formId}-alternatives`}
+              value={draft.alternatives}
               rows={3}
-              placeholder="One per line: IP/CIDR (203.0.113.0/24), hostname, domain, or process"
-              onChange={(event) => set("entities", event.target.value)}
+              className="text-xs"
+              onChange={(event) => set("alternatives", event.target.value)}
             />
+          </FormField>
+          <FormField
+            label="ATT&CK techniques"
+            htmlFor={`${formId}-attack`}
+            hint="Pick a technique, or type a sub-technique such as T1059.001."
+            error={fieldErrors.attack}
+          >
+            <MultiTagCommandInput
+              inputId={`${formId}-attack`}
+              value={draft.attack}
+              onChange={(value) => set("attack", value)}
+              suggestions={(mitreCatalog?.techniques ?? []).map((item) => ({
+                id: item.id,
+                value: item.id,
+                label: `${item.id} ${item.name}`,
+                tagLabel: item.id,
+              }))}
+              searchKeys={["label"]}
+              placeholder="Add technique..."
+              allowCustomTags
+            />
+          </FormField>
+          <FormField label="D3FEND techniques" error={fieldErrors.d3fend}>
+            <DefendTechniquePicker
+              value={draft.d3fend}
+              onChange={(value) => set("d3fend", value)}
+              techniques={defendCatalog?.techniques ?? []}
+            />
+          </FormField>
+          <FormField
+            label="CVEs"
+            htmlFor={`${formId}-cve`}
+            error={fieldErrors.cve}
+          >
+            <MultiTagCommandInput
+              inputId={`${formId}-cve`}
+              value={draft.cve}
+              onChange={(value) => set("cve", value)}
+              searchKeys={["label"]}
+              placeholder="CVE-2024-12345, then Enter"
+              allowCustomTags
+              disableSuggestions
+            />
+          </FormField>
+          <div className="grid grid-cols-2 gap-3">
+            <FormField
+              label="Log source"
+              htmlFor={`${formId}-log-source`}
+              error={fieldErrors.log_source}
+            >
+              <Input
+                id={`${formId}-log-source`}
+                value={draft.logSource}
+                maxLength={255}
+                placeholder="windows / process_creation"
+                className="h-8 text-xs"
+                onChange={(event) => set("logSource", event.target.value)}
+              />
+            </FormField>
+            <FormField
+              label="Valid until"
+              htmlFor={`${formId}-valid-until`}
+              hint="Cases after this day no longer see it."
+              error={fieldErrors.valid_until}
+            >
+              <Input
+                id={`${formId}-valid-until`}
+                type="date"
+                value={draft.validUntil}
+                className="h-8 text-xs"
+                onChange={(event) => set("validUntil", event.target.value)}
+              />
+            </FormField>
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-reference`} className="text-xs">
-              Reference
-            </Label>
+          <FormField
+            label="Reference"
+            htmlFor={`${formId}-reference`}
+            error={fieldErrors.reference}
+          >
             <Input
               id={`${formId}-reference`}
               value={draft.reference}
+              maxLength={2048}
+              placeholder="https://"
+              className="h-8 text-xs"
               onChange={(event) => set("reference", event.target.value)}
             />
-          </div>
-          {error ? (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          ) : null}
+          </FormField>
         </form>
       </DialogBody>
+      <SaveNotice errors={errors} warnings={warnings} />
       <DialogFooter>
-        <Button type="submit" form={formId} size="sm" disabled={isPending}>
-          {isEdit ? "Save" : "Create"}
+        {warnings.length > 0 ? (
+          <Button type="button" size="sm" variant="outline" onClick={onDone}>
+            Keep as is
+          </Button>
+        ) : null}
+        <Button
+          type="submit"
+          form={formId}
+          size="sm"
+          disabled={isPending || iconInvalid}
+        >
+          {entry ? "Save" : "Create"}
         </Button>
       </DialogFooter>
     </>
+  )
+}
+
+/**
+ * What came of the last save, above the footer so it stays visible while the
+ * field at fault is scrolled away.
+ */
+function SaveNotice({
+  errors,
+  warnings,
+}: {
+  errors: KnowledgeSaveErrors
+  warnings: readonly string[]
+}) {
+  const hasFieldErrors =
+    Object.keys(errors.fields).length > 0 ||
+    Object.keys(errors.entities).length > 0
+  const message =
+    errors.form ?? (hasFieldErrors ? "Fix the marked fields to save." : null)
+  if (warnings.length > 0) {
+    return (
+      <div className="flex shrink-0 flex-col gap-1.5 border-t px-4 py-3">
+        <p className="text-xs font-medium">Saved, with a warning</p>
+        <KnowledgeWarnings warnings={warnings} />
+      </div>
+    )
+  }
+  return message ? (
+    <p
+      role="alert"
+      className="shrink-0 border-t px-4 py-2 text-xs text-destructive"
+    >
+      {message}
+    </p>
+  ) : null
+}
+
+function LabelSelect<T extends string>({
+  label,
+  value,
+  labels,
+  onChange,
+}: {
+  label: string
+  value: T
+  labels: Record<T, string>
+  onChange: (value: T) => void
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => {
+        if (isKeyOf(labels, next)) {
+          onChange(next)
+        }
+      }}
+    >
+      <SelectTrigger aria-label={label} className="h-8 text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {Object.keys(labels).map((key) =>
+          isKeyOf(labels, key) ? (
+            <SelectItem key={key} value={key}>
+              {labels[key]}
+            </SelectItem>
+          ) : null
+        )}
+      </SelectContent>
+    </Select>
   )
 }

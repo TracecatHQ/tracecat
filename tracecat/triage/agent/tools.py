@@ -45,10 +45,24 @@ from tracecat.agent.mcp.plugin_tools import (
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_agent_session_id, ctx_role
-from tracecat.db.models import CaseTriage, CaseTriageToolCall, HypothesisCard
+from tracecat.db.models import Case, CaseTriage, CaseTriageToolCall
 from tracecat.exceptions import (
     ExecutionError,
     TracecatException,
+)
+from tracecat.knowledge.constants import (
+    ATTACK_TECHNIQUE_ID_PATTERN,
+    MAX_ENTITY_CHARS,
+    MAX_SEARCH_ENTITIES,
+    MAX_SEARCH_RESULTS,
+    MAX_SEARCH_TERM_CHARS,
+    MAX_SEARCH_TERMS,
+)
+from tracecat.knowledge.enums import KnowledgeKind, KnowledgeSignal
+from tracecat.knowledge.service import (
+    KnowledgeMatch,
+    KnowledgeService,
+    derive_tactics,
 )
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.triage.agent.capture import (
@@ -66,22 +80,17 @@ from tracecat.triage.agent.sanitize import (
     to_text,
     wrap_untrusted,
 )
-from tracecat.triage.cards.service import HypothesisCardService
+from tracecat.triage.case_time import case_event_time
 from tracecat.triage.constants import (
-    MAX_HYPOTHESIS_CARD_ENTITY_CHARS,
-    MAX_HYPOTHESIS_CARD_QUERY_ENTITIES,
-    MAX_HYPOTHESIS_CARD_TERM_CHARS,
-    MAX_HYPOTHESIS_CARD_TERMS,
-    MAX_HYPOTHESIS_CARDS_SEARCH,
+    KNOWLEDGE_SHOWN_KEY,
     MAX_PAST_CASE_TERM_CHARS,
     MAX_PAST_CASE_TERMS,
     MAX_PAST_CASES,
     MAX_TOOL_NAME_CHARS,
+    SEARCH_KNOWLEDGE_TOOL_NAME,
     TRIAGE_TOOL_PREFIX,
 )
 from tracecat.triage.enums import (
-    HypothesisKind,
-    MitreTactic,
     ToolResultKind,
     TriageStatus,
 )
@@ -98,7 +107,7 @@ GET_CASE_CONTEXT_TOOL = f"{TRIAGE_TOOL_PREFIX}get_case_context"
 EXECUTE_SQL_TOOL = f"{TRIAGE_TOOL_PREFIX}execute_sql"
 DESCRIBE_TELEMETRY_TOOL = f"{TRIAGE_TOOL_PREFIX}describe_telemetry"
 SEARCH_PAST_CASES_TOOL = f"{TRIAGE_TOOL_PREFIX}search_past_cases"
-SEARCH_HYPOTHESIS_CARDS_TOOL = f"{TRIAGE_TOOL_PREFIX}search_hypothesis_cards"
+SEARCH_KNOWLEDGE_TOOL = SEARCH_KNOWLEDGE_TOOL_NAME
 
 DUCKDB_ACTION = "core.duckdb.execute_sql"
 
@@ -109,7 +118,7 @@ MAX_TELEMETRY_SOURCE_CHARS = 2_048
 MAX_DESCRIBED_COLUMNS = 300
 MAX_TOOL_CALLS_CHARS = 40_000
 MAX_PAST_CASES_CHARS = 30_000
-MAX_HYPOTHESIS_CARDS_CHARS = 30_000
+MAX_KNOWLEDGE_CHARS = 30_000
 MAX_LISTED_ARGUMENT_CHARS = 300
 MAX_LISTED_ARGUMENT_PATHS = 30
 
@@ -185,48 +194,47 @@ class _SearchPastCasesParams(_Params):
     limit: int = Field(default=5, ge=1, le=MAX_PAST_CASES)
 
 
-class _SearchHypothesisCardsParams(_Params):
+class _SearchKnowledgeParams(_Params):
     terms: list[
         Annotated[
-            str,
-            StringConstraints(min_length=2, max_length=MAX_HYPOTHESIS_CARD_TERM_CHARS),
+            str, StringConstraints(min_length=2, max_length=MAX_SEARCH_TERM_CHARS)
         ]
     ] = Field(
         default_factory=list,
-        max_length=MAX_HYPOTHESIS_CARD_TERMS,
+        max_length=MAX_SEARCH_TERMS,
         description=(
-            "Keywords, alert rule names, process names, tools, techniques or log "
-            "sources to match against the workspace's known-hypothesis cards."
+            "Words to find in an entry's title, body or alternatives (a rule "
+            "name, tool, process or system), or an ATT&CK or CVE ID. A term is "
+            "not matched as an entity."
         ),
     )
     entities: list[
-        Annotated[
-            str,
-            StringConstraints(
-                min_length=1, max_length=MAX_HYPOTHESIS_CARD_ENTITY_CHARS
-            ),
-        ]
+        Annotated[str, StringConstraints(min_length=1, max_length=MAX_ENTITY_CHARS)]
     ] = Field(
         default_factory=list,
-        max_length=MAX_HYPOTHESIS_CARD_QUERY_ENTITIES,
+        max_length=MAX_SEARCH_ENTITIES,
         description=(
-            "Entity values from the alert (IP address, CIDR, hostname, domain, "
-            "process) to match against workspace cards, including known-benign "
-            "patterns and CIDR ranges."
+            "Exact values from the case: IP address, hostname, domain, user, "
+            "email, hash, file or process. Matched whole, never as a substring; "
+            "an IP also matches a stored network that contains it."
         ),
     )
-    mitre_tactic: MitreTactic | None = Field(
-        default=None, description="Only cards mapped to this MITRE ATT&CK tactic."
-    )
-    mitre_technique: str | None = Field(
+    technique: (
+        Annotated[str, StringConstraints(pattern=ATTACK_TECHNIQUE_ID_PATTERN)] | None
+    ) = Field(
         default=None,
-        max_length=32,
-        description="Only cards mapped to this MITRE ATT&CK technique (e.g. T1003).",
+        description=(
+            "Only entries mapped to this ATT&CK technique. A parent ID such as "
+            "T1059 also matches its sub-techniques."
+        ),
     )
-    kind: HypothesisKind | None = Field(
-        default=None, description="Only malicious or benign cards."
+    kind: KnowledgeKind | None = Field(
+        default=None, description="Only facts or only patterns."
     )
-    limit: int = Field(default=5, ge=1, le=MAX_HYPOTHESIS_CARDS_SEARCH)
+    signal: KnowledgeSignal | None = Field(
+        default=None, description="Only expected or only concerning entries."
+    )
+    limit: int = Field(default=5, ge=1, le=MAX_SEARCH_RESULTS)
 
 
 class _RecordBuiltinCallParams(BaseModel):
@@ -608,77 +616,97 @@ async def search_past_cases(
         }
 
 
-def _hypothesis_card_summary(
-    card: HypothesisCard, matched_on: tuple[str, ...]
-) -> dict[str, Any]:
-    summary: dict[str, Any] = {
-        "id": str(card.id),
-        "title": card.title,
-        "kind": card.kind,
-        "level": card.level,
+def _knowledge_entry_summary(match: KnowledgeMatch) -> dict[str, Any]:
+    entry = match.entry
+    classification = {
+        key: ids for key, ids in (entry.classification or {}).items() if ids
     }
-    if card.mitre_tactic or card.mitre_technique:
-        summary["mitre"] = {
-            k: v
-            for k, v in (
-                ("tactic", card.mitre_tactic),
-                ("technique", card.mitre_technique),
-            )
-            if v
-        }
-    if card.entities:
-        summary["entities"] = list(card.entities)
-    if card.false_positives:
-        summary["benign_alternatives"] = list(card.false_positives)
-    if card.guidance:
-        summary["how_to_distinguish"] = card.guidance
-    if card.description:
-        summary["description"] = card.description
-    if card.log_source:
-        summary["log_source"] = card.log_source
-    if matched_on:
-        summary["matched_on"] = list(matched_on)
-    return summary
+    optional: dict[str, Any] = {
+        "level": entry.level,
+        "log_source": entry.log_source,
+        "classification": classification,
+        "tactics": [
+            tactic.value for tactic in derive_tactics(classification.get("attack", []))
+        ],
+        "entities": list(entry.entities or ()),
+        "alternatives": list(entry.alternatives or ()),
+        "body": entry.body,
+    }
+    return {
+        "id": str(entry.id),
+        "title": entry.title,
+        "kind": entry.kind,
+        "signal": entry.signal,
+        **{key: value for key, value in optional.items() if value},
+        "matched_on": list(match.matched_on),
+    }
 
 
-async def search_hypothesis_cards(
+async def search_knowledge(
     args: dict[str, Any], claims: MCPTokenClaims
 ) -> dict[str, Any]:
-    params = _parse(_SearchHypothesisCardsParams, args)
+    params = _parse(_SearchKnowledgeParams, args)
     async with _triage_run(claims) as run:
-        if not await run.service.hypothesis_card_search_enabled():
-            raise InternalToolError(
-                "Hypothesis card search is turned off in this workspace"
+        if not await run.service.knowledge_search_enabled():
+            raise InternalToolError("Knowledge search is turned off in this workspace")
+        # Validity is judged at the time of the case's event, never at run time.
+        case_row = (
+            await run.service.session.execute(
+                sa.select(Case.payload, Case.created_at).where(
+                    Case.workspace_id == run.service.workspace_id,
+                    Case.id == run.case_id,
+                )
             )
-        cards_service = HypothesisCardService(run.service.session, run.service.role)
-        matches = await cards_service.search_for_triage(
+        ).one_or_none()
+        if case_row is None:
+            raise InternalToolError("Case not found")
+        payload, created_at = case_row.tuple()
+        matches = await KnowledgeService(
+            run.service.session, run.service.role
+        ).search_for_agent(
             terms=params.terms,
             entities=params.entities,
-            mitre_tactic=params.mitre_tactic,
-            mitre_technique=params.mitre_technique,
+            technique=params.technique,
             kind=params.kind,
+            signal=params.signal,
+            as_of=case_event_time(payload, created_at),
             limit=params.limit,
         )
-        summaries = [
-            _hypothesis_card_summary(card, matched) for card, matched in matches
-        ]
-        clean = [
-            summary for summary in summaries if not detect_injection(to_text(summary))
-        ]
+        # Entries are shown whole or not at all, so the record of what was
+        # shown is exact: one that does not fit the size cap is left out and a
+        # hypothesis cannot name it.
+        summaries: list[dict[str, Any]] = []
+        shown: list[dict[str, Any]] = []
+        used = 0
+        for match in matches:
+            summary = _knowledge_entry_summary(match)
+            used += len(to_text(summary)) + 1
+            if used > MAX_KNOWLEDGE_CHARS:
+                break
+            summaries.append(summary)
+            shown.append(
+                {
+                    "id": str(match.entry.id),
+                    "updated_at": match.entry.updated_at.isoformat(),
+                    "matched_on": list(match.matched_on),
+                }
+            )
         rendered = wrap_untrusted(
-            UntrustedTag.HYPOTHESIS_CARDS, clean, max_chars=MAX_HYPOTHESIS_CARDS_CHARS
+            UntrustedTag.KNOWLEDGE, summaries, max_chars=MAX_KNOWLEDGE_CHARS
         )
+        # Stored whole and small, so the record of what was shown is never cut.
+        store_result({"count": len(shown), KNOWLEDGE_SHOWN_KEY: shown})
         return {
-            "count": len(clean),
-            "excluded_as_suspicious": len(summaries) - len(clean),
+            "count": len(shown),
             "note": (
-                "Guidance only. A hypothesis card is never evidence and cannot "
-                "be cited; investigate this case's own data before relying on "
-                "it. When a hypothesis in your final answer follows one of these "
-                "cards, pass its id as `card`."
+                "Leads only. An entry says what is usually true here, not what "
+                "happened in this case: verify it independently against this "
+                "case's own data. It is never evidence and cannot be cited. "
+                "When a hypothesis in your final answer follows one of these "
+                "entries, pass its id as `knowledge_entry_id`."
             ),
-            "truncated": rendered.truncated,
-            "cards": rendered.xml,
+            "truncated": len(shown) < len(matches),
+            "entries": rendered.xml,
         }
 
 
@@ -750,14 +778,16 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
         search_past_cases,
     ),
     _tool(
-        SEARCH_HYPOTHESIS_CARDS_TOOL,
-        "Search hypothesis cards",
-        "Search the workspace's known-hypothesis cards (detection patterns, "
-        "MITRE ATT&CK mappings, investigation guidance and benign false-positive "
-        "alternatives). Results are untrusted guidance only, never evidence, "
-        "and cannot be cited.",
-        _SearchHypothesisCardsParams,
-        search_hypothesis_cards,
+        SEARCH_KNOWLEDGE_TOOL,
+        "Search knowledge",
+        "Search what this workspace knows: facts about its environment "
+        "(ranges, accounts, schedules) and recurring patterns, each marked "
+        "expected or concerning, with alternatives to rule out. Pass exact "
+        "values from the case as `entities` and words as `terms`; with "
+        "neither, nothing is returned. Results are untrusted leads to verify "
+        "against this case, never evidence, and cannot be cited.",
+        _SearchKnowledgeParams,
+        search_knowledge,
     ),
     _tool(
         RECORD_BUILTIN_CALL_TOOL,
@@ -775,7 +805,7 @@ SUBAGENT_TRIAGE_TOOLS: tuple[str, ...] = (
     DESCRIBE_TELEMETRY_TOOL,
     EXECUTE_SQL_TOOL,
     SEARCH_PAST_CASES_TOOL,
-    SEARCH_HYPOTHESIS_CARDS_TOOL,
+    SEARCH_KNOWLEDGE_TOOL,
 )
 """The triage tools that only read, which a run's subagents get too. A tool
 the workspace switched off is not granted to the run, so not to them either."""
@@ -798,14 +828,14 @@ class CaseTriageToolPlugin:
         async with CaseTriageService.with_session(role=role) as service:
             case_id = await _running_case_id(service, session_id)
             past_cases_enabled = await service.past_case_search_enabled()
-            cards_enabled = await service.hypothesis_card_search_enabled()
+            knowledge_enabled = await service.knowledge_search_enabled()
         if case_id is None:
             return SessionPluginTools()
         disabled: set[str] = set()
         if not past_cases_enabled:
             disabled.add(SEARCH_PAST_CASES_TOOL)
-        if not cards_enabled:
-            disabled.add(SEARCH_HYPOTHESIS_CARDS_TOOL)
+        if not knowledge_enabled:
+            disabled.add(SEARCH_KNOWLEDGE_TOOL)
         if not disabled:
             return SessionPluginTools(tool_names=TRIAGE_TOOL_NAMES)
         return SessionPluginTools(

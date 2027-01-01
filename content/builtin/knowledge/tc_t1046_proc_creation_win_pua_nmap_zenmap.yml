@@ -1,0 +1,21 @@
+slug: tc_t1046_proc_creation_win_pua_nmap_zenmap
+title: PUA - Nmap/Zenmap Execution
+body: |
+  ## Description
+
+  Detects usage of namp/zenmap. Adversaries may attempt to get a listing of services running on remote hosts, including those that may be vulnerable to remote software exploitation
+
+  ## Guidance
+
+  Look for: selection (Image|endswith: \nmap.exe, \zennmap.exe OR OriginalFileName: nmap.exe, zennmap.exe). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Legitimate administrator activity
+classification:
+  attack:
+  - T1046
+log_source: windows / process_creation
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_pua_nmap_zenmap.yml
+icon: lucide:monitor

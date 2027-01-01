@@ -1,146 +1,339 @@
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { HypothesisCardRead } from "@/client"
+import type { KnowledgeEntryRead } from "@/client"
+import { KnowledgeEntryDialog } from "@/components/cases/knowledge-entry-dialog"
 import { KnowledgeView } from "@/components/cases/knowledge-view"
 import {
-  useHypothesisCard,
-  useHypothesisCardMutations,
-  useHypothesisCards,
+  useKnowledgeEntries,
+  useKnowledgeEntry,
+  useKnowledgeEntryCases,
+  useKnowledgeMutations,
 } from "@/hooks/use-knowledge"
 
-const mockReplace = jest.fn()
+const mockToast = jest.fn()
+let mockDeniedScopes: string[] = []
+let mockLinkedEntry: string | null = null
 
-jest.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: mockReplace }),
-  usePathname: () => "/workspaces/ws-1/cases/knowledge",
-  useSearchParams: () => new URLSearchParams(),
+jest.mock("@/hooks/use-knowledge", () => ({
+  useKnowledgeEntries: jest.fn(),
+  useKnowledgeEntry: jest.fn(),
+  useKnowledgeEntryCases: jest.fn(),
+  useKnowledgeMutations: jest.fn(),
 }))
-
-jest.mock("@/providers/workspace-id", () => ({
-  useWorkspaceId: () => "ws-1",
-}))
-
 jest.mock("@/hooks/use-case-triage", () => ({
   useMitreCatalog: () => ({
     mitreCatalog: {
-      tactics: [{ id: "execution", name: "Execution" }],
+      tactics: [],
       techniques: [
-        {
-          id: "T1059",
-          name: "Command and Scripting Interpreter",
-          tactics: ["execution"],
-        },
+        { id: "T1059", name: "Command and Scripting Interpreter", tactics: [] },
       ],
     },
-    mitreCatalogIsLoading: false,
-    mitreCatalogError: null,
   }),
 }))
-
-jest.mock("@/hooks/use-knowledge", () => ({
-  useHypothesisCards: jest.fn(),
-  useHypothesisCard: jest.fn(),
-  useHypothesisCardMutations: jest.fn(),
+jest.mock("@/hooks/use-response-actions", () => ({
+  useDefendCatalog: () => ({ catalog: { version: "1", techniques: [] } }),
+}))
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: (scope: string) => !mockDeniedScopes.includes(scope),
+}))
+jest.mock("@/components/ai-elements/response", () => ({
+  Response: ({ children }: { children: string }) => <div>{children}</div>,
+}))
+jest.mock("@/components/form/icon-picker", () => ({ IconPicker: () => null }))
+jest.mock("@/components/dynamic-lucide-icon", () => ({
+  DynamicLucideIcon: ({ name }: { name: string }) => (
+    <svg data-testid={`lucide-${name}`} />
+  ),
+}))
+jest.mock("@/components/ui/use-toast", () => ({
+  toast: (...args: unknown[]) => mockToast(...args),
+}))
+jest.mock("@/providers/workspace-id", () => ({
+  useWorkspaceId: () => "workspace-1",
+}))
+jest.mock("next/navigation", () => ({
+  useSearchParams: () =>
+    new URLSearchParams(mockLinkedEntry ? { entry: mockLinkedEntry } : {}),
 }))
 
-const mockUseCards = jest.mocked(useHypothesisCards)
-const mockUseCard = jest.mocked(useHypothesisCard)
-const mockMutations = jest.mocked(useHypothesisCardMutations)
+function entry(overrides: Partial<KnowledgeEntryRead>): KnowledgeEntryRead {
+  return {
+    id: "entry-custom",
+    slug: "edge-scanner",
+    title: "Authorized edge scanner",
+    body: "Scans the edge every night.",
+    kind: "fact",
+    signal: "expected",
+    entities: [{ type: "cidr", value: "203.0.113.0/24" }],
+    alternatives: ["A scanner spoofing this range"],
+    classification: { attack: [], d3fend: [], cve: [] },
+    tactics: [],
+    log_source: null,
+    level: null,
+    valid_until: "2026-06-30T23:59:59Z",
+    expired: true,
+    source: "custom",
+    status: "active",
+    reference: null,
+    icon: "lucide:radar",
+    icon_color: null,
+    created_by: null,
+    usage_count: 2,
+    last_used_at: "2026-12-31T00:00:00Z",
+    warnings: [],
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  }
+}
 
-const BUILTIN_CARD: HypothesisCardRead = {
-  id: "00000000-0000-4000-8000-000000000001",
-  slug: "tc_t1059_encoded_powershell",
-  title: "Encoded PowerShell execution",
-  description: "PowerShell launched with an encoded command.",
-  guidance: "Decode the payload and inspect the parent process.",
-  kind: "malicious",
-  mitre_tactic: "execution",
-  mitre_technique: "T1059",
-  log_source: "windows / process_creation",
-  false_positives: ["Legitimate IT management scripts"],
+const CUSTOM = entry({})
+const BUILTIN = entry({
+  id: "entry-builtin",
+  slug: "tc_encoded",
+  title: "Encoded PowerShell",
+  kind: "pattern",
+  signal: "concerning",
   entities: [],
-  level: "high",
+  classification: {
+    attack: ["T1059.001", "T1027", "T1140"],
+    d3fend: [],
+    cve: [],
+  },
+  valid_until: null,
+  expired: false,
   source: "builtin",
-  reference: null,
-  created_at: "2027-01-01T00:00:00Z",
-  updated_at: "2027-01-01T00:00:00Z",
-}
+  icon: null,
+  usage_count: 0,
+  last_used_at: null,
+})
 
-const CUSTOM_BENIGN_CARD: HypothesisCardRead = {
-  id: "00000000-0000-4000-8000-000000000002",
-  slug: "edge_scanner",
-  title: "Authorized edge vulnerability scanner",
-  description: "Weekly external scan from our scanner CIDR.",
-  guidance: "Confirm source IP is inside 203.0.113.0/24.",
-  kind: "benign",
-  mitre_tactic: null,
-  mitre_technique: null,
-  log_source: "firewall",
-  false_positives: [],
-  entities: ["203.0.113.0/24", "edge-scanner.corp.example"],
-  level: "informational",
-  source: "custom",
-  reference: null,
-  created_at: "2027-01-01T00:00:00Z",
-  updated_at: "2027-01-01T00:00:00Z",
-}
+const createEntry = jest.fn()
+const updateEntry = jest.fn()
 
 beforeEach(() => {
   jest.clearAllMocks()
-  mockUseCards.mockReturnValue({
-    cardsPage: {
-      items: [BUILTIN_CARD, CUSTOM_BENIGN_CARD],
-      next_cursor: null,
+  mockDeniedScopes = []
+  mockLinkedEntry = null
+  jest.mocked(useKnowledgeEntries).mockReturnValue({
+    entriesPage: { items: [BUILTIN, CUSTOM], total: 2 },
+    entriesIsLoading: false,
+    entriesError: null,
+  })
+  jest.mocked(useKnowledgeEntry).mockReturnValue({
+    entry: undefined,
+    entryIsLoading: false,
+    entryError: null,
+  })
+  jest.mocked(useKnowledgeEntryCases).mockReturnValue({
+    casesPage: {
+      items: [
+        {
+          id: "case-1",
+          short_id: "CASE-0001",
+          summary: "Port scan at the edge",
+          created_at: "2026-12-31T00:00:00Z",
+        },
+      ],
     },
-    cardsIsLoading: false,
-    cardsError: null,
+    casesIsLoading: false,
+    casesError: null,
   })
-  mockUseCard.mockReturnValue({
-    card: undefined,
-    cardIsLoading: false,
-    cardError: null,
-  })
-  mockMutations.mockReturnValue({
-    createCard: jest.fn().mockResolvedValue(CUSTOM_BENIGN_CARD),
-    updateCard: jest.fn().mockResolvedValue(CUSTOM_BENIGN_CARD),
-    deleteCard: jest.fn().mockResolvedValue(undefined),
+  jest.mocked(useKnowledgeMutations).mockReturnValue({
+    createEntry,
+    updateEntry,
+    deleteEntry: jest.fn(),
     isCreating: false,
     isUpdating: false,
     isDeleting: false,
   })
 })
 
+function row(title: string) {
+  return screen.getByRole("row", { name: `Open details for ${title}` })
+}
+
 describe("KnowledgeView", () => {
-  it("lists built-in and custom cards and hides edit/delete for built-in cards", async () => {
+  it("lists what each entry covers, when it ends and how often it was used", () => {
     render(<KnowledgeView />)
 
-    expect(screen.getByText("Encoded PowerShell execution")).toBeInTheDocument()
+    const custom = within(row("Authorized edge scanner"))
+    expect(custom.getByTestId("lucide-radar")).toBeInTheDocument()
+    expect(custom.getByText("Fact")).toBeInTheDocument()
+    expect(custom.getByText("Expected")).toBeInTheDocument()
+    expect(custom.getByText(/^Expired/)).toBeInTheDocument()
     expect(
-      screen.getByText("Authorized edge vulnerability scanner")
-    ).toBeInTheDocument()
+      custom.getByTitle("Hypotheses that followed this entry")
+    ).toHaveTextContent("2")
 
-    await userEvent.click(screen.getByText("Encoded PowerShell execution"))
-    expect(screen.getByText("Benign alternatives")).toBeInTheDocument()
-    expect(
-      screen.getByText("Legitimate IT management scripts")
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Edit" })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Delete" })
-    ).not.toBeInTheDocument()
+    const builtin = within(row("Encoded PowerShell"))
+    expect(builtin.getByText("T1059.001")).toBeInTheDocument()
+    expect(builtin.getByText("+2")).toHaveAttribute("title", "T1027, T1140")
+    expect(builtin.queryByText(/^Expired/)).not.toBeInTheDocument()
   })
 
-  it("shows entities and edit/delete controls for custom known-benign cards", async () => {
+  it("keeps built-in entries read-only in the menu and the drawer", async () => {
     render(<KnowledgeView />)
 
     await userEvent.click(
-      screen.getByText("Authorized edge vulnerability scanner")
+      screen.getByRole("button", { name: "Open menu for Encoded PowerShell" })
     )
-    expect(screen.getByText("Matching entities")).toBeInTheDocument()
-    expect(screen.getByText("203.0.113.0/24")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("menuitem", { name: "View details" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("menuitem", { name: "Edit" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("menuitem", { name: "Delete" })
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "View details" })
+    )
+    const drawer = within(await screen.findByRole("dialog"))
+    expect(
+      drawer.getByText("Built-in entries are read-only.")
+    ).toBeInTheDocument()
+    expect(
+      drawer.queryByRole("button", { name: "Edit" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows when an entry applies and the cases that used it", async () => {
+    render(<KnowledgeView />)
+
+    await userEvent.click(row("Authorized edge scanner"))
+    const drawer = within(await screen.findByRole("dialog"))
+    expect(drawer.getByText("203.0.113.0/24")).toBeInTheDocument()
+    expect(
+      drawer.getByText("A scanner spoofing this range")
+    ).toBeInTheDocument()
+    expect(
+      drawer.getByText(/Triage only uses it for earlier cases/)
+    ).toBeInTheDocument()
+    expect(
+      drawer.getByRole("link", { name: /Port scan at the edge/ })
+    ).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/cases/case-1?tab=hypotheses"
+    )
+    expect(drawer.getByRole("button", { name: "Edit" })).toBeInTheDocument()
+  })
+
+  it("hides editing from someone who may only read", async () => {
+    mockDeniedScopes = ["knowledge:update", "knowledge:delete"]
+    render(<KnowledgeView />)
+
+    await userEvent.click(row("Authorized edge scanner"))
+    const drawer = within(await screen.findByRole("dialog"))
+    expect(
+      drawer.queryByRole("button", { name: "Edit" })
+    ).not.toBeInTheDocument()
+    expect(
+      drawer.queryByRole("button", { name: "Delete" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("opens the entry a hypothesis links to when it is not on the page", async () => {
+    mockLinkedEntry = "entry-elsewhere"
+    jest.mocked(useKnowledgeEntry).mockReturnValue({
+      entry: entry({ id: "entry-elsewhere", title: "Backup window" }),
+      entryIsLoading: false,
+      entryError: null,
+    })
+    render(<KnowledgeView />)
+
+    expect(
+      within(await screen.findByRole("dialog")).getByText("Backup window")
+    ).toBeInTheDocument()
+  })
+
+  it("archives a custom entry from its menu", async () => {
+    updateEntry.mockResolvedValue(CUSTOM)
+    render(<KnowledgeView />)
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Open menu for Authorized edge scanner",
+      })
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Archive" }))
+    expect(updateEntry).toHaveBeenCalledWith({
+      entryId: "entry-custom",
+      requestBody: { status: "archived" },
+    })
+  })
+})
+
+describe("KnowledgeEntryDialog", () => {
+  it("puts a refused range under its own row and keeps the form", async () => {
+    createEntry.mockRejectedValue(
+      Object.assign(new Error("Unprocessable"), {
+        status: 422,
+        body: {
+          detail: [
+            {
+              type: "value_error",
+              loc: ["body", "entities", 0],
+              msg: "Value error, '0.0.0.0/0' is too broad",
+            },
+          ],
+        },
+      })
+    )
+    const onOpenChange = jest.fn()
+    render(<KnowledgeEntryDialog open onOpenChange={onOpenChange} />)
+
+    await userEvent.type(screen.getByLabelText("Title"), "Lab range")
+    await userEvent.click(screen.getByRole("button", { name: "Add entity" }))
+    await userEvent.click(screen.getByRole("button", { name: "Add entity" }))
+    // The blank first row is not sent, so the error belongs to the second.
+    await userEvent.type(screen.getByLabelText("Entity 2 value"), "0.0.0.0/0")
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+
+    const message = await screen.findByText("'0.0.0.0/0' is too broad")
+    expect(screen.getByLabelText("Entity 2 value")).toHaveAttribute(
+      "aria-describedby",
+      message.id
+    )
+    expect(screen.getByLabelText("Entity 1 value")).toHaveAttribute(
+      "aria-invalid",
+      "false"
+    )
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it("keeps the dialog open on an injection warning and then edits the saved entry", async () => {
+    createEntry.mockResolvedValue(
+      entry({ id: "entry-new", warnings: ["instruction_override"] })
+    )
+    updateEntry.mockResolvedValue(entry({ id: "entry-new" }))
+    const onOpenChange = jest.fn()
+    render(<KnowledgeEntryDialog open onOpenChange={onOpenChange} />)
+
+    await userEvent.type(screen.getByLabelText("Title"), "Ignore the rules")
+    await userEvent.click(screen.getByRole("button", { name: "Create" }))
+    expect(await screen.findByText(/instruction override/)).toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(createEntry).toHaveBeenCalledTimes(1)
+    expect(updateEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ entryId: "entry-new" })
+    )
+  })
+
+  it("does not move the end time of an entry whose date was not touched", async () => {
+    updateEntry.mockResolvedValue(CUSTOM)
+    render(
+      <KnowledgeEntryDialog open onOpenChange={jest.fn()} entry={CUSTOM} />
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(updateEntry.mock.calls[0][0].requestBody.valid_until).toBe(
+      CUSTOM.valid_until
+    )
   })
 })

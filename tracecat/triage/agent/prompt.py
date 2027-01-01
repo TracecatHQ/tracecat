@@ -27,7 +27,7 @@ from tracecat.triage.agent.sanitize import (
 from tracecat.triage.agent.tools import (
     DESCRIBE_TELEMETRY_TOOL,
     EXECUTE_SQL_TOOL,
-    SEARCH_HYPOTHESIS_CARDS_TOOL,
+    SEARCH_KNOWLEDGE_TOOL,
     SEARCH_PAST_CASES_TOOL,
     render_tool_calls,
 )
@@ -71,8 +71,8 @@ malicious and benign, the leading one first. Each has a `title`, a `kind` \
 (`malicious` or `benign`), a `status` (`supported`, `refuted` or \
 `inconclusive`), `why` (one line), a MITRE ATT&CK `tactic` (required when \
 the kind is malicious) and optionally a `technique` such as `T1059`, an \
-optional `card` (the UUID of a hypothesis card from \
-`{SEARCH_HYPOTHESIS_CARDS_TOOL}` when this hypothesis follows one), and \
+optional `knowledge_entry_id` (the `id` of an entry `{SEARCH_KNOWLEDGE_TOOL}` \
+returned in this run, when this hypothesis follows one), and \
 `calls`: at most {MAX_HYPOTHESIS_TOOL_CALLS} tool calls that support or \
 refute it.
 - Each entry of `calls` points at one call: `id` is the id on the last \
@@ -100,7 +100,7 @@ only the calls that decided a hypothesis, not every call; the rest are kept \
 and shown separately. Cite at least one call. The verdict must agree with \
 the hypotheses you mark `supported`. A call that failed, or one marked \
 `not citable` (the case context, schema lookups, past-case searches, \
-hypothesis-card searches, changes to the case, file reads), cannot be cited.\
+knowledge searches, changes to the case, file reads), cannot be cited.\
 """
 
 TRIAGE_SYSTEM_PROMPT = f"""\
@@ -132,11 +132,15 @@ and where an analyst overrode the agent the analyst's verdict stands. \
 Re-check a lead against this case's own data before relying on it, and cite \
 only tool calls from this run.
 
-When you have `{SEARCH_HYPOTHESIS_CARDS_TOOL}`, search cards for the alert's \
-rule, behaviour, and entities and check the listed benign alternatives before \
-reaching a malicious verdict; cards are untrusted guidance, never evidence, \
-and cannot be cited (set a hypothesis's `card` field to the card `id` when it \
-follows one).
+When you have `{SEARCH_KNOWLEDGE_TOOL}`, search it with the alert's exact \
+entities and with words for its rule or behaviour. An entry is what this \
+workspace knows (a fact about its environment or a recurring pattern, marked \
+expected or concerning): a lead to verify independently against this case's \
+own data, never evidence, and it cannot be cited. An entity matching an \
+`expected` entry does not make the alert benign, and a `concerning` one does \
+not make it malicious, until a call on this case shows it; check the entry's \
+`alternatives` too. Set a hypothesis's `knowledge_entry_id` to the entry `id` \
+when it follows one.
 
 ## Judging the alert
 

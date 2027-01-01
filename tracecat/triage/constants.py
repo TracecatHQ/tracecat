@@ -46,17 +46,10 @@ MIN_CONFIDENCE_CUTOFF_BPS: Final = 5_000
 """Lowest cut-off a workspace can set: the confidence of a coin flip."""
 
 MITRE_TECHNIQUE_PATTERN: Final = r"^T\d{4}$"
-"""Parent technique only; sub-techniques are truncated before storage."""
-HYPOTHESIS_CARD_SLUG_PATTERN: Final = r"^[a-z0-9][a-z0-9_-]{0,127}$"
-"""Unique slug for a hypothesis card."""
-MAX_HYPOTHESIS_CARD_GUIDANCE_CHARS: Final = 5_000
-MAX_HYPOTHESIS_CARD_FALSE_POSITIVES: Final = 20
-MAX_HYPOTHESIS_CARD_FALSE_POSITIVE_CHARS: Final = 500
-MAX_HYPOTHESIS_CARDS_SEARCH: Final = 10
-"""Most hypothesis cards one agent search returns."""
-MAX_HYPOTHESIS_CARD_TERMS: Final = 8
-MAX_HYPOTHESIS_CARD_TERM_CHARS: Final = 200
-
+"""A parent technique: what a triage hypothesis stores."""
+SEARCH_KNOWLEDGE_TOOL_NAME: Final = "internal.triage.search_knowledge"
+KNOWLEDGE_SHOWN_KEY: Final = "shown"
+"""Key of a knowledge search result listing the entries the agent was shown."""
 MAX_TOOL_NAME_CHARS: Final = 255
 MAX_TOOL_ARGUMENTS_BYTES: Final = 16_000
 """Serialized size the stored arguments of one tool call stay under."""
@@ -95,16 +88,15 @@ MAX_PAST_CASE_INPUT_CHARS: Final = 500
 
 TOOL_CALL_ID_PREFIX: Final = "c"
 """A call is named ``c1``, ``c2``, ... in its run, by its sequence number."""
-HOUSEKEEPING_TOOLS: Final = frozenset(
-    {
-        "internal.triage.get_case_context",
-        "internal.triage.describe_telemetry",
-        "internal.triage.search_past_cases",
-        "internal.triage.search_hypothesis_cards",
-        "internal.triage.record_builtin_call",
-    }
-)
-"""Triage tools whose calls are stored but cannot be cited as evidence."""
+INTERNAL_TOOL_PREFIX: Final = "internal."
+CITABLE_INTERNAL_TOOLS: Final = frozenset({"internal.triage.execute_sql"})
+"""The only ``internal.*`` tools whose calls can be cited as evidence.
+
+Every other internal tool is stored but not citable, whatever its name, so a
+new or renamed one (the knowledge search, the former
+``internal.triage.search_hypothesis_cards``) never counts as evidence by
+default.
+"""
 WRITE_VERBS: Final = (
     "add_",
     "append_",
@@ -174,11 +166,6 @@ CORRECTION_TOOL_REFUSAL: Final = (
 UPDATE_CASE_ACTION: Final = "core.cases.update_case"
 ADD_SUB_CASES_ACTION: Final = "core.cases.add_sub_cases"
 REMOVE_SUB_CASES_ACTION: Final = "core.cases.remove_sub_cases"
-
-MAX_HYPOTHESIS_CARD_ENTITIES: Final = 50
-"""Maximum entity identifiers (IP/CIDR, hostname, domain, process) on a card."""
-MAX_HYPOTHESIS_CARD_ENTITY_CHARS: Final = 256
-MAX_HYPOTHESIS_CARD_QUERY_ENTITIES: Final = 16
 
 SUBAGENT_READ_ACTIONS: Final[tuple[str, ...]] = (
     "core.duckdb.execute_sql",

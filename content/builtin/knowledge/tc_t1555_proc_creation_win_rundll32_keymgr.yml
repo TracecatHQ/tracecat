@@ -1,0 +1,21 @@
+slug: tc_t1555_proc_creation_win_rundll32_keymgr
+title: Suspicious Key Manager Access
+body: |
+  ## Description
+
+  Detects the invocation of the Stored User Names and Passwords dialogue (Key Manager)
+
+  ## Guidance
+
+  Look for: selection_img (Image|endswith: \rundll32.exe OR OriginalFileName: RUNDLL32.EXE); selection_cli (CommandLine|contains|all: keymgr, KRShowKeyMgr). Condition: all of selection_*
+kind: pattern
+signal: concerning
+alternatives:
+- Administrative activity
+classification:
+  attack:
+  - T1555.004
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_rundll32_keymgr.yml
+icon: lucide:monitor

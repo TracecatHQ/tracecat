@@ -16,7 +16,14 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import orjson
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseVerdict
 from tracecat.exceptions import TracecatValidationError
@@ -113,7 +120,7 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
                         "enum": [tactic.value for tactic in MitreTactic],
                     },
                     "technique": _STRING,
-                    "card": _STRING,
+                    "knowledge_entry_id": _STRING,
                     "analyst": {"type": "integer"},
                     "calls": {
                         "type": "array",
@@ -174,6 +181,8 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+_RETIRED_ENTRY_KEYS = ("knowledge_entry", "card", "card_id")
+
 
 class _Model(BaseModel):
     # Each field also accepts its long name, so an answer that spells a key
@@ -229,8 +238,8 @@ class _AnswerHypothesis(_Model):
     mitre_technique: str | None = Field(
         default=None, validation_alias=AliasChoices("technique", "mitre_technique")
     )
-    card_id: str | None = Field(
-        default=None, validation_alias=AliasChoices("card", "card_id")
+    knowledge_entry_id: str | None = Field(
+        default=None,
     )
     analyst_hypothesis: int | None = Field(
         default=None, validation_alias=AliasChoices("analyst", "analyst_hypothesis")
@@ -238,6 +247,18 @@ class _AnswerHypothesis(_Model):
     tool_calls: list[_AnswerToolCall] = Field(
         default_factory=list, validation_alias=AliasChoices("calls", "tool_calls")
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_retired_entry_keys(cls, data: object) -> object:
+        # A retired key would otherwise be ignored and the link silently lost.
+        if isinstance(data, Mapping):
+            for key in _RETIRED_ENTRY_KEYS:
+                if key in data:
+                    raise ValueError(
+                        f"'{key}' is not a field; use 'knowledge_entry_id'"
+                    )
+        return data
 
 
 class _Answer(_Model):
@@ -314,8 +335,8 @@ class ValidatedHypothesis:
     analyst_hypothesis_id: uuid.UUID | None
     """The analyst's hypothesis this answers; None for the agent's own."""
     tool_calls: tuple[ValidatedToolCall, ...]
-    card_id: uuid.UUID | None = None
-    """Known-hypothesis card this hypothesis follows, when named and valid."""
+    knowledge_entry_id: uuid.UUID | None = None
+    """knowledge entry this hypothesis follows, when named and valid."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,7 +544,7 @@ def validate_answer(
     *,
     tool_calls: Mapping[int, StoredToolCall],
     analyst_hypotheses: Mapping[int, uuid.UUID],
-    known_card_ids: Collection[uuid.UUID] | None = None,
+    shown_knowledge_entry_ids: Collection[uuid.UUID] | None = None,
     payload: Mapping[str, Any] | None = None,
     lenient: bool = False,
 ) -> ValidatedAnswer:
@@ -692,25 +713,28 @@ def validate_answer(
                 f"{where}.mitre_tactic: a malicious hypothesis needs a MITRE "
                 "ATT&CK tactic"
             )
-        card_id: uuid.UUID | None = None
-        if hypothesis.card_id:
+        knowledge_entry_id: uuid.UUID | None = None
+        if hypothesis.knowledge_entry_id:
             try:
-                parsed_card_id = uuid.UUID(hypothesis.card_id)
+                parsed_entry_id = uuid.UUID(hypothesis.knowledge_entry_id)
             except ValueError:
                 if not lenient:
                     problems.append(
-                        f"{where}.card: '{_cut(hypothesis.card_id, 64)}' is not a "
-                        "valid hypothesis card id"
+                        f"{where}.knowledge_entry_id: '{_cut(hypothesis.knowledge_entry_id, 64)}' is not a "
+                        "valid knowledge entry id"
                     )
             else:
-                if known_card_ids is not None and parsed_card_id not in known_card_ids:
+                if (
+                    shown_knowledge_entry_ids is not None
+                    and parsed_entry_id not in shown_knowledge_entry_ids
+                ):
                     if not lenient:
                         problems.append(
-                            f"{where}.card: no hypothesis card '{parsed_card_id}' "
-                            "exists in this workspace"
+                            f"{where}.knowledge_entry_id: no knowledge entry '{parsed_entry_id}' "
+                            "was returned by a knowledge search in this run"
                         )
                 else:
-                    card_id = parsed_card_id
+                    knowledge_entry_id = parsed_entry_id
         hypotheses.append(
             ValidatedHypothesis(
                 title=_cut(hypothesis.title, _TITLE_CHARS),
@@ -721,7 +745,7 @@ def validate_answer(
                 mitre_technique=technique,
                 analyst_hypothesis_id=analyst_id,
                 tool_calls=tuple(cited.values()),
-                card_id=card_id,
+                knowledge_entry_id=knowledge_entry_id,
             )
         )
     supported_kinds = {
