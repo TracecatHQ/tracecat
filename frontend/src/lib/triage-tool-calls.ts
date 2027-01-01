@@ -42,6 +42,8 @@ export interface ResultTable {
 export interface HighlightView {
   tables: ResultTable[]
   fields: ResultField[]
+  /** How many rows of a table result the highlights are from. */
+  resultRows: number
 }
 
 /** How an input is laid out: in a pill, or as a block that may collapse. */
@@ -67,16 +69,33 @@ function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
+/** The list or object held in a text, or `undefined` when it holds neither. */
+function parseJsonText(text: string): unknown {
+  if (!/^\s*[[{]/.test(text)) {
+    return undefined
+  }
+  try {
+    return parseJson(text)
+  } catch {
+    // Not JSON, or JSON cut to the stored size.
+    return undefined
+  }
+}
+
 /**
  * A result value as one line of plain text, never as JSON. Nested objects are
  * spelled out as `name: value` pairs one level deep and counted below that.
+ * Some tools return nested values as JSON text, which is read the same way.
  */
 export function formatResultValue(value: unknown, depth = 0): string {
   if (value === undefined || value === null || value === "") {
     return EMPTY_CELL
   }
   if (isScalar(value)) {
-    return String(value)
+    const parsed = typeof value === "string" ? parseJsonText(value) : undefined
+    return parsed === undefined
+      ? String(value)
+      : formatResultValue(parsed, depth)
   }
   if (Array.isArray(value)) {
     if (value.length === 0) {
@@ -260,7 +279,11 @@ export function buildHighlightView(
       rowFields.push(...toFields(rowPath, cells))
     }
   }
-  return { tables, fields: disambiguate([...rowFields, ...fields]) }
+  return {
+    tables,
+    fields: disambiguate([...rowFields, ...fields]),
+    resultRows: lists.get("")?.size ?? 0,
+  }
 }
 
 /** Columns in which at least one row has a value, in their first-seen order. */
@@ -273,16 +296,7 @@ export function filledColumns(table: ResultTable): string[] {
 
 /** A list or object sent as an argument, as readable text instead of JSON. */
 function readableInput(value: string): string {
-  if (!/^\s*[[{]/.test(value)) {
-    return value
-  }
-  let parsed: unknown
-  try {
-    parsed = parseJson(value)
-  } catch {
-    // Not JSON, or JSON cut to the stored size.
-    return value
-  }
+  const parsed = parseJsonText(value)
   if (Array.isArray(parsed) && parsed.length > 0) {
     return parsed.every(isScalar)
       ? parsed.map((item) => String(item)).join(", ")
@@ -321,17 +335,17 @@ export function formatCallDuration(durationMs: number): string {
 
 /**
  * How many of a table result's rows are highlighted, when not all are: the
- * table on a card must not read as the whole result.
+ * rows on a card must not read as the whole result.
  */
 export function highlightedRowsNote(
   call: ToolCallRead,
-  table: ResultTable
+  view: HighlightView
 ): string | null {
-  return table.path === "" &&
-    call.result_kind === "table" &&
+  return call.result_kind === "table" &&
     call.result_size !== null &&
-    table.rows.length < call.result_size
-    ? `${table.rows.length} of ${countLabel(call.result_size, "row")} shown`
+    view.resultRows > 0 &&
+    view.resultRows < call.result_size
+    ? `${view.resultRows} of ${countLabel(call.result_size, "row")} shown`
     : null
 }
 

@@ -15,6 +15,7 @@ import {
   TriageStatusIcon,
   TriageVerdictIcon,
 } from "@/components/cases/triage-status-icon"
+import { TriageText } from "@/components/cases/triage-text"
 import {
   ENTITY_ROLE_LABELS,
   ENTITY_TYPE_LABELS,
@@ -124,7 +125,9 @@ function TriageAnswer({ caseTriage }: { caseTriage: CaseTriageRead }) {
         </ul>
       ) : null}
       {caseTriage.summary ? (
-        <p className="max-w-prose text-sm leading-6">{caseTriage.summary}</p>
+        <p className="max-w-prose text-sm leading-6">
+          <TriageText text={caseTriage.summary} />
+        </p>
       ) : null}
       {actions.length > 0 ? <RecommendedActions actions={actions} /> : null}
       {entities.length > 0 ? (
@@ -166,9 +169,13 @@ function RecommendedActions({ actions }: { actions: RecommendedActionRead[] }) {
       <ol className="flex max-w-prose list-decimal flex-col gap-1.5 pl-4 marker:text-muted-foreground">
         {actions.map((action) => (
           <li key={action.title} className="break-words pl-1 leading-5">
-            <span className="font-medium">{action.title}</span>
+            <span className="font-medium">
+              <TriageText text={action.title} />
+            </span>
             {action.rationale ? (
-              <p className="text-muted-foreground">{action.rationale}</p>
+              <p className="text-muted-foreground">
+                <TriageText text={action.rationale} />
+              </p>
             ) : null}
           </li>
         ))}

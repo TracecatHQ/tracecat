@@ -21,6 +21,7 @@ import {
   SEVERITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
+import { TriageText } from "@/components/cases/triage-text"
 import { CopyButton } from "@/components/copy-button"
 import { getIcon, getMcpProviderIconId, ProviderIcon } from "@/components/icons"
 import { JsonViewWithControls } from "@/components/json-viewer"
@@ -155,7 +156,9 @@ export function TriageToolCallCard({
         {meta}
       </div>
       {citation?.question ? (
-        <LabelledText label="Why it mattered">{citation.question}</LabelledText>
+        <LabelledText label="Why it mattered">
+          <TriageText text={citation.question} />
+        </LabelledText>
       ) : null}
       {input ? <ToolInput input={input} /> : null}
       <div className="flex min-w-0 flex-col gap-1">
@@ -163,7 +166,9 @@ export function TriageToolCallCard({
           <ToolResult call={call} />
         </LabelledText>
         {reading ? (
-          <LabelledText label="Agent's reading">{reading}</LabelledText>
+          <LabelledText label="Agent's reading">
+            <TriageText text={reading} />
+          </LabelledText>
         ) : null}
       </div>
       <Highlights call={call} citation={citation} />
@@ -243,8 +248,8 @@ function ToolResult({ call }: { call: ToolCallRead }) {
             getCategoryTextClass(SEVERITIES.high.color)
           )}
         />
-        <span className="line-clamp-4 min-w-0 break-words">
-          Failed: {call.error || "no error message"}
+        <span className="line-clamp-4 min-w-0 whitespace-pre-line break-words">
+          Failed: {call.error?.replace(/\n\s*\n/g, "\n") || "no error message"}
         </span>
       </p>
     )
@@ -347,67 +352,56 @@ function Highlights({
     () => buildHighlightView(citation?.highlights ?? [], call.result_columns),
     [citation?.highlights, call.result_columns]
   )
+  const note = highlightedRowsNote(call, view)
   return (
     <>
       {view.tables.map((table) => (
-        <HighlightTable
-          key={table.path}
-          table={table}
-          note={highlightedRowsNote(call, table)}
-        />
+        <HighlightTable key={table.path} table={table} />
       ))}
       {view.fields.length > 0 ? <HighlightFields fields={view.fields} /> : null}
+      {note ? (
+        <p className="text-[11px] tabular-nums text-muted-foreground">{note}</p>
+      ) : null}
     </>
   )
 }
 
-function HighlightTable({
-  table,
-  note,
-}: {
-  table: ResultTable
-  note: string | null
-}) {
+function HighlightTable({ table }: { table: ResultTable }) {
   const columns = filledColumns(table)
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="min-w-0 overflow-x-auto rounded-md border">
-        <Table className="text-[11px]">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              {columns.map((column) => (
-                <TableHead
-                  key={column}
-                  className="h-7 whitespace-nowrap px-2 text-[11px] font-normal text-muted-foreground"
-                >
-                  {column}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {table.rows.map((row) => (
-              <TableRow key={row.key} className="hover:bg-transparent">
-                {columns.map((column) => {
-                  const value = row.cells[column]
-                  return (
-                    <TableCell
-                      key={column}
-                      title={value}
-                      className="max-w-[280px] truncate px-2 py-1.5 font-mono"
-                    >
-                      {value}
-                    </TableCell>
-                  )
-                })}
-              </TableRow>
+    <div className="min-w-0 overflow-x-auto rounded-md border">
+      <Table className="text-[11px]">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            {columns.map((column) => (
+              <TableHead
+                key={column}
+                className="h-7 whitespace-nowrap px-2 text-[11px] font-normal text-muted-foreground"
+              >
+                {column}
+              </TableHead>
             ))}
-          </TableBody>
-        </Table>
-      </div>
-      {note ? (
-        <p className="text-[11px] tabular-nums text-muted-foreground">{note}</p>
-      ) : null}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {table.rows.map((row) => (
+            <TableRow key={row.key} className="hover:bg-transparent">
+              {columns.map((column) => {
+                const value = row.cells[column]
+                return (
+                  <TableCell
+                    key={column}
+                    title={value}
+                    className="max-w-[280px] truncate px-2 py-1.5 font-mono"
+                  >
+                    {value}
+                  </TableCell>
+                )
+              })}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </div>
   )
 }
@@ -471,11 +465,15 @@ function RawToolCall({
               : null
           }
         />
-        <RawValue
-          title="Result"
-          value={toolCall.result}
-          note={truncatedResultNote(toolCall, toolCall.result)}
-        />
+        {toolCall.status === "failed" ? (
+          <RawValue title="Error" value={toolCall.error} note={null} />
+        ) : (
+          <RawValue
+            title="Result"
+            value={toolCall.result}
+            note={truncatedResultNote(toolCall, toolCall.result)}
+          />
+        )}
       </>
     )
   }

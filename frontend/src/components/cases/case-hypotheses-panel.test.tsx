@@ -173,6 +173,15 @@ describe("CaseHypothesesPanel", () => {
     expect(result.queryByText("Changed by an analyst")).not.toBeInTheDocument()
   })
 
+  it("shows names the agent put in backticks as code", () => {
+    setTriage({ ...TRIAGE, summary: "The host `web-1` ran `a.exe --x`." })
+    renderPanel()
+
+    const summary = within(region("Triage result")).getByText(/^The host/)
+    expect(summary).toHaveTextContent("The host web-1 ran a.exe --x.")
+    expect(within(summary).getByText("a.exe --x").tagName).toBe("CODE")
+  })
+
   it("says when an analyst changed the verdict", () => {
     setTriage(TRIAGE)
     renderPanel("benign")

@@ -24,6 +24,7 @@ import {
   STATUSES,
 } from "@/components/cases/case-categories"
 import { CaseTriageHeader } from "@/components/cases/case-triage-header"
+import { TriageText } from "@/components/cases/triage-text"
 import { TriageToolCallCard } from "@/components/cases/triage-tool-call-card"
 import { ListEmptyState } from "@/components/list-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -257,7 +258,7 @@ function HypothesisBlock({
           )}
         />
         <span className="min-w-0 flex-1 break-words text-sm font-medium">
-          {hypothesis.title}
+          <TriageText text={hypothesis.title} />
         </span>
         <span className="shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground">
           {citationLabel(hypothesis)}
@@ -295,7 +296,7 @@ function HypothesisBlock({
         ) : null}
         {explanation ? (
           <p className="max-w-prose break-words text-xs leading-5">
-            {explanation}
+            <TriageText text={explanation} />
           </p>
         ) : null}
       </div>

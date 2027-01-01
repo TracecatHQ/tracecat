@@ -36,6 +36,15 @@ describe("formatResultValue", () => {
     )
     expect(formatResultValue([{ a: 1 }, { a: 2 }])).toBe("2 items")
   })
+
+  it("reads nested values that a tool returned as JSON text", () => {
+    expect(formatResultValue('["a.exe", "b.exe"]')).toBe("a.exe, b.exe")
+    expect(formatResultValue({ hashes: '{"a.exe": "305e"}' })).toBe(
+      "hashes: 1 field"
+    )
+    expect(formatResultValue('{"a.exe": "305e"}')).toBe("a.exe: 305e")
+    expect(formatResultValue("[not json")).toBe("[not json")
+  })
 })
 
 describe("buildHighlightView", () => {
@@ -197,17 +206,19 @@ describe("column order", () => {
 
 describe("highlightedRowsNote", () => {
   const call = { result_kind: "table", result_size: 9 } as ToolCallRead
-  const rows = (path: string) =>
-    buildHighlightView([
-      { path: `${path}[0]`, value: { a: 1 } },
-      { path: `${path}[5]`, value: { a: 2 } },
-    ]).tables[0]
+  const rows = (path: string, indexes: number[]) =>
+    buildHighlightView(
+      indexes.map((index) => ({ path: `${path}[${index}]`, value: { a: 1 } }))
+    )
 
-  it("says when a table holds only some of the result's rows", () => {
-    expect(highlightedRowsNote(call, rows("$"))).toBe("2 of 9 rows shown")
+  it("says when a card holds only some of the result's rows", () => {
+    expect(highlightedRowsNote(call, rows("$", [0, 5]))).toBe(
+      "2 of 9 rows shown"
+    )
+    expect(highlightedRowsNote(call, rows("$", [3]))).toBe("1 of 9 rows shown")
     expect(
-      highlightedRowsNote({ ...call, result_size: 2 }, rows("$"))
+      highlightedRowsNote({ ...call, result_size: 2 }, rows("$", [0, 1]))
     ).toBeNull()
-    expect(highlightedRowsNote(call, rows("$.data"))).toBeNull()
+    expect(highlightedRowsNote(call, rows("$.data", [0, 1]))).toBeNull()
   })
 })
