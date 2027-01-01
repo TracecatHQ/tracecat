@@ -757,6 +757,16 @@ import type {
   GraphGetGraphResponse,
   GraphPreviewAutoLayoutData,
   GraphPreviewAutoLayoutResponse,
+  HypothesisCardsCreateHypothesisCardData,
+  HypothesisCardsCreateHypothesisCardResponse,
+  HypothesisCardsDeleteHypothesisCardData,
+  HypothesisCardsDeleteHypothesisCardResponse,
+  HypothesisCardsGetHypothesisCardData,
+  HypothesisCardsGetHypothesisCardResponse,
+  HypothesisCardsListHypothesisCardsData,
+  HypothesisCardsListHypothesisCardsResponse,
+  HypothesisCardsUpdateHypothesisCardData,
+  HypothesisCardsUpdateHypothesisCardResponse,
   InfoGetAppVersionResponse,
   IntegrationsConnectProviderData,
   IntegrationsConnectProviderResponse,
@@ -12024,6 +12034,151 @@ export const graphPreviewAutoLayout = (
     path: {
       workspace_id: data.workspaceId,
       workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Hypothesis Cards
+ * List the workspace's hypothesis cards.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.search Words to find in the title, description or guidance.
+ * @param data.mitreTactic
+ * @param data.mitreTechnique Parent technique ID.
+ * @param data.kind
+ * @param data.level
+ * @param data.source
+ * @returns HypothesisCardPage Successful Response
+ * @throws ApiError
+ */
+export const hypothesisCardsListHypothesisCards = (
+  data: HypothesisCardsListHypothesisCardsData
+): CancelablePromise<HypothesisCardsListHypothesisCardsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/hypothesis-cards",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+      mitre_tactic: data.mitreTactic,
+      mitre_technique: data.mitreTechnique,
+      kind: data.kind,
+      level: data.level,
+      source: data.source,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Hypothesis Card
+ * Create a custom hypothesis card.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns HypothesisCardRead Successful Response
+ * @throws ApiError
+ */
+export const hypothesisCardsCreateHypothesisCard = (
+  data: HypothesisCardsCreateHypothesisCardData
+): CancelablePromise<HypothesisCardsCreateHypothesisCardResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/hypothesis-cards",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Hypothesis Card
+ * Get a hypothesis card.
+ * @param data The data for the request.
+ * @param data.cardId
+ * @param data.workspaceId
+ * @returns HypothesisCardRead Successful Response
+ * @throws ApiError
+ */
+export const hypothesisCardsGetHypothesisCard = (
+  data: HypothesisCardsGetHypothesisCardData
+): CancelablePromise<HypothesisCardsGetHypothesisCardResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
+    path: {
+      card_id: data.cardId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Hypothesis Card
+ * Update a custom hypothesis card. Built-in cards are read-only and fail with 409.
+ * @param data The data for the request.
+ * @param data.cardId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns HypothesisCardRead Successful Response
+ * @throws ApiError
+ */
+export const hypothesisCardsUpdateHypothesisCard = (
+  data: HypothesisCardsUpdateHypothesisCardData
+): CancelablePromise<HypothesisCardsUpdateHypothesisCardResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
+    path: {
+      card_id: data.cardId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Hypothesis Card
+ * Delete a custom hypothesis card. Built-in cards are read-only and fail with 409.
+ * @param data The data for the request.
+ * @param data.cardId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const hypothesisCardsDeleteHypothesisCard = (
+  data: HypothesisCardsDeleteHypothesisCardData
+): CancelablePromise<HypothesisCardsDeleteHypothesisCardResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
+    path: {
+      card_id: data.cardId,
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",

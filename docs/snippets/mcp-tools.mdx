@@ -564,6 +564,26 @@
   Ratios are basis points and null when undefined.
 </ResponseField>
 
+<ResponseField name="list_hypothesis_cards" type="tool">
+  List known-hypothesis cards by slug (`kind`: malicious|benign, `source`: builtin|custom). Requires `case:read`.
+</ResponseField>
+
+<ResponseField name="get_hypothesis_card" type="tool">
+  Get a hypothesis card by slug or UUID. Requires `case:read`.
+</ResponseField>
+
+<ResponseField name="create_hypothesis_card" type="tool">
+  Create a custom hypothesis card (`tc_` slug prefix is reserved; `entities` accepts IP/CIDR, hostname, domain, process). Requires `case:create`.
+</ResponseField>
+
+<ResponseField name="update_hypothesis_card" type="tool">
+  Update a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:update`.
+</ResponseField>
+
+<ResponseField name="delete_hypothesis_card" type="tool">
+  Delete a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:delete`.
+</ResponseField>
+
 <ResponseField name="create_case" type="tool">
   Create a case. Returns its `id` (used by every other case tool) and `short_id`.
 

@@ -571,4 +571,27 @@ describe("CaseHypothesesPanel", () => {
     ).toBeInTheDocument()
     expect(other.queryByText("Priority")).not.toBeInTheDocument()
   })
+
+  it("links a hypothesis to the card it came from", () => {
+    setTriage({
+      ...TRIAGE,
+      hypotheses: [
+        {
+          ...TRIAGE.hypotheses[0],
+          card_id: "card-1",
+          card_title: "DNS beaconing",
+        },
+      ],
+    })
+    renderPanel()
+
+    expect(
+      within(region("C2 beacon")).getByRole("link", {
+        name: "Card: DNS beaconing",
+      })
+    ).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/cases/hypotheses?card=card-1"
+    )
+  })
 })

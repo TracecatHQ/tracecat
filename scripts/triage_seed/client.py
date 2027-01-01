@@ -145,6 +145,13 @@ class TracecatClient:
         )
         response.raise_for_status()
 
+    def disable_hypothesis_card_search(self) -> None:
+        """Stop the triage agent searching hypothesis cards in this workspace."""
+        response = self._http.patch(
+            "/case-triage/settings", json={"search_hypothesis_cards": False}
+        )
+        response.raise_for_status()
+
     def create_case(self, body: dict[str, Any]) -> None:
         """Create a case; the body is the JSON form of ``CaseCreate``."""
         response = self._http.post("/cases", json=body)

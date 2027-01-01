@@ -1,0 +1,17 @@
+slug: tc_t1490_proc_creation_win_susp_shadow_copies_deletion
+title: Shadow Copies Deletion Using Operating Systems Utilities
+description: Shadow Copies deletion using operating systems utilities
+guidance: 'Look for: selection1_img (Image|endswith: \powershell.exe, \pwsh.exe, \wmic.exe, \vssadmin.exe,
+  \diskshadow.exe OR OriginalFileName: PowerShell.EXE, pwsh.dll, wmic.exe, VSSADMIN.EXE, diskshadow.exe);
+  selection1_cli (CommandLine|contains|all: shadow, delete); selection2_img (Image|endswith: \wbadmin.exe
+  OR OriginalFileName: WBADMIN.EXE); selection2_cli (CommandLine|contains|all: delete, catalog, quiet)
+  (+2 more selections). Condition: (all of selection1*) or (all of selection2*) or (all of selection3*)'
+kind: malicious
+mitre_tactic: impact
+mitre_technique: T1490
+log_source: windows / process_creation
+false_positives:
+- Legitimate Administrator deletes Shadow Copies using operating systems utilities for legitimate reason
+- LANDesk LDClient Ivanti-PSModule (PS EncodedCommand)
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_susp_shadow_copies_deletion.yml

@@ -1,0 +1,13 @@
+slug: tc_t1113_posh_ps_capture_screenshots
+title: Windows Screen Capture with CopyFromScreen
+description: Adversaries may attempt to take screen captures of the desktop to gather information over
+  the course of an operation. Screen capturing functionality may be included as a feature of a remote
+  access tool used in post-compromise operations
+guidance: 'Look for: selection (ScriptBlockText|contains: .CopyFromScreen). Condition: selection'
+kind: malicious
+mitre_tactic: collection
+mitre_technique: T1113
+log_source: windows / ps_script
+false_positives: []
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/powershell/powershell_script/posh_ps_capture_screenshots.yml

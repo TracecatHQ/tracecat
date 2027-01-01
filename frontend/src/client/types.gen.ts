@@ -5190,6 +5190,10 @@ export type CaseTriageSettingsRead = {
    * Whether the agent may search past triaged cases for leads.
    */
   search_past_cases?: boolean
+  /**
+   * Whether the agent may search hypothesis cards for guidance.
+   */
+  search_hypothesis_cards?: boolean
   auto_close_rules?: Array<AutoCloseRule>
   prompt_template?: string | null
   default_prompt_template?: string
@@ -5201,6 +5205,7 @@ export type CaseTriageSettingsUpdate = {
   require_payload?: boolean | null
   retriage_on_payload_change?: boolean | null
   search_past_cases?: boolean | null
+  search_hypothesis_cards?: boolean | null
   auto_close_rules?: Array<AutoCloseRule> | null
   prompt_template?: string | null
 }
@@ -8601,6 +8606,8 @@ export type ExternalObject = {
   ref: ObjectRef
 }
 
+export type FalsePositiveItem = string
+
 /**
  * Feature flag enum reserved for engineering rollouts.
  */
@@ -9764,6 +9771,90 @@ export type HealthResponse = {
 }
 
 /**
+ * Body for creating a custom hypothesis card.
+ */
+export type HypothesisCardCreate = {
+  slug: HypothesisCardSlug
+  title: string
+  description?: string
+  guidance?: string
+  kind?: HypothesisKind
+  mitre_tactic?: MitreTactic | null
+  mitre_technique?: MitreTechnique | null
+  log_source?: string | null
+  false_positives?: Array<FalsePositiveItem>
+  entities?: Array<string>
+  level?: HypothesisCardLevel
+  reference?: string | null
+}
+
+export type HypothesisCardLevel =
+  | "informational"
+  | "low"
+  | "medium"
+  | "high"
+  | "critical"
+
+/**
+ * A page of hypothesis cards with the number matching the filters.
+ */
+export type HypothesisCardPage = {
+  items: Array<HypothesisCardRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+  total?: number
+}
+
+/**
+ * One hypothesis card of the workspace.
+ */
+export type HypothesisCardRead = {
+  id: string
+  slug: string
+  title: string
+  description: string
+  guidance?: string
+  kind: HypothesisKind
+  mitre_tactic: MitreTactic | null
+  mitre_technique: string | null
+  log_source: string | null
+  false_positives?: Array<string>
+  entities?: Array<string>
+  level: HypothesisCardLevel
+  source: HypothesisCardSource
+  reference: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type HypothesisCardSlug = string
+
+export type HypothesisCardSource = "builtin" | "custom"
+
+/**
+ * Fields to change on a custom hypothesis card. Built-in cards are read-only.
+ */
+export type HypothesisCardUpdate = {
+  title?: string | null
+  description?: string | null
+  guidance?: string | null
+  kind?: HypothesisKind | null
+  mitre_tactic?: MitreTactic | null
+  mitre_technique?: MitreTechnique | null
+  log_source?: string | null
+  false_positives?: Array<FalsePositiveItem> | null
+  entities?: Array<string> | null
+  level?: HypothesisCardLevel | null
+  reference?: string | null
+}
+
+/**
  * Body for an analyst-written hypothesis. Creating one re-runs triage.
  */
 export type HypothesisCreate = {
@@ -9790,6 +9881,8 @@ export type HypothesisCreateRead = {
   source: HypothesisSource
   mitre_tactic: MitreTactic | null
   mitre_technique: string | null
+  card_id?: string | null
+  card_title?: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -9812,6 +9905,8 @@ export type HypothesisRead = {
   source: HypothesisSource
   mitre_tactic: MitreTactic | null
   mitre_technique: string | null
+  card_id?: string | null
+  card_title?: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -9908,6 +10003,9 @@ export type InstallStatusRead = {
     [key: string]: string
   }
   response_action_ids?: {
+    [key: string]: string
+  }
+  hypothesis_card_ids?: {
     [key: string]: string
   }
   table_ids?: {
@@ -24734,6 +24832,55 @@ export type GraphPreviewAutoLayoutData = {
 
 export type GraphPreviewAutoLayoutResponse = GraphResponse
 
+export type HypothesisCardsListHypothesisCardsData = {
+  cursor?: string | null
+  kind?: HypothesisKind | null
+  level?: HypothesisCardLevel | null
+  limit?: number
+  mitreTactic?: MitreTactic | null
+  /**
+   * Parent technique ID.
+   */
+  mitreTechnique?: string | null
+  /**
+   * Words to find in the title, description or guidance.
+   */
+  search?: string | null
+  source?: HypothesisCardSource | null
+  workspaceId: string
+}
+
+export type HypothesisCardsListHypothesisCardsResponse = HypothesisCardPage
+
+export type HypothesisCardsCreateHypothesisCardData = {
+  requestBody: HypothesisCardCreate
+  workspaceId: string
+}
+
+export type HypothesisCardsCreateHypothesisCardResponse = HypothesisCardRead
+
+export type HypothesisCardsGetHypothesisCardData = {
+  cardId: string
+  workspaceId: string
+}
+
+export type HypothesisCardsGetHypothesisCardResponse = HypothesisCardRead
+
+export type HypothesisCardsUpdateHypothesisCardData = {
+  cardId: string
+  requestBody: HypothesisCardUpdate
+  workspaceId: string
+}
+
+export type HypothesisCardsUpdateHypothesisCardResponse = HypothesisCardRead
+
+export type HypothesisCardsDeleteHypothesisCardData = {
+  cardId: string
+  workspaceId: string
+}
+
+export type HypothesisCardsDeleteHypothesisCardResponse = void
+
 export type InfoGetAppVersionResponse = AppVersionRead
 
 export type IntegrationsOauthCallbackData = {
@@ -33909,6 +34056,75 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: GraphResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/hypothesis-cards": {
+    get: {
+      req: HypothesisCardsListHypothesisCardsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: HypothesisCardPage
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: HypothesisCardsCreateHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: HypothesisCardRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/hypothesis-cards/{card_id}": {
+    get: {
+      req: HypothesisCardsGetHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: HypothesisCardRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: HypothesisCardsUpdateHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: HypothesisCardRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: HypothesisCardsDeleteHypothesisCardData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
         /**
          * Validation Error
          */

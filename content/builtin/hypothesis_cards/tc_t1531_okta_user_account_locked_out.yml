@@ -1,0 +1,11 @@
+slug: tc_t1531_okta_user_account_locked_out
+title: Okta User Account Locked Out
+description: Detects when an user account is locked out.
+guidance: 'Look for: selection (displayMessage: Max sign in attempts exceeded). Condition: selection'
+kind: malicious
+mitre_tactic: impact
+mitre_technique: T1531
+log_source: okta / okta
+false_positives: []
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/identity/okta/okta_user_account_locked_out.yml

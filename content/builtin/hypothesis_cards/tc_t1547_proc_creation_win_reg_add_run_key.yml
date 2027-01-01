@@ -1,0 +1,17 @@
+slug: tc_t1547_proc_creation_win_reg_add_run_key
+title: Potential Persistence Attempt Via Run Keys Using Reg.EXE
+description: Detects suspicious command line reg.exe tool adding key to RUN key in Registry
+guidance: 'Look for: selection (Image|endswith: \reg.exe; CommandLine|contains|all: reg,  add ; CommandLine|contains:
+  Software\Microsoft\Windows\CurrentVersion\Run, \Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run,
+  \Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run). Condition: selection'
+kind: malicious
+mitre_tactic: persistence
+mitre_technique: T1547
+log_source: windows / process_creation
+false_positives:
+- Legitimate software automatically (mostly, during installation) sets up autorun keys for legitimate
+  reasons.
+- Legitimate administrator sets up autorun keys for legitimate reasons.
+- Discord
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_reg_add_run_key.yml

@@ -7,10 +7,12 @@ import {
   CircleHelpIcon,
   CircleXIcon,
   ConeIcon,
+  LibraryIcon,
   type LucideIcon,
   PlusIcon,
   UserIcon,
 } from "lucide-react"
+import Link from "next/link"
 import { type ReactNode, useState } from "react"
 import type {
   CaseVerdict,
@@ -290,6 +292,17 @@ function HypothesisBlock({
             <Badge variant="outline" className={cn(BADGE_CLASS, "font-mono")}>
               {hypothesis.mitre_technique}
             </Badge>
+          ) : null}
+          {hypothesis.card_id ? (
+            <Link
+              href={`/workspaces/${workspaceId}/cases/hypotheses?card=${encodeURIComponent(hypothesis.card_id)}`}
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <LibraryIcon aria-hidden className="size-3 shrink-0" />
+              <span className="truncate">
+                Card: {hypothesis.card_title ?? "Hypothesis card"}
+              </span>
+            </Link>
           ) : null}
           {hypothesis.source === "analyst" ? (
             <Badge variant="outline" className={BADGE_CLASS}>

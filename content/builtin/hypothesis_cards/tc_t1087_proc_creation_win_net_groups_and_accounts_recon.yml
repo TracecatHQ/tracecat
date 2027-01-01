@@ -1,0 +1,19 @@
+slug: tc_t1087_proc_creation_win_net_groups_and_accounts_recon
+title: Suspicious Group And Account Reconnaissance Activity Using Net.EXE
+description: Detects suspicious reconnaissance command line activity on Windows systems using Net.EXE
+  Check if the user that executed the commands is suspicious (e.g. service accounts, LOCAL_SYSTEM)
+guidance: 'Look for: selection_img (Image|endswith: \net.exe, \net1.exe OR OriginalFileName: net.exe,
+  net1.exe); selection_group_root (CommandLine|contains:  group ,  localgroup ); selection_group_flags
+  (CommandLine|contains: domain admins,  administrator,  administrateur, enterprise admins, Exchange Trusted
+  Subsystem (+4 more)); selection_accounts_root (CommandLine|contains:  accounts ) (+1 more selections).
+  Exclude: filter_group_add (CommandLine|contains:  /add). Condition: selection_img and ((all of selection_group_*
+  and not filter_group_add) or all of selection_accounts_*)'
+kind: malicious
+mitre_tactic: discovery
+mitre_technique: T1087
+log_source: windows / process_creation
+false_positives:
+- Inventory tool runs
+- Administrative activity
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_net_groups_and_accounts_recon.yml

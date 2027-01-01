@@ -1,0 +1,13 @@
+slug: tc_t1586_okta_suspicious_activity_enduser_report
+title: Okta Suspicious Activity Reported by End-user
+description: Detects when an Okta end-user reports activity by their account as being potentially suspicious.
+guidance: 'Look for: selection (eventType: user.account.report_suspicious_activity_by_enduser). Condition:
+  selection'
+kind: malicious
+mitre_tactic: resource_development
+mitre_technique: T1586
+log_source: okta / okta
+false_positives:
+- If an end-user incorrectly identifies normal activity as suspicious.
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/identity/okta/okta_suspicious_activity_enduser_report.yml

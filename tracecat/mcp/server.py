@@ -442,12 +442,22 @@ from tracecat.tags.service import TagsService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.service import OrgLimitsService
-from tracecat.triage.enums import HypothesisKind, MitreTactic
+from tracecat.triage.cards.service import HypothesisCardService
+from tracecat.triage.enums import (
+    HypothesisCardLevel,
+    HypothesisCardSource,
+    HypothesisKind,
+    MitreTactic,
+)
 from tracecat.triage.metrics import TriageMetricsService
 from tracecat.triage.schemas import (
     CaseTriageRead,
     CaseTriageSettingsRead,
     CaseTriageSettingsUpdate,
+    HypothesisCardCreate,
+    HypothesisCardPage,
+    HypothesisCardRead,
+    HypothesisCardUpdate,
     HypothesisCreate,
     ToolCallDetailRead,
     TriageEvalMetricsRead,
@@ -10220,7 +10230,7 @@ async def add_case_hypothesis(
         raise _case_tool_error(e, "add case hypothesis") from e
 
 
-@mcp.tool(annotations=_READ_ONLY)
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
 async def get_case_triage_settings(
     workspace_id: uuid.UUID,
 ) -> CaseTriageSettingsRead:
@@ -10237,7 +10247,7 @@ async def get_case_triage_settings(
         raise _case_tool_error(e, "get case triage settings") from e
 
 
-@mcp.tool(annotations=_IDEMPOTENT)
+@mcp.tool(annotations=_IDEMPOTENT, output_schema=None)
 async def update_case_triage_settings(
     workspace_id: uuid.UUID,
     settings: Annotated[
@@ -10287,6 +10297,147 @@ async def get_case_triage_eval_metrics(
             return await svc.get_eval_metrics(start=start, end=end)
     except Exception as e:
         raise _case_tool_error(e, "get case triage eval metrics") from e
+
+
+_HYPOTHESIS_CARD_ID_DESCRIPTION = "Slug or UUID from `list_hypothesis_cards`."
+_HYPOTHESIS_CARD_TECHNIQUE_DESCRIPTION = (
+    "MITRE ATT&CK parent technique ID such as `T1059`. Sub-techniques are not "
+    "accepted. With `mitre_tactic`, the technique must belong to that tactic."
+)
+
+
+def _hypothesis_card_identifier(card_id: str) -> uuid.UUID | str:
+    try:
+        return uuid.UUID(card_id)
+    except ValueError:
+        return card_id
+
+
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def list_hypothesis_cards(
+    workspace_id: uuid.UUID,
+    search: str | None = None,
+    mitre_tactic: str | None = None,
+    mitre_technique: str | None = None,
+    kind: str | None = None,
+    level: str | None = None,
+    source: str | None = None,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> HypothesisCardPage:
+    """List known-hypothesis cards by slug (`kind`: malicious|benign, `source`: builtin|custom). Requires `case:read`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with HypothesisCardService.with_session(role=role) as svc:
+            return await svc.list_cards(
+                page=_case_config_page_params(limit, cursor),
+                search=search,
+                mitre_tactic=MitreTactic(mitre_tactic) if mitre_tactic else None,
+                mitre_technique=(
+                    mitre_technique.strip().upper() if mitre_technique else None
+                ),
+                kind=HypothesisKind(kind) if kind else None,
+                level=HypothesisCardLevel(level) if level else None,
+                source=HypothesisCardSource(source) if source else None,
+            )
+    except Exception as e:
+        raise _case_tool_error(e, "list hypothesis cards") from e
+
+
+@mcp.tool(annotations=_READ_ONLY, output_schema=None)
+async def get_hypothesis_card(
+    workspace_id: uuid.UUID,
+    card_id: str,
+) -> HypothesisCardRead:
+    """Get a hypothesis card by slug or UUID. Requires `case:read`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
+        async with HypothesisCardService.with_session(role=role) as svc:
+            card = await svc.get_card(_hypothesis_card_identifier(card_id))
+            return HypothesisCardRead.model_validate(card)
+    except Exception as e:
+        raise _case_tool_error(e, "get hypothesis card") from e
+
+
+@mcp.tool(annotations=_ADDITIVE, output_schema=None)
+async def create_hypothesis_card(
+    workspace_id: uuid.UUID,
+    slug: str,
+    title: str,
+    description: str = "",
+    guidance: str = "",
+    kind: str = HypothesisKind.MALICIOUS,
+    mitre_tactic: str | None = None,
+    mitre_technique: str | None = None,
+    log_source: str | None = None,
+    false_positives: list[str] | None = None,
+    entities: list[str] | None = None,
+    level: str = HypothesisCardLevel.MEDIUM,
+    reference: str | None = None,
+) -> HypothesisCardRead:
+    """Create a custom hypothesis card (`tc_` slug prefix is reserved; `entities` accepts IP/CIDR, hostname, domain, process). Requires `case:create`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:create")
+        params = HypothesisCardCreate(
+            slug=slug,
+            title=title,
+            description=description,
+            guidance=guidance,
+            kind=HypothesisKind(kind),
+            mitre_tactic=MitreTactic(mitre_tactic) if mitre_tactic else None,
+            mitre_technique=mitre_technique,
+            log_source=log_source,
+            false_positives=false_positives or [],
+            entities=entities or [],
+            level=HypothesisCardLevel(level),
+            reference=reference,
+        )
+        async with HypothesisCardService.with_session(role=role) as svc:
+            card = await svc.create_card(params)
+            return HypothesisCardRead.model_validate(card)
+    except Exception as e:
+        raise _case_tool_error(e, "create hypothesis card") from e
+
+
+@mcp.tool(annotations=_IDEMPOTENT, output_schema=None)
+async def update_hypothesis_card(
+    workspace_id: uuid.UUID,
+    card_id: str,
+    # Validated immediately by HypothesisCardUpdate.model_validate; kept as a
+    # mapping in the MCP signature so tools/list stays within the size budget.
+    updates: dict[str, Any],
+) -> HypothesisCardRead:
+    """Update a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:update`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:update")
+        parsed = HypothesisCardUpdate.model_validate(updates)
+        async with HypothesisCardService.with_session(role=role) as svc:
+            card = await svc.update_card(_hypothesis_card_identifier(card_id), parsed)
+            return HypothesisCardRead.model_validate(card)
+    except Exception as e:
+        raise _case_tool_error(e, "update hypothesis card") from e
+
+
+@mcp.tool(annotations=_DESTRUCTIVE, output_schema=None)
+async def delete_hypothesis_card(
+    workspace_id: uuid.UUID,
+    card_id: str,
+) -> MCPMessageResponse:
+    """Delete a custom hypothesis card by slug or UUID; built-in cards are read-only. Requires `case:delete`."""
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:delete")
+        async with HypothesisCardService.with_session(role=role) as svc:
+            await svc.delete_card(_hypothesis_card_identifier(card_id))
+            return MCPMessageResponse(
+                message=f"Hypothesis card {card_id} deleted successfully"
+            )
+    except Exception as e:
+        raise _case_tool_error(e, "delete hypothesis card") from e
 
 
 def _case_dropdown_inputs(

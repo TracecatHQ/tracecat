@@ -1,0 +1,14 @@
+slug: tc_t1219_proc_creation_win_remote_access_tools_anydesk_silent_install
+title: Remote Access Tool - AnyDesk Silent Installation
+description: Detects AnyDesk Remote Desktop silent installation. Which can be used by attackers to gain
+  remote access.
+guidance: 'Look for: selection (CommandLine|contains|all: --install, --start-with-win, --silent). Condition:
+  selection'
+kind: malicious
+mitre_tactic: command_and_control
+mitre_technique: T1219
+log_source: windows / process_creation
+false_positives:
+- Legitimate deployment of AnyDesk
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_remote_access_tools_anydesk_silent_install.yml

@@ -1,0 +1,29 @@
+slug: tc_t1112_registry_set_terminal_server_tampering
+title: RDP Sensitive Settings Changed
+description: 'Detects tampering of RDP Terminal Service/Server sensitive settings. Such as allowing unauthorized
+  users access to a system via the ''fAllowUnsolicited'' or enabling RDP via ''fDenyTSConnections'', etc.
+  Below is a list of registry keys/values that are monitored by this rule: - Shadow: Used to enable Remote
+  Desktop shadowing, which allows an administrator to view or control a user''s session. - DisableRemoteDesktopAntiAlias:
+  Disables anti-aliasing for remote desktop sessions. - DisableSecuritySettings: Disables certain security
+  settings for Remote Desktop connections. - fAllowUnsolicited: Allows unsolicited remote assistance offers.
+  - fAllowUnsolicitedFullControl: Allows unsolicited remote assistance offers with full control. - InitialProgram:
+  Specifies a program to run automatically when a user logs on to a remote computer. - ServiceDll: Used
+  in RDP hijacking techniques to specify a custom DLL to be loaded by the Terminal Services service. -
+  SecurityLayer: Specifies the security layer used for RDP connections.'
+guidance: 'Look for: selection_shadow (TargetObject|contains: \Control\Terminal Server\, \Windows NT\Terminal
+  Services\; TargetObject|endswith: \Shadow; Details: DWORD (0x00000001), DWORD (0x00000002), DWORD (0x00000003),
+  DWORD (0x00000004)); selection_terminal_services_key (TargetObject|contains: \Control\Terminal Server\,
+  \Windows NT\Terminal Services\; TargetObject|endswith: \DisableRemoteDesktopAntiAlias, \DisableSecuritySettings,
+  \fAllowUnsolicited, \fAllowUnsolicitedFullControl; Details: DWORD (0x00000001)); selection_tamper_only
+  (TargetObject|contains: \Control\Terminal Server\InitialProgram, \Control\Terminal Server\WinStations\RDP-Tcp\InitialProgram,
+  \services\TermService\Parameters\ServiceDll, \Terminal Server\WinStations\RDP-Tcp\SecurityLayer, \Windows
+  NT\Terminal Services\InitialProgra...'
+kind: malicious
+mitre_tactic: defense_impairment
+mitre_technique: T1112
+log_source: windows / registry_set
+false_positives:
+- Some of the keys mentioned here could be modified by an administrator while setting group policy (it
+  should be investigated either way)
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/registry/registry_set/registry_set_terminal_server_tampering.yml

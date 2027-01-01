@@ -85,6 +85,8 @@ export function useUpdateCaseTriageSettings(workspaceId: string) {
           queryKey: ["case-triage-funnel", workspaceId],
         })
       },
+      // The settings page reports each failure itself.
+      meta: { suppressErrorToast: true },
     })
   return { updateTriageSettings, isUpdating }
 }
