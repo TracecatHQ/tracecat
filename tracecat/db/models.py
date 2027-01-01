@@ -4560,6 +4560,8 @@ class CaseTriageSettings(WorkspaceModel):
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     """``[{"verdict": ..., "min_confidence_bps": ...}]``; empty disables auto-close."""
+    prompt_template: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """Template of a run's opening message; null uses the default in code."""
 
 
 class CaseTriage(WorkspaceModel):

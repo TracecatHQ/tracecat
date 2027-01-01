@@ -547,13 +547,17 @@
 </ResponseField>
 
 <ResponseField name="get_case_triage_settings" type="tool">
-  Get the workspace's case triage settings: the triage agent preset, whether a case needs a payload, whether a payload change re-runs triage, and the auto-close rules. Requires `workspace:read`.
+  Get the workspace's case triage settings: the triage agent preset, whether a case needs a payload, whether a payload change re-runs triage, the auto-close rules and the prompt template. Requires `workspace:read`.
+
+  `prompt_template` is null while the default in `default_prompt_template` is in use; `prompt_expressions` lists what a template may contain.
 </ResponseField>
 
 <ResponseField name="update_case_triage_settings" type="tool">
   Update the workspace's case triage settings. Requires `workspace:update`.
 
   Auto-close rules close a case when the triage verdict and probability match; `auto_close_rules` replaces the whole list.
+
+  `prompt_template` is the message a triage run opens with: text with `${{ name }}` expressions, only those `get_case_triage_settings` lists in `prompt_expressions`. Pass null to reset it to the default.
 </ResponseField>
 
 <ResponseField name="get_case_triage_eval_metrics" type="tool">

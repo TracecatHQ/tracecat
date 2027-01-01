@@ -31,6 +31,7 @@ from tracecat.db.models import (
     Case,
     CaseHypothesisToolCall,
     CaseTriage,
+    CaseTriageSettings,
     CaseTriageToolCall,
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
@@ -238,7 +239,16 @@ class TriageRunService(BaseWorkspaceService):
             session_id=session_id,
             preset_id=preset_id,
             preset_version_id=preset_version_id,
-            prompt=build_triage_prompt(context, trigger, analyst_hypotheses),
+            prompt=build_triage_prompt(
+                context,
+                trigger,
+                analyst_hypotheses,
+                template=await self.session.scalar(
+                    sa.select(CaseTriageSettings.prompt_template).where(
+                        CaseTriageSettings.workspace_id == self.workspace_id
+                    )
+                ),
+            ),
         )
 
     async def _drop_stale_tool_calls(

@@ -59,6 +59,7 @@ from tracecat.triage.hooks import enqueue_triage, get_settings_row
 from tracecat.triage.metrics import analyst_verdicts
 from tracecat.triage.mitre import get_mitre_catalog, parent_technique_id
 from tracecat.triage.paths import PathError, resolve_path
+from tracecat.triage.prompt_template import prompt_template_problems
 from tracecat.triage.schemas import (
     AutoCloseRule,
     CaseTriageRead,
@@ -111,6 +112,7 @@ def _settings_read(row: CaseTriageSettings | None) -> CaseTriageSettingsRead:
         auto_close_rules=[
             AutoCloseRule.model_validate(rule) for rule in row.auto_close_rules
         ],
+        prompt_template=row.prompt_template,
     )
 
 
@@ -130,18 +132,27 @@ class CaseTriageSettingsService(BaseWorkspaceService):
     ) -> CaseTriageSettingsRead:
         """Save the fields set on ``params``, creating the settings row if needed.
 
-        Passing ``agent_preset_id`` as null turns triage off.
+        Passing ``agent_preset_id`` as null turns triage off, and
+        ``prompt_template`` as null resets the prompt to the default.
 
         Raises:
-            TracecatValidationError: The agent preset is not in this workspace.
+            TracecatValidationError: The agent preset is not in this
+                workspace, or the prompt template is not valid.
         """
         values = params.model_dump(exclude_unset=True, mode="json")
-        # Null means "leave unchanged" for every field but the preset.
+        # Null means "leave unchanged" for every other field.
         values = {
             key: value
             for key, value in values.items()
-            if value is not None or key == "agent_preset_id"
+            if value is not None or key in {"agent_preset_id", "prompt_template"}
         }
+        if (template := params.prompt_template) is not None and (
+            problems := prompt_template_problems(template)
+        ):
+            raise TracecatValidationError(
+                "Invalid triage prompt template: "
+                + "; ".join(problem.message for problem in problems)
+            )
         if (preset_id := params.agent_preset_id) is not None:
             preset = await self.session.scalar(
                 sa.select(AgentPreset.id).where(

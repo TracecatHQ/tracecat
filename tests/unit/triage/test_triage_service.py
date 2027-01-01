@@ -61,6 +61,7 @@ from tracecat.triage.enums import (
 )
 from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.metrics import TriageMetricsService, ratio_bps
+from tracecat.triage.prompt_template import DEFAULT_PROMPT_TEMPLATE, PromptExpression
 from tracecat.triage.schemas import (
     AutoCloseRule,
     CaseTriageSettingsUpdate,
@@ -344,6 +345,38 @@ async def test_settings_update_upserts(
     )
     assert cleared.agent_preset_id is None
     assert cleared.require_payload is True
+
+
+async def test_settings_prompt_template_saves_validates_and_resets(
+    settings: CaseTriageSettingsService,
+) -> None:
+    default = await settings.get_settings()
+    assert default.prompt_template is None
+    assert default.default_prompt_template == DEFAULT_PROMPT_TEMPLATE
+    assert {e.name for e in default.prompt_expressions} == set(PromptExpression)
+    assert default.prompt_expressions[0].expression == "${{ case.id }}"
+
+    template = "Triage ${{ case.id }}.\n${{ case.payload }}"
+    saved = await settings.update_settings(
+        CaseTriageSettingsUpdate(prompt_template=template)
+    )
+    assert saved.prompt_template == template
+    # Another field's update leaves the template alone.
+    kept = await settings.update_settings(
+        CaseTriageSettingsUpdate(require_payload=True)
+    )
+    assert kept.prompt_template == template
+
+    with pytest.raises(TracecatValidationError, match="'SECRETS.x.Y' is not allowed"):
+        await settings.update_settings(
+            CaseTriageSettingsUpdate(prompt_template="${{ SECRETS.x.Y }}")
+        )
+
+    reset = await settings.update_settings(
+        CaseTriageSettingsUpdate(prompt_template=None)
+    )
+    assert reset.prompt_template is None
+    assert reset.require_payload is True
 
 
 async def test_settings_reject_a_preset_from_another_workspace(

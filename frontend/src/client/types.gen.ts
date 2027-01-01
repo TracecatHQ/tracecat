@@ -5190,6 +5190,18 @@ export type CaseTriageSettingsRead = {
    */
   search_past_cases?: boolean
   auto_close_rules?: Array<AutoCloseRule>
+  /**
+   * Template of the message a triage run opens with; null uses `default_prompt_template`.
+   */
+  prompt_template?: string | null
+  /**
+   * The template used while `prompt_template` is null. Read-only.
+   */
+  default_prompt_template?: string
+  /**
+   * Every expression a template may use. Read-only.
+   */
+  prompt_expressions?: Array<PromptExpressionRead>
 }
 
 export type CaseTriageSettingsUpdate = {
@@ -5198,6 +5210,10 @@ export type CaseTriageSettingsUpdate = {
   retriage_on_payload_change?: boolean | null
   search_past_cases?: boolean | null
   auto_close_rules?: Array<AutoCloseRule> | null
+  /**
+   * Template of the message a triage run opens with: text with `${{ name }}` expressions from `prompt_expressions`. Null resets it to the default.
+   */
+  prompt_template?: string | null
 }
 
 export type CaseTriggerConfig = {
@@ -12616,6 +12632,37 @@ export type PriorityChangedEventRead = {
    * A person's direct change that replaced a value an agent or a workflow set.
    */
   is_override?: boolean
+}
+
+/**
+ * What a triage prompt template may put between ``${{`` and ``}}``.
+ */
+export type PromptExpression =
+  | "case.id"
+  | "case.severity"
+  | "case.priority"
+  | "case.status"
+  | "case.title"
+  | "case.description"
+  | "case.payload"
+  | "case.tags"
+  | "case.fields"
+  | "case.linked_rows"
+  | "case.context"
+  | "triage.trigger"
+  | "analyst_hypotheses"
+
+export type PromptExpressionRead = {
+  /**
+   * As written in a template: `${{ case.title }}`.
+   */
+  expression: string
+  name: PromptExpression
+  description: string
+  /**
+   * Whether the value is rendered inside an untrusted-data block.
+   */
+  untrusted: boolean
 }
 
 export type ProviderAuthMethod = "api_key" | "workload_identity"

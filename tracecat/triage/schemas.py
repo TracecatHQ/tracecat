@@ -34,6 +34,13 @@ from tracecat.triage.enums import (
     TriageStatus,
     TriageTrigger,
 )
+from tracecat.triage.prompt_template import (
+    DEFAULT_PROMPT_TEMPLATE,
+    MAX_PROMPT_TEMPLATE_CHARS,
+    PROMPT_EXPRESSION_DESCRIPTIONS,
+    UNTRUSTED_PROMPT_EXPRESSIONS,
+    PromptExpression,
+)
 
 type Bps = Annotated[int, Field(ge=0, le=10_000)]
 type MitreTechnique = Annotated[str, StringConstraints(pattern=MITRE_TECHNIQUE_PATTERN)]
@@ -49,6 +56,29 @@ class AutoCloseRule(Schema):
     min_confidence_bps: Bps
 
 
+class PromptExpressionRead(Schema):
+    expression: str = Field(
+        description="As written in a template: `${{ case.title }}`."
+    )
+    name: PromptExpression
+    description: str
+    untrusted: bool = Field(
+        description="Whether the value is rendered inside an untrusted-data block."
+    )
+
+
+def prompt_expressions() -> list[PromptExpressionRead]:
+    return [
+        PromptExpressionRead(
+            expression=f"${{{{ {name.value} }}}}",
+            name=name,
+            description=description,
+            untrusted=name in UNTRUSTED_PROMPT_EXPRESSIONS,
+        )
+        for name, description in PROMPT_EXPRESSION_DESCRIPTIONS.items()
+    ]
+
+
 class CaseTriageSettingsRead(Schema):
     agent_preset_id: uuid.UUID | None = Field(default=None)
     require_payload: bool = Field(default=False)
@@ -58,6 +88,21 @@ class CaseTriageSettingsRead(Schema):
         description="Whether the agent may search past triaged cases for leads.",
     )
     auto_close_rules: list[AutoCloseRule] = Field(default_factory=list)
+    prompt_template: str | None = Field(
+        default=None,
+        description=(
+            "Template of the message a triage run opens with; null uses "
+            "`default_prompt_template`."
+        ),
+    )
+    default_prompt_template: str = Field(
+        default=DEFAULT_PROMPT_TEMPLATE,
+        description="The template used while `prompt_template` is null. Read-only.",
+    )
+    prompt_expressions: list[PromptExpressionRead] = Field(
+        default_factory=prompt_expressions,
+        description="Every expression a template may use. Read-only.",
+    )
 
 
 class CaseTriageSettingsUpdate(Schema):
@@ -66,6 +111,15 @@ class CaseTriageSettingsUpdate(Schema):
     retriage_on_payload_change: bool | None = Field(default=None)
     search_past_cases: bool | None = Field(default=None)
     auto_close_rules: list[AutoCloseRule] | None = Field(default=None)
+    prompt_template: str | None = Field(
+        default=None,
+        max_length=MAX_PROMPT_TEMPLATE_CHARS,
+        description=(
+            "Template of the message a triage run opens with: text with "
+            "`${{ name }}` expressions from `prompt_expressions`. Null "
+            "resets it to the default."
+        ),
+    )
 
 
 # === Tool calls ===

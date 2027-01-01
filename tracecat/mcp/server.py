@@ -10228,7 +10228,10 @@ async def get_case_triage_settings(
 ) -> CaseTriageSettingsRead:
     """Get the workspace's case triage settings: the triage agent preset,
     whether a case needs a payload, whether a payload change re-runs triage,
-    and the auto-close rules. Requires `workspace:read`."""
+    the auto-close rules and the prompt template. Requires `workspace:read`.
+
+    `prompt_template` is null while the default in `default_prompt_template`
+    is in use; `prompt_expressions` lists what a template may contain."""
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "workspace:read")
@@ -10251,6 +10254,10 @@ async def update_case_triage_settings(
 
     Auto-close rules close a case when the triage verdict and probability
     match; `auto_close_rules` replaces the whole list.
+
+    `prompt_template` is the message a triage run opens with: text with
+    `${{ name }}` expressions, only those `get_case_triage_settings` lists
+    in `prompt_expressions`. Pass null to reset it to the default.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

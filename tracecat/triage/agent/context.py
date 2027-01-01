@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from tracecat.cases.enums import CaseSeverity
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.service import CasesService
 from tracecat.exceptions import TracecatNotFoundError
@@ -36,6 +36,8 @@ class CaseContext:
     case_id: uuid.UUID
     short_id: str
     severity: CaseSeverity
+    priority: CasePriority
+    status: CaseStatus
     title: str
     description: str
     payload: dict[str, Any] | None
@@ -65,6 +67,8 @@ async def load_case_context(cases: CasesService, case_id: uuid.UUID) -> CaseCont
         case_id=case.id,
         short_id=case.short_id,
         severity=case.severity,
+        priority=case.priority,
+        status=case.status,
         title=case.summary,
         description=case.description,
         payload=case.payload,
@@ -82,6 +86,19 @@ async def load_case_context(cases: CasesService, case_id: uuid.UUID) -> CaseCont
             for row in rows.items
         ),
     )
+
+
+def case_context_blocks(context: CaseContext) -> dict[UntrustedTag, Untrusted]:
+    """Each part of the case as its own untrusted block, by tag."""
+    tags = (
+        UntrustedTag.CASE_TITLE,
+        UntrustedTag.CASE_DESCRIPTION,
+        UntrustedTag.CASE_PAYLOAD,
+        UntrustedTag.CASE_TAGS,
+        UntrustedTag.CASE_FIELDS,
+        UntrustedTag.LINKED_ROWS,
+    )
+    return dict(zip(tags, _case_context_blocks(context), strict=True))
 
 
 def _case_context_blocks(context: CaseContext) -> tuple[Untrusted, ...]:
