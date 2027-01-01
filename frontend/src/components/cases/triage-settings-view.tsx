@@ -7,6 +7,7 @@ import type {
   CaseVerdict,
 } from "@/client"
 import { VERDICTS } from "@/components/cases/case-categories"
+import { TriagePromptEditor } from "@/components/cases/triage-prompt-editor"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { AutoSaveInput } from "@/components/settings/auto-save-input"
@@ -93,8 +94,8 @@ function PercentInput({
 }
 
 /**
- * Workspace settings for agentic case triage: the agent, when it runs,
- * and the rules that close a case without an analyst.
+ * Workspace settings for agentic case triage: the agent, when it runs, the
+ * prompt it starts from, and the rules that close a case without an analyst.
  */
 export function TriageSettingsView() {
   const workspaceId = useWorkspaceId()
@@ -162,7 +163,7 @@ export function TriageSettingsView() {
         <SettingsCard>
           <SettingsRow
             label="Triage agent"
-            description="The agent that investigates each new case. Choose none to turn auto triage off."
+            description="The agent that investigates each new case. Any agent works: triage adds the case and telemetry tools it needs. Choose none to turn auto triage off."
           >
             <Select
               value={triageSettings.agent_preset_id ?? NO_AGENT}
@@ -232,6 +233,13 @@ export function TriageSettingsView() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      <TriagePromptEditor
+        settings={triageSettings}
+        onSave={(template) =>
+          updateTriageSettings({ prompt_template: template })
+        }
+      />
 
       <SettingsSection
         title="Auto-close rules"
