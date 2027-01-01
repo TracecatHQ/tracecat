@@ -1,0 +1,22 @@
+slug: tc_t1685_win_defender_real_time_protection_disabled
+title: Windows Defender Real-time Protection Disabled
+body: |
+  ## Description
+
+  Detects disabling of Windows Defender Real-time Protection. As this event doesn't contain a lot of information on who initiated this action you might want to reduce it to a "medium" level if this occurs too many times in your environment
+
+  ## Guidance
+
+  Look for: selection (EventID: 5001). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Administrator actions (should be investigated)
+- Seen being triggered occasionally during Windows 8 Defender Updates
+classification:
+  attack:
+  - T1685
+log_source: windows / windefend
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/windefend/win_defender_real_time_protection_disabled.yml
+icon: logo:tools.microsoft_defender_endpoint

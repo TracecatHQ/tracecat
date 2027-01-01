@@ -1,0 +1,20 @@
+slug: tc_t1569_win_system_service_install_sysinternals_psexec
+title: PsExec Service Installation
+body: |
+  ## Description
+
+  Detects PsExec service installation and execution events
+
+  ## Guidance
+
+  Look for: selection_eid (Provider_Name: Service Control Manager; EventID: 7045); selection_service (ServiceName: PSEXESVC OR ImagePath|endswith: \PSEXESVC.exe). Condition: all of selection_*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1569.002
+log_source: windows / system
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/system/service_control_manager/win_system_service_install_sysinternals_psexec.yml
+icon: lucide:monitor

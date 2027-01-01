@@ -9,9 +9,9 @@
 # stored.
 #
 # Released identities (skill and agent slugs, workflow aliases, response-action refs,
-# hypothesis-card slugs, table names)
+# knowledge-entry slugs, table names)
 # are append-only: never remove, rename or reuse one.
-version: 0.0.4
+version: 0.0.5
 categories:
 - id: edr
   name: EDR
@@ -1900,7 +1900,7 @@ response_actions:
 - ref: tc_virustotal_lookup_file_hash_report
 - ref: tc_virustotal_lookup_ip_report
 - ref: tc_virustotal_lookup_url_report
-hypothesis_cards:
+knowledge:
 - slug: tc_t1595_net_dns_external_service_interaction_domains
 - slug: tc_t1590_proxy_pua_advanced_ip_scanner_update_check
 - slug: tc_t1588_win_av_relevant_match

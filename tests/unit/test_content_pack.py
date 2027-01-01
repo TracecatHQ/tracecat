@@ -141,7 +141,7 @@ def test_response_action_manifest_validation(
                 "response_actions": [
                     ContentPackResponseAction(ref=ref) for ref in refs
                 ],
-                "hypothesis_cards": [],
+                "knowledge": [],
             }
         )
 

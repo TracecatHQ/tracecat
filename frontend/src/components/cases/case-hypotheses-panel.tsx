@@ -12,7 +12,6 @@ import {
   UserIcon,
   WrenchIcon,
 } from "lucide-react"
-import Link from "next/link"
 import { type ReactNode, useState } from "react"
 import type {
   HypothesisRead,
@@ -328,14 +327,11 @@ function HypothesisDetail({
                 : ""}
             </Badge>
           ) : null}
-          {hypothesis.card_id ? (
-            <Link
-              href={`/workspaces/${workspaceId}/cases/hypotheses?card=${encodeURIComponent(hypothesis.card_id)}`}
-              className="inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[11px] font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              <LibraryIcon className="size-3 shrink-0" />
-              {hypothesis.card_title ?? "Hypothesis card"}
-            </Link>
+          {hypothesis.knowledge_entry_id ? (
+            <Badge variant="outline" className={BADGE_CLASS}>
+              <LibraryIcon className="mr-1 size-3" />
+              {hypothesis.knowledge_entry_title ?? "Knowledge entry"}
+            </Badge>
           ) : null}
           {hypothesis.source === "analyst" ? (
             <Badge variant="outline" className={BADGE_CLASS}>

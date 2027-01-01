@@ -512,12 +512,12 @@ def test_usage_report_averages_what_each_case_has() -> None:
     assert "cost (USD): 0.1000 (n=1)" in report
 
 
-def test_disable_hypothesis_card_search_patches_triage_settings() -> None:
+def test_disable_knowledge_entry_search_patches_triage_settings() -> None:
     seen: list[tuple[str, str, dict[str, object]]] = []
 
     def _handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, json.loads(request.content)))
-        return httpx.Response(200, json={"search_hypothesis_cards": False})
+        return httpx.Response(200, json={"search_knowledge_enabled": False})
 
     with TracecatClient(
         ApiSettings(
@@ -532,8 +532,8 @@ def test_disable_hypothesis_card_search_patches_triage_settings() -> None:
             transport=httpx.MockTransport(_handler),
         ),
     ) as client:
-        client.disable_hypothesis_card_search()
+        client.disable_knowledge_entry_search()
 
     assert seen == [
-        ("PATCH", "/case-triage/settings", {"search_hypothesis_cards": False})
+        ("PATCH", "/case-triage/settings", {"search_knowledge_enabled": False})
     ]

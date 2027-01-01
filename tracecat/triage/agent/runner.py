@@ -31,7 +31,6 @@ from tracecat.db.models import (
     CaseTriage,
     CaseTriageSettings,
     CaseTriageToolCall,
-    HypothesisCard,
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.service import BaseWorkspaceService
@@ -60,7 +59,11 @@ from tracecat.triage.enums import (
 )
 from tracecat.triage.hooks import get_settings_row
 from tracecat.triage.service import CaseTriageService
-from tracecat.triage.tool_calls import is_builtin_tool, is_citable
+from tracecat.triage.tool_calls import (
+    is_builtin_tool,
+    is_citable,
+    shown_knowledge_entry_ids_of,
+)
 
 TRIAGE_SESSION_CONTEXT = {"session_origin": "case_triage"}
 MAX_STORED_ERROR_LENGTH = 2_000
@@ -323,15 +326,7 @@ class TriageRunService(BaseWorkspaceService):
         analyst_hypotheses = await service.list_analyst_hypotheses(
             triage.case_id, before=triage.started_at
         )
-        known_card_ids = set(
-            (
-                await self.session.scalars(
-                    sa.select(HypothesisCard.id).where(
-                        HypothesisCard.workspace_id == self.workspace_id
-                    )
-                )
-            ).all()
-        )
+        shown_knowledge_entry_ids = shown_knowledge_entry_ids_of(calls)
         return validate_answer(
             output,
             tool_calls={
@@ -351,7 +346,7 @@ class TriageRunService(BaseWorkspaceService):
                 number: hypothesis.id
                 for number, hypothesis in enumerate(analyst_hypotheses, start=1)
             },
-            known_card_ids=known_card_ids,
+            shown_knowledge_entry_ids=shown_knowledge_entry_ids,
             payload=await self.session.scalar(
                 sa.select(Case.payload).where(
                     Case.workspace_id == self.workspace_id,

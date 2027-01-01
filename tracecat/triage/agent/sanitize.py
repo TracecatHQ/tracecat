@@ -66,7 +66,7 @@ class UntrustedTag(StrEnum):
     TELEMETRY_SCHEMA = "telemetry_schema"
     TOOL_CALLS = "tool_calls"
     PAST_CASES = "past_cases"
-    HYPOTHESIS_CARDS = "hypothesis_cards"
+    KNOWLEDGE = "knowledge"
     TOOL_RESULT = "tool_result"
 
 

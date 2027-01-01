@@ -1,0 +1,21 @@
+slug: tc_t1552_proc_creation_win_susp_sysvol_access
+title: Suspicious SYSVOL Domain Group Policy Access
+body: |
+  ## Description
+
+  Detects Access to Domain Group Policies stored in SYSVOL
+
+  ## Guidance
+
+  Look for: selection (CommandLine|contains|all: \SYSVOL\, \policies\). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Administrative activity
+classification:
+  attack:
+  - T1552.006
+log_source: windows / process_creation
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_susp_sysvol_access.yml
+icon: lucide:monitor

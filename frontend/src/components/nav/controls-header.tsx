@@ -33,7 +33,6 @@ import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
 import { AddCaseTag } from "@/components/cases/add-case-tag"
 import { AddCustomField } from "@/components/cases/add-custom-field"
-import { AddHypothesisCard } from "@/components/cases/add-hypothesis-card"
 import {
   PRIORITIES,
   SEVERITIES,
@@ -1929,7 +1928,6 @@ function AgentPresetBreadcrumb({
 /** Triage pages under Cases. They autosave, so they carry no sync actions. */
 const CASE_TRIAGE_PAGE_TITLES: Record<string, string | undefined> = {
   "/cases/triage": "Triage",
-  "/cases/hypotheses": "Hypothesis cards",
 }
 
 const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
@@ -2080,8 +2078,6 @@ function getPageConfig(
         title: triageSettingsPage,
         parent: { label: "Cases", href: `${basePath}/cases` },
         documentTitle: formatDocumentTitle("Cases", triageSettingsPage),
-        actions:
-          pagePath === "/cases/hypotheses" ? <AddHypothesisCard /> : undefined,
       }
     }
 

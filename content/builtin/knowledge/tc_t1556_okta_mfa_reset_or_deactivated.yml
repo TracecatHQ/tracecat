@@ -1,0 +1,21 @@
+slug: tc_t1556_okta_mfa_reset_or_deactivated
+title: Okta MFA Reset or Deactivated
+body: |
+  ## Description
+
+  Detects when an attempt at deactivating or resetting MFA.
+
+  ## Guidance
+
+  Look for: selection (eventType: user.mfa.factor.deactivate, user.mfa.factor.reset_all). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- If a MFA reset or deactivated was performed by a system administrator.
+classification:
+  attack:
+  - T1556.006
+log_source: okta / okta
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/identity/okta/okta_mfa_reset_or_deactivated.yml
+icon: logo:tools.okta

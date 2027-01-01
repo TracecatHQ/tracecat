@@ -1,0 +1,20 @@
+slug: tc_t1071_net_dns_mal_cobaltstrike
+title: Cobalt Strike DNS Beaconing
+body: |
+  ## Description
+
+  Detects suspicious DNS queries known from Cobalt Strike beacons
+
+  ## Guidance
+
+  Look for: selection1 (query|startswith: aaa.stage., post.1); selection2 (query|contains: .stage.123456.). Condition: 1 of selection*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1071.004
+log_source: dns
+level: critical
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/network/dns/net_dns_mal_cobaltstrike.yml
+icon: lucide:globe

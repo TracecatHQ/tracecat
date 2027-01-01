@@ -66,7 +66,7 @@ from tracecat.triage.agent.tools import (
     DUCKDB_ACTION,
     EXECUTE_SQL_TOOL,
     GET_CASE_CONTEXT_TOOL,
-    SEARCH_HYPOTHESIS_CARDS_TOOL,
+    SEARCH_KNOWLEDGE_TOOL,
     SEARCH_PAST_CASES_TOOL,
     SUBAGENT_TRIAGE_TOOLS,
     TRIAGE_TOOL_NAMES,
@@ -1950,7 +1950,9 @@ async def test_a_subagent_gets_no_search_tool_the_workspace_switched_off(
     session: AsyncSession, svc_role: Role
 ) -> None:
     await CaseTriageSettingsService(session, svc_role).update_settings(
-        CaseTriageSettingsUpdate(search_past_cases=False, search_hypothesis_cards=False)
+        CaseTriageSettingsUpdate(
+            search_past_cases=False, search_knowledge_enabled=False
+        )
     )
     case = await _case(session, svc_role)
     claims = await _running_triage(session, svc_role, case)
@@ -1963,7 +1965,7 @@ async def test_a_subagent_gets_no_search_tool_the_workspace_switched_off(
     # search never reaches it.
     child = _subagent_claims(claims, granted)
     assert SEARCH_PAST_CASES_TOOL not in child.allowed_internal_tools
-    assert SEARCH_HYPOTHESIS_CARDS_TOOL not in child.allowed_internal_tools
+    assert SEARCH_KNOWLEDGE_TOOL not in child.allowed_internal_tools
     assert GET_CASE_CONTEXT_TOOL in child.allowed_internal_tools
     with pytest.raises(ToolError, match="not authorized"):
         await trusted_server.call_token_scoped_tool(

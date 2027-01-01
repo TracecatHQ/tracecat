@@ -1,0 +1,21 @@
+slug: tc_t1078_azure_identity_protection_impossible_travel
+title: Impossible Travel
+body: |
+  ## Description
+
+  Identifies user activities originating from geographically distant locations within a time period shorter than the time it takes to travel from the first location to the second.
+
+  ## Guidance
+
+  Look for: selection (riskEventType: impossibleTravel). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Connecting to a VPN, performing activity and then dropping and performing additional activity.
+classification:
+  attack:
+  - T1078
+log_source: azure / riskdetection
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/cloud/azure/identity_protection/azure_identity_protection_impossible_travel.yml
+icon: logo:tools.microsoft_entra

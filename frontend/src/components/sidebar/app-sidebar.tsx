@@ -666,7 +666,6 @@ export function AppSidebar({
     "/cases/closure-requirements",
     "/cases/durations",
     "/cases/triage",
-    "/cases/hypotheses",
   ]
   const chatLocked = entitlementsKnown && !workspaceChatEnabled
 
@@ -750,14 +749,6 @@ export function AppSidebar({
           url: `${basePath}/cases/triage`,
           icon: MousePointerClickIcon,
           isActive: under("/cases/triage"),
-          visible: canViewCases === true,
-          heading: "Settings",
-        },
-        {
-          title: "Hypothesis cards",
-          url: `${basePath}/cases/hypotheses`,
-          icon: LibraryIcon,
-          isActive: under("/cases/hypotheses"),
           visible: canViewCases === true,
           heading: "Settings",
         },

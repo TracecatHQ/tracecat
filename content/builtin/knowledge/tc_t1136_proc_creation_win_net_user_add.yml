@@ -1,0 +1,22 @@
+slug: tc_t1136_proc_creation_win_net_user_add
+title: New User Created Via Net.EXE
+body: |
+  ## Description
+
+  Identifies the creation of local users via the net.exe command.
+
+  ## Guidance
+
+  Look for: selection_img (Image|endswith: \net.exe, \net1.exe OR OriginalFileName: net.exe, net1.exe); selection_cli (CommandLine|contains|all: user, add). Condition: all of selection_*
+kind: pattern
+signal: concerning
+alternatives:
+- Legitimate user creation.
+- Better use event IDs for user creation rather than command line rules.
+classification:
+  attack:
+  - T1136.001
+log_source: windows / process_creation
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_net_user_add.yml
+icon: lucide:monitor

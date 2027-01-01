@@ -1,0 +1,20 @@
+slug: tc_t1543_win_system_service_install_susp
+title: Suspicious Service Installation
+body: |
+  ## Description
+
+  Detects suspicious service installation commands
+
+  ## Guidance
+
+  Look for: selection (Provider_Name: Service Control Manager; EventID: 7045; ImagePath|contains:  -nop ,  -sta ,  -w hidden , :\Temp\, .downloadfile( (+4 more)). Condition: selection
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1543.003
+log_source: windows / system
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/system/service_control_manager/win_system_service_install_susp.yml
+icon: lucide:monitor

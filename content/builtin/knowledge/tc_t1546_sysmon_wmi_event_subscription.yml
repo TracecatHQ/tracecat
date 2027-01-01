@@ -1,0 +1,21 @@
+slug: tc_t1546_sysmon_wmi_event_subscription
+title: WMI Event Subscription
+body: |
+  ## Description
+
+  Detects creation of WMI event subscription persistence method
+
+  ## Guidance
+
+  Look for: selection (EventID: 19, 20, 21). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Exclude legitimate (vetted) use of WMI event subscription in your network
+classification:
+  attack:
+  - T1546.003
+log_source: windows / wmi_event
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/wmi_event/sysmon_wmi_event_subscription.yml
+icon: lucide:monitor

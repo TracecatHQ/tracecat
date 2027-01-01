@@ -757,16 +757,6 @@ import type {
   GraphGetGraphResponse,
   GraphPreviewAutoLayoutData,
   GraphPreviewAutoLayoutResponse,
-  HypothesisCardsCreateHypothesisCardData,
-  HypothesisCardsCreateHypothesisCardResponse,
-  HypothesisCardsDeleteHypothesisCardData,
-  HypothesisCardsDeleteHypothesisCardResponse,
-  HypothesisCardsGetHypothesisCardData,
-  HypothesisCardsGetHypothesisCardResponse,
-  HypothesisCardsListHypothesisCardsData,
-  HypothesisCardsListHypothesisCardsResponse,
-  HypothesisCardsUpdateHypothesisCardData,
-  HypothesisCardsUpdateHypothesisCardResponse,
   InfoGetAppVersionResponse,
   IntegrationsConnectProviderData,
   IntegrationsConnectProviderResponse,
@@ -797,6 +787,16 @@ import type {
   InvitationsResendInvitationResponse,
   InvitationsRevokeInvitationData,
   InvitationsRevokeInvitationResponse,
+  KnowledgeCreateKnowledgeEntryData,
+  KnowledgeCreateKnowledgeEntryResponse,
+  KnowledgeDeleteKnowledgeEntryData,
+  KnowledgeDeleteKnowledgeEntryResponse,
+  KnowledgeGetKnowledgeEntryData,
+  KnowledgeGetKnowledgeEntryResponse,
+  KnowledgeListKnowledgeEntriesData,
+  KnowledgeListKnowledgeEntriesResponse,
+  KnowledgeUpdateKnowledgeEntryData,
+  KnowledgeUpdateKnowledgeEntryResponse,
   ListCatalogData,
   ListCatalogResponse,
   ListCustomProvidersData,
@@ -12044,151 +12044,6 @@ export const graphPreviewAutoLayout = (
 }
 
 /**
- * List Hypothesis Cards
- * List the workspace's hypothesis cards.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.search Words to find in the title, description or guidance.
- * @param data.mitreTactic
- * @param data.mitreTechnique Parent technique ID.
- * @param data.kind
- * @param data.level
- * @param data.source
- * @returns HypothesisCardPage Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsListHypothesisCards = (
-  data: HypothesisCardsListHypothesisCardsData
-): CancelablePromise<HypothesisCardsListHypothesisCardsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/hypothesis-cards",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      search: data.search,
-      mitre_tactic: data.mitreTactic,
-      mitre_technique: data.mitreTechnique,
-      kind: data.kind,
-      level: data.level,
-      source: data.source,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Hypothesis Card
- * Create a custom hypothesis card.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns HypothesisCardRead Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsCreateHypothesisCard = (
-  data: HypothesisCardsCreateHypothesisCardData
-): CancelablePromise<HypothesisCardsCreateHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/hypothesis-cards",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Hypothesis Card
- * Get a hypothesis card.
- * @param data The data for the request.
- * @param data.cardId
- * @param data.workspaceId
- * @returns HypothesisCardRead Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsGetHypothesisCard = (
-  data: HypothesisCardsGetHypothesisCardData
-): CancelablePromise<HypothesisCardsGetHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
-    path: {
-      card_id: data.cardId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Hypothesis Card
- * Update a custom hypothesis card. Built-in cards are read-only and fail with 409.
- * @param data The data for the request.
- * @param data.cardId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns HypothesisCardRead Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsUpdateHypothesisCard = (
-  data: HypothesisCardsUpdateHypothesisCardData
-): CancelablePromise<HypothesisCardsUpdateHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
-    path: {
-      card_id: data.cardId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Hypothesis Card
- * Delete a custom hypothesis card. Built-in cards are read-only and fail with 409.
- * @param data The data for the request.
- * @param data.cardId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const hypothesisCardsDeleteHypothesisCard = (
-  data: HypothesisCardsDeleteHypothesisCardData
-): CancelablePromise<HypothesisCardsDeleteHypothesisCardResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/hypothesis-cards/{card_id}",
-    path: {
-      card_id: data.cardId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * Get App Version
  * Platform version and build details, for signed-in users and API keys.
  * @returns AppVersionRead Successful Response
@@ -12577,6 +12432,161 @@ export const invitationsGetInvitationToken = (
     url: "/invitations/{invitation_id}/token",
     path: {
       invitation_id: data.invitationId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Knowledge Entries
+ * List the workspace's knowledge entries.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.search Words to find in the title, body or alternatives, or an entity value to match exactly.
+ * @param data.technique ATT&CK technique ID in `classification.attack`. A parent ID such as `T1059` also matches its sub-techniques.
+ * @param data.tactic ATT&CK tactic, derived from `classification.attack`.
+ * @param data.kind
+ * @param data.signal
+ * @param data.level
+ * @param data.source
+ * @param data.status
+ * @returns KnowledgeEntryPage Successful Response
+ * @throws ApiError
+ */
+export const knowledgeListKnowledgeEntries = (
+  data: KnowledgeListKnowledgeEntriesData
+): CancelablePromise<KnowledgeListKnowledgeEntriesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/knowledge",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+      technique: data.technique,
+      tactic: data.tactic,
+      kind: data.kind,
+      signal: data.signal,
+      level: data.level,
+      source: data.source,
+      status: data.status,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Knowledge Entry
+ * Create a custom knowledge entry.
+ *
+ * `warnings` in the response lists prompt-injection patterns found in the
+ * text; the entry is saved either way.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns KnowledgeEntryRead Successful Response
+ * @throws ApiError
+ */
+export const knowledgeCreateKnowledgeEntry = (
+  data: KnowledgeCreateKnowledgeEntryData
+): CancelablePromise<KnowledgeCreateKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/knowledge",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Knowledge Entry
+ * Get a knowledge entry.
+ * @param data The data for the request.
+ * @param data.entryId
+ * @param data.workspaceId
+ * @returns KnowledgeEntryRead Successful Response
+ * @throws ApiError
+ */
+export const knowledgeGetKnowledgeEntry = (
+  data: KnowledgeGetKnowledgeEntryData
+): CancelablePromise<KnowledgeGetKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/knowledge/{entry_id}",
+    path: {
+      entry_id: data.entryId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Knowledge Entry
+ * Update a custom knowledge entry. Built-in entries are read-only (409).
+ *
+ * `warnings` in the response lists prompt-injection patterns found in the
+ * text; the entry is saved either way.
+ * @param data The data for the request.
+ * @param data.entryId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns KnowledgeEntryRead Successful Response
+ * @throws ApiError
+ */
+export const knowledgeUpdateKnowledgeEntry = (
+  data: KnowledgeUpdateKnowledgeEntryData
+): CancelablePromise<KnowledgeUpdateKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/knowledge/{entry_id}",
+    path: {
+      entry_id: data.entryId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Knowledge Entry
+ * Delete a custom knowledge entry. Built-in entries are read-only (409).
+ * @param data The data for the request.
+ * @param data.entryId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const knowledgeDeleteKnowledgeEntry = (
+  data: KnowledgeDeleteKnowledgeEntryData
+): CancelablePromise<KnowledgeDeleteKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/knowledge/{entry_id}",
+    path: {
+      entry_id: data.entryId,
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",

@@ -8,6 +8,7 @@ stored and shown the same way as a built-in one.
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,12 +17,15 @@ import orjson
 
 from tracecat.triage.constants import (
     CITABLE_BUILTIN_TOOLS,
-    HOUSEKEEPING_TOOLS,
+    CITABLE_INTERNAL_TOOLS,
+    INTERNAL_TOOL_PREFIX,
+    KNOWLEDGE_SHOWN_KEY,
     MAX_DISPLAY_VALUE_CHARS,
     MAX_TOOL_ARGUMENTS_BYTES,
     MAX_TOOL_RESULT_BYTES,
     MAX_TOOL_RESULT_ROWS,
     MAX_TOOL_VALUE_CHARS,
+    SEARCH_KNOWLEDGE_TOOL_NAME,
     TOOL_CALL_ID_PREFIX,
     WRITE_VERBS,
 )
@@ -564,8 +568,34 @@ def is_citable(tool_name: str) -> bool:
     The rule reads the name because the registry does not say whether an
     action reads or writes.
     """
-    if tool_name in HOUSEKEEPING_TOOLS:
-        return False
+    if tool_name.startswith(INTERNAL_TOOL_PREFIX):
+        return tool_name in CITABLE_INTERNAL_TOOLS
     if is_builtin_tool(tool_name):
         return tool_name in CITABLE_BUILTIN_TOOLS
     return not _operation(tool_name).startswith(WRITE_VERBS)
+
+
+def shown_knowledge_entry_ids_of(calls: Sequence[Any]) -> set[uuid.UUID]:
+    """Knowledge entries a run's searches showed the agent.
+
+    Read from what each successful knowledge search stored, so an entry that
+    was filtered out or cut off is not in the set.
+    """
+    shown: set[uuid.UUID] = set()
+    for call in calls:
+        if (
+            call.tool_name != SEARCH_KNOWLEDGE_TOOL_NAME
+            or call.status != ToolCallStatus.COMPLETED.value
+            or not isinstance(call.result, Mapping)
+        ):
+            continue
+        for item in call.result.get(KNOWLEDGE_SHOWN_KEY) or ():
+            match item:
+                case {"id": str(entry_id)}:
+                    try:
+                        shown.add(uuid.UUID(entry_id))
+                    except ValueError:
+                        continue
+                case _:
+                    continue
+    return shown

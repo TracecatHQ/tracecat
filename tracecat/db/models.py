@@ -4565,10 +4565,10 @@ class CaseTriageSettings(WorkspaceModel):
         Boolean, nullable=False, default=True, server_default=text("true")
     )
     """Whether the agent may search the workspace's past triaged cases."""
-    search_hypothesis_cards: Mapped[bool] = mapped_column(
+    search_knowledge_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
-    """Whether the agent may search the workspace's hypothesis cards."""
+    """Whether the agent may search the workspace's knowledge entries."""
     auto_close_rules: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
@@ -4795,14 +4795,39 @@ class CaseTriageToolCall(WorkspaceModel):
     finished and named it."""
 
 
-class HypothesisCard(WorkspaceModel):
-    """A reusable hypothesis card providing investigation guidance for triage."""
+class KnowledgeEntry(WorkspaceModel):
+    """Something the workspace knows that helps judge an alert or request.
 
-    __tablename__ = "hypothesis_card"
+    A fact about the environment or a recurring pattern, read by agents as a
+    lead to verify. Built-in entries come from the content pack and are
+    read-only.
+    """
+
+    __tablename__ = "knowledge_entry"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "slug", name="uq_hypothesis_card_slug"),
-        Index("ix_hypothesis_card_technique", "workspace_id", "mitre_technique"),
-        Index("ix_hypothesis_card_search_tsv", "search_tsv", postgresql_using="gin"),
+        UniqueConstraint("workspace_id", "slug", name="uq_knowledge_entry_slug"),
+        Index("ix_knowledge_entry_search_tsv", "search_tsv", postgresql_using="gin"),
+        # Entity values alone, so a search is one indexed overlap test.
+        Index(
+            "ix_knowledge_entry_entity_values",
+            text("(jsonb_path_query_array(entities, '$[*].value'::jsonpath))"),
+            postgresql_using="gin",
+        ),
+        Index(
+            "ix_knowledge_entry_classification",
+            "classification",
+            postgresql_using="gin",
+            postgresql_ops={"classification": "jsonb_path_ops"},
+        ),
+        # Parent ATT&CK techniques, so a parent ID finds its sub-techniques.
+        Index(
+            "ix_knowledge_entry_attack_parents",
+            text(
+                "(regexp_replace(coalesce(classification -> 'attack', '[]'::jsonb)"
+                "::text, '\\.\\d{3}', '', 'g')::jsonb)"
+            ),
+            postgresql_using="gin",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4810,33 +4835,46 @@ class HypothesisCard(WorkspaceModel):
     )
     slug: Mapped[str] = mapped_column(String(128), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
-    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    guidance: Mapped[str] = mapped_column(
+    body: Mapped[str] = mapped_column(
         Text, nullable=False, default="", server_default=text("''")
     )
-    """Detection summary or investigation guidance for the triage agent."""
+    """Markdown."""
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    mitre_tactic: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    signal: Mapped[str] = mapped_column(String(32), nullable=False)
+    entities: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """``{type, value}`` objects in canonical form; see ``knowledge.entities``."""
+    alternatives: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Other explanations to rule out."""
+    classification: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    """Framework IDs by framework: ``attack``, ``d3fend``, ``cve``."""
     log_source: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    false_positives: Mapped[list[str]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    level: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    valid_until: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
     )
-    """Known benign alternatives to consider."""
-    entities: Mapped[list[str]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
-    )
-    """Entity values (IP/CIDR, hostname, domain, process) that identify this pattern."""
-    level: Mapped[str] = mapped_column(String(32), nullable=False)
     source: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default=text("'active'")
+    )
     reference: Mapped[str | None] = mapped_column(Text, nullable=True)
-    """Attribution for cards derived from external rules (for example SigmaHQ)."""
+    """Attribution for entries derived from external rules (for example SigmaHQ)."""
+    icon: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    icon_color: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
     search_tsv = Column(
         TSVECTOR,
         Computed(
             "to_tsvector('pg_catalog.simple', "
-            "coalesce(title, '') || ' ' || coalesce(description, '') || ' ' "
-            "|| coalesce(guidance, ''))",
+            "coalesce(title, '') || ' ' || coalesce(body, '')) || "
+            "jsonb_to_tsvector('pg_catalog.simple', alternatives, '[\"string\"]')",
             persisted=True,
         ),
     )
@@ -4848,7 +4886,9 @@ class CaseHypothesis(WorkspaceModel):
     __tablename__ = "case_hypothesis"
     __table_args__ = (
         Index("ix_case_hypothesis_case", "workspace_id", "case_id", "created_at"),
-        Index("ix_case_hypothesis_card", "workspace_id", "card_id"),
+        Index(
+            "ix_case_hypothesis_knowledge_entry", "workspace_id", "knowledge_entry_id"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4875,10 +4915,10 @@ class CaseHypothesis(WorkspaceModel):
     source: Mapped[str] = mapped_column(String(32), nullable=False)
     mitre_tactic: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    card_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("hypothesis_card.id", ondelete="SET NULL"), nullable=True
+    knowledge_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("knowledge_entry.id", ondelete="SET NULL"), nullable=True
     )
-    """Optional hypothesis card this hypothesis follows."""
+    """Optional knowledge entry this hypothesis follows."""
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )

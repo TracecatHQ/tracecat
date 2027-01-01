@@ -38,21 +38,6 @@ class HypothesisSource(StrEnum):
     ANALYST = "analyst"
 
 
-# Where a known-hypothesis card comes from.
-class HypothesisCardSource(StrEnum):
-    BUILTIN = "builtin"
-    CUSTOM = "custom"
-
-
-# Severity level of a hypothesis card, matching Sigma rule levels.
-class HypothesisCardLevel(StrEnum):
-    INFORMATIONAL = "informational"
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    CRITICAL = "critical"
-
-
 # How a cited tool call bears on its hypothesis.
 class ToolCallStance(StrEnum):
     SUPPORTS = "supports"
