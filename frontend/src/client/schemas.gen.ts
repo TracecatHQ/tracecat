@@ -8949,7 +8949,7 @@ export const $AutoCloseRule = {
       $ref: "#/components/schemas/CaseVerdict",
     },
     min_confidence_bps: {
-      $ref: "#/components/schemas/Bps",
+      $ref: "#/components/schemas/RuleConfidenceBps",
     },
   },
   type: "object",
@@ -45387,6 +45387,12 @@ export const $RowChangeOperation = {
   enum: ["insert", "update", "delete"],
   title: "RowChangeOperation",
   description: "What a table row history line records.",
+} as const
+
+export const $RuleConfidenceBps = {
+  type: "integer",
+  maximum: 10000,
+  minimum: 0,
 } as const
 
 export const $RunActionInput = {

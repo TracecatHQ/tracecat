@@ -2551,7 +2551,7 @@ export type AuthDiscoveryMethod = "basic" | "oidc" | "saml"
  */
 export type AutoCloseRule = {
   verdict: CaseVerdict
-  min_confidence_bps: Bps
+  min_confidence_bps: RuleConfidenceBps
 }
 
 /**
@@ -14314,6 +14314,8 @@ export type RolloutRegistryPlan = {
  * What a table row history line records.
  */
 export type RowChangeOperation = "insert" | "update" | "delete"
+
+export type RuleConfidenceBps = number
 
 /**
  * This object contains all the information needed to execute an action.

@@ -11,7 +11,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
-from pydantic import Field, StringConstraints
+from pydantic import AfterValidator, Field, StringConstraints
+from pydantic_core import PydanticCustomError
 
 from tracecat.cases.enums import CaseSeverity, CaseStatus, CaseVerdict
 from tracecat.core.schemas import Schema
@@ -76,15 +77,50 @@ type FalsePositiveItem = Annotated[
 # === Settings ===
 
 
-type CutoffBps = Annotated[int, Field(ge=MIN_CONFIDENCE_CUTOFF_BPS, le=BPS_SCALE)]
+def percent(bps: int) -> str:
+    """Basis points as the percentage a user sees: 9900 is ``99%``."""
+    return f"{bps / 100:g}%"
+
+
+def _confidence_in(low: int) -> AfterValidator:
+    """Refuse a confidence outside ``low``..100%, worded as users see it."""
+
+    def check(value: int) -> int:
+        if low <= value <= BPS_SCALE:
+            return value
+        raise PydanticCustomError(
+            "confidence_out_of_range",
+            "Confidence must be between {low} and {high}, got {value}",
+            {
+                "low": percent(low),
+                "high": percent(BPS_SCALE),
+                "value": percent(value),
+            },
+        )
+
+    return AfterValidator(check)
+
+
+type CutoffBps = Annotated[
+    int,
+    _confidence_in(MIN_CONFIDENCE_CUTOFF_BPS),
+    Field(
+        json_schema_extra={"minimum": MIN_CONFIDENCE_CUTOFF_BPS, "maximum": BPS_SCALE}
+    ),
+]
 """A confidence cut-off: 5000 (a coin flip) to 10000."""
+type RuleConfidenceBps = Annotated[
+    int,
+    _confidence_in(0),
+    Field(json_schema_extra={"minimum": 0, "maximum": BPS_SCALE}),
+]
 
 
 class AutoCloseRule(Schema):
     """Close the case when the triage verdict matches at this confidence or higher."""
 
     verdict: CaseVerdict
-    min_confidence_bps: Bps
+    min_confidence_bps: RuleConfidenceBps
 
 
 class PromptExpressionRead(Schema):
