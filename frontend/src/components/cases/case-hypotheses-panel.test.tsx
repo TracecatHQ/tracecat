@@ -238,8 +238,10 @@ describe("CaseHypothesesPanel", () => {
   it("shows the error of a failed call", () => {
     const failed = call({
       status: "failed",
-      error: "Rate limit exceeded",
-      result_preview: "Rate limit exceeded",
+      error:
+        "action.execution.failed: There was an error in the executor.\n\n\nBinder Error: no such column",
+      result_preview:
+        "action.execution.failed: There was an error in the executor.",
     })
     setTriage({
       ...TRIAGE,
@@ -251,7 +253,7 @@ describe("CaseHypothesesPanel", () => {
               tool_call: failed,
               stance: "supports",
               input: null,
-              result_summary: "Rate limit exceeded",
+              result_summary: failed.result_preview ?? "",
               highlights: [],
             },
           ],
@@ -262,7 +264,9 @@ describe("CaseHypothesesPanel", () => {
     renderPanel()
 
     const detail = within(region("C2 beacon"))
-    expect(detail.getByText("Failed: Rate limit exceeded")).toBeInTheDocument()
+    expect(
+      detail.getByText(/^Failed: .*Binder Error: no such column$/)
+    ).toBeInTheDocument()
     expect(detail.queryByText("Agent's reading")).not.toBeInTheDocument()
   })
 
@@ -529,7 +533,7 @@ describe("CaseHypothesesPanel", () => {
     expect(severity).toHaveTextContent("Severity")
     expect(severity).toHaveTextContent("Set by triage: High")
     expect(priority).toHaveTextContent(
-      "Kept as is, because a person edited it. Triage suggested Low"
+      "Kept as is, because it was already set. Triage suggested Low"
     )
   })
 

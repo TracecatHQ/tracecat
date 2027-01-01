@@ -311,7 +311,7 @@ function CaseWrites({ writes }: { writes: CaseWriteRead[] }) {
               <div className="min-w-0">
                 <span>
                   {write.skipped_person_edit
-                    ? "Kept as is, because a person edited it"
+                    ? "Kept as is, because it was already set"
                     : "Set by triage"}
                 </span>
                 {write.field === "description" ? null : (
