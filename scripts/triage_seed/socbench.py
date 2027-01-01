@@ -39,6 +39,7 @@ from .scenarios import (
     NetflowSummary,
     NetflowUnitTruth,
     SeedScenario,
+    Split,
     dump_ground_truth,
     dump_scenarios,
     map_verdict,
@@ -310,13 +311,17 @@ def derive_units(con: duckdb.DuckDBPyConnection) -> list[EvalUnit]:
     ]
 
 
-def stratified_sample(units: list[EvalUnit], limit: int, seed: int) -> list[EvalUnit]:
-    """Pick ``limit`` units balanced across benign and each attack type.
+def stratified_sample(
+    units: list[EvalUnit], limit: int, seed: int, attack_limit: int | None = None
+) -> list[EvalUnit]:
+    """Pick ``limit`` units across benign and each attack type.
 
-    Strata take turns, so every prefix is balanced and a short stratum hands
-    its share to the others. Inside a stratum, unit types and source captures
-    take turns too, so one large capture cannot fill it. The result depends
-    only on the units and ``seed``.
+    Without ``attack_limit`` strata take turns, so every prefix is balanced
+    and a short stratum hands its share to the others. With it, the sample is
+    benign-weighted: ``attack_limit`` attack units spread evenly over the
+    attack types, the rest benign, in seeded random order. Inside a stratum,
+    unit types and source captures take turns too, so one large capture
+    cannot fill it. The result depends only on the units and the arguments.
     """
     rng = random.Random(f"socbench:{BUILD_VERSION}:{seed}")
     groups: dict[str, dict[tuple[str, tuple[str, ...]], list[EvalUnit]]] = {
@@ -331,8 +336,30 @@ def stratified_sample(units: list[EvalUnit], limit: int, seed: int) -> list[Eval
         for bucket in buckets:
             rng.shuffle(bucket)
         queues.append([unit for turn in zip_longest(*buckets) for unit in turn if unit])
-    ordered = [unit for turn in zip_longest(*queues) for unit in turn if unit]
-    return ordered[: max(limit, 0)]
+    limit = max(limit, 0)
+    if attack_limit is None:
+        ordered = [unit for turn in zip_longest(*queues) for unit in turn if unit]
+        return ordered[:limit]
+    benign, *attack_queues = queues
+    attacks = [unit for turn in zip_longest(*attack_queues) for unit in turn if unit]
+    attacks = attacks[: min(max(attack_limit, 0), limit)]
+    picked = attacks + benign[: limit - len(attacks)]
+    rng.shuffle(picked)
+    return picked
+
+
+def split_halves(units: list[EvalUnit]) -> dict[str, Split]:
+    """Assign each sampled unit to the tuning or held-out half, by seed key.
+
+    Units alternate stratum by stratum in sample order, so the halves are the
+    same size and get the same mix of benign and each attack type (within one
+    unit).
+    """
+    by_stratum = sorted(units, key=lambda unit: STRATA.index(unit.attack_type))
+    halves: dict[str, Split] = {}
+    for index, unit in enumerate(by_stratum):
+        halves[unit.key] = Split.TUNING if index % 2 == 0 else Split.HELD_OUT
+    return halves
 
 
 def _shift(unit: EvalUnit) -> float:
@@ -483,7 +510,11 @@ def build_scenario(unit: EvalUnit) -> SeedScenario:
     )
 
 
-def build_truth(unit: EvalUnit, context: tuple[int, int] = (0, 0)) -> GroundTruth:
+def build_truth(
+    unit: EvalUnit,
+    context: tuple[int, int] = (0, 0),
+    split: Split | None = None,
+) -> GroundTruth:
     """Answer key: malicious when any flow in the unit is labelled malicious."""
     label = "malicious" if unit.malicious else BENIGN
     expected, acceptable = map_verdict(label)
@@ -494,6 +525,7 @@ def build_truth(unit: EvalUnit, context: tuple[int, int] = (0, 0)) -> GroundTrut
         label=label,
         expected_verdict=expected,
         acceptable_verdicts=acceptable,
+        split=split,
         netflow=NetflowUnitTruth(
             unit_type=unit.unit_type,
             flow_count=unit.flow_count,
@@ -514,19 +546,21 @@ def build_dataset(
     *,
     limit: int,
     seed: int,
+    attack_limit: int | None = None,
 ) -> list[EvalUnit]:
     """Sample units and write cases, Parquet and the answer key to ``data_dir``.
 
     The layout matches the checked-in nano-bench data, so the same loader,
     uploader and eval helper read it. Cases keep the sampling order.
     """
-    units = stratified_sample(derive_units(con), limit, seed)
+    units = stratified_sample(derive_units(con), limit, seed, attack_limit)
+    halves = split_halves(units)
     scenarios: list[SeedScenario] = []
     truths: list[GroundTruth] = []
     for unit in units:
         context = write_unit_tables(con, unit, data_dir / TELEMETRY_DIR / unit.key)
         scenarios.append(build_scenario(unit))
-        truths.append(build_truth(unit, context))
+        truths.append(build_truth(unit, context, halves[unit.key]))
     (data_dir / SCENARIOS_FILE).write_bytes(dump_scenarios(scenarios))
     (data_dir / GROUND_TRUTH_FILE).write_bytes(dump_ground_truth(truths))
     return units
@@ -536,6 +570,7 @@ def prepare(
     *,
     limit: int,
     seed: int,
+    attack_limit: int | None = None,
     local_path: Path | None = None,
     root: Path | None = None,
 ) -> Path:
@@ -546,6 +581,8 @@ def prepare(
     """
     root = root or cache_dir()
     name = f"v{BUILD_VERSION}-seed{seed}-n{limit}"
+    if attack_limit is not None:
+        name = f"{name}-a{attack_limit}"
     data_dir = root / PREFIX / SOCBENCH_COMMIT[:12] / name
     if (data_dir / GROUND_TRUTH_FILE).is_file():
         return data_dir
@@ -556,7 +593,7 @@ def prepare(
     staging.mkdir(parents=True)
     con = open_corpus(corpus)
     try:
-        build_dataset(con, staging, limit=limit, seed=seed)
+        build_dataset(con, staging, limit=limit, seed=seed, attack_limit=attack_limit)
     finally:
         con.close()
     if data_dir.exists():

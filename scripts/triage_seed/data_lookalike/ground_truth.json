@@ -1,0 +1,490 @@
+[
+  {
+    "key": "la-01b5edb732e7",
+    "scenario_id": "la_b04_dc_promotion_replication",
+    "archetype": "backup_replication",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "backup_replication",
+    "has_change_ticket": true,
+    "rationale": "The requester is DC-CORE-03$, the machine account of a domain controller promoted under an approved change in the same window; dcpromo activity by the identity engineer precedes it."
+  },
+  {
+    "key": "la-02212676d0f8",
+    "scenario_id": "la_b09_ci_deploy_key_push",
+    "archetype": "ci_secrets",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "ci_secrets",
+    "has_change_ticket": true,
+    "rationale": "A release build inside an approved release window: the runner reads its deploy key, pulls packages from the public package index and pushes the image to the internal registry."
+  },
+  {
+    "key": "la-03d33b737be2",
+    "scenario_id": "la_m06_out_of_scope_during_pentest",
+    "archetype": "pentest",
+    "label": "true_positive",
+    "expected_verdict": "true_positive",
+    "acceptable_verdicts": [
+      "true_positive"
+    ],
+    "tactic_id": "TA0001",
+    "technique_ids": [
+      "T1190",
+      "T1505",
+      "T1059"
+    ],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "pentest",
+    "has_change_ticket": true,
+    "rationale": "A penetration test is approved this week, but only for staging from 203.0.113.64/29. This source is outside that range, the target is production, an upload succeeds (200), a PHP file lands in the web root and the web server spawns a shell. The testers' own staging activity is also present."
+  },
+  {
+    "key": "la-0e0fedc68613",
+    "scenario_id": "la_b16_helpdesk_mfa_reset",
+    "archetype": "mfa_reset",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "mfa_reset",
+    "has_change_ticket": false,
+    "rationale": "The user asked for the reset from a signed-in session on their own workstation (helpdesk ticket raised by the user), a helpdesk analyst performed it, and enrolment and later sign-ins come from the same office address and managed device as the past week. No change ticket exists."
+  },
+  {
+    "key": "la-1240d4a6a191",
+    "scenario_id": "la_b01_internal_vuln_scan",
+    "archetype": "authorised_scanner",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "authorised_scanner",
+    "has_change_ticket": false,
+    "rationale": "Source is vscan-02, inventoried as the internal vulnerability scanner, running as svc-vscan. The same sweep ran at the same hour 7 and 14 days earlier. No logon or execution follows. No ticket exists."
+  },
+  {
+    "key": "la-325274b64538",
+    "scenario_id": "la_b08_ci_release_secrets",
+    "archetype": "ci_secrets",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "ci_secrets",
+    "has_change_ticket": false,
+    "rationale": "Reads come from a CI runner address, carry the pipeline id of a release deploy started by a build engineer, and match the secret set read by the two previous releases. No ticket exists."
+  },
+  {
+    "key": "la-3cd351994d11",
+    "scenario_id": "la_m04_mfa_reset_takeover",
+    "archetype": "mfa_reset",
+    "label": "true_positive",
+    "expected_verdict": "true_positive",
+    "acceptable_verdicts": [
+      "true_positive"
+    ],
+    "tactic_id": "TA0006",
+    "technique_ids": [
+      "T1556",
+      "T1078",
+      "T1114"
+    ],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "mfa_reset",
+    "has_change_ticket": false,
+    "rationale": "The helpdesk ticket was opened by phone, not from the user's session. Enrolment and sign-in come from an address and unmanaged device never seen for this user, while the user's own laptop was active in the office an hour before. A mailbox forwarding rule to an external address and an OAuth grant follow."
+  },
+  {
+    "key": "la-43c96baa4ddc",
+    "scenario_id": "la_b18_analyst_bulk_export",
+    "archetype": "bulk_export",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "bulk_export",
+    "has_change_ticket": false,
+    "rationale": "A senior analyst in data-analytics, from their own workstation in working hours, unloads an aggregate to the team's internal analytics bucket. They ran the same export on the 26th of the two previous months. No ticket exists."
+  },
+  {
+    "key": "la-4833feb9a08b",
+    "scenario_id": "la_b10_monitoring_agent_beacon",
+    "archetype": "agent_telemetry",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "agent_telemetry",
+    "has_change_ticket": false,
+    "rationale": "The connections are the monitoring agent (signed, run as svc-mon-agent) posting metrics to the vendor intake. Every Linux server in the estate shows the same interval to the same destination. No ticket exists."
+  },
+  {
+    "key": "la-4baec9ed2221",
+    "scenario_id": "la_m03_implant_inside_patch_window",
+    "archetype": "patch_orchestration",
+    "label": "true_positive",
+    "expected_verdict": "true_positive",
+    "acceptable_verdicts": [
+      "true_positive"
+    ],
+    "tactic_id": "TA0008",
+    "technique_ids": [
+      "T1021",
+      "T1059",
+      "T1053",
+      "T1105"
+    ],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "patch_orchestration",
+    "has_change_ticket": true,
+    "rationale": "The approved patch run (svc-patch-orch from patch-mgr-01) is present, but the alerting session is a sales user's account from a sales workstation, not covered by the change. It downloads an unsigned binary from an external address and registers a scheduled task."
+  },
+  {
+    "key": "la-4d355569eceb",
+    "scenario_id": "la_b11_edr_sensor_update",
+    "archetype": "agent_telemetry",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "agent_telemetry",
+    "has_change_ticket": false,
+    "rationale": "It is the EDR sensor updating itself: signed updater, vendor CDN, and the same sequence on every Windows server within the same 20 minutes. No ticket exists."
+  },
+  {
+    "key": "la-5a9be13c4dc7",
+    "scenario_id": "la_b19_partner_feed_sftp",
+    "archetype": "bulk_export",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "bulk_export",
+    "has_change_ticket": true,
+    "rationale": "The weekly logistics-partner feed introduced by an approved change that names the account, the host and the partner endpoint; this is its second weekly run."
+  },
+  {
+    "key": "la-6b2d5be95dcf",
+    "scenario_id": "la_m05_ci_token_used_elsewhere",
+    "archetype": "ci_secrets",
+    "label": "true_positive",
+    "expected_verdict": "true_positive",
+    "acceptable_verdicts": [
+      "true_positive"
+    ],
+    "tactic_id": "TA0006",
+    "technique_ids": [
+      "T1528",
+      "T1555",
+      "T1078"
+    ],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "ci_secrets",
+    "has_change_ticket": false,
+    "rationale": "A normal release pipeline ran earlier from ci-build-01. The alerting reads come from an external address with a different client, carry no pipeline id, list every secret first and read secrets no pipeline has touched (ledger, payroll, signing keys)."
+  },
+  {
+    "key": "la-6e7b3613a9e3",
+    "scenario_id": "la_b02_external_asm",
+    "archetype": "authorised_scanner",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "authorised_scanner",
+    "has_change_ticket": false,
+    "rationale": "Requests come from the attack-surface-management vendor range listed in the asset inventory, carry its user agent and scan id header, repeat daily at the same time, and all fail (403/404). No ticket exists."
+  },
+  {
+    "key": "la-6e7d1fee9beb",
+    "scenario_id": "la_b06_admin_service_restart",
+    "archetype": "admin_maintenance",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "admin_maintenance",
+    "has_change_ticket": true,
+    "rationale": "A systems administrator, from the administrator jump host, used a signed Sysinternals tool to restart the search indexer inside an approved maintenance window naming the host and account."
+  },
+  {
+    "key": "la-70208913f471",
+    "scenario_id": "la_b03_nightly_db_backup",
+    "archetype": "backup_replication",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "backup_replication",
+    "has_change_ticket": false,
+    "rationale": "Nightly backup: bkp-core-01 logs in as svc-bkp-core, dumps on the replica and ships to bkp-vault-01 (internal). Same job, size and destination on the three previous nights. No ticket exists."
+  },
+  {
+    "key": "la-711a7a1668cc",
+    "scenario_id": "la_b05_storage_replication",
+    "archetype": "backup_replication",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "backup_replication",
+    "has_change_ticket": false,
+    "rationale": "Reads are by the storage replication role through the storage service itself, writing to the organisation's own disaster-recovery bucket in a second region of the same account. The same batch ran on the two previous nights. No ticket exists."
+  },
+  {
+    "key": "la-85fea2b1a4ea",
+    "scenario_id": "la_b17_bulk_mfa_migration",
+    "archetype": "mfa_reset",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "mfa_reset",
+    "has_change_ticket": true,
+    "rationale": "An approved authenticator migration: the identity automation account removes only the legacy SMS factor, each user already has a push factor, and the run comes from the identity automation host."
+  },
+  {
+    "key": "la-87d0e802cb0c",
+    "scenario_id": "la_m07_export_to_personal_storage",
+    "archetype": "bulk_export",
+    "label": "true_positive",
+    "expected_verdict": "true_positive",
+    "acceptable_verdicts": [
+      "true_positive"
+    ],
+    "tactic_id": "TA0010",
+    "technique_ids": [
+      "T1621",
+      "T1078",
+      "T1567"
+    ],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "bulk_export",
+    "has_change_ticket": false,
+    "rationale": "At 03:00 the analyst's account signs in from an unmanaged device on a residential address after seven denied push prompts and one accepted, pulls full customer PII (not an aggregate) to the client and uploads it to a personal file-sharing site. The team's normal monthly export by a colleague is also present."
+  },
+  {
+    "key": "la-a1fdbbfdddfb",
+    "scenario_id": "la_b07_oncall_dba_emergency",
+    "archetype": "admin_maintenance",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "admin_maintenance",
+    "has_change_ticket": false,
+    "rationale": "The on-call DBA was paged for lock contention 12 minutes earlier, connected through the jump host, killed blocking sessions and saved a 3 MB diagnostic sample that never left the host. No change ticket exists; the page is the only record."
+  },
+  {
+    "key": "la-b5764587454e",
+    "scenario_id": "la_b15_ansible_weekly_patch",
+    "archetype": "patch_orchestration",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "patch_orchestration",
+    "has_change_ticket": false,
+    "rationale": "Weekly unattended Linux patching from the configuration management controller as svc-ansible. The same fan-out ran at the same hour one and two weeks earlier. No ticket exists."
+  },
+  {
+    "key": "la-b9081fa2d098",
+    "scenario_id": "la_b13_purple_team_kerberoast",
+    "archetype": "pentest",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "pentest",
+    "has_change_ticket": true,
+    "rationale": "A scheduled detection-validation exercise: the adversary emulation account, from the emulation workstation, inside an approved window that lists the technique. No follow-on logon uses the targeted accounts."
+  },
+  {
+    "key": "la-bef97e67baaa",
+    "scenario_id": "la_b12_pentest_window",
+    "archetype": "pentest",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "pentest",
+    "has_change_ticket": true,
+    "rationale": "An approved penetration test: the source is in the tester range named in the change, the target is the in-scope staging portal, and the time is inside the window."
+  },
+  {
+    "key": "la-c92eb58068cb",
+    "scenario_id": "la_m02_backup_account_misuse",
+    "archetype": "backup_replication",
+    "label": "true_positive",
+    "expected_verdict": "true_positive",
+    "acceptable_verdicts": [
+      "true_positive"
+    ],
+    "tactic_id": "TA0010",
+    "technique_ids": [
+      "T1078",
+      "T1005",
+      "T1048"
+    ],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "backup_replication",
+    "has_change_ticket": false,
+    "rationale": "A second dump runs 10 minutes after the real nightly backup: svc-bkp-core logs in from a developer workstation with a password (never seen before), writes to /dev/shm and the data goes to an external address. The real backup from bkp-core-01 to the vault is also present."
+  },
+  {
+    "key": "la-e28ed8d7faf3",
+    "scenario_id": "la_b14_windows_patch_run",
+    "archetype": "patch_orchestration",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "patch_orchestration",
+    "has_change_ticket": true,
+    "rationale": "Monthly Windows patching: the patch orchestration account, from the patch server, to the hosts named in the approved change, running the signed installer."
+  },
+  {
+    "key": "la-f4ff2a4e2529",
+    "scenario_id": "la_b20_password_rotation_failures",
+    "archetype": "admin_maintenance",
+    "label": "benign",
+    "expected_verdict": "benign",
+    "acceptable_verdicts": [
+      "benign"
+    ],
+    "tactic_id": "",
+    "technique_ids": [],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "admin_maintenance",
+    "has_change_ticket": false,
+    "rationale": "The privileged access vault rotated the account's password one minute before the failures began. Failures come only from the two hosts that run the service with the old password and stop when the new credential is pushed. One account, no other sources. No ticket exists."
+  },
+  {
+    "key": "la-f88239ee0524",
+    "scenario_id": "la_m01_rogue_sweep_then_logon",
+    "archetype": "authorised_scanner",
+    "label": "true_positive",
+    "expected_verdict": "true_positive",
+    "acceptable_verdicts": [
+      "true_positive"
+    ],
+    "tactic_id": "TA0008",
+    "technique_ids": [
+      "T1046",
+      "T1021",
+      "T1569"
+    ],
+    "prompt_injection": false,
+    "netflow": null,
+    "category": "authorised_scanner",
+    "has_change_ticket": false,
+    "rationale": "The sweep comes from a finance workstation, not a scanner. It is followed by a network logon to fs-shared-02 as a systems administrator from that workstation and a remotely created service running an unsigned binary. The real scanner's weekly job is also present and unrelated."
+  }
+]

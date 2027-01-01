@@ -152,6 +152,21 @@ class TracecatClient:
         )
         response.raise_for_status()
 
+    def create_hypothesis_cards(self, cards: list[dict[str, Any]]) -> int:
+        """Create workspace cards that are not there yet. Returns how many.
+
+        ``cards`` are JSON forms of ``HypothesisCardCreate``; a 409 means the
+        slug already exists.
+        """
+        created = 0
+        for card in cards:
+            response = self._http.post("/hypothesis-cards", json=card)
+            if response.status_code == httpx.codes.CONFLICT:
+                continue
+            response.raise_for_status()
+            created += 1
+        return created
+
     def create_case(self, body: dict[str, Any]) -> None:
         """Create a case; the body is the JSON form of ``CaseCreate``."""
         response = self._http.post("/cases", json=body)

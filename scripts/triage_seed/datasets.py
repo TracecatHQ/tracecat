@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from . import socbench
+from . import lookalike, socbench
 from .scenarios import (
     DATA_DIR,
     GroundTruth,
@@ -22,6 +22,7 @@ from .telemetry import DEFAULT_PREFIX
 class DatasetName(StrEnum):
     NANO_BENCH = "nano-bench"
     SOCBENCH = "socbench"
+    LOOKALIKE = "lookalike"
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,13 @@ def add_dataset_arguments(parser: argparse.ArgumentParser) -> None:
         help="socbench sampling seed",
     )
     parser.add_argument(
+        "--attack-limit",
+        type=int,
+        default=None,
+        help="socbench: attack units in the sample, the rest benign "
+        "(default: balanced across benign and each attack type)",
+    )
+    parser.add_argument(
         "--socbench-path",
         type=Path,
         default=None,
@@ -76,12 +84,21 @@ def load_dataset(args: argparse.Namespace) -> SeedDataset:
             scenarios=load_scenarios()[:limit],
             truths=load_ground_truth(),
         )
+    if name is DatasetName.LOOKALIKE:
+        return SeedDataset(
+            name=name,
+            prefix=lookalike.PREFIX,
+            data_dir=lookalike.DATA_DIR,
+            scenarios=load_scenarios(lookalike.DATA_DIR)[:limit],
+            truths=load_ground_truth(lookalike.DATA_DIR),
+        )
     local_path: Path | None = args.socbench_path
     if local_path is None and (env := os.environ.get("TRACECAT__SEED_SOCBENCH_PATH")):
         local_path = Path(env)
     data_dir = socbench.prepare(
         limit=socbench.DEFAULT_LIMIT if limit is None else limit,
         seed=args.seed,
+        attack_limit=args.attack_limit,
         local_path=local_path,
     )
     return SeedDataset(

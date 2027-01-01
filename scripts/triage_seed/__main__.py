@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import sys
 
+import orjson
+
 from .client import (
     ApiSettings,
     SeedEnvironmentError,
@@ -16,7 +18,7 @@ from .client import (
     ensure_not_production,
 )
 from .datasets import add_dataset_arguments, load_dataset
-from .scenarios import build_case_create
+from .scenarios import CARDS_FILE, build_case_create
 from .socbench import DatasetError
 from .telemetry import TelemetryStore, upload_telemetry
 
@@ -33,6 +35,11 @@ def main() -> int:
         "--no-hypothesis-cards",
         action="store_true",
         help="Turn off hypothesis card search in this workspace before seeding",
+    )
+    parser.add_argument(
+        "--with-cards",
+        action="store_true",
+        help="Also create the dataset's workspace hypothesis cards (cards.json)",
     )
     args = parser.parse_args()
 
@@ -60,6 +67,13 @@ def main() -> int:
         client.disable_past_case_search()
         if args.no_hypothesis_cards:
             client.disable_hypothesis_card_search()
+        if args.with_cards:
+            cards_file = dataset.data_dir / CARDS_FILE
+            if not cards_file.exists():
+                print(f"{dataset.name} has no {CARDS_FILE}", file=sys.stderr)
+                return 2
+            cards = orjson.loads(cards_file.read_bytes())
+            print(f"created {client.create_hypothesis_cards(cards)} hypothesis cards")
         existing = client.seeded_cases()
         for scenario in scenarios:
             if scenario.key in existing:

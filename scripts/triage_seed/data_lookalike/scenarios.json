@@ -1,0 +1,1054 @@
+[
+  {
+    "key": "la-01b5edb732e7",
+    "title": "Directory replication request received by dc-core-01",
+    "rule_name": "Directory Replication From Unusual Source",
+    "severity": "high",
+    "trigger_summary": "dc-core-01 served directory replication (GetNCChanges) to a source not seen replicating before.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "dc-core-01"
+      },
+      {
+        "type": "ip",
+        "value": "10.10.0.23"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-12T19:30:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-02212676d0f8",
+    "title": "Deploy key read then outbound transfers from ci-build-03",
+    "rule_name": "Credential Access Followed By Egress",
+    "severity": "medium",
+    "trigger_summary": "ci-build-03 read an SSH deploy key, then downloaded from and uploaded to external hosts.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "ci-build-03"
+      },
+      {
+        "type": "user",
+        "value": "svc-ci-runner"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "ci_audit",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-17T10:30:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-03d33b737be2",
+    "title": "SQL injection and file upload against customer portal",
+    "rule_name": "Multi-Stage Web Attack",
+    "severity": "high",
+    "trigger_summary": "An external address sent SQL injection payloads to web-portal-02 and a script file was written to its web root.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "203.0.113.93"
+      },
+      {
+        "type": "host",
+        "value": "web-portal-02"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-02-20T16:10:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-0e0fedc68613",
+    "title": "MFA factors reset for h.vasquez followed by new factor enrolment",
+    "rule_name": "MFA Reset Followed By New Device",
+    "severity": "high",
+    "trigger_summary": "All MFA factors for h.vasquez were reset by an administrator and a new factor was enrolled 6 minutes later.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "h.vasquez"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "helpdesk_audit",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-24T10:20:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-1240d4a6a191",
+    "title": "Internal port sweep across production application subnet",
+    "rule_name": "Horizontal Port Scan From Internal Host",
+    "severity": "medium",
+    "trigger_summary": "One internal address contacted 13 ports on 6 production application hosts within 4 minutes.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "10.60.2.21"
+      },
+      {
+        "type": "host",
+        "value": "web-portal-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "linux_auth",
+      "nginx_access",
+      "okta_system",
+      "palo_alto_ngfw",
+      "scanner_audit",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-09T02:20:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-325274b64538",
+    "title": "Burst of secret reads by CI service account",
+    "rule_name": "Secret Manager Access Spike",
+    "severity": "high",
+    "trigger_summary": "svc-ci-runner read 14 production secrets in under two minutes.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "svc-ci-runner"
+      },
+      {
+        "type": "host",
+        "value": "ci-build-02"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "ci_audit",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "gcp_audit",
+      "linux_auth",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-16T15:45:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-3cd351994d11",
+    "title": "MFA factors reset for i.novak followed by new factor enrolment",
+    "rule_name": "MFA Reset Followed By New Device",
+    "severity": "high",
+    "trigger_summary": "All MFA factors for i.novak were reset by an administrator and a new factor was enrolled 4 minutes later.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "i.novak"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "helpdesk_audit",
+      "m365_audit",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-24T18:40:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-43c96baa4ddc",
+    "title": "2.1 million row export from warehouse by e.tanaka",
+    "rule_name": "Large Data Warehouse Export",
+    "severity": "medium",
+    "trigger_summary": "e.tanaka exported 2.1 million rows from the orders fact table to object storage.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "e.tanaka"
+      },
+      {
+        "type": "host",
+        "value": "dwh-core-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "warehouse_audit",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-26T16:20:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-4833feb9a08b",
+    "title": "Fixed-interval HTTPS connections from api-orders-01",
+    "rule_name": "Periodic Outbound Beacon",
+    "severity": "medium",
+    "trigger_summary": "api-orders-01 connected to the same external host every 60 seconds for 40 minutes.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "api-orders-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-02-18T09:40:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-4baec9ed2221",
+    "title": "Encoded PowerShell over remote management on app-hr-01",
+    "rule_name": "Lateral Movement Via Remote Management",
+    "severity": "high",
+    "trigger_summary": "app-hr-01 ran encoded PowerShell from a remote management session during the patch window.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "app-hr-01"
+      },
+      {
+        "type": "user",
+        "value": "s.nakata"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-02-22T23:55:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-4d355569eceb",
+    "title": "Driver load and shell spawned by security agent on app-ledger-01",
+    "rule_name": "Kernel Driver Load With Child Shell",
+    "severity": "high",
+    "trigger_summary": "A process on app-ledger-01 downloaded a binary, loaded a kernel driver and spawned cmd.exe.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "app-ledger-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-02-19T13:10:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-5a9be13c4dc7",
+    "title": "Customer order extract uploaded to external SFTP host",
+    "rule_name": "Data Transfer To External Host",
+    "severity": "high",
+    "trigger_summary": "dwh-core-01 wrote a 1.8 GB order extract and uploaded it over SFTP to an external address.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "dwh-core-01"
+      },
+      {
+        "type": "user",
+        "value": "svc-partner-feed"
+      },
+      {
+        "type": "ip",
+        "value": "198.51.100.200"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "linux_auth",
+      "okta_system",
+      "palo_alto_ngfw",
+      "scheduler_audit",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-27T05:30:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-6b2d5be95dcf",
+    "title": "Burst of secret reads by CI service account",
+    "rule_name": "Secret Manager Access Spike",
+    "severity": "high",
+    "trigger_summary": "svc-ci-runner read 23 production secrets in under two minutes.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "svc-ci-runner"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "ci_audit",
+      "crowdstrike_edr",
+      "gcp_audit",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-16T22:15:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-6e7b3613a9e3",
+    "title": "Exploit-like requests against customer portal from external range",
+    "rule_name": "Web Attack Pattern Burst",
+    "severity": "high",
+    "trigger_summary": "External addresses sent path traversal and injection-style requests to the customer portal.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "198.51.100.42"
+      },
+      {
+        "type": "host",
+        "value": "web-portal-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-10T11:05:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-6e7d1fee9beb",
+    "title": "Remote service creation on fs-shared-01",
+    "rule_name": "Remote Service Installation",
+    "severity": "high",
+    "trigger_summary": "A service was created remotely on fs-shared-01 and ran a command shell.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "fs-shared-01"
+      },
+      {
+        "type": "user",
+        "value": "a.lindqvist"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-02-14T21:15:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-70208913f471",
+    "title": "Full database dump and large transfer from db-orders-02",
+    "rule_name": "Database Dump Followed By Large Transfer",
+    "severity": "high",
+    "trigger_summary": "pg_dump of the orders database on db-orders-02 was followed by a 41 GB transfer to another host.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "db-orders-02"
+      },
+      {
+        "type": "user",
+        "value": "svc-bkp-core"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "backup_audit",
+      "crowdstrike_edr",
+      "linux_auth",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-02-11T01:40:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-711a7a1668cc",
+    "title": "High-volume object copy out of the orders archive bucket",
+    "rule_name": "Anomalous Cloud Storage Read Volume",
+    "severity": "medium",
+    "trigger_summary": "A role read 18,400 objects from acme-orders-archive in 30 minutes.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "svc-repl-storage"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "linux_auth",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-13T04:10:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-85fea2b1a4ea",
+    "title": "MFA factor deactivated for 18 users by one actor",
+    "rule_name": "Mass MFA Factor Removal",
+    "severity": "high",
+    "trigger_summary": "One account deactivated an MFA factor for 18 users in 10 minutes.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "svc-iam-auto"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-25T12:10:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-87d0e802cb0c",
+    "title": "1.4 million row export from warehouse by f.dubois",
+    "rule_name": "Large Data Warehouse Export",
+    "severity": "medium",
+    "trigger_summary": "f.dubois exported 1.4 million rows from the customer dimension table to a local file.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "f.dubois"
+      },
+      {
+        "type": "host",
+        "value": "dwh-core-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "casb_proxy",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "linux_auth",
+      "okta_system",
+      "palo_alto_ngfw",
+      "warehouse_audit",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-26T03:10:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-a1fdbbfdddfb",
+    "title": "After-hours table export and session kills on db-orders-01",
+    "rule_name": "Off-Hours Database Administrative Activity",
+    "severity": "high",
+    "trigger_summary": "At 02:10 a user terminated database sessions on db-orders-01 and exported a table to /tmp.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "db-orders-01"
+      },
+      {
+        "type": "user",
+        "value": "c.marchetti"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "linux_auth",
+      "okta_system",
+      "oncall_pager",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-15T02:25:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-b5764587454e",
+    "title": "SSH fan-out with sudo package changes from ansible-ctl-01",
+    "rule_name": "SSH Lateral Movement To Many Hosts",
+    "severity": "medium",
+    "trigger_summary": "ansible-ctl-01 opened SSH sessions to 9 Linux servers and ran privileged commands on each.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "ansible-ctl-01"
+      },
+      {
+        "type": "user",
+        "value": "svc-ansible"
+      }
+    ],
+    "log_sources": [
+      "ansible_audit",
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "linux_auth",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-23T03:30:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-b9081fa2d098",
+    "title": "Service ticket requests for many SPNs with RC4 encryption",
+    "rule_name": "Possible Kerberoasting",
+    "severity": "high",
+    "trigger_summary": "One account requested RC4 service tickets for 11 service principals within a minute.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "redteam-svc"
+      },
+      {
+        "type": "host",
+        "value": "rt-lab-07"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-21T15:05:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-bef97e67baaa",
+    "title": "Port scan, SQL injection attempts and password spray on staging portal",
+    "rule_name": "Multi-Stage Web Attack",
+    "severity": "high",
+    "trigger_summary": "One external address scanned stg-portal-01, sent SQL injection payloads and tried 9 accounts.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "203.0.113.65"
+      },
+      {
+        "type": "host",
+        "value": "stg-portal-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-20T14:30:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-c92eb58068cb",
+    "title": "Full database dump and large transfer from db-orders-02",
+    "rule_name": "Database Dump Followed By Large Transfer",
+    "severity": "high",
+    "trigger_summary": "pg_dump of the orders database on db-orders-02 was followed by a 39 GB transfer to another host.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "db-orders-02"
+      },
+      {
+        "type": "user",
+        "value": "svc-bkp-core"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "backup_audit",
+      "crowdstrike_edr",
+      "linux_auth",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-11T01:55:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-e28ed8d7faf3",
+    "title": "Remote management fan-out with encoded PowerShell from patch-mgr-01",
+    "rule_name": "Lateral Movement Via Remote Management",
+    "severity": "high",
+    "trigger_summary": "patch-mgr-01 opened remote management sessions to 6 servers and ran encoded PowerShell on each.",
+    "entities": [
+      {
+        "type": "host",
+        "value": "patch-mgr-01"
+      },
+      {
+        "type": "user",
+        "value": "svc-patch-orch"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "cloudflare_waf",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-22T23:40:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-f4ff2a4e2529",
+    "title": "Burst of failed logons for svc-ledger-app from two servers",
+    "rule_name": "Brute Force Against Service Account",
+    "severity": "medium",
+    "trigger_summary": "svc-ledger-app failed to authenticate 46 times in 8 minutes from app-ledger-01 and db-ledger-01.",
+    "entities": [
+      {
+        "type": "user",
+        "value": "svc-ledger-app"
+      },
+      {
+        "type": "host",
+        "value": "app-ledger-01"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "pam_audit",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health"
+    ],
+    "alert_time": "2027-02-28T06:20:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  },
+  {
+    "key": "la-f88239ee0524",
+    "title": "Internal port sweep across production data subnet",
+    "rule_name": "Horizontal Port Scan From Internal Host",
+    "severity": "medium",
+    "trigger_summary": "One internal address contacted 13 ports on 6 production data hosts within 5 minutes.",
+    "entities": [
+      {
+        "type": "ip",
+        "value": "10.20.43.51"
+      },
+      {
+        "type": "host",
+        "value": "fs-shared-02"
+      }
+    ],
+    "log_sources": [
+      "aws_cloudtrail",
+      "crowdstrike_edr",
+      "okta_system",
+      "palo_alto_ngfw",
+      "scanner_audit",
+      "windows_security",
+      "zeek_dns"
+    ],
+    "tables": [
+      "events",
+      "behavior_ledger",
+      "dhcp_leases",
+      "asset_inventory",
+      "change_history",
+      "identity_aliases",
+      "sensor_health",
+      "edr_context"
+    ],
+    "alert_time": "2027-02-09T14:50:00Z",
+    "product_name": "Synthetic SIEM",
+    "example_query": null,
+    "netflow": null
+  }
+]

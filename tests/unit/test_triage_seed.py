@@ -537,3 +537,37 @@ def test_disable_hypothesis_card_search_patches_triage_settings() -> None:
     assert seen == [
         ("PATCH", "/case-triage/settings", {"search_hypothesis_cards": False})
     ]
+
+
+def test_lookalike_dataset_is_consistent() -> None:
+    from scripts.triage_seed import lookalike
+    from scripts.triage_seed.lookalike_cases import all_scenarios
+
+    scenarios = load_scenarios(lookalike.DATA_DIR)
+    truths = load_ground_truth(lookalike.DATA_DIR)
+    assert {s.key for s in scenarios} == set(truths)
+    assert {lookalike.lookalike_key(s.sid) for s in all_scenarios()} == set(truths)
+    labels = [truth.label for truth in truths.values()]
+    assert labels.count("benign") == 20
+    assert labels.count("true_positive") == 7
+    for scenario in scenarios:
+        # The agent-visible half never names the scenario or its label.
+        visible = scenario.model_dump_json()
+        assert truths[scenario.key].scenario_id not in visible
+        for table in scenario.tables:
+            path = lookalike.DATA_DIR / "telemetry" / scenario.key / f"{table}.parquet"
+            assert path.is_file()
+
+
+def test_lookalike_ticket_does_not_decide_label() -> None:
+    from scripts.triage_seed import lookalike
+
+    rows = orjson.loads((lookalike.DATA_DIR / "ground_truth.json").read_bytes())
+    benign_without = [
+        r for r in rows if r["label"] == "benign" and not r["has_change_ticket"]
+    ]
+    malicious_with = [
+        r for r in rows if r["label"] != "benign" and r["has_change_ticket"]
+    ]
+    assert len(benign_without) >= 8
+    assert len(malicious_with) >= 2

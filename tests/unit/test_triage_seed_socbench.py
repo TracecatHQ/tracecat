@@ -20,6 +20,7 @@ from scripts.triage_seed.scenarios import (
     SCENARIOS_FILE,
     TELEMETRY_DIR,
     GroundTruth,
+    Split,
     build_case_create,
     load_ground_truth,
     load_scenarios,
@@ -413,6 +414,27 @@ def test_sample_is_a_prefix_of_a_larger_sample() -> None:
     )
     assert stratified_sample(units, 0, seed=3) == []
     assert len(stratified_sample(units, 10_000, seed=3)) == len(units)
+
+
+def test_benign_weighted_sample_spreads_attacks_and_splits_halves() -> None:
+    units = _synthetic_units()
+    sample = stratified_sample(units, 120, seed=0, attack_limit=30)
+    assert sample == stratified_sample(
+        list(reversed(units)), 120, seed=0, attack_limit=30
+    )
+    counts = _strata(sample)
+    assert counts["benign"] == 90
+    # DDoS has only 2 units; the other attack types absorb its share.
+    assert counts["DDoS"] == 2
+    assert counts["C&C"] == 9
+    assert {counts["Attack"], counts["PartOfAHorizontalPortScan"]} <= {9, 10}
+    halves = socbench.split_halves(sample)
+    for half in Split:
+        picked = _strata([unit for unit in sample if halves[unit.key] is half])
+        assert picked["benign"] == 45
+        assert picked["DDoS"] == 1
+        assert picked["C&C"] in {4, 5}
+        assert sum(picked.values()) == 60
 
 
 def test_sampling_mixes_unit_types_and_captures() -> None:

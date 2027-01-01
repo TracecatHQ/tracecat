@@ -1,0 +1,233 @@
+[
+  {
+    "slug": "env_benign_internal_vuln_scanners",
+    "title": "Internal vulnerability scanners",
+    "description": "vscan-02 (10.60.2.21) and vscan-03 (10.60.2.22) in the security subnet 10.60.2.0/24 run scheduled credentialed scans as svc-vscan. Port sweeps and probe requests from these two addresses are expected; each run is logged in scanner_audit.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": "palo_alto_ngfw",
+    "false_positives": [
+      "A sweep from any other address, including workstations.",
+      "A logon, service creation or file write on a target after the sweep."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "10.60.2.21",
+      "10.60.2.22",
+      "vscan-02",
+      "vscan-03"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_external_surface_monitor",
+    "title": "Contracted attack-surface monitoring",
+    "description": "The vendor scans internet-facing services daily from 198.51.100.40/29 with user agent AcmeSurfaceMonitor and a scan id. Exploit-like requests from that range are expected and should fail.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": "cloudflare_waf",
+    "false_positives": [
+      "The same requests from another range.",
+      "Requests that succeed (2xx) on a sensitive path, or any file written on the server."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "198.51.100.40/29"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_backup_jobs",
+    "title": "Nightly backups",
+    "description": "bkp-core-01 (10.50.1.40) starts backup jobs as svc-bkp-core over SSH keys, dumps databases on replicas to /var/backups and ships them to bkp-vault-01 (10.50.1.41). Jobs are logged in backup_audit. Object storage is replicated by the svc-repl-storage role to buckets ending in -dr in the same account.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": null,
+    "false_positives": [
+      "svc-bkp-core signing in from a host other than bkp-core-01, or with a password.",
+      "Backup data sent anywhere except bkp-vault-01 or a -dr bucket."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "10.50.1.40",
+      "10.50.1.41",
+      "bkp-core-01",
+      "bkp-vault-01"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_admin_maintenance",
+    "title": "Administrator maintenance path",
+    "description": "Systems and database administrators (it-ops, data-platform, core-identity) work through jump-admin-01 (10.50.1.21). Planned work has a change ticket; urgent work out of hours is started by an on-call page recorded in oncall_pager and may have no change ticket.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": null,
+    "false_positives": [
+      "Administrative sessions that start from a workstation and skip the jump host.",
+      "An administrator account used from a workstation assigned to someone else."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "10.50.1.21",
+      "jump-admin-01"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_ci_release_pipelines",
+    "title": "CI release pipelines",
+    "description": "Runners ci-build-01..03 (10.40.1.31-33) deploy as svc-ci-runner. A release reads the orders-* and portal-* secrets, with the pipeline id on each read and a matching ci_audit entry, and pushes images to artifact-reg-01.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": "gcp_audit",
+    "false_positives": [
+      "svc-ci-runner used from an address outside 10.40.1.0/24.",
+      "Secret reads with no pipeline id, secret listing, or secrets outside orders-* and portal-*."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "10.40.1.31",
+      "10.40.1.32",
+      "10.40.1.33",
+      "ci-build-01",
+      "ci-build-02",
+      "ci-build-03",
+      "artifact-reg-01"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_monitoring_and_edr_agents",
+    "title": "Monitoring and EDR agents",
+    "description": "Every Linux server runs obs-agent (signed Obsvendor Inc, user svc-mon-agent), which posts to intake.obsvendor.example every 60 seconds. The EDR sensor updates itself from cdn.edrvendor.example with SensorUpdater.exe (signed EDR Vendor Ltd), which loads a signed driver. Both appear fleet-wide at once.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": null,
+    "false_positives": [
+      "The same pattern from one host only, or from an unsigned process.",
+      "A destination other than the two vendor domains."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "intake.obsvendor.example",
+      "cdn.edrvendor.example",
+      "obs-agent",
+      "SensorUpdater.exe"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_penetration_tests",
+    "title": "Penetration tests and purple-team exercises",
+    "description": "External tests are run by a contracted firm from 203.0.113.64/29 against staging only (stg-portal-01, stg-api-01) and always have a change ticket with the window and sources. Internal adversary emulation runs from rt-lab-07 (10.60.2.77) as redteam-svc, also under a change ticket.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": null,
+    "false_positives": [
+      "Attack traffic from outside the listed range, or aimed at production.",
+      "Any successful upload, web shell or command execution on a production host."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "203.0.113.64/29",
+      "10.60.2.77",
+      "rt-lab-07"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_patch_orchestration",
+    "title": "Patch orchestration",
+    "description": "Windows servers are patched monthly by svc-patch-orch from patch-mgr-01 (10.50.1.30) over WinRM with an encoded PowerShell bootstrap and wusa.exe, under a change ticket. Linux servers are patched weekly at 03:00 UTC by svc-ansible from ansible-ctl-01 (10.50.1.31) over SSH with no ticket.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": null,
+    "false_positives": [
+      "Remote management sessions in the patch window from another host or account.",
+      "Binaries fetched from the internet or new scheduled tasks during patching."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "10.50.1.30",
+      "10.50.1.31",
+      "patch-mgr-01",
+      "ansible-ctl-01",
+      "wusa.exe"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_mfa_resets",
+    "title": "Helpdesk MFA resets",
+    "description": "Helpdesk analysts (it-helpdesk) reset MFA when a user asks through the helpdesk portal from their own signed-in session; the HD ticket number is on the reset event. Factor retirement campaigns are run by svc-iam-auto under a change ticket and leave each user with a push factor.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": "okta_system",
+    "false_positives": [
+      "A reset requested by phone, or on behalf of the user by someone else.",
+      "Enrolment or sign-in after the reset from an unmanaged device or a network the user has not used."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_data_team_exports",
+    "title": "Data team exports and partner feeds",
+    "description": "Analysts in data-analytics unload aggregates from dwh-core-01 to s3://acme-analytics-team/ during working hours. svc-partner-feed uploads the weekly order feed from dwh-core-01 to sftp.partner-logistics.example (198.51.100.200).",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": null,
+    "false_positives": [
+      "Row-level customer data downloaded to a client device.",
+      "Uploads to any other external destination, or exports from an unmanaged device."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "dwh-core-01",
+      "sftp.partner-logistics.example",
+      "198.51.100.200"
+    ],
+    "guidance": ""
+  },
+  {
+    "slug": "env_benign_service_password_rotation",
+    "title": "Service account password rotation",
+    "description": "pam-vault-01 rotates service account passwords on a 90-day policy as svc-pam-rotate (logged in pam_audit). Hosts that run the service fail to authenticate for a few minutes until the new credential is pushed.",
+    "kind": "benign",
+    "mitre_tactic": null,
+    "mitre_technique": null,
+    "log_source": "windows_security",
+    "false_positives": [
+      "Failures from hosts that do not run the service.",
+      "Failures against many accounts, or with no rotation event just before."
+    ],
+    "level": "medium",
+    "reference": null,
+    "entities": [
+      "pam-vault-01"
+    ],
+    "guidance": ""
+  }
+]

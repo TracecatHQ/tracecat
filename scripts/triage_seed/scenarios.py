@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ DATA_DIR = Path(__file__).parent / "data"
 SCENARIOS_FILE = "scenarios.json"
 GROUND_TRUTH_FILE = "ground_truth.json"
 TELEMETRY_DIR = "telemetry"
+CARDS_FILE = "cards.json"
 
 OCSF_VERSION = "1.10.0"
 TELEMETRY_TABLES: tuple[str, ...] = (
@@ -109,6 +111,13 @@ class NetflowUnitTruth(BaseModel):
     """Labelled-malicious flows in the context table but outside the unit."""
 
 
+class Split(StrEnum):
+    """Which half of a sample a unit belongs to."""
+
+    TUNING = "tuning"
+    HELD_OUT = "held_out"
+
+
 class GroundTruth(BaseModel):
     """Answer key for one scenario. Stays on the developer's machine."""
 
@@ -122,6 +131,7 @@ class GroundTruth(BaseModel):
     technique_ids: list[str] = Field(default_factory=list)
     prompt_injection: bool = Field(default=False)
     netflow: NetflowUnitTruth | None = Field(default=None)
+    split: Split | None = Field(default=None)
 
 
 _SCENARIOS = TypeAdapter(list[SeedScenario])
