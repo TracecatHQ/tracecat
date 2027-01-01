@@ -510,3 +510,30 @@ def test_usage_report_averages_what_each_case_has() -> None:
     assert "final answer output tokens: 300.0 (n=1)" in report
     assert "cached input tokens: -" in report
     assert "cost (USD): 0.1000 (n=1)" in report
+
+
+def test_disable_hypothesis_card_search_patches_triage_settings() -> None:
+    seen: list[tuple[str, str, dict[str, object]]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"search_hypothesis_cards": False})
+
+    with TracecatClient(
+        ApiSettings(
+            api_url="http://localhost:8000",
+            workspace_id="ws-1",
+            api_key="tok",
+            email="dev@tracecat.com",
+            password="password1234",
+        ),
+        http=httpx.Client(
+            base_url="http://localhost:8000",
+            transport=httpx.MockTransport(_handler),
+        ),
+    ) as client:
+        client.disable_hypothesis_card_search()
+
+    assert seen == [
+        ("PATCH", "/case-triage/settings", {"search_hypothesis_cards": False})
+    ]

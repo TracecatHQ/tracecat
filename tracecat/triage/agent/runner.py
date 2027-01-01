@@ -31,6 +31,7 @@ from tracecat.db.models import (
     CaseTriage,
     CaseTriageSettings,
     CaseTriageToolCall,
+    HypothesisCard,
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.service import BaseWorkspaceService
@@ -322,6 +323,15 @@ class TriageRunService(BaseWorkspaceService):
         analyst_hypotheses = await service.list_analyst_hypotheses(
             triage.case_id, before=triage.started_at
         )
+        known_card_ids = set(
+            (
+                await self.session.scalars(
+                    sa.select(HypothesisCard.id).where(
+                        HypothesisCard.workspace_id == self.workspace_id
+                    )
+                )
+            ).all()
+        )
         return validate_answer(
             output,
             tool_calls={
@@ -341,6 +351,7 @@ class TriageRunService(BaseWorkspaceService):
                 number: hypothesis.id
                 for number, hypothesis in enumerate(analyst_hypotheses, start=1)
             },
+            known_card_ids=known_card_ids,
             payload=await self.session.scalar(
                 sa.select(Case.payload).where(
                     Case.workspace_id == self.workspace_id,

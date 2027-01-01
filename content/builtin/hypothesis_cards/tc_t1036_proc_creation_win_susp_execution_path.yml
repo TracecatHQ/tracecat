@@ -1,0 +1,14 @@
+slug: tc_t1036_proc_creation_win_susp_execution_path
+title: Process Execution From A Potentially Suspicious Folder
+description: Detects a potentially suspicious execution from an uncommon folder.
+guidance: 'Look for: selection (Image|contains: :\Perflogs\, :\Users\All Users\, :\Users\Default\, :\Users\NetworkService\,
+  :\Windows\addins\ (+13 more)). Exclude: filter_optional_ibm (Image|startswith: C:\Users\Public\IBM\ClientSolutions\Start_Programs\);
+  filter_optional_citrix (Image|startswith: C:\Windows\SysWOW64\config\systemprofile\Citrix\UpdaterBinaries\;
+  Image|endswith: \CitrixReceiverUpdater.exe). Condition: selection and not 1 of filter_optional_*'
+kind: malicious
+mitre_tactic: stealth
+mitre_technique: T1036
+log_source: windows / process_creation
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_susp_execution_path.yml

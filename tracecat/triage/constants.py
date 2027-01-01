@@ -16,6 +16,15 @@ ESCALATED_VERDICTS: Final[frozenset[CaseVerdict]] = frozenset({VERDICT_MALICIOUS
 
 MITRE_TECHNIQUE_PATTERN: Final = r"^T\d{4}$"
 """Parent technique only; sub-techniques are truncated before storage."""
+HYPOTHESIS_CARD_SLUG_PATTERN: Final = r"^[a-z0-9][a-z0-9_-]{0,127}$"
+"""Unique slug for a hypothesis card."""
+MAX_HYPOTHESIS_CARD_GUIDANCE_CHARS: Final = 5_000
+MAX_HYPOTHESIS_CARD_FALSE_POSITIVES: Final = 20
+MAX_HYPOTHESIS_CARD_FALSE_POSITIVE_CHARS: Final = 500
+MAX_HYPOTHESIS_CARDS_SEARCH: Final = 10
+"""Most hypothesis cards one agent search returns."""
+MAX_HYPOTHESIS_CARD_TERMS: Final = 8
+MAX_HYPOTHESIS_CARD_TERM_CHARS: Final = 200
 
 MAX_TOOL_NAME_CHARS: Final = 255
 MAX_TOOL_ARGUMENTS_BYTES: Final = 16_000
@@ -60,6 +69,7 @@ HOUSEKEEPING_TOOLS: Final = frozenset(
         "internal.triage.get_case_context",
         "internal.triage.describe_telemetry",
         "internal.triage.search_past_cases",
+        "internal.triage.search_hypothesis_cards",
         "internal.triage.record_builtin_call",
     }
 )
@@ -130,7 +140,11 @@ CORRECTION_TOOL_REFUSAL: Final = (
     "No tool calls in this turn. Reply only with the corrected final answer."
 )
 """Why every tool call is refused in the turn that corrects a rejected answer."""
-
 UPDATE_CASE_ACTION: Final = "core.cases.update_case"
 ADD_SUB_CASES_ACTION: Final = "core.cases.add_sub_cases"
 REMOVE_SUB_CASES_ACTION: Final = "core.cases.remove_sub_cases"
+
+MAX_HYPOTHESIS_CARD_ENTITIES: Final = 50
+"""Maximum entity identifiers (IP/CIDR, hostname, domain, process) on a card."""
+MAX_HYPOTHESIS_CARD_ENTITY_CHARS: Final = 256
+MAX_HYPOTHESIS_CARD_QUERY_ENTITIES: Final = 16

@@ -1,0 +1,11 @@
+slug: tc_t1059_encoded_powershell
+title: Encoded PowerShell command line
+description: A PowerShell process started with a base64 encoded command.
+kind: malicious
+mitre_tactic: execution
+mitre_technique: T1059
+log_source: windows / process_creation
+false_positives:
+- Administrative scripts
+level: high
+reference: https://example.com/rules/encoded_powershell.yml

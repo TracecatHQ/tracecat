@@ -25,6 +25,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Computed,
     Enum,
     FetchedValue,
     Float,
@@ -4556,6 +4557,10 @@ class CaseTriageSettings(WorkspaceModel):
         Boolean, nullable=False, default=True, server_default=text("true")
     )
     """Whether the agent may search the workspace's past triaged cases."""
+    search_hypothesis_cards: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    """Whether the agent may search the workspace's hypothesis cards."""
     auto_close_rules: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
@@ -4746,12 +4751,60 @@ class CaseTriageToolCall(WorkspaceModel):
     finished and named it."""
 
 
+class HypothesisCard(WorkspaceModel):
+    """A reusable hypothesis card providing investigation guidance for triage."""
+
+    __tablename__ = "hypothesis_card"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_hypothesis_card_slug"),
+        Index("ix_hypothesis_card_technique", "workspace_id", "mitre_technique"),
+        Index("ix_hypothesis_card_search_tsv", "search_tsv", postgresql_using="gin"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    guidance: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''")
+    )
+    """Detection summary or investigation guidance for the triage agent."""
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    mitre_tactic: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    log_source: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    false_positives: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Known benign alternatives to consider."""
+    entities: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    """Entity values (IP/CIDR, hostname, domain, process) that identify this pattern."""
+    level: Mapped[str] = mapped_column(String(32), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    """Attribution for cards derived from external rules (for example SigmaHQ)."""
+    search_tsv = Column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('pg_catalog.simple', "
+            "coalesce(title, '') || ' ' || coalesce(description, '') || ' ' "
+            "|| coalesce(guidance, ''))",
+            persisted=True,
+        ),
+    )
+
+
 class CaseHypothesis(WorkspaceModel):
     """One hypothesis about a case: the agent's, or one an analyst asked about."""
 
     __tablename__ = "case_hypothesis"
     __table_args__ = (
         Index("ix_case_hypothesis_case", "workspace_id", "case_id", "created_at"),
+        Index("ix_case_hypothesis_card", "workspace_id", "card_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4778,6 +4831,10 @@ class CaseHypothesis(WorkspaceModel):
     source: Mapped[str] = mapped_column(String(32), nullable=False)
     mitre_tactic: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mitre_technique: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    card_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("hypothesis_card.id", ondelete="SET NULL"), nullable=True
+    )
+    """Optional hypothesis card this hypothesis follows."""
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
     )

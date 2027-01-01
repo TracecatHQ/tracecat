@@ -1,0 +1,15 @@
+slug: tc_t1047_proc_creation_win_wmic_process_creation
+title: Process Creation Attempt via Wmic.EXE
+description: Detects the attempt to create a process via "wmic" with the "process call create" flag, which
+  might indicate an attempt to execute a malicious process on the compromised host. Adversaries may use
+  wmic to execute a process on the compromised host as part of their attack. This event is triggered on
+  on attempt and process creation can be either successful or unsuccessful.
+guidance: 'Look for: selection_img (Image|endswith: \wmic.exe OR OriginalFileName: wmic.exe); selection_cli
+  (CommandLine|contains|all: process, call, create). Condition: all of selection_*'
+kind: malicious
+mitre_tactic: execution
+mitre_technique: T1047
+log_source: windows / process_creation
+false_positives: []
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_wmic_process_creation.yml

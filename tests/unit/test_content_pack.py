@@ -138,7 +138,10 @@ def test_response_action_manifest_validation(
     def _manifest(*refs: str) -> ContentPackManifest:
         return manifest.model_copy(
             update={
-                "response_actions": [ContentPackResponseAction(ref=ref) for ref in refs]
+                "response_actions": [
+                    ContentPackResponseAction(ref=ref) for ref in refs
+                ],
+                "hypothesis_cards": [],
             }
         )
 

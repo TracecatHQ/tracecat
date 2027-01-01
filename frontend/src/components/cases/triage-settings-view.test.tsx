@@ -30,6 +30,7 @@ function setSettings(overrides: Record<string, unknown> = {}) {
       require_payload: false,
       retriage_on_payload_change: true,
       search_past_cases: true,
+      search_hypothesis_cards: true,
       auto_close_rules: [],
       ...overrides,
     },

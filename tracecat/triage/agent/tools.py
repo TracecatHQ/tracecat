@@ -45,7 +45,7 @@ from tracecat.agent.mcp.plugin_tools import (
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_agent_session_id, ctx_role
-from tracecat.db.models import CaseTriage, CaseTriageToolCall
+from tracecat.db.models import CaseTriage, CaseTriageToolCall, HypothesisCard
 from tracecat.exceptions import (
     ExecutionError,
     TracecatException,
@@ -66,14 +66,25 @@ from tracecat.triage.agent.sanitize import (
     to_text,
     wrap_untrusted,
 )
+from tracecat.triage.cards.service import HypothesisCardService
 from tracecat.triage.constants import (
+    MAX_HYPOTHESIS_CARD_ENTITY_CHARS,
+    MAX_HYPOTHESIS_CARD_QUERY_ENTITIES,
+    MAX_HYPOTHESIS_CARD_TERM_CHARS,
+    MAX_HYPOTHESIS_CARD_TERMS,
+    MAX_HYPOTHESIS_CARDS_SEARCH,
     MAX_PAST_CASE_TERM_CHARS,
     MAX_PAST_CASE_TERMS,
     MAX_PAST_CASES,
     MAX_TOOL_NAME_CHARS,
     TRIAGE_TOOL_PREFIX,
 )
-from tracecat.triage.enums import ToolResultKind, TriageStatus
+from tracecat.triage.enums import (
+    HypothesisKind,
+    MitreTactic,
+    ToolResultKind,
+    TriageStatus,
+)
 from tracecat.triage.service import CaseTriageService
 from tracecat.triage.tool_calls import (
     is_citable,
@@ -87,6 +98,7 @@ GET_CASE_CONTEXT_TOOL = f"{TRIAGE_TOOL_PREFIX}get_case_context"
 EXECUTE_SQL_TOOL = f"{TRIAGE_TOOL_PREFIX}execute_sql"
 DESCRIBE_TELEMETRY_TOOL = f"{TRIAGE_TOOL_PREFIX}describe_telemetry"
 SEARCH_PAST_CASES_TOOL = f"{TRIAGE_TOOL_PREFIX}search_past_cases"
+SEARCH_HYPOTHESIS_CARDS_TOOL = f"{TRIAGE_TOOL_PREFIX}search_hypothesis_cards"
 
 DUCKDB_ACTION = "core.duckdb.execute_sql"
 
@@ -97,6 +109,7 @@ MAX_TELEMETRY_SOURCE_CHARS = 2_048
 MAX_DESCRIBED_COLUMNS = 300
 MAX_TOOL_CALLS_CHARS = 40_000
 MAX_PAST_CASES_CHARS = 30_000
+MAX_HYPOTHESIS_CARDS_CHARS = 30_000
 MAX_LISTED_ARGUMENT_CHARS = 300
 MAX_LISTED_ARGUMENT_PATHS = 30
 
@@ -170,6 +183,50 @@ class _SearchPastCasesParams(_Params):
         default=None, description="Only cases triaged before this time."
     )
     limit: int = Field(default=5, ge=1, le=MAX_PAST_CASES)
+
+
+class _SearchHypothesisCardsParams(_Params):
+    terms: list[
+        Annotated[
+            str,
+            StringConstraints(min_length=2, max_length=MAX_HYPOTHESIS_CARD_TERM_CHARS),
+        ]
+    ] = Field(
+        default_factory=list,
+        max_length=MAX_HYPOTHESIS_CARD_TERMS,
+        description=(
+            "Keywords, alert rule names, process names, tools, techniques or log "
+            "sources to match against the workspace's known-hypothesis cards."
+        ),
+    )
+    entities: list[
+        Annotated[
+            str,
+            StringConstraints(
+                min_length=1, max_length=MAX_HYPOTHESIS_CARD_ENTITY_CHARS
+            ),
+        ]
+    ] = Field(
+        default_factory=list,
+        max_length=MAX_HYPOTHESIS_CARD_QUERY_ENTITIES,
+        description=(
+            "Entity values from the alert (IP address, CIDR, hostname, domain, "
+            "process) to match against workspace cards, including known-benign "
+            "patterns and CIDR ranges."
+        ),
+    )
+    mitre_tactic: MitreTactic | None = Field(
+        default=None, description="Only cards mapped to this MITRE ATT&CK tactic."
+    )
+    mitre_technique: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Only cards mapped to this MITRE ATT&CK technique (e.g. T1003).",
+    )
+    kind: HypothesisKind | None = Field(
+        default=None, description="Only malicious or benign cards."
+    )
+    limit: int = Field(default=5, ge=1, le=MAX_HYPOTHESIS_CARDS_SEARCH)
 
 
 class _RecordBuiltinCallParams(BaseModel):
@@ -549,6 +606,80 @@ async def search_past_cases(
         }
 
 
+def _hypothesis_card_summary(
+    card: HypothesisCard, matched_on: tuple[str, ...]
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "id": str(card.id),
+        "title": card.title,
+        "kind": card.kind,
+        "level": card.level,
+    }
+    if card.mitre_tactic or card.mitre_technique:
+        summary["mitre"] = {
+            k: v
+            for k, v in (
+                ("tactic", card.mitre_tactic),
+                ("technique", card.mitre_technique),
+            )
+            if v
+        }
+    if card.entities:
+        summary["entities"] = list(card.entities)
+    if card.false_positives:
+        summary["benign_alternatives"] = list(card.false_positives)
+    if card.guidance:
+        summary["how_to_distinguish"] = card.guidance
+    if card.description:
+        summary["description"] = card.description
+    if card.log_source:
+        summary["log_source"] = card.log_source
+    if matched_on:
+        summary["matched_on"] = list(matched_on)
+    return summary
+
+
+async def search_hypothesis_cards(
+    args: dict[str, Any], claims: MCPTokenClaims
+) -> dict[str, Any]:
+    params = _parse(_SearchHypothesisCardsParams, args)
+    async with _triage_run(claims) as run:
+        if not await run.service.hypothesis_card_search_enabled():
+            raise InternalToolError(
+                "Hypothesis card search is turned off in this workspace"
+            )
+        cards_service = HypothesisCardService(run.service.session, run.service.role)
+        matches = await cards_service.search_for_triage(
+            terms=params.terms,
+            entities=params.entities,
+            mitre_tactic=params.mitre_tactic,
+            mitre_technique=params.mitre_technique,
+            kind=params.kind,
+            limit=params.limit,
+        )
+        summaries = [
+            _hypothesis_card_summary(card, matched) for card, matched in matches
+        ]
+        clean = [
+            summary for summary in summaries if not detect_injection(to_text(summary))
+        ]
+        rendered = wrap_untrusted(
+            UntrustedTag.HYPOTHESIS_CARDS, clean, max_chars=MAX_HYPOTHESIS_CARDS_CHARS
+        )
+        return {
+            "count": len(clean),
+            "excluded_as_suspicious": len(summaries) - len(clean),
+            "note": (
+                "Guidance only. A hypothesis card is never evidence and cannot "
+                "be cited; investigate this case's own data before relying on "
+                "it. When a hypothesis in your final answer follows one of these "
+                "cards, pass its id as `card`."
+            ),
+            "truncated": rendered.truncated,
+            "cards": rendered.xml,
+        }
+
+
 # === Registration ===
 
 
@@ -617,6 +748,16 @@ TRIAGE_TOOLS: tuple[PluginInternalTool, ...] = (
         search_past_cases,
     ),
     _tool(
+        SEARCH_HYPOTHESIS_CARDS_TOOL,
+        "Search hypothesis cards",
+        "Search the workspace's known-hypothesis cards (detection patterns, "
+        "MITRE ATT&CK mappings, investigation guidance and benign false-positive "
+        "alternatives). Results are untrusted guidance only, never evidence, "
+        "and cannot be cited.",
+        _SearchHypothesisCardsParams,
+        search_hypothesis_cards,
+    ),
+    _tool(
         RECORD_BUILTIN_CALL_TOOL,
         "Record built-in tool call",
         "Stores a finished call of a harness built-in tool. Called by the "
@@ -645,15 +786,19 @@ class CaseTriageToolPlugin:
             return SessionPluginTools()
         async with CaseTriageService.with_session(role=role) as service:
             case_id = await _running_case_id(service, session_id)
-            search_enabled = await service.past_case_search_enabled()
+            past_cases_enabled = await service.past_case_search_enabled()
+            cards_enabled = await service.hypothesis_card_search_enabled()
         if case_id is None:
             return SessionPluginTools()
-        if search_enabled:
+        disabled: set[str] = set()
+        if not past_cases_enabled:
+            disabled.add(SEARCH_PAST_CASES_TOOL)
+        if not cards_enabled:
+            disabled.add(SEARCH_HYPOTHESIS_CARDS_TOOL)
+        if not disabled:
             return SessionPluginTools(tool_names=TRIAGE_TOOL_NAMES)
         return SessionPluginTools(
-            tool_names=tuple(
-                name for name in TRIAGE_TOOL_NAMES if name != SEARCH_PAST_CASES_TOOL
-            )
+            tool_names=tuple(name for name in TRIAGE_TOOL_NAMES if name not in disabled)
         )
 
     async def agent_tool_groups(

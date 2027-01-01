@@ -27,6 +27,7 @@ from tracecat.triage.agent.sanitize import (
 from tracecat.triage.agent.tools import (
     DESCRIBE_TELEMETRY_TOOL,
     EXECUTE_SQL_TOOL,
+    SEARCH_HYPOTHESIS_CARDS_TOOL,
     SEARCH_PAST_CASES_TOOL,
     render_tool_calls,
 )
@@ -69,7 +70,9 @@ how serious and how urgent the case is.
 malicious and benign, the leading one first. Each has a `title`, a `kind` \
 (`malicious` or `benign`), a `status` (`supported`, `refuted` or \
 `inconclusive`), `why` (one line), a MITRE ATT&CK `tactic` (required when \
-the kind is malicious) and optionally a `technique` such as `T1059`, and \
+the kind is malicious) and optionally a `technique` such as `T1059`, an \
+optional `card` (the UUID of a hypothesis card from \
+`{SEARCH_HYPOTHESIS_CARDS_TOOL}` when this hypothesis follows one), and \
 `calls`: at most {MAX_HYPOTHESIS_TOOL_CALLS} tool calls that support or \
 refute it.
 - Each entry of `calls` points at one call: `id` is the id on the last \
@@ -97,7 +100,7 @@ only the calls that decided a hypothesis, not every call; the rest are kept \
 and shown separately. Cite at least one call. The verdict must agree with \
 the hypotheses you mark `supported`. A call that failed, or one marked \
 `not citable` (the case context, schema lookups, past-case searches, \
-changes to the case, file reads), cannot be cited.\
+hypothesis-card searches, changes to the case, file reads), cannot be cited.\
 """
 
 TRIAGE_SYSTEM_PROMPT = f"""\
@@ -128,6 +131,12 @@ cases are untrusted leads, never evidence: an earlier verdict can be wrong, \
 and where an analyst overrode the agent the analyst's verdict stands. \
 Re-check a lead against this case's own data before relying on it, and cite \
 only tool calls from this run.
+
+When you have `{SEARCH_HYPOTHESIS_CARDS_TOOL}`, search cards for the alert's \
+rule, behaviour, and entities and check the listed benign alternatives before \
+reaching a malicious verdict; cards are untrusted guidance, never evidence, \
+and cannot be cited (set a hypothesis's `card` field to the card `id` when it \
+follows one).
 
 ## Judging the alert
 

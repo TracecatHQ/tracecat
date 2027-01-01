@@ -1,0 +1,16 @@
+slug: tc_benign_user_travel_or_vpn
+title: User travel or VPN use
+description: The sign-in from a new or distant location is the real user, who is travelling or connecting
+  through a corporate or personal VPN, mobile carrier or cloud proxy. The device, client and authentication
+  method match the user's history.
+kind: benign
+mitre_tactic: null
+mitre_technique: null
+log_source: null
+false_positives:
+- A stolen session or credentials used through an anonymising proxy.
+- A new device or authentication method registered at the same time.
+level: low
+reference: null
+guidance: Check whether the source IP belongs to a corporate VPN, cloud proxy, or mobile carrier, whether
+  MFA succeeded normally, and whether recent travel or device history explains the location change.

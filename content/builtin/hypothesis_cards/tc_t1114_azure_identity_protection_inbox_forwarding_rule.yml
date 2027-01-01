@@ -1,0 +1,13 @@
+slug: tc_t1114_azure_identity_protection_inbox_forwarding_rule
+title: Suspicious Inbox Forwarding Identity Protection
+description: Indicates suspicious rules such as an inbox rule that forwards a copy of all emails to an
+  external address
+guidance: 'Look for: selection (riskEventType: suspiciousInboxForwarding). Condition: selection'
+kind: malicious
+mitre_tactic: collection
+mitre_technique: T1114
+log_source: azure / riskdetection
+false_positives:
+- A legitimate forwarding rule.
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/cloud/azure/identity_protection/azure_identity_protection_inbox_forwarding_rule.yml

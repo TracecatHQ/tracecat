@@ -1,0 +1,16 @@
+slug: tc_t1204_proc_creation_win_office_susp_child_processes
+title: Suspicious Microsoft Office Child Process
+description: Detects a suspicious process spawning from one of the Microsoft Office suite products (Word,
+  Excel, PowerPoint, Publisher, Visio, etc.)
+guidance: 'Look for: selection_parent (ParentImage|endswith: \EQNEDT32.EXE, \EXCEL.EXE, \MSACCESS.EXE,
+  \MSPUB.exe, \ONENOTE.EXE (+5 more)); selection_child_processes (OriginalFileName: bitsadmin.exe, CertOC.exe,
+  CertUtil.exe, Cmd.Exe, CMSTP.EXE (+23 more OR Image|endswith: \AppVLP.exe, \bash.exe, \bitsadmin.exe,
+  \certoc.exe, \certutil.exe (+35 more); selection_child_susp_paths (Image|contains: \AppData\, \Users\Public\,
+  \ProgramData\, \Windows\Tasks\, \Windows\Temp\ (+1 more)). Condition: selection_parent and 1 of selection_child_*'
+kind: malicious
+mitre_tactic: execution
+mitre_technique: T1204
+log_source: windows / process_creation
+false_positives: []
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_office_susp_child_processes.yml

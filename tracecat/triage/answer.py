@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -113,6 +113,7 @@ FINAL_ANSWER_SCHEMA: dict[str, Any] = {
                         "enum": [tactic.value for tactic in MitreTactic],
                     },
                     "technique": _STRING,
+                    "card": _STRING,
                     "analyst": {"type": "integer"},
                     "calls": {
                         "type": "array",
@@ -228,6 +229,9 @@ class _AnswerHypothesis(_Model):
     mitre_technique: str | None = Field(
         default=None, validation_alias=AliasChoices("technique", "mitre_technique")
     )
+    card_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("card", "card_id")
+    )
     analyst_hypothesis: int | None = Field(
         default=None, validation_alias=AliasChoices("analyst", "analyst_hypothesis")
     )
@@ -310,6 +314,8 @@ class ValidatedHypothesis:
     analyst_hypothesis_id: uuid.UUID | None
     """The analyst's hypothesis this answers; None for the agent's own."""
     tool_calls: tuple[ValidatedToolCall, ...]
+    card_id: uuid.UUID | None = None
+    """Known-hypothesis card this hypothesis follows, when named and valid."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,6 +523,7 @@ def validate_answer(
     *,
     tool_calls: Mapping[int, StoredToolCall],
     analyst_hypotheses: Mapping[int, uuid.UUID],
+    known_card_ids: Collection[uuid.UUID] | None = None,
     payload: Mapping[str, Any] | None = None,
     lenient: bool = False,
 ) -> ValidatedAnswer:
@@ -685,6 +692,25 @@ def validate_answer(
                 f"{where}.mitre_tactic: a malicious hypothesis needs a MITRE "
                 "ATT&CK tactic"
             )
+        card_id: uuid.UUID | None = None
+        if hypothesis.card_id:
+            try:
+                parsed_card_id = uuid.UUID(hypothesis.card_id)
+            except ValueError:
+                if not lenient:
+                    problems.append(
+                        f"{where}.card: '{_cut(hypothesis.card_id, 64)}' is not a "
+                        "valid hypothesis card id"
+                    )
+            else:
+                if known_card_ids is not None and parsed_card_id not in known_card_ids:
+                    if not lenient:
+                        problems.append(
+                            f"{where}.card: no hypothesis card '{parsed_card_id}' "
+                            "exists in this workspace"
+                        )
+                else:
+                    card_id = parsed_card_id
         hypotheses.append(
             ValidatedHypothesis(
                 title=_cut(hypothesis.title, _TITLE_CHARS),
@@ -695,6 +721,7 @@ def validate_answer(
                 mitre_technique=technique,
                 analyst_hypothesis_id=analyst_id,
                 tool_calls=tuple(cited.values()),
+                card_id=card_id,
             )
         )
     supported_kinds = {

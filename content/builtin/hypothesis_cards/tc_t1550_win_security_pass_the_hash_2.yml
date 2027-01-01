@@ -1,0 +1,14 @@
+slug: tc_t1550_win_security_pass_the_hash_2
+title: Pass the Hash Activity 2
+description: Detects the attack technique pass the hash which is used to move laterally inside the network
+guidance: 'Look for: selection_logon3 (EventID: 4624; SubjectUserSid: S-1-0-0; LogonType: 3; LogonProcessName:
+  NtLmSsp; +1 more fields); selection_logon9 (EventID: 4624; LogonType: 9; LogonProcessName: seclogo).
+  Exclude: filter (TargetUserName: ANONYMOUS LOGON). Condition: 1 of selection_* and not filter'
+kind: malicious
+mitre_tactic: lateral_movement
+mitre_technique: T1550
+log_source: windows / security
+false_positives:
+- Administrator activity
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/security/account_management/win_security_pass_the_hash_2.yml

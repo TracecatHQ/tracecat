@@ -1,4 +1,5 @@
 import type {
+  HypothesisCardLevel,
   HypothesisKind,
   HypothesisStatus,
   MitreTactic,
@@ -17,6 +18,25 @@ export const HYPOTHESIS_KIND_LABELS: Record<HypothesisKind, string> = {
   malicious: "Malicious",
   benign: "Benign",
 }
+
+/** Severity levels for hypothesis cards, ordered from lowest to highest. */
+export const HYPOTHESIS_CARD_LEVELS: readonly HypothesisCardLevel[] = [
+  "informational",
+  "low",
+  "medium",
+  "high",
+  "critical",
+] as const
+
+/** Display labels for hypothesis card severity levels. */
+export const HYPOTHESIS_CARD_LEVEL_LABELS: Record<HypothesisCardLevel, string> =
+  {
+    informational: "Informational",
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+    critical: "Critical",
+  }
 
 /** Display labels for hypothesis statuses. */
 export const HYPOTHESIS_STATUS_LABELS: Record<HypothesisStatus, string> = {

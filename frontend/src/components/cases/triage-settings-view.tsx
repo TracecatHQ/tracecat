@@ -230,6 +230,19 @@ export function TriageSettingsView() {
               }
             />
           </SettingsRow>
+          <SettingsRow
+            label="Search hypothesis cards"
+            description="Let the agent search the workspace's hypothesis cards for investigation guidance."
+          >
+            <Switch
+              aria-label="Search hypothesis cards"
+              checked={triageSettings.search_hypothesis_cards ?? true}
+              disabled={isUpdating}
+              onCheckedChange={(checked) =>
+                saveQuietly({ search_hypothesis_cards: checked })
+              }
+            />
+          </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 

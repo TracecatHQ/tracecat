@@ -6,11 +6,13 @@ import {
   CircleHelpIcon,
   CircleXIcon,
   ConeIcon,
+  LibraryIcon,
   type LucideIcon,
   PlusIcon,
   UserIcon,
   WrenchIcon,
 } from "lucide-react"
+import Link from "next/link"
 import { type ReactNode, useState } from "react"
 import type {
   HypothesisRead,
@@ -228,7 +230,9 @@ export function CaseHypothesesPanel({
             {caseTriage.summary}
           </p>
         ) : null}
-        {shown ? <HypothesisDetail hypothesis={shown} /> : null}
+        {shown ? (
+          <HypothesisDetail hypothesis={shown} workspaceId={workspaceId} />
+        ) : null}
         {showOtherCalls ? (
           <section
             aria-label={OTHER_CALLS_TITLE}
@@ -293,7 +297,13 @@ function NavButton({
   )
 }
 
-function HypothesisDetail({ hypothesis }: { hypothesis: HypothesisRead }) {
+function HypothesisDetail({
+  hypothesis,
+  workspaceId,
+}: {
+  hypothesis: HypothesisRead
+  workspaceId: string
+}) {
   const citations = hypothesis.tool_calls ?? []
   const text = hypothesis.explanation || hypothesis.statement
   return (
@@ -317,6 +327,15 @@ function HypothesisDetail({ hypothesis }: { hypothesis: HypothesisRead }) {
                 ? ` ${hypothesis.mitre_technique}`
                 : ""}
             </Badge>
+          ) : null}
+          {hypothesis.card_id ? (
+            <Link
+              href={`/workspaces/${workspaceId}/cases/hypotheses?card=${encodeURIComponent(hypothesis.card_id)}`}
+              className="inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[11px] font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <LibraryIcon className="size-3 shrink-0" />
+              {hypothesis.card_title ?? "Hypothesis card"}
+            </Link>
           ) : null}
           {hypothesis.source === "analyst" ? (
             <Badge variant="outline" className={BADGE_CLASS}>
