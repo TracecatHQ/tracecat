@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
 import pytest
+import uvicorn
 from claude_agent_sdk import CLIConnectionError
 from claude_agent_sdk.types import (
     AssistantMessage,
@@ -31,6 +32,8 @@ from claude_agent_sdk.types import (
     TextBlock,
     ToolUseBlock,
 )
+from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_http_headers
 
 import tracecat.agent.runtime.claude_code.runtime as runtime_module
 from tracecat.agent.catalog.enums import ReasoningLevel
@@ -1506,6 +1509,22 @@ class TestClaudeAgentRuntimeRun:
         }
         assert get_hook_output(failed)["additionalContext"] == "[tool_call_id: c2]"
         assert skipped == {}
+        # The final structured reply is the answer, not a call to record.
+        answered = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "StructuredOutput",
+                    "tool_input": {"verdict": "benign"},
+                    "tool_response": "ok",
+                },
+            ),
+            "toolu_4",
+            make_hook_context(),
+        )
+        assert answered == {}
         assert [(c.tool_name, c.error, c.duration_ms) for c in recorded] == [
             ("Bash", None, 12),
             ("Read", "File does not exist", None),
@@ -1515,7 +1534,7 @@ class TestClaudeAgentRuntimeRun:
     @pytest.mark.anyio
     async def test_a_built_in_call_that_cannot_be_recorded_says_so(self) -> None:
         recorder = McpBuiltinToolRecorder(
-            url="http://127.0.0.1:9/mcp",
+            socket_path=Path(tempfile.mkdtemp(prefix="mcp-")) / "absent.sock",
             auth_token="token",
             tool_name="internal.example.record_call",
         )
@@ -1530,6 +1549,87 @@ class TestClaudeAgentRuntimeRun:
             )
         )
         assert note == UNRECORDED_NOTE
+
+    @pytest.mark.anyio
+    async def test_built_in_calls_reach_the_trusted_server_over_its_socket(
+        self,
+    ) -> None:
+        """The hook runs in the worker, so it must use the server's socket."""
+        received: list[dict[str, Any]] = []
+        server = FastMCP("trusted")
+
+        @server.tool(name="internal__example__record_call")
+        async def record_call(
+            tool_use_id: str,
+            tool_name: str,
+            arguments: dict[str, Any],
+            result: Any = None,
+            error: str | None = None,
+            duration_ms: int | None = None,
+        ) -> str:
+            headers = get_http_headers(include_all=True)
+            received.append(
+                {
+                    "tool_name": tool_name,
+                    "arguments": arguments,
+                    "result": result,
+                    "authorization": headers.get("authorization"),
+                }
+            )
+            return f"[tool_call_id: c{len(received)}]"
+
+        # AF_UNIX paths are capped at 108 bytes, too short for pytest's tmp_path.
+        socket_path = Path(tempfile.mkdtemp(prefix="mcp-")) / "mcp.sock"
+        uvicorn_server = uvicorn.Server(
+            uvicorn.Config(
+                server.http_app(path="/mcp"), uds=str(socket_path), log_level="error"
+            )
+        )
+        serving = asyncio.create_task(uvicorn_server.serve())
+        try:
+            for _ in range(100):
+                if socket_path.exists():
+                    break
+                await asyncio.sleep(0.05)
+            runtime = ClaudeAgentRuntime(
+                MagicMock(), transport_factory=lambda _: MagicMock()
+            )
+            runtime._builtin_tool_recorder = McpBuiltinToolRecorder(
+                socket_path=socket_path,
+                auth_token="session-token",
+                tool_name="internal.example.record_call",
+            )
+            output = await runtime._record_builtin_tool_hook(
+                cast(
+                    HookInput,
+                    {
+                        "session_id": "s",
+                        "transcript_path": "/tmp/t.jsonl",
+                        "cwd": "/tmp",
+                        "tool_use_id": "toolu_1",
+                        "hook_event_name": "PostToolUse",
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "base64 -d blob"},
+                        "tool_response": {"stdout": "decoded", "stderr": ""},
+                        "duration_ms": 7,
+                    },
+                ),
+                "toolu_1",
+                make_hook_context(),
+            )
+        finally:
+            uvicorn_server.should_exit = True
+            await serving
+
+        assert get_hook_output(output)["additionalContext"] == "[tool_call_id: c1]"
+        assert received == [
+            {
+                "tool_name": "Bash",
+                "arguments": {"command": "base64 -d blob"},
+                "result": {"stdout": "decoded", "stderr": ""},
+                "authorization": "Bearer session-token",
+            }
+        ]
 
     @pytest.mark.anyio
     async def test_explicit_subagents_get_root_style_agent_definitions(

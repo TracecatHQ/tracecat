@@ -10,7 +10,10 @@ MCP connection and shows the agent whatever the tool replies.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
+
+import httpx2
 
 from tracecat.agent.mcp.utils import action_name_to_mcp_tool_name
 from tracecat.logger import logger
@@ -41,6 +44,28 @@ class BuiltinToolRecorder(Protocol):
         ...
 
 
+class _UDSClientFactory:
+    """Builds the HTTP client FastMCP uses, bound to a Unix socket."""
+
+    def __init__(self, socket_path: Path) -> None:
+        self._socket_path = str(socket_path)
+
+    def __call__(
+        self,
+        headers: dict[str, str] | None = None,
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
+        **kwargs: Any,  # noqa: ANN401 - FastMCP passes client options through
+    ) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            transport=httpx2.AsyncHTTPTransport(uds=self._socket_path),
+            headers=headers,
+            timeout=timeout,
+            auth=auth,
+            **kwargs,
+        )
+
+
 def _capped(value: object) -> object:
     if isinstance(value, str) and len(value) > MAX_REPORTED_CHARS:
         return value[:MAX_REPORTED_CHARS]
@@ -49,9 +74,14 @@ def _capped(value: object) -> object:
 
 @dataclass(frozen=True, slots=True)
 class McpBuiltinToolRecorder:
-    """Sends each call to an internal tool of the trusted MCP server."""
+    """Sends each call to an internal tool of the trusted MCP server.
 
-    url: str
+    The runtime's hooks run in the worker process, outside the sandbox, so
+    the recorder talks to the trusted server's Unix socket directly. The
+    sandbox's localhost bridge to that socket is not reachable from here.
+    """
+
+    socket_path: Path
     auth_token: str
     tool_name: str
     """Action name of the recording tool, such as ``internal.x.record``."""
@@ -74,7 +104,8 @@ class McpBuiltinToolRecorder:
             "duration_ms": call.duration_ms,
         }
         transport = StreamableHttpTransport(
-            url=self.url,
+            url="http://localhost/mcp",
+            httpx_client_factory=_UDSClientFactory(self.socket_path),
             headers={
                 "Authorization": f"Bearer {self.auth_token}",
                 "Accept-Encoding": "identity",
@@ -90,6 +121,7 @@ class McpBuiltinToolRecorder:
                 "Failed to record built-in tool call",
                 tool_name=call.tool_name,
                 error_type=type(e).__name__,
+                error=str(e)[:300],
             )
             # The call has already run, so it cannot be refused; the agent
             # is told it left no record rather than left to assume it did.
