@@ -105,7 +105,7 @@ export function useContentPack(
         return false
       }
       const install = query.state.data?.install
-      if (!install || install.installed || install.has_managed_target) {
+      if (!install || install.installed) {
         return false
       }
       return query.state.dataUpdateCount < INSTALL_POLL_MAX_FETCHES

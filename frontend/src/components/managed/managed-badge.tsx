@@ -20,8 +20,8 @@ export interface ManagedBadgeProps {
 }
 
 /**
- * "Managed" badge. The tooltip shows the package tag the resource
- * was deployed from and when the last rollout wrote it.
+ * "Managed" badge. The tooltip shows the content pack version the
+ * resource came from and when the content pack last wrote it.
  */
 export function ManagedBadge({
   managed,
@@ -38,8 +38,8 @@ export function ManagedBadge({
   // since many places that show the badge have no detach control.
   const ariaLabel = [
     "Managed",
-    `deployed from tag ${managed.deployed_tag}`,
-    relative ? `last rollout ${relative}` : null,
+    `from built-in content pack ${managed.deployed_tag}`,
+    relative ? `last updated ${relative}` : null,
   ]
     .filter(Boolean)
     .join(", ")
@@ -63,9 +63,9 @@ export function ManagedBadge({
         </TooltipTrigger>
         <TooltipContent className="max-w-xs space-y-1">
           <p className="font-medium">Managed</p>
-          <p>Deployed from tag {managed.deployed_tag}</p>
+          <p>From built-in content pack {managed.deployed_tag}</p>
           {relative && (
-            <p title={absolute ?? undefined}>Last rollout {relative}</p>
+            <p title={absolute ?? undefined}>Last updated {relative}</p>
           )}
           <p>Detach to edit.</p>
         </TooltipContent>

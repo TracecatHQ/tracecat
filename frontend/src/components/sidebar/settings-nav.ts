@@ -14,7 +14,6 @@ import {
   type LucideIcon,
   MessageSquareIcon,
   MousePointerClickIcon,
-  PackageIcon,
   PaletteIcon,
   RadioTowerIcon,
   RefreshCwIcon,
@@ -264,13 +263,6 @@ export function usePlatformSettingsNav(): SettingsNavItem[] {
       url: "/admin/tiers",
       icon: LayersIcon,
       isActive: under("/admin/tiers"),
-      subheading: "Tenants",
-    },
-    {
-      title: "FDE",
-      url: "/admin/managed-package",
-      icon: PackageIcon,
-      isActive: under("/admin/managed-package"),
       subheading: "Tenants",
     },
     {

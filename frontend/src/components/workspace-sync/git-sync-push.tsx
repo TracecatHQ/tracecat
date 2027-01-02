@@ -45,21 +45,12 @@ import {
 } from "@/components/workspace-sync/git-sync-change-list"
 import { GitSyncSchedulesToggle } from "@/components/workspace-sync/git-sync-schedules-toggle"
 import {
-  PackageSummary,
-  usePackageSelection,
-} from "@/components/workspace-sync/package-picker"
-import { PackagePublishSummary } from "@/components/workspace-sync/package-publish-overview"
-import {
   getReviewRequestAbbreviation,
   getReviewRequestLabel,
   getWorkspaceSyncPushOutcome,
   type WorkspaceSyncPushMode,
 } from "@/components/workspace-sync/push-target-policy"
 import { SyncOperationIndicator } from "@/components/workspace-sync/sync-operation-status"
-import {
-  useWorkspacePackage,
-  WORKSPACE_SYNC_PACKAGE_QUERY_KEY,
-} from "@/components/workspace-sync/use-workspace-package"
 import { SyncOperationWaitCancelled } from "@/hooks/use-sync-operation"
 import {
   useWorkspaceSyncExport,
@@ -118,25 +109,6 @@ export function GitSyncPushTab({
   // connection pins one, so preview stays off.
   const repoIsEmpty =
     !branchesIsLoading && !branchesError && repoBranches?.length === 0
-  // The managed resources source pushes its package. Its include file is read
-  // from the same ref the push compares against.
-  const {
-    workspacePackage,
-    isSource,
-    workspacePackageIsFetching,
-    workspacePackageError,
-  } = useWorkspacePackage(workspaceId, {
-    ref: compareRef,
-    enabled: Boolean(compareRef) && !repoIsEmpty,
-  })
-  const sourcePackage = isSource ? workspacePackage : undefined
-  const {
-    selected: packageSelection,
-    setSelected: setPackageSelection,
-    isChanged: packageIsChanged,
-    packageInclude,
-  } = usePackageSelection(sourcePackage)
-  const packageIncludeKey = JSON.stringify(packageInclude)
   const outcome = getWorkspaceSyncPushOutcome({
     mode,
     targetBranch,
@@ -156,10 +128,7 @@ export function GitSyncPushTab({
       branch: targetBranch,
       create_pr: outcome.createPr,
       pr_base_branch: baseBranch,
-      // Package projections never carry schedules.
-      include_schedules: !isSource && includeSchedules,
-      // `null` keeps the include file already on the branch.
-      ...(isSource ? { package_include: packageInclude } : {}),
+      include_schedules: includeSchedules,
     },
     compareRef,
     provider,
@@ -183,8 +152,6 @@ export function GitSyncPushTab({
     !previewOperationId ||
     !previewRequested ||
     previewIsLoading ||
-    // Wait for background package refetches so the push uses fresh data.
-    workspacePackageIsFetching ||
     exportWorkspaceIsPending ||
     branchesIsLoading ||
     !baseBranch ||
@@ -204,11 +171,9 @@ export function GitSyncPushTab({
     persistedGitUrl,
     provider,
     syncRevision,
-    packageIncludeKey,
     includeSchedules,
   ])
-  const previewDisabled =
-    !compareRef || repoIsEmpty || workspacePackageIsFetching
+  const previewDisabled = !compareRef || repoIsEmpty
   function handlePreview() {
     if (previewDisabled || targetBranch === "" || message.trim() === "") return
     setPreviewRequested(true)
@@ -244,21 +209,17 @@ export function GitSyncPushTab({
         "workflow-sync-branches",
         "repository_commits",
         "workspace-sync-export-preview",
-        WORKSPACE_SYNC_PACKAGE_QUERY_KEY,
       ]) {
         void queryClient.invalidateQueries({ queryKey: [key, workspaceId] })
       }
       const prUrl = result.commit.pr_url
       toast({
         title: getPushToastTitle({
-          isPackage: Boolean(sourcePackage),
           hasPr: Boolean(prUrl),
           targetBranch,
           reviewRequestShort,
         }),
-        description: sourcePackage
-          ? "No customer workspace changed. Merge it, then cut a release and deploy it from Admin, Managed Workspaces."
-          : (result.commit.message ?? result.commit.sha ?? undefined),
+        description: result.commit.message ?? result.commit.sha ?? undefined,
         action: prUrl
           ? {
               "aria-label": `Open ${reviewRequest}`,
@@ -288,32 +249,6 @@ export function GitSyncPushTab({
   return (
     <>
       <div className="flex flex-1 flex-col">
-        {sourcePackage && (
-          <div className="px-4 py-3">
-            <PackageSummary
-              workspacePackage={sourcePackage}
-              selected={packageSelection}
-              isChanged={packageIsChanged}
-              disabled={exportWorkspaceIsPending}
-              onApply={setPackageSelection}
-            />
-          </div>
-        )}
-        {workspacePackageError && (
-          <GitSyncNotice tone="error">
-            Could not read the managed resources package:{" "}
-            <ExportErrorMessage
-              announce={false}
-              error={workspacePackageError}
-              workspaceId={workspaceId}
-            />
-          </GitSyncNotice>
-        )}
-        {sourcePackage?.warnings?.map((warning) => (
-          <GitSyncNotice key={warning} tone="warning">
-            {warning}
-          </GitSyncNotice>
-        ))}
         {isBlocked && (
           <GitSyncNotice tone="warning">
             Pushing to {blockedBranch} directly is off. Pick or create another
@@ -336,12 +271,6 @@ export function GitSyncPushTab({
             />
           </GitSyncNotice>
         )}
-        {visiblePreview && sourcePackage && (
-          <PackagePublishSummary
-            diffs={visiblePreview.resource_diffs ?? []}
-            compareRef={compareRef}
-          />
-        )}
         {visiblePreview ? (
           <GitSyncChangeList
             workspaceId={workspaceId}
@@ -362,11 +291,7 @@ export function GitSyncPushTab({
           />
         ) : (
           <GitSyncPreviewEmpty
-            description={
-              sourcePackage
-                ? `Preview to see what the package adds and removes, compared with ${compareRef ?? "the branch"}.`
-                : `Preview to skim what this push includes, compared with ${compareRef ?? "the branch"}.`
-            }
+            description={`Preview to skim what this push includes, compared with ${compareRef ?? "the branch"}.`}
             isLoading={previewIsLoading}
             disabled={previewDisabled}
             onPreview={() => void handlePreview()}
@@ -391,14 +316,12 @@ export function GitSyncPushTab({
               onCreateBranch={createBranch}
               onSelectBranch={selectBranch}
             />
-            {!sourcePackage && (
-              <GitSyncSchedulesToggle
-                direction="push"
-                include={includeSchedules}
-                disabled={exportWorkspaceIsPending}
-                onIncludeChange={setIncludeSchedules}
-              />
-            )}
+            <GitSyncSchedulesToggle
+              direction="push"
+              include={includeSchedules}
+              disabled={exportWorkspaceIsPending}
+              onIncludeChange={setIncludeSchedules}
+            />
           </>
         }
         actions={
@@ -414,7 +337,6 @@ export function GitSyncPushTab({
             )}
             <PushSplitButton
               label={getPushButtonLabel({
-                isPackage: Boolean(sourcePackage),
                 isBlocked,
                 isPending: exportWorkspaceIsPending,
                 createPr: outcome.createPr,
@@ -458,7 +380,6 @@ export function GitSyncPushTab({
             <AlertDialogTitle>Are you sure?</AlertDialogTitle>
             <AlertDialogDescription>
               {getPushConfirmation({
-                isPackage: Boolean(sourcePackage),
                 createPr: outcome.createPr,
                 fileCount: previewDiffCount,
                 targetBranch,
@@ -475,7 +396,6 @@ export function GitSyncPushTab({
               onClick={() => void handlePush()}
             >
               {getPushButtonLabel({
-                isPackage: Boolean(sourcePackage),
                 isBlocked,
                 isPending: false,
                 createPr: outcome.createPr,
@@ -616,14 +536,12 @@ function getBlockedPushBranch({
 }
 
 function getPushButtonLabel({
-  isPackage,
   isBlocked,
   isPending,
   createPr,
   targetBranch,
   reviewRequestShort,
 }: {
-  isPackage: boolean
   isBlocked: boolean
   isPending: boolean
   createPr: boolean
@@ -631,21 +549,19 @@ function getPushButtonLabel({
   reviewRequestShort: string
 }): string {
   if (isPending) {
-    return isPackage ? "Publishing..." : "Pushing..."
+    return "Pushing..."
   }
   if (isBlocked) {
     return "Pick another branch"
   }
   // Keep the label stable; the preview above already shows what changes.
-  const push = isPackage ? "Publish package" : "Push"
   if (createPr) {
-    return `${push} and open ${reviewRequestShort}`
+    return `Push and open ${reviewRequestShort}`
   }
-  return `${push} to ${targetBranch}`
+  return `Push to ${targetBranch}`
 }
 
 function getPushConfirmation({
-  isPackage,
   createPr,
   fileCount,
   targetBranch,
@@ -653,7 +569,6 @@ function getPushConfirmation({
   reviewRequest,
   includeSchedules,
 }: {
-  isPackage: boolean
   createPr: boolean
   fileCount: number
   targetBranch: string
@@ -662,15 +577,10 @@ function getPushConfirmation({
   includeSchedules: boolean
 }): string {
   const files = `${fileCount} changed ${fileCount === 1 ? "file" : "files"}`
-  const subject = isPackage ? `the package (${files})` : files
-  const commit = `This commits ${subject} to ${targetBranch}`
+  const commit = `This commits ${files} to ${targetBranch}`
   const target = createPr
     ? `${commit} and opens a ${reviewRequest} into ${baseBranch ?? "the base branch"}.`
     : `${commit} without a ${reviewRequest}.`
-  // Packages never carry schedules, so there is no choice to restate.
-  if (isPackage) {
-    return target
-  }
   const schedules = includeSchedules
     ? "Workflow schedules are included."
     : "Workflow schedules are excluded."
@@ -678,22 +588,14 @@ function getPushConfirmation({
 }
 
 function getPushToastTitle({
-  isPackage,
   hasPr,
   targetBranch,
   reviewRequestShort,
 }: {
-  isPackage: boolean
   hasPr: boolean
   targetBranch: string
   reviewRequestShort: string
 }): string {
-  if (isPackage && hasPr) {
-    return `Package ${reviewRequestShort} ready`
-  }
-  if (isPackage) {
-    return `Package published to ${targetBranch}`
-  }
   if (hasPr) {
     return `${reviewRequestShort} ready`
   }

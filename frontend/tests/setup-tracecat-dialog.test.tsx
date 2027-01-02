@@ -526,7 +526,6 @@ describe("SetupTracecatDialog", () => {
         installed: false,
         installed_version: null,
         available_version: "0.1.0",
-        has_managed_target: false,
         agent_ids: {},
         skill_ids: {},
         workflow_ids: {},
