@@ -201,7 +201,7 @@
 <ResponseField name="list_actions" type="tool">
   Find workflow actions by `search` and/or `namespace`, or list them all.
 
-  Call `get_action` with an `action_name` for its argument schema. Exact name matches come first, then prefix and description matches; a miss on the first page does not mean the action is absent, so page while `has_more`. `configured` is false when a required secret or OAuth integration is missing (see `missing_requirements`); `optional_secrets` never affect it.
+  Call `get_action` with an `action_name` for its argument schema. Exact name matches come first, then prefix and description matches; a miss on the first page does not mean the action is absent, so page while `has_more`. `configured` is false when a required secret or OAuth integration is missing (see `missing_requirements`); `optional_secrets` never affect it. `replaces_builtin` marks an organization's own action that is used instead of the built-in one with the same name.
 </ResponseField>
 
 <ResponseField name="sync_custom_registry" type="tool">

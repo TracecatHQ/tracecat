@@ -4622,7 +4622,7 @@ async def test_load_oauth_inventory_includes_only_connected(monkeypatch):
 async def test_get_action_includes_configuration(monkeypatch):
     indexed_action = SimpleNamespace(
         manifest=SimpleNamespace(),
-        index_entry=SimpleNamespace(options=None),
+        index_entry=SimpleNamespace(options=None, replaces_builtin=True),
     )
     registry_service = SimpleNamespace(
         aggregate_secrets_from_manifest=lambda _manifest, _action_name: [
@@ -4679,13 +4679,14 @@ async def test_get_action_includes_configuration(monkeypatch):
     assert payload["missing_requirements"] == []
     assert payload["required_secrets"][0]["name"] == "slack"
     assert payload["optional_secrets"] == ["mtls"]
+    assert payload["replaces_builtin"] is True
 
 
 def _github_oauth_registry_service() -> SimpleNamespace:
     """Registry service stub for a GitHub OAuth-backed REST action."""
     indexed_action = SimpleNamespace(
         manifest=SimpleNamespace(),
-        index_entry=SimpleNamespace(options=None),
+        index_entry=SimpleNamespace(options=None, replaces_builtin=True),
     )
     registry_service = SimpleNamespace(
         aggregate_secrets_from_manifest=lambda _manifest, _action_name: [
@@ -9003,6 +9004,7 @@ async def test_action_catalog_resource(monkeypatch):
             self.name = name
             self.description = description
             self.options = {"include_in_schema": True}
+            self.replaces_builtin = name == "lookup_url"
 
     entries = [
         (_IndexEntry("core", "http_request", "Make an HTTP request"), "platform"),
@@ -9013,7 +9015,7 @@ async def test_action_catalog_resource(monkeypatch):
 
     indexed_action = SimpleNamespace(
         manifest=SimpleNamespace(),
-        index_entry=SimpleNamespace(options=None),
+        index_entry=SimpleNamespace(options=None, replaces_builtin=True),
     )
 
     class _RegistryService:
@@ -9069,13 +9071,14 @@ async def test_list_actions_surfaces_optional_secrets(monkeypatch):
             self.name = name
             self.description = description
             self.options = {"include_in_schema": True}
+            self.replaces_builtin = name == "lookup_url"
 
     entries = [
         (_IndexEntry("tools.urlscan", "lookup_url", "Lookup a URL"), "platform"),
     ]
     indexed_action = SimpleNamespace(
         manifest=SimpleNamespace(),
-        index_entry=SimpleNamespace(options=None),
+        index_entry=SimpleNamespace(options=None, replaces_builtin=True),
     )
 
     class _RegistryService:
@@ -9119,6 +9122,7 @@ async def test_list_actions_surfaces_optional_secrets(monkeypatch):
     assert item["configured"] is True
     assert item["missing_requirements"] == []
     assert item["optional_secrets"] == ["mtls", "ca_cert"]
+    assert item["replaces_builtin"] is True
 
 
 @pytest.mark.anyio
@@ -9133,6 +9137,7 @@ async def test_list_actions_paginates_and_rejects_mismatched_cursor(monkeypatch)
             self.name = name
             self.description = description
             self.options = {"include_in_schema": True}
+            self.replaces_builtin = name == "lookup_url"
 
     entries = [
         (_IndexEntry("core", "one", "One"), "platform"),
@@ -9141,7 +9146,7 @@ async def test_list_actions_paginates_and_rejects_mismatched_cursor(monkeypatch)
     ]
     indexed_action = SimpleNamespace(
         manifest=SimpleNamespace(),
-        index_entry=SimpleNamespace(options=None),
+        index_entry=SimpleNamespace(options=None, replaces_builtin=True),
     )
 
     class _RegistryService:
@@ -9205,6 +9210,7 @@ async def test_list_actions_enriches_only_requested_page(monkeypatch):
                 name=f"event_{index:03d}",
                 description="Search events",
                 options={"include_in_schema": True},
+                replaces_builtin=False,
             ),
             "platform",
         )

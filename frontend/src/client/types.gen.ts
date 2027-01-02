@@ -13067,6 +13067,10 @@ export type RegistryActionReadMinimal = {
    */
   requires_approval?: boolean
   /**
+   * Whether this custom action is used instead of the built-in action with the same name
+   */
+  replaces_builtin?: boolean
+  /**
    * The full action identifier.
    */
   readonly action: string

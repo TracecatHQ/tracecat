@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from unittest.mock import AsyncMock, patch
 
 import orjson
@@ -27,11 +27,13 @@ from tracecat.db.models import (
     RegistryVersion,
 )
 from tracecat.registry.actions import service as registry_actions_service
+from tracecat.registry.actions.schemas import RegistryActionReadMinimal
 from tracecat.registry.actions.service import (
     RegistryActionsService,
     _ActionMetadataRow,
     _CachedOrgManifest,
 )
+from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.versions.schemas import RegistryVersionManifest
@@ -112,6 +114,7 @@ async def _seed_org_registry(
     origin: str,
     version: str,
     action_names: list[str],
+    options: dict | None = None,
 ) -> RegistryRepository:
     repo = RegistryRepository(
         organization_id=role.organization_id,
@@ -143,7 +146,7 @@ async def _seed_org_registry(
                 name=name,
                 action_type="udf",
                 description=f"Org action {action_name}",
-                options={"include_in_schema": True},
+                options=options or {"include_in_schema": True},
             )
         )
     await session.commit()
@@ -562,6 +565,93 @@ async def test_index_lookups_pick_the_action_runs_use(
     assert {name: result.origin for name, result in batch.items()} == expected
     assert {name: r.origin for name, r in single.items() if r is not None} == expected
     assert lock.actions == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("action_name", "custom_wins"),
+    [("tools.acme.replaced", True), ("core.acme.replaced", False)],
+)
+async def test_lookups_pick_the_used_action_before_filtering(
+    svc_role: Role,
+    session: AsyncSession,
+    action_name: str,
+    custom_wins: bool,
+) -> None:
+    """A search or visibility filter never brings back the action runs don't use."""
+    await _seed_platform_registry(
+        session,
+        origin=DEFAULT_REGISTRY_ORIGIN,
+        version="platform-1.0",
+        action_names=[action_name],
+    )
+    await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin="git+ssh://git@example.com/acme/custom-registry.git",
+        version="org-1.0",
+        action_names=[action_name],
+        options={"include_in_schema": False},
+    )
+
+    service = RegistryActionsService(session, role=svc_role)
+    # Seeded descriptions are "Org action <name>" and "Platform action <name>".
+    org_text = await service.search_actions_from_index(f"org action {action_name}")
+    builtin_text = await service.search_actions_from_index(
+        f"platform action {action_name}"
+    )
+    visible = await service.list_actions_from_index(include_keys={action_name})
+
+    assert [bool(org_text), bool(builtin_text), bool(visible)] == (
+        [True, False, False] if custom_wins else [False, True, True]
+    )
+
+
+@pytest.mark.anyio
+async def test_lookups_mark_custom_actions_that_replace_a_builtin(
+    svc_role: Role,
+    session: AsyncSession,
+) -> None:
+    """Only a custom action used instead of a built-in one carries the marker."""
+    replaced, custom_only = "tools.acme.replaced", "tools.acme.custom_only"
+    protected, builtin_only = "core.acme.protected", "tools.acme.builtin_only"
+    await _seed_platform_registry(
+        session,
+        origin=DEFAULT_REGISTRY_ORIGIN,
+        version="platform-1.0",
+        action_names=[replaced, protected, builtin_only],
+    )
+    await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin="git+ssh://git@example.com/acme/custom-registry.git",
+        version="org-1.0",
+        action_names=[replaced, protected, custom_only],
+    )
+    names = [replaced, custom_only, protected, builtin_only]
+    expected = {name: name == replaced for name in names}
+
+    service = RegistryActionsService(session, role=svc_role)
+    listed = await service.list_actions_from_index(include_keys=set(names))
+    searched = await service.search_actions_from_index(".acme.")
+    batch = await service.get_actions_from_index(names)
+    single = [await service.get_action_from_index(name) for name in names]
+
+    def marks(entries: Iterable[IndexEntry]) -> dict[str, bool]:
+        return {f"{e.namespace}.{e.name}": e.replaces_builtin for e in entries}
+
+    assert marks(entry for entry, _ in listed) == expected
+    assert marks(entry for entry, _ in searched) == expected
+    assert marks(result.index_entry for result in batch.values()) == expected
+    assert marks(r.index_entry for r in single if r is not None) == expected
+    api = [RegistryActionReadMinimal.from_index(*item) for item in listed]
+    assert {read.action: read.replaces_builtin for read in api} == expected
+
+    # Without the custom registry entitlement the built-in one is used.
+    service = RegistryActionsService(session, role=svc_role)
+    service.has_entitlement = AsyncMock(return_value=False)
+    listed = await service.list_actions_from_index(include_keys={replaced})
+    assert marks(entry for entry, _ in listed) == {replaced: False}
 
 
 @pytest.mark.anyio

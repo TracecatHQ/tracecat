@@ -11,7 +11,6 @@ from cachetools import LRUCache, TTLCache
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, to_jsonable_python
 from sqlalchemy import (
-    Boolean,
     String,
     cast,
     func,
@@ -264,6 +263,7 @@ class _SearchIndexRow(NamedTuple):
     deprecated: str | None
     origin: str
     source: str
+    matches: bool
 
 
 def _by_precedence[RowT: (_IndexSelectRow, _ActionMetadataRow, _SearchIndexRow)](
@@ -280,6 +280,30 @@ def _by_precedence[RowT: (_IndexSelectRow, _ActionMetadataRow, _SearchIndexRow)]
             (row.source == "platform") != is_protected_action(row.namespace)
         ),
     )
+
+
+def _select_used_rows[RowT: (_IndexSelectRow, _ActionMetadataRow, _SearchIndexRow)](
+    rows: Sequence[RowT], *, allow_custom_origins: bool
+) -> dict[str, tuple[RowT, bool]]:
+    """Return the row runs use for each action name.
+
+    The flag says whether that row is a custom action replacing a built-in one.
+    Callers must pass every row of a name: filter on text or visibility only
+    afterwards, or a filtered-out custom action lets the built-in one through.
+    """
+    builtin = {
+        (row.namespace, row.name)
+        for row in rows
+        if row.origin == DEFAULT_REGISTRY_ORIGIN
+    }
+    used: dict[str, tuple[RowT, bool]] = {}
+    for row in _by_precedence(rows):
+        is_custom = row.origin != DEFAULT_REGISTRY_ORIGIN
+        if is_custom and not allow_custom_origins:
+            continue
+        replaces_builtin = is_custom and (row.namespace, row.name) in builtin
+        used.setdefault(f"{row.namespace}.{row.name}", (row, replaces_builtin))
+    return used
 
 
 class SecretAggregate(TypedDict):
@@ -566,18 +590,8 @@ class RegistryActionsService(BaseOrgService):
             )
         )
 
-        # Apply filters to both queries
-        if not include_marked:
-            org_statement = org_statement.where(
-                cast(RegistryIndex.options["include_in_schema"].astext, Boolean).is_(
-                    True
-                )
-            )
-            platform_statement = platform_statement.where(
-                cast(
-                    PlatformRegistryIndex.options["include_in_schema"].astext, Boolean
-                ).is_(True)
-            )
+        # Apply filters to both queries. These depend only on the name, so they
+        # keep or drop every row of an action together.
         if namespace:
             org_statement = org_statement.where(
                 RegistryIndex.namespace.startswith(namespace)
@@ -603,23 +617,17 @@ class RegistryActionsService(BaseOrgService):
         )
         result = await self.session.execute(combined)
         rows = typing_cast(list[_IndexSelectRow], result.all())
-        rows = _by_precedence(rows)
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
 
-        # Convert to index entries, deduplicating (org-scoped takes precedence)
         entries: list[tuple[IndexEntry, str]] = []
-        seen_actions: set[str] = set()
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
+        for row, replaces_builtin in _select_used_rows(
+            rows, allow_custom_origins=allow_custom_origins
+        ).values():
+            options = row.options or {}
+            if not include_marked and options.get("include_in_schema") is not True:
                 continue
-            action_name = f"{row.namespace}.{row.name}"
-            # Skip duplicates (the first row takes precedence)
-            if action_name in seen_actions:
-                continue
-            seen_actions.add(action_name)
-
             entry = IndexEntry(
                 id=row.id,
                 namespace=row.namespace,
@@ -628,7 +636,8 @@ class RegistryActionsService(BaseOrgService):
                 description=row.description,
                 default_title=row.default_title,
                 display_group=row.display_group,
-                options=row.options or {},
+                options=options,
+                replaces_builtin=replaces_builtin,
             )
             entries.append((entry, row.origin))
         filtered = await self._filter_index_entries_by_entitlements(
@@ -809,9 +818,10 @@ class RegistryActionsService(BaseOrgService):
 
         # Retry once if the selected version is replaced before its manifest loads.
         for _ in range(2):
-            row = await self._select_action_row(namespace, name)
-            if row is None:
+            selected = await self._select_action_row(namespace, name)
+            if selected is None:
                 return None
+            row, replaces_builtin = selected
             manifests = await self._load_action_manifests([row])
             manifest = manifests.get((row.source, row.registry_version_id))
             if manifest is None:
@@ -829,6 +839,7 @@ class RegistryActionsService(BaseOrgService):
                     doc_url=row.doc_url,
                     author=row.author,
                     deprecated=row.deprecated,
+                    replaces_builtin=replaces_builtin,
                 ),
                 manifest=manifest,
                 origin=row.origin,
@@ -839,8 +850,8 @@ class RegistryActionsService(BaseOrgService):
 
     async def _select_action_row(
         self, namespace: str, name: str
-    ) -> _ActionMetadataRow | None:
-        """Select the index row that serves an action, org rows first."""
+    ) -> tuple[_ActionMetadataRow, bool] | None:
+        """Select the index row runs use, and whether it replaces a built-in one."""
         # Org-scoped query - select explicit columns for UNION ALL compatibility
         org_statement = (
             select(
@@ -917,25 +928,18 @@ class RegistryActionsService(BaseOrgService):
         )
         result = await self.session.execute(combined)
         rows = typing_cast(list[_ActionMetadataRow], result.all())
-        rows = _by_precedence(rows)
-        if not rows:
-            return None
-
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
-        enabled_entitlements: set[str] | None = None
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
-                continue
-            required = self._normalize_required_entitlements(row.options or {})
-            if required:
-                if enabled_entitlements is None:
-                    enabled_entitlements = await self._get_enabled_entitlements()
-                if not required.issubset(enabled_entitlements):
-                    return None
-            return row
-        return None
+        selected = _select_used_rows(
+            rows, allow_custom_origins=allow_custom_origins
+        ).get(f"{namespace}.{name}")
+        if selected is None:
+            return None
+        required = self._normalize_required_entitlements(selected[0].options or {})
+        if required and not required <= await self._get_enabled_entitlements():
+            return None
+        return selected
 
     async def get_actions_from_index(
         self,
@@ -1192,38 +1196,32 @@ class RegistryActionsService(BaseOrgService):
         )
         result = await self.session.execute(combined)
         rows = typing_cast(list[_ActionMetadataRow], result.all())
-        rows = _by_precedence(rows)
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
-
-        selected_rows: dict[str, _ActionMetadataRow] = {}
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
-                continue
-            action_name = f"{row.namespace}.{row.name}"
-            # Skip if already found (org-scoped takes precedence)
-            if action_name in selected_rows:
-                continue
-            selected_rows[action_name] = row
+        selected_rows = _select_used_rows(
+            rows, allow_custom_origins=allow_custom_origins
+        )
 
         required_any: set[str] = set()
-        for row in selected_rows.values():
+        for row, _ in selected_rows.values():
             required_any |= self._normalize_required_entitlements(row.options or {})
         if required_any:
             enabled = await self._get_enabled_entitlements()
             selected_rows = {
-                name: row
-                for name, row in selected_rows.items()
+                name: (row, replaces_builtin)
+                for name, (row, replaces_builtin) in selected_rows.items()
                 if self._normalize_required_entitlements(row.options or {}).issubset(
                     enabled
                 )
             }
 
-        manifests = await self._load_action_manifests(list(selected_rows.values()))
+        manifests = await self._load_action_manifests(
+            [row for row, _ in selected_rows.values()]
+        )
 
         actions: dict[str, IndexedActionResult] = {}
-        for action_name, row in selected_rows.items():
+        for action_name, (row, replaces_builtin) in selected_rows.items():
             manifest = manifests.get((row.source, row.registry_version_id))
             if manifest is None:
                 return None
@@ -1240,6 +1238,7 @@ class RegistryActionsService(BaseOrgService):
                     doc_url=row.doc_url,
                     author=row.author,
                     deprecated=row.deprecated,
+                    replaces_builtin=replaces_builtin,
                 ),
                 manifest=manifest,
                 origin=row.origin,
@@ -1350,6 +1349,14 @@ class RegistryActionsService(BaseOrgService):
                 RegistryIndex.deprecated,
                 RegistryRepository.origin,
                 literal("org", type_=String).label("source"),
+                or_(
+                    func.concat(
+                        RegistryIndex.namespace, ".", RegistryIndex.name
+                    ).icontains(query, autoescape=True, escape="\\"),
+                    RegistryIndex.description.icontains(
+                        query, autoescape=True, escape="\\"
+                    ),
+                ).label("matches"),
             )
             .join(
                 RegistryVersion,
@@ -1362,14 +1369,6 @@ class RegistryActionsService(BaseOrgService):
             .where(
                 RegistryRepository.organization_id == self.organization_id,
                 RegistryRepository.current_version_id == RegistryVersion.id,
-                or_(
-                    func.concat(
-                        RegistryIndex.namespace, ".", RegistryIndex.name
-                    ).icontains(query, autoescape=True, escape="\\"),
-                    RegistryIndex.description.icontains(
-                        query, autoescape=True, escape="\\"
-                    ),
-                ),
             )
         )
 
@@ -1389,6 +1388,14 @@ class RegistryActionsService(BaseOrgService):
                 PlatformRegistryIndex.deprecated,
                 PlatformRegistryRepository.origin,
                 literal("platform", type_=String).label("source"),
+                or_(
+                    func.concat(
+                        PlatformRegistryIndex.namespace, ".", PlatformRegistryIndex.name
+                    ).icontains(query, autoescape=True, escape="\\"),
+                    PlatformRegistryIndex.description.icontains(
+                        query, autoescape=True, escape="\\"
+                    ),
+                ).label("matches"),
             )
             .join(
                 PlatformRegistryVersion,
@@ -1401,41 +1408,40 @@ class RegistryActionsService(BaseOrgService):
             .where(
                 PlatformRegistryRepository.current_version_id
                 == PlatformRegistryVersion.id,
-                or_(
-                    func.concat(
-                        PlatformRegistryIndex.namespace, ".", PlatformRegistryIndex.name
-                    ).icontains(query, autoescape=True, escape="\\"),
-                    PlatformRegistryIndex.description.icontains(
-                        query, autoescape=True, escape="\\"
-                    ),
-                ),
             )
         )
 
-        # Org overrides must be considered first when the same action is indexed
-        # in both registries. Limit only after deduplication and relevance ranking.
-        combined = union_all(org_statement, platform_statement).order_by(
-            text("source"), text("namespace"), text("name"), text("id")
+        # Read every row of a name when any of them matches, so the row runs use is
+        # picked first and only then checked against the query. Limit only after
+        # deduplication and relevance ranking.
+        candidates = union_all(org_statement, platform_statement).subquery()
+        with_name_match = select(
+            candidates,
+            func.bool_or(candidates.c.matches)
+            .over(partition_by=(candidates.c.namespace, candidates.c.name))
+            .label("name_matches"),
+        ).subquery()
+        result = await self.session.execute(
+            select(*(with_name_match.c[column.key] for column in candidates.c))
+            .where(with_name_match.c.name_matches)
+            .order_by(
+                with_name_match.c.source,
+                with_name_match.c.namespace,
+                with_name_match.c.name,
+                with_name_match.c.id,
+            )
         )
-        result = await self.session.execute(combined)
         rows = typing_cast(list[_SearchIndexRow], result.all())
-        rows = _by_precedence(rows)
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
 
         entries: list[tuple[IndexEntry, str]] = []
-        seen_actions: set[str] = set()
-
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
+        for row, replaces_builtin in _select_used_rows(
+            rows, allow_custom_origins=allow_custom_origins
+        ).values():
+            if not row.matches:
                 continue
-            action_name = f"{row.namespace}.{row.name}"
-            # Skip duplicates (org-scoped takes precedence in union order)
-            if action_name in seen_actions:
-                continue
-            seen_actions.add(action_name)
-
             entries.append(
                 (
                     IndexEntry(
@@ -1450,6 +1456,7 @@ class RegistryActionsService(BaseOrgService):
                         doc_url=row.doc_url,
                         author=row.author,
                         deprecated=row.deprecated,
+                        replaces_builtin=replaces_builtin,
                     ),
                     row.origin,
                 )

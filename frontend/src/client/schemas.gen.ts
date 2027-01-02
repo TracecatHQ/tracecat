@@ -40786,6 +40786,13 @@ export const $RegistryActionReadMinimal = {
         "Whether the action requires approval by default when used as an agent tool",
       default: false,
     },
+    replaces_builtin: {
+      type: "boolean",
+      title: "Replaces Builtin",
+      description:
+        "Whether this custom action is used instead of the built-in action with the same name",
+      default: false,
+    },
     action: {
       type: "string",
       title: "Action",
