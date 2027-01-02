@@ -18681,6 +18681,26 @@ async def test_install_content_pack_requires_agent_create(
 
 
 @pytest.mark.anyio
+async def test_get_content_pack_status_requires_agent_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _content_pack_role(set())
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    with_session = MagicMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server.ContentPackService, "with_session", with_session)
+
+    with pytest.raises(ToolError, match="Missing required scope: agent:read"):
+        await _tool(mcp_server.get_content_pack_status)(
+            workspace_id=str(role.workspace_id)
+        )
+    with_session.assert_not_called()
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("fixture_content_pack_dir")
 async def test_get_content_pack_status_returns_agents(
     monkeypatch: pytest.MonkeyPatch,
