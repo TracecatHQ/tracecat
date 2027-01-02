@@ -687,9 +687,11 @@ def managed_resource_locked_exception_handler(
     resource type, never names or ids, matching the fixed-body rule for
     authorization errors.
     """
-    resource_type = (
-        exc.resource_type if isinstance(exc, ManagedResourceLockedError) else None
-    )
+    resource_type = None
+    message = LOCKED_MESSAGE
+    if isinstance(exc, ManagedResourceLockedError):
+        resource_type = exc.resource_type
+        message = str(exc)
     logger.info(
         "Refused change to managed resource",
         path=redact_url_secrets(request.url.path),
@@ -699,10 +701,10 @@ def managed_resource_locked_exception_handler(
     return ORJSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
         content={
-            "detail": LOCKED_MESSAGE,
+            "detail": message,
             "error": {
                 "code": "managed_resource_locked",
-                "message": LOCKED_MESSAGE,
+                "message": message,
                 "resource_type": resource_type,
             },
         },

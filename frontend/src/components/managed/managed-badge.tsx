@@ -67,7 +67,11 @@ export function ManagedBadge({
           {relative && (
             <p title={absolute ?? undefined}>Last rollout {relative}</p>
           )}
-          <p>Detach to edit.</p>
+          <p>
+            {managed.resource_type === "response_action"
+              ? "To change it, duplicate the workflow it runs and create your own response action."
+              : "Detach to edit."}
+          </p>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

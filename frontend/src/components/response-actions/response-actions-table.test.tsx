@@ -2,6 +2,13 @@ import { render, screen } from "@testing-library/react"
 import type { ResponseActionRead } from "@/client"
 import { ResponseActionsTable } from "@/components/response-actions/response-actions-table"
 
+jest.mock("@/hooks/use-managed-resources", () => ({
+  useManagedResources: () => ({
+    getManaged: () => undefined,
+    getDetachedCopy: () => undefined,
+  }),
+}))
+
 const responseAction = {
   id: "action-1",
   title: "Synthetic response action",
@@ -21,7 +28,7 @@ it("aligns response-action headers and rows to the shared gutters", () => {
     <ResponseActionsTable
       responseActions={[responseAction]}
       workspaceId="workspace-1"
-      canManage
+      canEdit={() => true}
       sort={{ field: "updated_at", direction: "desc" }}
       onSortChange={jest.fn()}
       onDelete={jest.fn()}

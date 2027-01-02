@@ -30,6 +30,7 @@ from tracecat.api.app import (
     _install_scim_exception_handlers,
     approver_not_allowed_exception_handler,
     authorization_exception_handler,
+    managed_resource_locked_exception_handler,
     scope_denied_exception_handler,
 )
 from tracecat.api.app import (
@@ -57,10 +58,15 @@ from tracecat.exceptions import (
 from tracecat.executor.action_gateway import app as action_gateway_app
 from tracecat.executor.action_gateway.app import create_app as create_action_gateway_app
 from tracecat.forms.schemas import FormValidateRequest
+from tracecat.managed_resources.guard import (
+    RESPONSE_ACTION_LOCKED_MESSAGE,
+    ManagedResourceLockedError,
+)
 from tracecat.query.errors import (
     TracecatQueryOverflowError,
     TracecatQueryTimeoutError,
 )
+from tracecat.workspace_sync.enums import SyncResourceType
 
 
 def _build_app(exc: Exception, path: str = "/boom") -> FastAPI:
@@ -86,6 +92,9 @@ def _build_app(exc: Exception, path: str = "/boom") -> FastAPI:
         TracecatAuthorizationError, authorization_exception_handler
     )
     app.add_exception_handler(ScopeDeniedError, scope_denied_exception_handler)
+    app.add_exception_handler(
+        ManagedResourceLockedError, managed_resource_locked_exception_handler
+    )
 
     async def boom() -> None:
         raise exc
@@ -151,6 +160,28 @@ def test_authorization_response_is_fixed_and_opaque() -> None:
 
     assert response.status_code == 403
     assert response.json() == {"detail": "Forbidden"}
+
+
+def test_locked_response_action_says_it_cannot_be_detached() -> None:
+    local_id = uuid.uuid4()
+    with TestClient(
+        _build_app(
+            ManagedResourceLockedError(SyncResourceType.RESPONSE_ACTION, local_id)
+        ),
+        raise_server_exceptions=False,
+    ) as client:
+        response = client.get("/boom")
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": RESPONSE_ACTION_LOCKED_MESSAGE,
+        "error": {
+            "code": "managed_resource_locked",
+            "message": RESPONSE_ACTION_LOCKED_MESSAGE,
+            "resource_type": "response_action",
+        },
+    }
+    assert str(local_id) not in response.text
 
 
 def test_rls_violation_does_not_leak_internal_state() -> None:
