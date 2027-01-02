@@ -630,6 +630,24 @@ import type {
   CaseTagsListCaseTagsResponse,
   CaseTagsUpdateCaseTagData,
   CaseTagsUpdateCaseTagResponse,
+  CaseTriageCreateCaseHypothesisData,
+  CaseTriageCreateCaseHypothesisResponse,
+  CaseTriageGetCaseTriageData,
+  CaseTriageGetCaseTriageEvalMetricsData,
+  CaseTriageGetCaseTriageEvalMetricsResponse,
+  CaseTriageGetCaseTriageFunnelData,
+  CaseTriageGetCaseTriageFunnelResponse,
+  CaseTriageGetCaseTriageResponse,
+  CaseTriageGetCaseTriageSettingsData,
+  CaseTriageGetCaseTriageSettingsResponse,
+  CaseTriageGetCaseTriageToolCallData,
+  CaseTriageGetCaseTriageToolCallResponse,
+  CaseTriageListCaseTriageEvalsData,
+  CaseTriageListCaseTriageEvalsResponse,
+  CaseTriageListMitreAttackData,
+  CaseTriageListMitreAttackResponse,
+  CaseTriageUpdateCaseTriageSettingsData,
+  CaseTriageUpdateCaseTriageSettingsResponse,
   CaseViewsCreateCaseViewData,
   CaseViewsCreateCaseViewResponse,
   CaseViewsDeleteCaseViewData,
@@ -777,6 +795,18 @@ import type {
   InvitationsResendInvitationResponse,
   InvitationsRevokeInvitationData,
   InvitationsRevokeInvitationResponse,
+  KnowledgeCreateKnowledgeEntryData,
+  KnowledgeCreateKnowledgeEntryResponse,
+  KnowledgeDeleteKnowledgeEntryData,
+  KnowledgeDeleteKnowledgeEntryResponse,
+  KnowledgeGetKnowledgeEntryData,
+  KnowledgeGetKnowledgeEntryResponse,
+  KnowledgeListKnowledgeEntriesData,
+  KnowledgeListKnowledgeEntriesResponse,
+  KnowledgeListKnowledgeEntryCasesData,
+  KnowledgeListKnowledgeEntryCasesResponse,
+  KnowledgeUpdateKnowledgeEntryData,
+  KnowledgeUpdateKnowledgeEntryResponse,
   ListAgentProviderKeyBindingsData,
   ListAgentProviderKeyBindingsResponse,
   ListAgentProviderKeysData,
@@ -9091,6 +9121,276 @@ export const caseTagsDeleteCaseTag = (
 }
 
 /**
+ * Get Case Triage Settings
+ * Get the workspace's case triage settings, or the defaults if none are saved.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns CaseTriageSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageSettings = (
+  data: CaseTriageGetCaseTriageSettingsData
+): CancelablePromise<CaseTriageGetCaseTriageSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/settings",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case Triage Settings
+ * Update the workspace's case triage settings.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTriageSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageUpdateCaseTriageSettings = (
+  data: CaseTriageUpdateCaseTriageSettingsData
+): CancelablePromise<CaseTriageUpdateCaseTriageSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/case-triage/settings",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage Funnel
+ * Count the cases created in a time range at each stage of triage.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.start Only cases created at or after this time.
+ * @param data.end Only cases created before this time.
+ * @returns TriageFunnelRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageFunnel = (
+  data: CaseTriageGetCaseTriageFunnelData
+): CancelablePromise<CaseTriageGetCaseTriageFunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/funnel",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      start: data.start,
+      end: data.end,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage Eval Metrics
+ * Compare triage's verdicts with the analysts' final verdicts.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.start Only cases created at or after this time.
+ * @param data.end Only cases created before this time.
+ * @returns TriageEvalMetricsRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageEvalMetrics = (
+  data: CaseTriageGetCaseTriageEvalMetricsData
+): CancelablePromise<CaseTriageGetCaseTriageEvalMetricsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/evals/metrics",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      start: data.start,
+      end: data.end,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Case Triage Evals
+ * List triaged cases, newest first, with the triage and final verdicts.
+ *
+ * Values of one filter are alternatives; different filters must all match.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.start Only cases created at or after this time.
+ * @param data.end Only cases created before this time.
+ * @param data.search Match the case title or short ID.
+ * @param data.triageVerdict
+ * @param data.finalVerdict
+ * @param data.outcome
+ * @param data.severity
+ * @param data.triageStatus
+ * @param data.autoClosed
+ * @param data.needsReview Saved triage verdict is suspicious or unknown.
+ * @returns TriageEvalPage Successful Response
+ * @throws ApiError
+ */
+export const caseTriageListCaseTriageEvals = (
+  data: CaseTriageListCaseTriageEvalsData
+): CancelablePromise<CaseTriageListCaseTriageEvalsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/evals",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      start: data.start,
+      end: data.end,
+      search: data.search,
+      triage_verdict: data.triageVerdict,
+      final_verdict: data.finalVerdict,
+      outcome: data.outcome,
+      severity: data.severity,
+      triage_status: data.triageStatus,
+      auto_closed: data.autoClosed,
+      needs_review: data.needsReview,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage
+ * Get a case's triage state and hypotheses; null if it was never queued for triage.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriage = (
+  data: CaseTriageGetCaseTriageData
+): CancelablePromise<CaseTriageGetCaseTriageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/triage",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Triage Tool Call
+ * Get one tool call of a case's triage with its stored arguments and result.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.toolCallId
+ * @param data.workspaceId
+ * @returns ToolCallDetailRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageGetCaseTriageToolCall = (
+  data: CaseTriageGetCaseTriageToolCallData
+): CancelablePromise<CaseTriageGetCaseTriageToolCallResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/triage/tool-calls/{tool_call_id}",
+    path: {
+      case_id: data.caseId,
+      tool_call_id: data.toolCallId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Mitre Attack
+ * List the bundled MITRE ATT&CK tactics and parent techniques.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.tactic
+ * @param data.search Match the technique ID or name.
+ * @returns MitreCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageListMitreAttack = (
+  data: CaseTriageListMitreAttackData
+): CancelablePromise<CaseTriageListMitreAttackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-triage/mitre",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      tactic: data.tactic,
+      search: data.search,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Hypothesis
+ * Add an analyst's hypothesis to a case and queue a triage run that answers it.
+ *
+ * The run is queued only for a caller with `agent:execute`; without it the
+ * hypothesis is saved and answered by the case's next run.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns HypothesisCreateRead Successful Response
+ * @throws ApiError
+ */
+export const caseTriageCreateCaseHypothesis = (
+  data: CaseTriageCreateCaseHypothesisData
+): CancelablePromise<CaseTriageCreateCaseHypothesisResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/hypotheses",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Case Views
  * List saved views: shared ones and the requesting user's personal ones.
  * @param data The data for the request.
@@ -12326,6 +12626,192 @@ export const invitationsGetInvitationToken = (
     url: "/invitations/{invitation_id}/token",
     path: {
       invitation_id: data.invitationId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Knowledge Entries
+ * List the workspace's knowledge entries.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.search Words to find in the title, body or alternatives, or an entity value to match exactly.
+ * @param data.technique ATT&CK technique ID in `classification.attack`. A parent ID such as `T1059` also matches its sub-techniques.
+ * @param data.tactic ATT&CK tactic, derived from `classification.attack`.
+ * @param data.kind
+ * @param data.signal
+ * @param data.level
+ * @param data.source
+ * @param data.status
+ * @returns KnowledgeEntryPage Successful Response
+ * @throws ApiError
+ */
+export const knowledgeListKnowledgeEntries = (
+  data: KnowledgeListKnowledgeEntriesData
+): CancelablePromise<KnowledgeListKnowledgeEntriesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/knowledge",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+      technique: data.technique,
+      tactic: data.tactic,
+      kind: data.kind,
+      signal: data.signal,
+      level: data.level,
+      source: data.source,
+      status: data.status,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Knowledge Entry
+ * Create a custom knowledge entry.
+ *
+ * `warnings` in the response lists prompt-injection patterns found in the
+ * text; the entry is saved either way.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns KnowledgeEntryRead Successful Response
+ * @throws ApiError
+ */
+export const knowledgeCreateKnowledgeEntry = (
+  data: KnowledgeCreateKnowledgeEntryData
+): CancelablePromise<KnowledgeCreateKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/knowledge",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Knowledge Entry
+ * Get a knowledge entry.
+ * @param data The data for the request.
+ * @param data.entryId
+ * @param data.workspaceId
+ * @returns KnowledgeEntryRead Successful Response
+ * @throws ApiError
+ */
+export const knowledgeGetKnowledgeEntry = (
+  data: KnowledgeGetKnowledgeEntryData
+): CancelablePromise<KnowledgeGetKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/knowledge/{entry_id}",
+    path: {
+      entry_id: data.entryId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Knowledge Entry
+ * Update a custom knowledge entry. Built-in entries are read-only (409).
+ *
+ * `warnings` in the response lists prompt-injection patterns found in the
+ * text; the entry is saved either way.
+ * @param data The data for the request.
+ * @param data.entryId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns KnowledgeEntryRead Successful Response
+ * @throws ApiError
+ */
+export const knowledgeUpdateKnowledgeEntry = (
+  data: KnowledgeUpdateKnowledgeEntryData
+): CancelablePromise<KnowledgeUpdateKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/knowledge/{entry_id}",
+    path: {
+      entry_id: data.entryId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Knowledge Entry
+ * Delete a custom knowledge entry. Built-in entries are read-only (409).
+ * @param data The data for the request.
+ * @param data.entryId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const knowledgeDeleteKnowledgeEntry = (
+  data: KnowledgeDeleteKnowledgeEntryData
+): CancelablePromise<KnowledgeDeleteKnowledgeEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/knowledge/{entry_id}",
+    path: {
+      entry_id: data.entryId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Knowledge Entry Cases
+ * List the cases whose triage followed a knowledge entry.
+ * @param data The data for the request.
+ * @param data.entryId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns KnowledgeEntryCasePage Successful Response
+ * @throws ApiError
+ */
+export const knowledgeListKnowledgeEntryCases = (
+  data: KnowledgeListKnowledgeEntryCasesData
+): CancelablePromise<KnowledgeListKnowledgeEntryCasesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/knowledge/{entry_id}/cases",
+    path: {
+      entry_id: data.entryId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
     },
     errors: {
       422: "Validation Error",

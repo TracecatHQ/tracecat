@@ -1,0 +1,23 @@
+slug: tc_t1570_win_security_metasploit_or_impacket_smb_psexec_service_install
+title: Metasploit Or Impacket Service Installation Via SMB PsExec
+body: |
+  ## Description
+
+  Detects usage of Metasploit SMB PsExec (exploit/windows/smb/psexec) and Impacket psexec.py by triggering on specific service installation
+
+  ## Guidance
+
+  Look for: selection (EventID: 4697; ServiceFileName|re: ^%systemroot%\\[a-zA-Z]{8}\.exe$; ServiceName|re: (^[a-zA-Z]{4}$)|(^[a-zA-Z]{8}$)|(^[a-zA-Z]{16}$); ServiceStartType: 3; +1 more fields). Exclude: filter (ServiceName: PSEXESVC). Condition: selection and not filter
+kind: pattern
+signal: concerning
+alternatives:
+- Possible, different agents with a 8 character binary and a 4, 8 or 16 character service name
+classification:
+  attack:
+  - T1021.002
+  - T1569.002
+  - T1570
+log_source: windows / security
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/builtin/security/win_security_metasploit_or_impacket_smb_psexec_service_install.yml
+icon: lucide:monitor

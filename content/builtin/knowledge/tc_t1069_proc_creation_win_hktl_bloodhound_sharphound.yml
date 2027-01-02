@@ -1,0 +1,26 @@
+slug: tc_t1069_proc_creation_win_hktl_bloodhound_sharphound
+title: HackTool - Bloodhound/Sharphound Execution
+body: |
+  ## Description
+
+  Detects command line parameters used by Bloodhound and Sharphound hack tools
+
+  ## Guidance
+
+  Look for: selection_img (Product|contains: SharpHound OR Description|contains: SharpHound (+2 more)); selection_cli_1 (CommandLine|contains:  -CollectionMethod All ,  --CollectionMethods Session ,  --Loop --Loopduration ,  --PortScanTimeout , .exe -c All -d  (+2 more)); selection_cli_2 (CommandLine|contains|all:  -JsonFolder ,  -ZipFileName ); selection_cli_3 (CommandLine|contains|all:  DCOnly ,  --NoSaveCache ). Condition: 1 of selection_*
+kind: pattern
+signal: concerning
+alternatives:
+- Other programs that use these command line option and accepts an 'All' parameter
+classification:
+  attack:
+  - T1059.001
+  - T1069.001
+  - T1069.002
+  - T1087.001
+  - T1087.002
+  - T1482
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_hktl_bloodhound_sharphound.yml
+icon: lucide:monitor

@@ -120,6 +120,35 @@ describe("viewToFilters", () => {
     expect(filters.sortBy).toEqual({ field: "created_at", direction: "desc" })
   })
 
+  it("round-trips a verdict filter as an advanced filter", () => {
+    const query = filtersToViewQuery({
+      ...DEFAULT_CASES_FILTERS,
+      verdictFilter: ["unknown", "suspicious"],
+    })
+    expect(query.filters).toEqual({
+      field: "verdict",
+      op: "in",
+      value: ["unknown", "suspicious"],
+    })
+
+    const view = viewToFilters(makeView({ query }))
+    expect(view.filters.verdictFilter).toEqual(["unknown", "suspicious"])
+    expect(view.extraQuery).toEqual({})
+    expect(view.extraLabels).toEqual([])
+  })
+
+  it("keeps a view's advanced filter when a verdict filter is added", () => {
+    const source = { field: "payload.source", op: "eq", value: "edr" } as const
+    const view = viewToFilters(makeView({ query: { filters: source } }))
+    const { query } = buildViewSearch(
+      { ...view.filters, verdictFilter: ["suspicious"] },
+      view
+    )
+    expect(query.filters).toEqual({
+      and: [source, { field: "verdict", op: "in", value: ["suspicious"] }],
+    })
+  })
+
   it("keeps conditions the filter bar cannot show", () => {
     const { extraQuery, extraLabels } = viewToFilters(
       makeView({

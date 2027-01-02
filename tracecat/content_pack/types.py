@@ -178,6 +178,12 @@ class ContentPackResponseAction(_Model):
     ref: ResponseActionRef
 
 
+class ContentPackKnowledgeEntry(_Model):
+    """A builtin knowledge entry for case triage. Entries are static."""
+
+    slug: str
+
+
 class ContentPackTableColumn(_Model):
     name: str
     type: SqlType
@@ -202,6 +208,7 @@ class ContentPackManifest(_Model):
     agents: list[ContentPackAgent]
     workflows: list[ContentPackWorkflow]
     response_actions: list[ContentPackResponseAction] = Field(default_factory=list)
+    knowledge: list[ContentPackKnowledgeEntry] = Field(default_factory=list)
     tables: list[ContentPackTable]
 
 

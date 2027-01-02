@@ -17,10 +17,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
 import pytest
+import uvicorn
 from claude_agent_sdk import CLIConnectionError
 from claude_agent_sdk.types import (
     AssistantMessage,
     HookContext,
+    HookInput,
     PreToolUseHookInput,
     ResultMessage,
     StopHookInput,
@@ -30,6 +32,8 @@ from claude_agent_sdk.types import (
     TextBlock,
     ToolUseBlock,
 )
+from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_http_headers
 
 import tracecat.agent.runtime.claude_code.runtime as runtime_module
 from tracecat.agent.catalog.enums import ReasoningLevel
@@ -58,6 +62,11 @@ from tracecat.agent.mcp.metadata import (
     PROXY_TOOL_METADATA_KEY,
 )
 from tracecat.agent.mcp.utils import REGISTRY_MCP_SERVER_NAME
+from tracecat.agent.runtime.claude_code.builtin_recorder import (
+    UNRECORDED_NOTE,
+    BuiltinToolCall,
+    McpBuiltinToolRecorder,
+)
 from tracecat.agent.runtime.claude_code.runtime import (
     CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,
     TRUSTED_MCP_BRIDGE_URL,
@@ -73,6 +82,8 @@ from tracecat.agent.types import AgentConfig
 from tracecat.executor.enums import ExecutorBackendType
 from tracecat.runtime.errors import RetryDisposition, RuntimeErrorKind
 from tracecat.sandbox.exceptions import SandboxFileSafetyError
+from tracecat.triage.agent.tools import SUBAGENT_TRIAGE_TOOLS
+from tracecat.triage.constants import CASE_WRITE_ACTIONS, SUBAGENT_READ_ACTIONS
 
 
 @pytest.fixture
@@ -1405,6 +1416,251 @@ class TestClaudeAgentRuntimeRun:
             "ListAgents",
         }
         assert options.agents is None
+        # No recorder, so built-in tool calls are not reported anywhere.
+        assert "PostToolUse" not in options.hooks
+
+    @pytest.mark.anyio
+    async def test_a_run_can_refuse_tool_calls_and_record_built_ins(
+        self,
+        mock_socket_writer: MagicMock,
+        captured_options: list[Any],
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        payload = replace(
+            sample_init_payload,
+            config=sample_init_payload.config.model_copy(
+                update={
+                    "refuse_tool_calls": "Only rewrite the answer.",
+                    "builtin_tool_recorder": "internal.example.record_call",
+                }
+            ),
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        await runtime.run(payload)
+
+        options = captured_options[0]
+        # Refusing calls leaves the tool list as it is for any other run.
+        assert not {"Agent", "Task", "Skill", "Bash"} & set(options.disallowed_tools)
+        assert {"PostToolUse", "PostToolUseFailure"} <= set(options.hooks)
+        hook_base = {
+            "session_id": "s",
+            "transcript_path": "/tmp/t.jsonl",
+            "cwd": "/tmp",
+            "hook_event_name": "PreToolUse",
+        }
+        refused = await runtime._pre_tool_use_hook(
+            cast(
+                HookInput,
+                {**hook_base, "tool_name": "Bash", "tool_input": {"command": "ls"}},
+            ),
+            "toolu_0",
+            make_hook_context(),
+        )
+        assert get_hook_output(refused) == {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "Only rewrite the answer.",
+        }
+        answer = await runtime._pre_tool_use_hook(
+            cast(
+                HookInput,
+                {**hook_base, "tool_name": "StructuredOutput", "tool_input": {}},
+            ),
+            "toolu_00",
+            make_hook_context(),
+        )
+        assert get_hook_output(answer).get("permissionDecision") != "deny"
+
+        recorded: list[BuiltinToolCall] = []
+
+        class Recorder:
+            async def record(self, call: BuiltinToolCall) -> str | None:
+                recorded.append(call)
+                return f"[tool_call_id: c{len(recorded)}]"
+
+        runtime._builtin_tool_recorder = Recorder()
+        base = {
+            "session_id": "s",
+            "transcript_path": "/tmp/t.jsonl",
+            "cwd": "/tmp",
+            "tool_use_id": "toolu_1",
+        }
+        ran = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "wc -l rows.json"},
+                    "tool_response": {"stdout": "3 rows.json", "stderr": ""},
+                    "duration_ms": 12,
+                },
+            ),
+            "toolu_1",
+            make_hook_context(),
+        )
+        failed = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUseFailure",
+                    "tool_name": "Read",
+                    "tool_input": {"file_path": "missing"},
+                    "error": "File does not exist",
+                },
+            ),
+            "toolu_2",
+            make_hook_context(),
+        )
+        # The trusted server already records MCP tools.
+        skipped = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "mcp__tracecat-registry__core__http_request",
+                    "tool_input": {},
+                    "tool_response": "ok",
+                },
+            ),
+            "toolu_3",
+            make_hook_context(),
+        )
+
+        assert get_hook_output(ran) == {
+            "hookEventName": "PostToolUse",
+            "additionalContext": "[tool_call_id: c1]",
+        }
+        assert get_hook_output(failed)["additionalContext"] == "[tool_call_id: c2]"
+        assert skipped == {}
+        # The final structured reply is the answer, not a call to record.
+        answered = await runtime._record_builtin_tool_hook(
+            cast(
+                HookInput,
+                {
+                    **base,
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "StructuredOutput",
+                    "tool_input": {"verdict": "benign"},
+                    "tool_response": "ok",
+                },
+            ),
+            "toolu_4",
+            make_hook_context(),
+        )
+        assert answered == {}
+        assert [(c.tool_name, c.error, c.duration_ms) for c in recorded] == [
+            ("Bash", None, 12),
+            ("Read", "File does not exist", None),
+        ]
+        assert recorded[0].result == {"stdout": "3 rows.json", "stderr": ""}
+
+    @pytest.mark.anyio
+    async def test_a_built_in_call_that_cannot_be_recorded_says_so(self) -> None:
+        recorder = McpBuiltinToolRecorder(
+            socket_path=Path(tempfile.mkdtemp(prefix="mcp-")) / "absent.sock",
+            auth_token="token",
+            tool_name="internal.example.record_call",
+        )
+        note = await recorder.record(
+            BuiltinToolCall(
+                tool_use_id="toolu_1",
+                tool_name="Bash",
+                arguments={"command": "true"},
+                result="",
+                error=None,
+                duration_ms=1,
+            )
+        )
+        assert note == UNRECORDED_NOTE
+
+    @pytest.mark.anyio
+    async def test_built_in_calls_reach_the_trusted_server_over_its_socket(
+        self,
+    ) -> None:
+        """The hook runs in the worker, so it must use the server's socket."""
+        received: list[dict[str, Any]] = []
+        server = FastMCP("trusted")
+
+        @server.tool(name="internal__example__record_call")
+        async def record_call(
+            tool_use_id: str,
+            tool_name: str,
+            arguments: dict[str, Any],
+            result: Any = None,
+            error: str | None = None,
+            duration_ms: int | None = None,
+            agent_id: str | None = None,
+            agent_type: str | None = None,
+        ) -> str:
+            headers = get_http_headers(include_all=True)
+            received.append(
+                {
+                    "tool_name": tool_name,
+                    "arguments": arguments,
+                    "result": result,
+                    "authorization": headers.get("authorization"),
+                }
+            )
+            return f"[tool_call_id: c{len(received)}]"
+
+        # AF_UNIX paths are capped at 108 bytes, too short for pytest's tmp_path.
+        socket_path = Path(tempfile.mkdtemp(prefix="mcp-")) / "mcp.sock"
+        uvicorn_server = uvicorn.Server(
+            uvicorn.Config(
+                server.http_app(path="/mcp"), uds=str(socket_path), log_level="error"
+            )
+        )
+        serving = asyncio.create_task(uvicorn_server.serve())
+        try:
+            for _ in range(100):
+                if socket_path.exists():
+                    break
+                await asyncio.sleep(0.05)
+            runtime = ClaudeAgentRuntime(
+                MagicMock(), transport_factory=lambda _: MagicMock()
+            )
+            runtime._builtin_tool_recorder = McpBuiltinToolRecorder(
+                socket_path=socket_path,
+                auth_token="session-token",
+                tool_name="internal.example.record_call",
+            )
+            output = await runtime._record_builtin_tool_hook(
+                cast(
+                    HookInput,
+                    {
+                        "session_id": "s",
+                        "transcript_path": "/tmp/t.jsonl",
+                        "cwd": "/tmp",
+                        "tool_use_id": "toolu_1",
+                        "hook_event_name": "PostToolUse",
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "base64 -d blob"},
+                        "tool_response": {"stdout": "decoded", "stderr": ""},
+                        "duration_ms": 7,
+                    },
+                ),
+                "toolu_1",
+                make_hook_context(),
+            )
+        finally:
+            uvicorn_server.should_exit = True
+            await serving
+
+        assert get_hook_output(output)["additionalContext"] == "[tool_call_id: c1]"
+        assert received == [
+            {
+                "tool_name": "Bash",
+                "arguments": {"command": "base64 -d blob"},
+                "result": {"stdout": "decoded", "stderr": ""},
+                "authorization": "Bearer session-token",
+            }
+        ]
 
     @pytest.mark.anyio
     async def test_explicit_subagents_get_root_style_agent_definitions(
@@ -2813,6 +3069,51 @@ class TestClaudeAgentRuntimePreToolUseHook:
             f"Tool '{slack_tool}' is not available to subagents."
         )
         assert root.get("permissionDecision") == "allow"
+
+    @pytest.mark.anyio
+    async def test_triage_child_reads_but_cannot_write_a_case_through_the_root_server(
+        self,
+        mock_socket_writer: MagicMock,
+        sample_init_payload: RuntimeInitPayload,
+    ) -> None:
+        # What a triage run's executor marks root-only: every case write.
+        payload = RuntimeInitPayload.from_dict(
+            {
+                **sample_init_payload.to_dict(),
+                "root_only_actions": list(CASE_WRITE_ACTIONS),
+            }
+        )
+        runtime = ClaudeAgentRuntime(
+            mock_socket_writer, transport_factory=lambda _: MagicMock()
+        )
+        runtime._configure_runtime_state(payload)
+
+        async def decision(action: str, *, child: bool) -> str | None:
+            call_id = f"call-{action}-{child}"
+            who = (
+                {"agent_id": "child-agent-id", "agent_type": "hunter"} if child else {}
+            )
+            output = get_hook_output(
+                await runtime._pre_tool_use_hook(
+                    input_data=make_hook_input(
+                        tool_name=ClaudeAgentRuntime._mcp_tool_name_for_action(
+                            REGISTRY_MCP_SERVER_NAME, action
+                        ),
+                        tool_input={},
+                        tool_use_id=call_id,
+                        **who,
+                    ),
+                    tool_use_id=call_id,
+                    context=make_hook_context(),
+                )
+            )
+            return output.get("permissionDecision")
+
+        for action in CASE_WRITE_ACTIONS:
+            assert await decision(action, child=True) == "deny", action
+            assert await decision(action, child=False) == "allow", action
+        for action in (*SUBAGENT_TRIAGE_TOOLS, *SUBAGENT_READ_ACTIONS):
+            assert await decision(action, child=True) == "allow", action
 
     @pytest.mark.anyio
     async def test_agent_tool_denies_undeclared_subagent(

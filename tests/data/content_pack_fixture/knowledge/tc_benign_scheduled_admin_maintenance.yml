@@ -1,0 +1,10 @@
+slug: tc_benign_scheduled_admin_maintenance
+title: Scheduled administrative maintenance
+body: |
+  ## Description
+
+  Planned maintenance by system administrators in a change window.
+kind: pattern
+signal: expected
+level: medium
+icon: lucide:circle-check

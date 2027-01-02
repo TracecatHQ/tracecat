@@ -14,6 +14,7 @@ from tracecat.content_pack.types import (
     BUILTIN_NAME_PREFIX,
     BUILTIN_SLUG_PREFIX,
     Connection,
+    ContentPackKnowledgeEntry,
     ContentPackManifest,
     ContentPackResponseAction,
     ContentPackSkill,
@@ -21,6 +22,8 @@ from tracecat.content_pack.types import (
     content_pack_source_id,
     parse_pack_version,
 )
+from tracecat.exceptions import TracecatValidationError
+from tracecat.knowledge.schemas import KnowledgeEntryCreate
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.workspace_sync.schemas import (
     ResponseActionCallSpec,
@@ -123,6 +126,31 @@ def load_workflow_spec(workflow: ContentPackWorkflow) -> WorkflowResourceSpec:
         "id": raw.get("id") or content_pack_source_id(workflow.alias),
     }
     return WorkflowResourceSpec.model_validate(payload)
+
+
+def knowledge_entry_yaml_path(entry: ContentPackKnowledgeEntry) -> Path:
+    """Return the YAML path for a builtin knowledge entry."""
+    return pack_dir() / "knowledge" / f"{entry.slug}.yml"
+
+
+def read_knowledge_entry_yaml(entry: ContentPackKnowledgeEntry) -> str:
+    """Read a builtin knowledge entry's YAML file."""
+    path = knowledge_entry_yaml_path(entry)
+    if not path.is_file():
+        raise ContentPackManifestError(
+            f"knowledge entry {entry.slug!r}: missing {path.name}"
+        )
+    return path.read_text(encoding="utf-8")
+
+
+def load_knowledge_entry_spec(entry: ContentPackKnowledgeEntry) -> KnowledgeEntryCreate:
+    """Parse a builtin knowledge entry's YAML."""
+    raw = yaml.safe_load(read_knowledge_entry_yaml(entry))
+    if not isinstance(raw, dict):
+        raise ContentPackManifestError(
+            f"knowledge entry {entry.slug!r}: YAML root must be a mapping"
+        )
+    return KnowledgeEntryCreate.model_validate(raw)
 
 
 def response_action_yaml_path(response_action: ContentPackResponseAction) -> Path:
@@ -383,6 +411,33 @@ def validate_manifest(
             problems.append(
                 f"response action {ref!r}: check must target a workflow_alias "
                 "or an action"
+            )
+
+    seen_entries: set[str] = set()
+    for entry in manifest.knowledge:
+        if entry.slug in seen_entries:
+            problems.append(f"knowledge entry {entry.slug!r}: duplicate slug")
+        seen_entries.add(entry.slug)
+        if not entry.slug.startswith(BUILTIN_NAME_PREFIX):
+            problems.append(
+                f"knowledge entry {entry.slug!r}: slug needs {BUILTIN_NAME_PREFIX!r}"
+            )
+        if not knowledge_entry_yaml_path(entry).is_file():
+            problems.append(f"knowledge entry {entry.slug!r}: missing {entry.slug}.yml")
+            continue
+        try:
+            entry_spec = load_knowledge_entry_spec(entry)
+        except (
+            ContentPackManifestError,
+            yaml.YAMLError,
+            ValidationError,
+            TracecatValidationError,
+        ) as exc:
+            problems.append(f"knowledge entry {entry.slug!r}: invalid YAML: {exc}")
+            continue
+        if entry_spec.slug != entry.slug:
+            problems.append(
+                f"knowledge entry {entry.slug!r}: YAML slug is {entry_spec.slug!r}"
             )
 
     for table in manifest.tables:

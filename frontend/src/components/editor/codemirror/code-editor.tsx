@@ -20,6 +20,8 @@ interface CodeEditorProps {
   placeholder?: string
   extensions?: Extension[]
   className?: string
+  /** Whether Tab indents. Turn off in forms, where Tab moves to the next field. */
+  indentWithTab?: boolean
   /** Called once with the editor view, for callers that drive it directly. */
   onCreateEditor?: (view: EditorView) => void
 }
@@ -49,6 +51,7 @@ export function CodeEditor({
   placeholder,
   extensions: customExtensions = NO_EXTENSIONS,
   className,
+  indentWithTab = true,
   onCreateEditor,
 }: CodeEditorProps) {
   const { resolvedTheme } = useTheme()
@@ -72,6 +75,7 @@ export function CodeEditor({
       theme={codeMirrorTheme}
       readOnly={readOnly}
       placeholder={placeholder}
+      indentWithTab={indentWithTab}
       onCreateEditor={onCreateEditor}
       className={cn(
         // Ensure the editor and all its tooltips/autocomplete popups are fully rounded and do not stick out

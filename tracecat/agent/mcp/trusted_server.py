@@ -55,10 +55,11 @@ from tracecat.agent.mcp.internal_tools import (
 from tracecat.agent.mcp.metadata import (
     build_registry_tool_schema,
     extract_proxy_tool_call_id,
+    strip_proxy_tool_metadata,
 )
 from tracecat.agent.mcp.plugin_tools import (
-    plugin_internal_tool_definitions,
     plugin_internal_tool_handler,
+    plugin_internal_tools,
 )
 from tracecat.agent.mcp.stdio_runner import (
     StdioMCPCallUnsupportedError,
@@ -113,6 +114,7 @@ from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
+from tracecat.triage.agent.capture import is_triage_session, record_tool_call
 
 if TYPE_CHECKING:
     from tracecat.db.models import MCPIntegration
@@ -312,7 +314,9 @@ class TokenScopedFastMCP(FastMCP[None]):
         build = await _build_token_scoped_tools(claims)
         stripped = tuple(_strip_claims(tool) for tool in build.tools)
         catalog = CachedToolCatalog(
-            tools=stripped,
+            tools=tuple(
+                tool for tool in stripped if tool.name not in build.hidden_tool_names
+            ),
             by_name={tool.name: tool for tool in stripped},
             expires_at=_tool_cache_expires_at(claims),
         )
@@ -999,6 +1003,8 @@ class _TokenScopedToolBuild(NamedTuple):
     tools: list[Tool]
     failed_user_mcp_servers: dict[str, str]
     cacheable: bool = True
+    hidden_tool_names: frozenset[str] = frozenset()
+    """Tools the session may call that are left out of the listing."""
 
 
 async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolBuild:
@@ -1044,19 +1050,25 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
             )
             registry_tool_count += 1
 
+    plugin_tools = plugin_internal_tools()
     internal_definitions = {
         **get_builder_internal_tool_definitions(),
-        **plugin_internal_tool_definitions(),
+        **{name: tool.definition for name, tool in plugin_tools.items()},
     }
     internal_tool_names = _internal_tool_names(claims)
+    hidden_tool_names: set[str] = set()
     for tool_name in internal_tool_names:
         if definition := internal_definitions.get(tool_name):
+            plugin_tool = plugin_tools.get(tool_name)
+            if plugin_tool is not None and plugin_tool.hidden:
+                hidden_tool_names.add(action_name_to_mcp_tool_name(tool_name))
             tools.append(
                 _build_scoped_tool(
                     tool_name=action_name_to_mcp_tool_name(tool_name),
                     description=definition.description,
                     parameters_json_schema=definition.parameters_json_schema,
-                    always_load=canonical_mcp_tool_name(tool_name) in always_load_set,
+                    always_load=canonical_mcp_tool_name(tool_name) in always_load_set
+                    or (plugin_tool is not None and plugin_tool.always_load),
                     claims=claims,
                 )
             )
@@ -1126,6 +1138,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     return _TokenScopedToolBuild(
         tools=tools,
         failed_user_mcp_servers=failed_user_mcp_servers,
+        hidden_tool_names=frozenset(hidden_tool_names),
         # Missing registry, internal, resource, or user-MCP definitions must
         # not be pinned in the shared scope cache.
         cacheable=not unavailable_user_mcp_tool_names
@@ -1357,6 +1370,29 @@ async def _execute_internal(
 
 
 async def call_token_scoped_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    claims: MCPTokenClaims,
+) -> str:
+    """Run one token-scoped concrete MCP tool call.
+
+    Every tool an agent calls passes through here, so this is where a case
+    triage run's calls are recorded.
+    """
+    if not is_triage_session(claims):
+        return await _route_token_scoped_tool(tool_name, args, claims)
+    routed_tool_name = strip_tracecat_registry_server_prefix(tool_name)
+    if UserMCPClient.parse_user_mcp_tool_name(routed_tool_name) is None:
+        routed_tool_name = mcp_tool_name_to_action_name(routed_tool_name)
+    return await record_tool_call(
+        routed_tool_name,
+        strip_proxy_tool_metadata(args),
+        claims,
+        lambda: _route_token_scoped_tool(tool_name, args, claims),
+    )
+
+
+async def _route_token_scoped_tool(
     tool_name: str,
     args: dict[str, Any],
     claims: MCPTokenClaims,

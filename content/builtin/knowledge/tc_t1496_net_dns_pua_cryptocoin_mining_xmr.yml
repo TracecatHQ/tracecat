@@ -1,0 +1,22 @@
+slug: tc_t1496_net_dns_pua_cryptocoin_mining_xmr
+title: Monero Crypto Coin Mining Pool Lookup
+body: |
+  ## Description
+
+  Detects suspicious DNS queries to Monero mining pools
+
+  ## Guidance
+
+  Look for: selection (query|contains: pool.minexmr.com, fr.minexmr.com, de.minexmr.com, sg.minexmr.com, ca.minexmr.com (+15 more)). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- Legitimate crypto coin mining
+classification:
+  attack:
+  - T1496
+  - T1567
+log_source: dns
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/network/dns/net_dns_pua_cryptocoin_mining_xmr.yml
+icon: lucide:globe

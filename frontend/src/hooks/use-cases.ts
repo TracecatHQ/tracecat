@@ -11,6 +11,7 @@ import {
   type CaseStatus,
   type CasesQueryCaseAggregatesResponse,
   type CasesQueryCasesResponse,
+  type CaseVerdict,
   casesQueryCaseAggregates,
   casesQueryCases,
   type SearchMode,
@@ -29,6 +30,7 @@ import {
   ALL_CASE_PRIORITIES,
   ALL_CASE_SEVERITIES,
   ALL_CASE_STATUSES,
+  ALL_CASE_VERDICTS,
   type CaseDateFilterValue,
   type CaseDatePreset,
   type CaseTimeOfDayFilter,
@@ -123,6 +125,7 @@ export interface UseCasesResult {
   setSeverityFilter: (severity: CaseSeverity[]) => void
   setSeverityMode: (mode: FilterMode) => void
   setSeveritySortDirection: (direction: SortDirection) => void
+  setVerdictFilter: (verdict: CaseVerdict[]) => void
   setAssigneeFilter: (assignee: string[]) => void
   setAssigneeMode: (mode: FilterMode) => void
   setAssigneeSortDirection: (direction: SortDirection) => void
@@ -257,6 +260,11 @@ function loadPersistedCasesFilterState(
       severitySortDirection: sanitizeSortDirection(
         parsed.severitySortDirection,
         defaults.severitySortDirection
+      ),
+      verdictFilter: sanitizeEnumArray(
+        parsed.verdictFilter,
+        ALL_CASE_VERDICTS,
+        defaults.verdictFilter
       ),
       assigneeFilter: sanitizeStringArray(
         parsed.assigneeFilter,
@@ -772,6 +780,9 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
   const [severityMode, setSeverityMode] = useState<FilterMode>(
     initialFilterState.severityMode
   )
+  const [verdictFilter, setVerdictFilter] = useState<CaseVerdict[]>(
+    initialFilterState.verdictFilter
+  )
   const [assigneeFilter, setAssigneeFilter] = useState<string[]>(
     initialFilterState.assigneeFilter
   )
@@ -870,6 +881,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       setPriorityMode(next.priorityMode)
       setSeverityFilter(next.severityFilter)
       setSeverityMode(next.severityMode)
+      setVerdictFilter(next.verdictFilter)
       setAssigneeFilter(next.assigneeFilter)
       setAssigneeModeState(next.assigneeMode)
       setTagFilter(next.tagFilter)
@@ -930,6 +942,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         severityMode,
         severitySortDirection:
           sortBy.field === "severity" ? sortBy.direction : null,
+        verdictFilter,
         assigneeFilter,
         assigneeMode,
         assigneeSortDirection:
@@ -957,6 +970,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     priorityMode,
     severityFilter,
     severityMode,
+    verdictFilter,
     assigneeFilter,
     assigneeMode,
     tagFilter,
@@ -1030,6 +1044,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       priorityMode,
       severityFilter,
       severityMode,
+      verdictFilter,
       assigneeFilter,
       assigneeMode,
       tagFilter,
@@ -1066,6 +1081,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     priorityMode,
     severityFilter,
     severityMode,
+    verdictFilter,
     assigneeFilter,
     assigneeMode,
     tagFilter,
@@ -1549,6 +1565,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       severityFilter,
       severityMode,
       severitySortDirection,
+      verdictFilter,
       assigneeFilter,
       assigneeMode,
       assigneeSortDirection,
@@ -1572,6 +1589,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     setSeverityFilter,
     setSeverityMode,
     setSeveritySortDirection,
+    setVerdictFilter,
     setAssigneeFilter,
     setAssigneeMode,
     setAssigneeSortDirection,

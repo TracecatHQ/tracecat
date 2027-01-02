@@ -1,0 +1,22 @@
+slug: tc_t1055_create_remote_thread_win_susp_uncommon_source_image
+title: Remote Thread Creation By Uncommon Source Image
+body: |
+  ## Description
+
+  Detects uncommon processes creating remote threads.
+
+  ## Guidance
+
+  Look for: selection (SourceImage|endswith: \explorer.exe, \iexplore.exe, \msiexec.exe, \powerpnt.exe, \schtasks.exe (+1 more)). Exclude: filter_main_winlogon_1 (SourceImage: C:\Windows\System32\winlogon.exe; TargetImage: C:\Windows\System32\services.exe, C:\Windows\System32\wininit.exe, C:\Windows\System32\csrss.exe, C:\Windows\System32\LogonUI.exe, C:\Windows\System32\wlrmdr.exe (+4 more)); filter_main_winlogon_2 (SourceImage: C:\Windows\System32\winlogon.exe; TargetParentProcessId: 4) (+15 more filters). Condition: selection and not 1 of filter_main_* and not 1 of filter_optional_*
+kind: pattern
+signal: concerning
+alternatives:
+- This rule is best put in testing first in order to create a baseline that reflects the data in your
+  environment.
+classification:
+  attack:
+  - T1055
+log_source: windows / create_remote_thread
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/create_remote_thread/create_remote_thread_win_susp_uncommon_source_image.yml
+icon: lucide:monitor

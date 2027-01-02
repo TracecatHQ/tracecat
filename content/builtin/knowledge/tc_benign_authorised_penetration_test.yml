@@ -1,0 +1,19 @@
+slug: tc_benign_authorised_penetration_test
+title: Authorised penetration test
+body: |
+  ## Description
+
+  The activity is part of a penetration test or red team exercise that the organisation has authorised, and it matches the agreed scope, dates, source addresses and accounts.
+
+  ## Guidance
+
+  Confirm the source hosts, accounts, targets, and timestamps match an active authorised penetration test or red-team engagement window.
+kind: pattern
+signal: expected
+alternatives:
+- Activity outside the agreed scope or dates, or from sources the testers did not declare.
+classification: {}
+log_source: null
+level: medium
+reference: null
+icon: lucide:circle-check

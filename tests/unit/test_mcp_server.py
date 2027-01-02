@@ -189,6 +189,7 @@ from tracecat.integrations.enums import (
     OAuthGrantType,
 )
 from tracecat.integrations.schemas import ProviderKey
+from tracecat.knowledge.schemas import KnowledgeEntryCasePage, KnowledgeEntryCaseRead
 from tracecat.managed_resources.guard import (
     LOCKED_MESSAGE,
     ManagedResourceLockedError,
@@ -7271,8 +7272,77 @@ async def test_set_and_clear_case_parent(monkeypatch):
         )
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("scopes", "missing"),
+    [
+        (frozenset(), "case:read, knowledge:read"),
+        (frozenset({"knowledge:read"}), "case:read"),
+        (frozenset({"case:read"}), "knowledge:read"),
+        (VIEWER_SCOPES, None),
+    ],
+)
+async def test_list_knowledge_entry_cases_needs_both_read_scopes(
+    monkeypatch: pytest.MonkeyPatch, scopes: frozenset[str], missing: str | None
+) -> None:
+    workspace_id = uuid.uuid4()
+    page = KnowledgeEntryCasePage(
+        items=[
+            KnowledgeEntryCaseRead(
+                id=uuid.uuid4(),
+                short_id="CASE-0001",
+                summary="Scan from a lab address",
+                created_at=datetime(2026, 6, 1, tzinfo=UTC),
+            )
+        ]
+    )
+    service = SimpleNamespace(list_entry_cases=AsyncMock(return_value=page))
+    opened: list[object] = []
+
+    def _with_session(role: object) -> _AsyncContext:
+        opened.append(role)
+        return _AsyncContext(service)
+
+    monkeypatch.setattr(
+        mcp_server,
+        "_resolve_workspace_role",
+        AsyncMock(return_value=(workspace_id, SimpleNamespace(scopes=scopes))),
+    )
+    monkeypatch.setattr(
+        mcp_server, "KnowledgeService", SimpleNamespace(with_session=_with_session)
+    )
+    call = _tool(mcp_server.list_knowledge_entry_cases)
+
+    if missing is not None:
+        with pytest.raises(ToolError, match="Missing required scope") as denied:
+            await call(workspace_id=workspace_id, knowledge_entry_id="edge-scanner")
+        assert all(scope in str(denied.value) for scope in missing.split(", "))
+        assert opened == []
+        service.list_entry_cases.assert_not_awaited()
+        return
+
+    result = await call(
+        workspace_id=workspace_id, knowledge_entry_id="edge-scanner", limit=5
+    )
+    assert result == page
+    assert service.list_entry_cases.await_args.args == ("edge-scanner",)
+    assert service.list_entry_cases.await_args.kwargs["page"].limit == 5
+
+
 _CASE_TOOL_ANNOTATIONS = {
     "get_case": "_READ_ONLY",
+    "get_case_triage": "_READ_ONLY",
+    "get_case_triage_tool_call": "_READ_ONLY",
+    "add_case_hypothesis": "_ADDITIVE",
+    "get_case_triage_settings": "_READ_ONLY",
+    "update_case_triage_settings": "_IDEMPOTENT",
+    "get_case_triage_eval_metrics": "_READ_ONLY",
+    "list_knowledge_entries": "_READ_ONLY",
+    "get_knowledge_entry": "_READ_ONLY",
+    "list_knowledge_entry_cases": "_READ_ONLY",
+    "create_knowledge_entry": "_ADDITIVE",
+    "update_knowledge_entry": "_IDEMPOTENT",
+    "delete_knowledge_entry": "_DESTRUCTIVE",
     "create_case": "_ADDITIVE",
     "update_case": "_IDEMPOTENT",
     "set_case_parent": "_IDEMPOTENT",

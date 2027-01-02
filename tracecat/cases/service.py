@@ -223,6 +223,8 @@ from tracecat.tables.service import (
     visible_column_clauses,
 )
 from tracecat.tiers.enums import Entitlement
+from tracecat.triage.enums import TriageTrigger
+from tracecat.triage.hooks import enqueue_triage
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspaces.schemas import WorkspaceSettings
 
@@ -884,6 +886,9 @@ class CasesService(BaseWorkspaceService):
                 case_id=case.id,
                 operation=CaseAgentSessionInteractionOperation.CREATE,
             )
+            await enqueue_triage(
+                self.session, self.role, case.id, TriageTrigger.CASE_CREATED
+            )
 
             # Commit once to persist case, fields, tags, and events atomically
             await self.session.commit()
@@ -1267,6 +1272,12 @@ class CasesService(BaseWorkspaceService):
                     # The ORM compares with ==, which takes 1 and true as equal.
                     flag_modified(case, "payload")
                     events.append(_payload_changed_event(old, value))
+                    await enqueue_triage(
+                        self.session,
+                        self.role,
+                        case.id,
+                        TriageTrigger.PAYLOAD_CHANGED,
+                    )
 
         # If there are any remaining changed fields, record a general update activity
         for event in events:

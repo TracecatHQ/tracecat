@@ -2254,6 +2254,8 @@ export type AlertArtifact = {
   type?: "alert"
 }
 
+export type Alternative = string
+
 /**
  * A conjunction of one or more filters.
  */
@@ -2562,6 +2564,8 @@ export type AttachmentDeletedEventRead = {
   is_override?: boolean
 }
 
+export type AttackTechniqueID = string
+
 /**
  * Explicitly revealed custom JSON payload for an audit webhook.
  */
@@ -2656,6 +2660,14 @@ export type AuthDiscoverResponse = {
  * Authentication method hint for client-side routing.
  */
 export type AuthDiscoveryMethod = "basic" | "oidc" | "saml"
+
+/**
+ * Close the case when the triage verdict matches at this confidence or higher.
+ */
+export type AutoCloseRule = {
+  verdict: CaseVerdict
+  min_confidence_bps: RuleConfidenceBps
+}
 
 /**
  * Workspace-scoped AWS AssumeRole details shown in the credentials UI.
@@ -3041,6 +3053,8 @@ export type BooleanApprovalDecision = {
     [key: string]: unknown
   }
 }
+
+export type Bps = number
 
 /**
  * Effective branding for an organization, safe to show before sign-in.
@@ -5251,6 +5265,76 @@ export type CaseTransferError = {
   detail: string
 }
 
+export type CaseTriageRead = {
+  case_id: string
+  status: TriageStatus
+  trigger: TriageTrigger
+  run_count: number
+  agent_preset_id: string | null
+  agent_session_id: string | null
+  answer_session_id: string | null
+  triage_verdict: CaseVerdict | null
+  triage_class?: TriageClass | null
+  needs_review?: boolean
+  human_decided_by?: string | null
+  human_decided_at?: string | null
+  verdict_mapping?: VerdictMappingRead | null
+  closed_outside_auto_close?: boolean
+  p_malicious_bps: Bps | null
+  confidence_bps: Bps | null
+  summary: string | null
+  auto_closed: boolean
+  case_writes?: Array<CaseWriteRead>
+  reopened?: boolean
+  verdict_supported?: boolean
+  injection_signals?: Array<string>
+  answer_stale?: boolean
+  uncited_citable_calls?: number
+  correction_turns?: number
+  answer_rejected?: boolean
+  error: string | null
+  started_at: string | null
+  completed_at: string | null
+  time_to_verdict_seconds?: number | null
+  recommended_actions?: Array<RecommendedActionRead>
+  entities?: Array<TriageEntityRead>
+  usage?: TriageUsageRead | null
+  hypotheses?: Array<HypothesisRead>
+  tool_calls?: Array<ToolCallRead>
+}
+
+export type CaseTriageSettingsRead = {
+  agent_preset_id?: string | null
+  retriage_on_payload_change?: boolean
+  /**
+   * Whether the agent may search past triaged cases for leads.
+   */
+  search_past_cases?: boolean
+  /**
+   * Whether the agent may search the workspace's knowledge entries.
+   */
+  search_knowledge_enabled?: boolean
+  auto_close_rules?: Array<AutoCloseRule>
+  prompt_template?: string | null
+  malicious_min_confidence_bps?: CutoffBps
+  benign_min_confidence_bps?: CutoffBps
+  needs_review_verdicts?: Array<CaseVerdict>
+  default_prompt_template?: string
+  prompt_expressions?: Array<PromptExpressionRead>
+}
+
+export type CaseTriageSettingsUpdate = {
+  agent_preset_id?: string | null
+  retriage_on_payload_change?: boolean | null
+  search_past_cases?: boolean | null
+  search_knowledge_enabled?: boolean | null
+  auto_close_rules?: Array<AutoCloseRule> | null
+  prompt_template?: string | null
+  malicious_min_confidence_bps?: CutoffBps | null
+  benign_min_confidence_bps?: CutoffBps | null
+  needs_review_verdicts?: Array<CaseVerdict> | null
+}
+
 export type CaseTriggerConfig = {
   status?: "online" | "offline"
   event_types?: Array<CaseEventType>
@@ -5561,6 +5645,20 @@ export type CaseViewedEventRead = {
    */
   is_override?: boolean
 }
+
+export type CaseWriteField = "description" | "severity" | "priority"
+
+export type CaseWriteRead = {
+  field: CaseWriteField
+  value: string
+  skipped_person_edit: boolean
+  skipped_reason?: CaseWriteSkipReason | null
+}
+
+/**
+ * Why triage left a case field as it was.
+ */
+export type CaseWriteSkipReason = "person_edit" | "already_set"
 
 export type CatalogMappingAffectedPreset = {
   preset_slug: string
@@ -7617,6 +7715,10 @@ export type CustomOAuthProviderCreate = {
   client_secret?: string | null
 }
 
+export type CutoffBps = number
+
+export type CveID = string
+
 /**
  * This is the runtime configuration for the workflow.
  *
@@ -8441,6 +8543,22 @@ export type EntitlementsDict = {
    */
   case_import_export?: boolean
 }
+
+export type EntityRole = "affected" | "attacker" | "related"
+
+export type EntitySource = "payload" | "tool_call"
+
+export type EntityType =
+  | "host"
+  | "user"
+  | "ip"
+  | "domain"
+  | "url"
+  | "email"
+  | "hash"
+  | "file"
+  | "process"
+  | "other"
 
 export type ErrorModel = {
   detail:
@@ -9818,6 +9936,78 @@ export type HealthResponse = {
 }
 
 /**
+ * Body for an analyst-written hypothesis. Creating one re-runs triage.
+ */
+export type HypothesisCreate = {
+  title: string
+  statement?: string
+  kind: HypothesisKind
+  mitre_tactic?: MitreTactic | null
+  mitre_technique?: MitreTechnique | null
+}
+
+/**
+ * A newly created hypothesis.
+ */
+export type HypothesisCreateRead = {
+  id: string
+  case_id: string
+  agent_session_id: string | null
+  position: number
+  title: string
+  statement: string
+  explanation: string
+  kind: HypothesisKind
+  status: HypothesisStatus
+  source: HypothesisSource
+  mitre_tactic: MitreTactic | null
+  mitre_technique: string | null
+  knowledge_entry_id?: string | null
+  knowledge_entry_title?: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  tool_calls?: Array<HypothesisToolCallRead>
+  triage_queued: boolean
+}
+
+export type HypothesisKind = "malicious" | "benign"
+
+export type HypothesisRead = {
+  id: string
+  case_id: string
+  agent_session_id: string | null
+  position: number
+  title: string
+  statement: string
+  explanation: string
+  kind: HypothesisKind
+  status: HypothesisStatus
+  source: HypothesisSource
+  mitre_tactic: MitreTactic | null
+  mitre_technique: string | null
+  knowledge_entry_id?: string | null
+  knowledge_entry_title?: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  tool_calls?: Array<HypothesisToolCallRead>
+}
+
+export type HypothesisSource = "agent" | "analyst"
+
+export type HypothesisStatus = "open" | "supported" | "refuted" | "inconclusive"
+
+export type HypothesisToolCallRead = {
+  tool_call: ToolCallRead
+  stance: ToolCallStance
+  question: string
+  input: ToolInputRead | null
+  result_summary: string
+  highlights?: Array<ToolCallHighlightRead>
+}
+
+/**
  * A named group of allowed IP addresses or CIDR ranges.
  */
 export type IPAllowlist = {
@@ -9894,6 +10084,9 @@ export type InstallStatusRead = {
     [key: string]: string
   }
   response_action_ids?: {
+    [key: string]: string
+  }
+  knowledge_entry_ids?: {
     [key: string]: string
   }
   table_ids?: {
@@ -10167,6 +10360,237 @@ export type JsonPatchValue =
 export type JsonValue = unknown
 
 export type JwksPasteFormat = "document" | "keys_array"
+
+/**
+ * Framework IDs an entry maps to, one list per framework.
+ */
+export type KnowledgeClassification = {
+  /**
+   * MITRE ATT&CK technique IDs, sub-techniques included, for example `T1059.001`.
+   */
+  attack?: Array<AttackTechniqueID>
+  /**
+   * MITRE D3FEND technique IDs, for example `D3-NI`.
+   */
+  d3fend?: Array<string>
+  /**
+   * CVE IDs, for example `CVE-2021-44228`.
+   */
+  cve?: Array<CveID>
+}
+
+/**
+ * A value an entry is about, matched exactly in its canonical form.
+ *
+ * Types are named after OCSF observable types; `domain` is a Tracecat
+ * extension. An `ip_address` also matches a `subnet` of the same family that
+ * contains it, a `domain` or `hostname` also matches a stored `*.` wildcard
+ * above it (`*.example.com` matches `a.example.com`, not `example.com`), and
+ * a `resource_uid` also matches a stored prefix ending in `*` that names the
+ * account, subscription or project.
+ */
+export type KnowledgeEntity = {
+  type: KnowledgeEntityType
+  value: string
+}
+
+/**
+ * Entity types, named after OCSF observable types (``type_id`` in comments).
+ *
+ * ``domain`` is the one Tracecat extension: OCSF has no observable for a
+ * DNS domain, and a hostname names one device.
+ */
+export type KnowledgeEntityType =
+  | "hostname"
+  | "ip_address"
+  | "mac_address"
+  | "user_name"
+  | "email_address"
+  | "url_string"
+  | "file_name"
+  | "hash"
+  | "process_name"
+  | "resource_uid"
+  | "subnet"
+  | "command_line"
+  | "http_user_agent"
+  | "fingerprint"
+  | "group_name"
+  | "account_uid"
+  | "message_uid"
+  | "registry_key_path"
+  | "domain"
+  | "other"
+
+/**
+ * A page of the cases that used a knowledge entry, newest case first.
+ */
+export type KnowledgeEntryCasePage = {
+  items: Array<KnowledgeEntryCaseRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
+/**
+ * A case with a triage hypothesis that followed a knowledge entry.
+ */
+export type KnowledgeEntryCaseRead = {
+  id: string
+  short_id: string
+  summary: string
+  created_at: string
+}
+
+/**
+ * Body for creating a custom knowledge entry.
+ */
+export type KnowledgeEntryCreate = {
+  slug: KnowledgeSlug
+  title: string
+  /**
+   * Markdown. Use headings such as `## Description` and `## Guidance`.
+   */
+  body?: string
+  kind?: KnowledgeKind
+  signal?: KnowledgeSignal
+  entities?: Array<KnowledgeEntity>
+  /**
+   * Other explanations to rule out before relying on the entry.
+   */
+  alternatives?: Array<Alternative>
+  classification?: KnowledgeClassification
+  log_source?: string | null
+  level?: KnowledgeLevel | null
+  /**
+   * When the entry stops applying. It is compared with the time of the case being triaged, not with now: an agent is not shown an entry that had expired at the time of the case's event (its creation time when the payload has none).
+   */
+  valid_until?: string | null
+  reference?: string | null
+  /**
+   * `lucide:<icon name>` (for example `lucide:network`) or `logo:<icon key>` (for example `logo:tools.okta`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
+}
+
+/**
+ * A page of knowledge entries with the number matching the filters.
+ */
+export type KnowledgeEntryPage = {
+  items: Array<KnowledgeEntryRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+  total?: number
+}
+
+/**
+ * One knowledge entry of the workspace.
+ */
+export type KnowledgeEntryRead = {
+  id: string
+  slug: string
+  title: string
+  body: string
+  kind: KnowledgeKind
+  signal: KnowledgeSignal
+  entities?: Array<KnowledgeEntity>
+  alternatives?: Array<string>
+  classification?: KnowledgeClassification
+  /**
+   * ATT&CK tactics of `classification.attack`, derived from the catalog bundled with Tracecat. Not stored.
+   */
+  tactics?: Array<MitreTactic>
+  log_source: string | null
+  level: KnowledgeLevel | null
+  valid_until: string | null
+  /**
+   * `valid_until` has passed as of this read.
+   */
+  expired?: boolean
+  source: KnowledgeSource
+  status: KnowledgeStatus
+  reference: string | null
+  icon: string | null
+  icon_color: string | null
+  created_by: string | null
+  /**
+   * Triage hypotheses that followed this entry.
+   */
+  usage_count?: number
+  /**
+   * When a triage hypothesis last followed it.
+   */
+  last_used_at?: string | null
+  /**
+   * Prompt-injection patterns found in the entry's text. The entry is still saved and still shown to agents, inside an untrusted-data block; reword it if the match is unintended.
+   */
+  warnings?: Array<string>
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * Fields to change on a custom knowledge entry. Built-in entries are read-only.
+ *
+ * `icon_color` is checked against the icon the entry ends up with.
+ */
+export type KnowledgeEntryUpdate = {
+  title?: string | null
+  body?: string | null
+  kind?: KnowledgeKind | null
+  signal?: KnowledgeSignal | null
+  entities?: Array<KnowledgeEntity> | null
+  alternatives?: Array<Alternative> | null
+  classification?: KnowledgeClassification | null
+  log_source?: string | null
+  level?: KnowledgeLevel | null
+  /**
+   * When the entry stops applying. It is compared with the time of the case being triaged, not with now: an agent is not shown an entry that had expired at the time of the case's event (its creation time when the payload has none).
+   */
+  valid_until?: string | null
+  status?: KnowledgeStatus | null
+  reference?: string | null
+  /**
+   * `lucide:<icon name>` (for example `lucide:network`) or `logo:<icon key>` (for example `logo:tools.okta`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
+}
+
+export type KnowledgeKind = "fact" | "pattern"
+
+export type KnowledgeLevel =
+  | "informational"
+  | "low"
+  | "medium"
+  | "high"
+  | "critical"
+
+export type KnowledgeSignal = "expected" | "concerning"
+
+export type KnowledgeSlug = string
+
+export type KnowledgeSource = "builtin" | "custom"
+
+export type KnowledgeStatus = "active" | "archived"
 
 export type LayoutActionPosition = {
   ref: string
@@ -11280,6 +11704,46 @@ export type MfaStatusRead = {
    * When the current step-up verification stops satisfying checks.
    */
   step_up_expires_at?: string | null
+}
+
+/**
+ * The bundled MITRE ATT&CK Enterprise tactics and parent techniques.
+ */
+export type MitreCatalogRead = {
+  version: string
+  tactics: Array<MitreTacticRead>
+  techniques: Array<MitreTechniqueRead>
+}
+
+export type MitreTactic =
+  | "reconnaissance"
+  | "resource_development"
+  | "initial_access"
+  | "execution"
+  | "persistence"
+  | "privilege_escalation"
+  | "stealth"
+  | "defense_impairment"
+  | "credential_access"
+  | "discovery"
+  | "lateral_movement"
+  | "collection"
+  | "command_and_control"
+  | "exfiltration"
+  | "impact"
+
+export type MitreTacticRead = {
+  key: MitreTactic
+  id: string
+  name: string
+}
+
+export type MitreTechnique = string
+
+export type MitreTechniqueRead = {
+  id: string
+  name: string
+  tactics: Array<MitreTactic>
 }
 
 export type ModelConfig = {
@@ -12583,6 +13047,13 @@ export type PriorityChangedEventRead = {
   is_override?: boolean
 }
 
+export type PromptExpressionRead = {
+  expression: string
+  name: string
+  description: string
+  untrusted: boolean
+}
+
 export type ProviderAuthMethod = "api_key" | "workload_identity"
 
 /**
@@ -12908,6 +13379,11 @@ export type ReasoningUIPart = {
 }
 
 export type state2 = "streaming" | "done"
+
+export type RecommendedActionRead = {
+  title: string
+  rationale: string
+}
 
 export type RecoveryCodeVerify = {
   code: string
@@ -14165,6 +14641,8 @@ export type RolloutRegistryPlan = {
  * What a table row history line records.
  */
 export type RowChangeOperation = "insert" | "update" | "delete"
+
+export type RuleConfidenceBps = number
 
 /**
  * This object contains all the information needed to execute an action.
@@ -17732,6 +18210,84 @@ export type ToolApprovedDecision = {
   }
 }
 
+/**
+ * A tool call with its stored arguments and result, for an audit view.
+ */
+export type ToolCallDetailRead = {
+  id: string
+  agent_session_id: string
+  seq: number
+  ref: string
+  tool_name: string
+  tool_kind: ToolCallKind
+  display_name: string
+  integration: string | null
+  status: ToolCallStatus
+  error: string | null
+  started_at: string
+  completed_at: string | null
+  duration_ms: number | null
+  subagent_type?: string | null
+  parent_ref?: string | null
+  input: ToolInputRead | null
+  arguments_truncated: boolean
+  result_kind: ToolResultKind
+  result_preview: string | null
+  result_size: number | null
+  result_columns?: Array<string>
+  result_truncated: boolean
+  cited: boolean
+  citable: boolean
+  arguments: {
+    [key: string]: unknown
+  }
+  result: unknown | null
+}
+
+export type ToolCallHighlightRead = {
+  path: string
+  value: unknown | null
+}
+
+export type ToolCallKind =
+  | "registry_action"
+  | "mcp_tool"
+  | "internal"
+  | "builtin"
+
+export type ToolCallPart = "arguments" | "result"
+
+export type ToolCallRead = {
+  id: string
+  agent_session_id: string
+  seq: number
+  ref: string
+  tool_name: string
+  tool_kind: ToolCallKind
+  display_name: string
+  integration: string | null
+  status: ToolCallStatus
+  error: string | null
+  started_at: string
+  completed_at: string | null
+  duration_ms: number | null
+  subagent_type?: string | null
+  parent_ref?: string | null
+  input: ToolInputRead | null
+  arguments_truncated: boolean
+  result_kind: ToolResultKind
+  result_preview: string | null
+  result_size: number | null
+  result_columns?: Array<string>
+  result_truncated: boolean
+  cited: boolean
+  citable: boolean
+}
+
+export type ToolCallStance = "supports" | "refutes"
+
+export type ToolCallStatus = "running" | "completed" | "failed"
+
 export type ToolDenied = {
   message?: string
   kind?: "tool-denied"
@@ -17748,6 +18304,16 @@ export type ToolDeniedDecision = {
   }
 }
 
+export type ToolInputRead = {
+  path: string
+  label: string
+  value: string
+  truncated: boolean
+  source: ToolInputSource
+}
+
+export type ToolInputSource = "model" | "fallback"
+
 export type ToolResultBlock = {
   tool_use_id: string
   content?:
@@ -17758,6 +18324,14 @@ export type ToolResultBlock = {
     | null
   is_error?: boolean | null
 }
+
+export type ToolResultKind =
+  | "table"
+  | "object"
+  | "text"
+  | "list"
+  | "scalar"
+  | "empty"
 
 /**
  * Tunnel routing diff for a single tool.
@@ -17841,6 +18415,221 @@ export type TransferStatus =
   | "undoing"
   | "undone"
   | "expired"
+
+/**
+ * The agent's own two-class pick, before it is mapped to a case verdict.
+ */
+export type TriageClass = "malicious" | "benign"
+
+export type TriageEntityRead = {
+  type: EntityType
+  value: string
+  role: EntityRole | null
+  source: EntitySource
+  tool_call_id: string | null
+  part: ToolCallPart | null
+  path: string
+}
+
+/**
+ * The totals of the cases created on one UTC day.
+ */
+export type TriageEvalBucket = {
+  triaged: number
+  reviewed: number
+  overridden: number
+  agent_verdict: number
+  agent_verdict_upheld: number
+  agent_verdict_overridden: number
+  agent_verdict_changed?: number
+  no_agent_verdict: number
+  accuracy_bps: Bps | null
+  precision_bps: Bps | null
+  recall_bps: Bps | null
+  escalated: number
+  escalated_malicious: number
+  escalated_benign: number
+  escalation_recall_bps: Bps | null
+  escalation_precision_bps: Bps | null
+  escalated_benign_bps: Bps | null
+  override_rate_bps: Bps | null
+  auto_close_rate_bps: Bps | null
+  mean_confidence_bps: Bps | null
+  agent_verdict_rate_bps: Bps | null
+  agent_verdict_override_rate_bps: Bps | null
+  brier_score_bps: Bps | null
+  median_time_to_verdict_seconds: number | null
+  confirmed?: number
+  needs_review?: number
+  needs_review_rate_bps?: Bps | null
+  needs_review_malicious?: number
+  needs_review_benign?: number
+  closed_benign?: number
+  median_time_to_human_verdict_seconds?: number | null
+  median_time_to_human_verdict_needs_review_seconds?: number | null
+  median_time_to_human_verdict_other_seconds?: number | null
+  day: string
+}
+
+/**
+ * Totals for the requested range, the range before it, and each day.
+ */
+export type TriageEvalMetricsRead = {
+  triaged: number
+  reviewed: number
+  overridden: number
+  agent_verdict: number
+  agent_verdict_upheld: number
+  agent_verdict_overridden: number
+  agent_verdict_changed?: number
+  no_agent_verdict: number
+  accuracy_bps: Bps | null
+  precision_bps: Bps | null
+  recall_bps: Bps | null
+  escalated: number
+  escalated_malicious: number
+  escalated_benign: number
+  escalation_recall_bps: Bps | null
+  escalation_precision_bps: Bps | null
+  escalated_benign_bps: Bps | null
+  override_rate_bps: Bps | null
+  auto_close_rate_bps: Bps | null
+  mean_confidence_bps: Bps | null
+  agent_verdict_rate_bps: Bps | null
+  agent_verdict_override_rate_bps: Bps | null
+  brier_score_bps: Bps | null
+  median_time_to_verdict_seconds: number | null
+  confirmed?: number
+  needs_review?: number
+  needs_review_rate_bps?: Bps | null
+  needs_review_malicious?: number
+  needs_review_benign?: number
+  closed_benign?: number
+  median_time_to_human_verdict_seconds?: number | null
+  median_time_to_human_verdict_needs_review_seconds?: number | null
+  median_time_to_human_verdict_other_seconds?: number | null
+  previous: TriageEvalTotals | null
+  series: Array<TriageEvalBucket>
+}
+
+export type TriageEvalOutcome =
+  | "correct"
+  | "incorrect"
+  | "overridden"
+  | "not_reviewed"
+
+/**
+ * A page of triaged or failed cases with the number matching the filters.
+ */
+export type TriageEvalPage = {
+  items: Array<TriageEvalRowRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+  total?: number
+}
+
+export type TriageEvalRowRead = {
+  case_id: string
+  case_short_id: string
+  case_summary: string
+  severity: CaseSeverity
+  case_status: CaseStatus
+  triage_status: TriageStatus
+  triage_error: string | null
+  triage_verdict: CaseVerdict | null
+  triage_class?: TriageClass | null
+  needs_review?: boolean
+  p_malicious_bps: Bps | null
+  confidence_bps: Bps | null
+  final_verdict: CaseVerdict | null
+  overridden: boolean
+  overridden_by: string | null
+  overridden_at: string | null
+  auto_closed: boolean
+  hypothesis_count: number
+  tool_call_count: number
+  completed_at: string | null
+  time_to_verdict_seconds: number | null
+  time_to_human_verdict_seconds?: number | null
+  human_decided_by?: string | null
+  human_decided_at?: string | null
+}
+
+/**
+ * Agent verdict against the analyst's final verdict over one period.
+ */
+export type TriageEvalTotals = {
+  triaged: number
+  reviewed: number
+  overridden: number
+  agent_verdict: number
+  agent_verdict_upheld: number
+  agent_verdict_overridden: number
+  agent_verdict_changed?: number
+  no_agent_verdict: number
+  accuracy_bps: Bps | null
+  precision_bps: Bps | null
+  recall_bps: Bps | null
+  escalated: number
+  escalated_malicious: number
+  escalated_benign: number
+  escalation_recall_bps: Bps | null
+  escalation_precision_bps: Bps | null
+  escalated_benign_bps: Bps | null
+  override_rate_bps: Bps | null
+  auto_close_rate_bps: Bps | null
+  mean_confidence_bps: Bps | null
+  agent_verdict_rate_bps: Bps | null
+  agent_verdict_override_rate_bps: Bps | null
+  brier_score_bps: Bps | null
+  median_time_to_verdict_seconds: number | null
+  confirmed?: number
+  needs_review?: number
+  needs_review_rate_bps?: Bps | null
+  needs_review_malicious?: number
+  needs_review_benign?: number
+  closed_benign?: number
+  median_time_to_human_verdict_seconds?: number | null
+  median_time_to_human_verdict_needs_review_seconds?: number | null
+  median_time_to_human_verdict_other_seconds?: number | null
+}
+
+/**
+ * Cases created in one time range at each triage stage.
+ *
+ * Every stage is a subset of the one before it.
+ */
+export type TriageFunnelRead = {
+  cases: number
+  triaged: number
+  verdict_by_agent: number
+  needs_review: number
+  auto_closed: number
+  verdict_upheld: number
+}
+
+export type TriageStatus = "pending" | "running" | "completed" | "failed"
+
+export type TriageTrigger =
+  | "case_created"
+  | "payload_changed"
+  | "analyst_hypothesis"
+
+export type TriageUsageRead = {
+  input_tokens: number
+  cached_input_tokens: number
+  cache_write_tokens: number
+  output_tokens: number
+  final_answer_output_tokens?: number | null
+  llm_calls?: number | null
+  cost_usd?: string | null
+}
 
 export type Trigger = {
   type: "schedule" | "webhook"
@@ -18789,6 +19578,12 @@ export type VerdictChangedEventRead = {
    * A person's direct change that replaced a value an agent or a workflow set.
    */
   is_override?: boolean
+}
+
+export type VerdictMappingRead = {
+  malicious_min_confidence_bps: number
+  benign_min_confidence_bps: number
+  needs_review_verdicts: Array<CaseVerdict>
 }
 
 /**
@@ -23318,6 +24113,111 @@ export type CaseTagsDeleteCaseTagData = {
 
 export type CaseTagsDeleteCaseTagResponse = void
 
+export type CaseTriageGetCaseTriageSettingsData = {
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageSettingsResponse = CaseTriageSettingsRead
+
+export type CaseTriageUpdateCaseTriageSettingsData = {
+  requestBody: CaseTriageSettingsUpdate
+  workspaceId: string
+}
+
+export type CaseTriageUpdateCaseTriageSettingsResponse = CaseTriageSettingsRead
+
+export type CaseTriageGetCaseTriageFunnelData = {
+  /**
+   * Only cases created before this time.
+   */
+  end?: string | null
+  /**
+   * Only cases created at or after this time.
+   */
+  start?: string | null
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageFunnelResponse = TriageFunnelRead
+
+export type CaseTriageGetCaseTriageEvalMetricsData = {
+  /**
+   * Only cases created before this time.
+   */
+  end?: string | null
+  /**
+   * Only cases created at or after this time.
+   */
+  start?: string | null
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageEvalMetricsResponse = TriageEvalMetricsRead
+
+export type CaseTriageListCaseTriageEvalsData = {
+  autoClosed?: boolean | null
+  cursor?: string | null
+  /**
+   * Only cases created before this time.
+   */
+  end?: string | null
+  finalVerdict?: Array<CaseVerdict> | null
+  limit?: number
+  /**
+   * Saved triage verdict is suspicious or unknown.
+   */
+  needsReview?: boolean | null
+  outcome?: Array<TriageEvalOutcome> | null
+  /**
+   * Match the case title or short ID.
+   */
+  search?: string | null
+  severity?: Array<CaseSeverity> | null
+  /**
+   * Only cases created at or after this time.
+   */
+  start?: string | null
+  triageStatus?: Array<TriageStatus> | null
+  triageVerdict?: Array<CaseVerdict> | null
+  workspaceId: string
+}
+
+export type CaseTriageListCaseTriageEvalsResponse = TriageEvalPage
+
+export type CaseTriageGetCaseTriageData = {
+  caseId: string
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageResponse = CaseTriageRead | null
+
+export type CaseTriageGetCaseTriageToolCallData = {
+  caseId: string
+  toolCallId: string
+  workspaceId: string
+}
+
+export type CaseTriageGetCaseTriageToolCallResponse = ToolCallDetailRead
+
+export type CaseTriageListMitreAttackData = {
+  /**
+   * Match the technique ID or name.
+   */
+  search?: string | null
+  tactic?: MitreTactic | null
+  workspaceId: string
+}
+
+export type CaseTriageListMitreAttackResponse = MitreCatalogRead
+
+export type CaseTriageCreateCaseHypothesisData = {
+  caseId: string
+  requestBody: HypothesisCreate
+  workspaceId: string
+}
+
+export type CaseTriageCreateCaseHypothesisResponse = HypothesisCreateRead
+
 export type CaseViewsListCaseViewsData = {
   /**
    * Continuation cursor
@@ -24496,6 +25396,69 @@ export type InvitationsGetInvitationTokenData = {
 }
 
 export type InvitationsGetInvitationTokenResponse = InvitationTokenRead
+
+export type KnowledgeListKnowledgeEntriesData = {
+  cursor?: string | null
+  kind?: KnowledgeKind | null
+  level?: KnowledgeLevel | null
+  limit?: number
+  /**
+   * Words to find in the title, body or alternatives, or an entity value to match exactly.
+   */
+  search?: string | null
+  signal?: KnowledgeSignal | null
+  source?: KnowledgeSource | null
+  status?: KnowledgeStatus | null
+  /**
+   * ATT&CK tactic, derived from `classification.attack`.
+   */
+  tactic?: MitreTactic | null
+  /**
+   * ATT&CK technique ID in `classification.attack`. A parent ID such as `T1059` also matches its sub-techniques.
+   */
+  technique?: string | null
+  workspaceId: string
+}
+
+export type KnowledgeListKnowledgeEntriesResponse = KnowledgeEntryPage
+
+export type KnowledgeCreateKnowledgeEntryData = {
+  requestBody: KnowledgeEntryCreate
+  workspaceId: string
+}
+
+export type KnowledgeCreateKnowledgeEntryResponse = KnowledgeEntryRead
+
+export type KnowledgeGetKnowledgeEntryData = {
+  entryId: string
+  workspaceId: string
+}
+
+export type KnowledgeGetKnowledgeEntryResponse = KnowledgeEntryRead
+
+export type KnowledgeUpdateKnowledgeEntryData = {
+  entryId: string
+  requestBody: KnowledgeEntryUpdate
+  workspaceId: string
+}
+
+export type KnowledgeUpdateKnowledgeEntryResponse = KnowledgeEntryRead
+
+export type KnowledgeDeleteKnowledgeEntryData = {
+  entryId: string
+  workspaceId: string
+}
+
+export type KnowledgeDeleteKnowledgeEntryResponse = void
+
+export type KnowledgeListKnowledgeEntryCasesData = {
+  cursor?: string | null
+  entryId: string
+  limit?: number
+  workspaceId: string
+}
+
+export type KnowledgeListKnowledgeEntryCasesResponse = KnowledgeEntryCasePage
 
 export type ManagedResourcesListManagedResourcesData = {
   cursor?: string | null
@@ -31961,6 +32924,139 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/case-triage/settings": {
+    get: {
+      req: CaseTriageGetCaseTriageSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriageSettingsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseTriageUpdateCaseTriageSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriageSettingsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/funnel": {
+    get: {
+      req: CaseTriageGetCaseTriageFunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriageFunnelRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/evals/metrics": {
+    get: {
+      req: CaseTriageGetCaseTriageEvalMetricsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriageEvalMetricsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/evals": {
+    get: {
+      req: CaseTriageListCaseTriageEvalsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriageEvalPage
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/{case_id}/triage": {
+    get: {
+      req: CaseTriageGetCaseTriageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriageRead | null
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/{case_id}/triage/tool-calls/{tool_call_id}": {
+    get: {
+      req: CaseTriageGetCaseTriageToolCallData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ToolCallDetailRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-triage/mitre": {
+    get: {
+      req: CaseTriageListMitreAttackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MitreCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/{case_id}/hypotheses": {
+    post: {
+      req: CaseTriageCreateCaseHypothesisData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: HypothesisCreateRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/case-views": {
     get: {
       req: CaseViewsListCaseViewsData
@@ -33775,6 +34871,90 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: InvitationTokenRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/knowledge": {
+    get: {
+      req: KnowledgeListKnowledgeEntriesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryPage
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: KnowledgeCreateKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: KnowledgeEntryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/knowledge/{entry_id}": {
+    get: {
+      req: KnowledgeGetKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: KnowledgeUpdateKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: KnowledgeDeleteKnowledgeEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/knowledge/{entry_id}/cases": {
+    get: {
+      req: KnowledgeListKnowledgeEntryCasesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: KnowledgeEntryCasePage
         /**
          * Validation Error
          */

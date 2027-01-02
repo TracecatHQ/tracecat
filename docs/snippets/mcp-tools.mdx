@@ -572,6 +572,76 @@
   Needs `case:read`. `fields` holds each custom field's `name`, `type` and `value`; list_case_fields has the definitions. `dropdown_values` is empty without the case add-ons entitlement. Comments, tasks, tags and history have their own tools (list_case_comments, list_case_tasks, list_case_events).
 </ResponseField>
 
+<ResponseField name="get_case_triage" type="tool">
+  Get a case's triage: status, verdict, `needs_review`, probability, summary, hypotheses and the run's tool calls. Requires `case:read`.
+
+  Null when the case was never queued. Each hypothesis cites the calls that support or refute it, with the stored query or input. `tool_calls` lists every call in order; get_case_triage_tool_call returns one call's raw arguments and result.
+
+  `needs_review` records what the run decided and stays true after a review; `human_decided_by` and `human_decided_at` say who first decided the case and when, and are null until a person has.
+</ResponseField>
+
+<ResponseField name="get_case_triage_tool_call" type="tool">
+  Get one tool call of a case's triage with its stored arguments and result, both capped. Requires `case:read`.
+</ResponseField>
+
+<ResponseField name="add_case_hypothesis" type="tool">
+  Add an analyst hypothesis to a case and queue a triage run that must answer it. Requires `case:update`.
+
+  The run's final answer marks it supported, refuted or inconclusive; read it back with get_case_triage. `triage_queued` is false when the workspace has no triage agent or you lack `agent:execute`; the hypothesis is saved either way and answered by the case's next run.
+</ResponseField>
+
+<ResponseField name="get_case_triage_settings" type="tool">
+  Get the workspace's case triage settings: the triage agent preset, whether a case needs a payload, whether a payload change re-runs triage, the auto-close rules, the prompt template (null means the default), the verdict cut-offs and the needs-review verdicts. Requires `workspace:read`.
+</ResponseField>
+
+<ResponseField name="update_case_triage_settings" type="tool">
+  Update the workspace's case triage settings. Requires `workspace:update`.
+
+  Auto-close rules close a case when the triage verdict and probability match; `auto_close_rules` replaces the whole list.
+
+  `prompt_template` opens a triage run and may use only the `${{ name }}` expressions in `prompt_expressions`; null resets it to the default.
+
+  The agent picks malicious or benign; the cut-offs `malicious_min_confidence_bps` and `benign_min_confidence_bps` (5000-10000, default 9000) decide the saved verdict: malicious is `true_positive` at or above its cut-off, else `suspicious`; benign is `benign` at or above its cut-off, else `unknown`; no evidence is `unknown`. `needs_review_verdicts` (default `suspicious`, `unknown`) must include `unknown`, hold only those four verdicts, and none an auto-close rule targets. Saved verdicts are not rewritten.
+</ResponseField>
+
+<ResponseField name="get_case_triage_eval_metrics" type="tool">
+  Compare the triage agent's malicious-or-benign picks with the analysts' final verdicts: accuracy, precision, recall, escalation, override and auto-close rates, Brier score, and median agent and analyst time to verdict. Also counts saved verdicts: confirmed, needs review and closed benign. Requires `case:read`.
+
+  Ratios are basis points and null when undefined.
+</ResponseField>
+
+<ResponseField name="list_knowledge_entries" type="tool">
+  List the workspace's knowledge entries by slug: facts and patterns agents read as leads.
+
+  `search` finds words in the title, body or alternatives, or an exact entity value. `technique` is an ATT&CK ID in `classification.attack`; a parent ID (`T1059`) also matches its sub-techniques. `kind`: fact|pattern, `signal`: expected|concerning, `source`: builtin|custom, `status`: active|archived. Each entry has `tactics` (derived), `expired`, `usage_count`, `last_used_at` and `warnings`. Requires `knowledge:read`.
+</ResponseField>
+
+<ResponseField name="get_knowledge_entry" type="tool">
+  Get a knowledge entry by slug or UUID. Requires `knowledge:read`.
+</ResponseField>
+
+<ResponseField name="list_knowledge_entry_cases" type="tool">
+  List the cases whose triage followed a knowledge entry, newest case first.
+
+  Takes the entry's slug or UUID. Each case has `id`, `short_id`, `summary` and `created_at`. Requires `knowledge:read` and `case:read`.
+</ResponseField>
+
+<ResponseField name="create_knowledge_entry" type="tool">
+  Create a custom knowledge entry. Requires `knowledge:create`.
+
+  `entry` keys: `slug` (`tc_` prefix reserved), `title`, `body` (Markdown), `kind` (fact|pattern), `signal` (expected|concerning), `entities` ([{type, value}]; type, after OCSF observables: hostname|ip_address|subnet| mac_address|user_name|email_address|url_string|file_name|hash|process_name| command_line|resource_uid|account_uid|group_name|http_user_agent| registry_key_path|fingerprint|message_uid|domain|other; matched exactly in canonical form, an ip_address also inside a subnet, a hostname or domain also under a `*.` wildcard, a resource_uid (ARN, Azure resource ID, GCP resource name; case-sensitive) also under a trailing-`*` prefix that names the account; over-broad values are rejected), `alternatives` ([str]), `classification` ({attack: [T1059.001], d3fend: [D3-NI], cve: [CVE-...]}), `log_source`, `level` (informational|low|medium|high|critical), `valid_until` (compared with the case's time, not now), `reference`, `icon` (`lucide:` or `logo:`), `icon_color` (Lucide only). The result's `warnings` lists prompt-injection patterns found in the text; it is saved either way.
+</ResponseField>
+
+<ResponseField name="update_knowledge_entry" type="tool">
+  Update a custom knowledge entry by slug or UUID; built-in entries are read-only. Requires `knowledge:update`.
+
+  `updates` takes the `create_knowledge_entry` keys except `slug`, plus `status` (active|archived; an archived entry is never shown to an agent). The result's `warnings` lists prompt-injection patterns found in the text.
+</ResponseField>
+
+<ResponseField name="delete_knowledge_entry" type="tool">
+  Delete a custom knowledge entry by slug or UUID; built-in entries are read-only. Requires `knowledge:delete`.
+</ResponseField>
+
 <ResponseField name="create_case" type="tool">
   Create a case. Returns its `id` (used by every other case tool), `short_id`, and `assignee_id`.
 

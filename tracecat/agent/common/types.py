@@ -288,6 +288,10 @@ class SandboxAgentConfig(BaseModel):
     """Resolved reasoning effort for sandbox execution (defaults to medium)."""
     enable_internet_access: bool = False
     """Whether to enable internet access tools (WebSearch, WebFetch)."""
+    refuse_tool_calls: str | None = Field(default=None)
+    """When set, every tool call of the turn is refused with this reason."""
+    builtin_tool_recorder: str | None = Field(default=None)
+    """Internal tool every built-in tool call is reported to after it runs."""
 
     @model_validator(mode="before")
     @classmethod
@@ -325,6 +329,8 @@ class SandboxAgentConfig(BaseModel):
                 "output_type": config.output_type,
                 "reasoning_effort": config.reasoning_effort,
                 "enable_internet_access": config.enable_internet_access,
+                "refuse_tool_calls": config.refuse_tool_calls,
+                "builtin_tool_recorder": config.builtin_tool_recorder,
             }
         )
 

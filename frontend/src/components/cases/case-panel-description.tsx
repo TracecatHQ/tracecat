@@ -40,12 +40,13 @@ export function CasePanelDescription({
     },
   })
 
-  // Reset form when caseData changes to avoid false dirty states
+  // Reset the form when the case or its saved description changes, so other
+  // case updates (such as a triage verdict) keep an unsaved draft dirty.
+  const caseId = caseData?.id
+  const savedDescription = caseData?.description || ""
   useEffect(() => {
-    form.reset({
-      description: caseData?.description || "",
-    })
-  }, [caseData, form])
+    form.reset({ description: savedDescription })
+  }, [caseId, savedDescription, form])
 
   const handleSave = useCallback(
     async (values: DescriptionFormSchema) => {

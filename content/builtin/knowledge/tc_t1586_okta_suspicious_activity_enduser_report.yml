@@ -1,0 +1,21 @@
+slug: tc_t1586_okta_suspicious_activity_enduser_report
+title: Okta Suspicious Activity Reported by End-user
+body: |
+  ## Description
+
+  Detects when an Okta end-user reports activity by their account as being potentially suspicious.
+
+  ## Guidance
+
+  Look for: selection (eventType: user.account.report_suspicious_activity_by_enduser). Condition: selection
+kind: pattern
+signal: concerning
+alternatives:
+- If an end-user incorrectly identifies normal activity as suspicious.
+classification:
+  attack:
+  - T1586.003
+log_source: okta / okta
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/identity/okta/okta_suspicious_activity_enduser_report.yml
+icon: logo:tools.okta

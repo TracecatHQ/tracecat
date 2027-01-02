@@ -1,0 +1,20 @@
+slug: tc_benign_known_software_deployment
+title: Known software deployment
+body: |
+  ## Description
+
+  The activity is software being installed or updated by the organisation's deployment tooling, such as an endpoint management agent, a package manager or a CI/CD pipeline. New services, scheduled tasks, scripts and remote execution across many hosts are expected from it.
+
+  ## Guidance
+
+  Check whether the process was launched by a managed software deployment tool (such as SCCM, Intune, Jamf, Ansible, or CI/CD), signed by a known publisher, and matches a planned rollout.
+kind: pattern
+signal: expected
+alternatives:
+- An attacker using the deployment tooling itself to push a payload.
+- An unsigned or unexpected binary delivered through the same channel.
+classification: {}
+log_source: null
+level: medium
+reference: null
+icon: lucide:circle-check

@@ -550,6 +550,93 @@ class TestBuildToolDefinitionsActivity:
         assert args.tool_tunnels == tunnels
 
     @pytest.mark.anyio
+    async def test_subagent_scopes_get_only_the_tools_the_root_shares(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def build_tools(
+            *, actions: list[str] | None, **_kwargs: Any
+        ) -> BuildToolsResult:
+            # A namespace selection can return an action nobody listed.
+            names = [*(actions or []), "core.cases.update_case"]
+            return BuildToolsResult(
+                tools=[
+                    await create_tool_from_registry(
+                        name, _indexed_action(name), tool_approvals=None
+                    )
+                    for name in dict.fromkeys(names)
+                ],
+                collected_secrets=set(),
+            )
+
+        def plugin_tool(name: str) -> PluginInternalTool:
+            return PluginInternalTool(
+                definition=MCPToolDefinition(
+                    name=name, description=name, parameters_json_schema={}
+                ),
+                handler=AsyncMock(),
+                requires_approval=False,
+                title=name,
+            )
+
+        grant = AsyncMock(
+            return_value=SessionPluginGrant(
+                tools=(
+                    plugin_tool("internal.demo.read"),
+                    plugin_tool("internal.demo.write"),
+                )
+            )
+        )
+        monkeypatch.setattr(agent_activities, "session_plugin_grant", grant)
+        _patch_registry(monkeypatch, build_tools=build_tools)
+
+        result = await AgentActivities().build_agent_tool_definitions(
+            BuildAgentToolDefsArgs(
+                role=Role(type="service", service_id="tracecat-api"),
+                scopes=[
+                    BuildAgentScopeToolDefsArgs(
+                        scope="root",
+                        tool_filters=ToolFilters(actions=["core.http_request"]),
+                        session_id=uuid.uuid4(),
+                    ),
+                    BuildAgentScopeToolDefsArgs(
+                        scope="shared",
+                        tool_filters=ToolFilters(actions=["core.http_request"]),
+                        # A tool the root was not granted is not passed on.
+                        inherited_internal_tools=[
+                            "internal.demo.read",
+                            "internal.demo.off",
+                        ],
+                        denied_actions=["core.cases.update_case"],
+                    ),
+                    # As in every run that shares nothing with its subagents.
+                    BuildAgentScopeToolDefsArgs(
+                        scope="plain",
+                        tool_filters=ToolFilters(actions=["core.http_request"]),
+                    ),
+                ],
+            )
+        )
+
+        root, shared, plain = (
+            result.scopes[name] for name in ("root", "shared", "plain")
+        )
+        assert sorted(root.allowed_internal_tools or []) == [
+            "internal.demo.read",
+            "internal.demo.write",
+        ]
+        assert shared.allowed_internal_tools == ["internal.demo.read"]
+        assert sorted(shared.tool_definitions) == [
+            "core.http_request",
+            "internal.demo.read",
+        ]
+        assert "core.cases.update_case" not in shared.allowed_actions()
+        assert not plain.allowed_internal_tools
+        assert sorted(plain.tool_definitions) == [
+            "core.cases.update_case",
+            "core.http_request",
+        ]
+
+    @pytest.mark.anyio
     async def test_subagent_scopes_drop_the_roots_superseded_actions(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

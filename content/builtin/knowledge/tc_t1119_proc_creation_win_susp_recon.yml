@@ -1,0 +1,20 @@
+slug: tc_t1119_proc_creation_win_susp_recon
+title: Recon Information for Export with Command Prompt
+body: |
+  ## Description
+
+  Once established within a system or network, an adversary may use automated techniques for collecting internal data.
+
+  ## Guidance
+
+  Look for: selection_image (Image|endswith: \tree.com, \WMIC.exe, \doskey.exe, \sc.exe OR OriginalFileName: wmic.exe, DOSKEY.EXE, sc.exe); selection_redirect (ParentCommandLine|contains:  > %TEMP%\,  > %TMP%\). Condition: all of selection*
+kind: pattern
+signal: concerning
+alternatives: []
+classification:
+  attack:
+  - T1119
+log_source: windows / process_creation
+level: medium
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_susp_recon.yml
+icon: lucide:monitor

@@ -81,6 +81,12 @@ with workflow.unsafe.imports_passed_through():
     )
     from tracecat.storage.blob import close_storage_client_cache
     from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
+    from tracecat.triage.agent.activities import (
+        complete_triage_pass_activity,
+        fail_triage_pass_activity,
+        prepare_triage_pass_activity,
+    )
+    from tracecat.triage.agent.workflows import CaseTriageWorkflow
 
 
 def new_sandbox_runner() -> SandboxedWorkflowRunner:
@@ -131,6 +137,9 @@ def get_activities() -> list[Callable[..., object]]:
     activities.append(complete_comment_agent_invocation_activity)
     activities.append(fail_comment_agent_invocation_activity)
     activities.append(prepare_comment_agent_invocation_activity)
+    activities.append(complete_triage_pass_activity)
+    activities.append(fail_triage_pass_activity)
+    activities.append(prepare_triage_pass_activity)
     activities.append(prepare_workflow_agent_turn_activity)
     activities.append(read_workflow_agent_turn_activity)
     activities.append(select_workflow_agent_backend_activity)
@@ -200,6 +209,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             workflows: list[type] = [
                 DurableAgentWorkflow,
                 CaseCommentAgentInvocationWorkflow,
+                CaseTriageWorkflow,
                 WorkflowAgentTurnWorkflow,
                 ExecuteRegistryToolWorkflow,
                 StdioMCPProbeWorkflow,

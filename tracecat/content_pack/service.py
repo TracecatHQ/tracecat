@@ -25,7 +25,11 @@ from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
 from tracecat.content_pack.flag import content_pack_enabled
-from tracecat.content_pack.manifest import load_manifest, load_response_action_spec
+from tracecat.content_pack.manifest import (
+    load_knowledge_entry_spec,
+    load_manifest,
+    load_response_action_spec,
+)
 from tracecat.content_pack.schemas import (
     ConnectionTestOutcome,
     ConnectionTestRead,
@@ -61,6 +65,7 @@ from tracecat.db.engine import (
 from tracecat.db.models import (
     AgentPreset,
     AgentPresetSkill,
+    KnowledgeEntry,
     ManagedPresetSkillBinding,
     ManagedResource,
     ManagedTarget,
@@ -84,6 +89,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.knowledge.enums import KnowledgeSource, KnowledgeStatus
 from tracecat.logger import logger
 from tracecat.managed_resources.audit import audit_managed_event
 from tracecat.managed_resources.guard import (
@@ -371,11 +377,13 @@ class ContentPackService(BaseWorkspaceService):
             ):
                 table_ids[identity] = row.local_id
 
+        knowledge_entry_ids = await self._builtin_knowledge_entry_ids(manifest)
         installed = (
             len(skill_ids) == len(manifest.skills)
             and len(agent_ids) == len(manifest.agents)
             and len(workflow_ids) == len(manifest.workflows)
             and len(response_action_ids) == len(manifest.response_actions)
+            and len(knowledge_entry_ids) == len(manifest.knowledge)
             and len(table_ids) == len(manifest.tables)
         )
         return InstallStatusRead(
@@ -387,6 +395,7 @@ class ContentPackService(BaseWorkspaceService):
             skill_ids=skill_ids,
             workflow_ids=workflow_ids,
             response_action_ids=response_action_ids,
+            knowledge_entry_ids=knowledge_entry_ids,
             table_ids=table_ids,
         )
 
@@ -605,7 +614,10 @@ class ContentPackService(BaseWorkspaceService):
             workspace.id,
             resource_types=_PACK_RESOURCE_TYPES,
         )
-        if _is_complete_and_current_or_newer(
+        knowledge_installed = len(
+            await self._builtin_knowledge_entry_ids(manifest)
+        ) == len(manifest.knowledge)
+        if knowledge_installed and _is_complete_and_current_or_newer(
             manifest,
             managed_rows,
             live_identities,
@@ -617,6 +629,7 @@ class ContentPackService(BaseWorkspaceService):
         collisions.extend(
             await self._find_response_action_ref_collisions(manifest, managed_rows)
         )
+        collisions.extend(await self._find_knowledge_entry_slug_collisions(manifest))
         if collisions:
             collisions = sorted(set(collisions))
             raise TracecatConflictError(
@@ -696,6 +709,7 @@ class ContentPackService(BaseWorkspaceService):
                     content_sha,
                     incoming_keys,
                 )
+            await self._apply_knowledge(workspace.id, manifest)
             await self._sync_preset_descriptions(workspace.id, manifest)
             async with self._managed_table_rls_bypass():
                 await self._record_package_skills(workspace.id, prepared.snapshot)
@@ -722,6 +736,104 @@ class ContentPackService(BaseWorkspaceService):
             target_workspace_id=workspace.id,
         )
         return True
+
+    async def _builtin_knowledge_entry_ids(
+        self, manifest: ContentPackManifest
+    ) -> dict[str, uuid.UUID]:
+        """Return the manifest's knowledge entries that exist as built-in entries."""
+        slugs = [entry.slug for entry in manifest.knowledge]
+        if not slugs:
+            return {}
+        rows = await self.session.execute(
+            select(KnowledgeEntry.slug, KnowledgeEntry.id).where(
+                KnowledgeEntry.workspace_id == self.workspace_id,
+                KnowledgeEntry.source == KnowledgeSource.BUILTIN.value,
+                KnowledgeEntry.slug.in_(slugs),
+            )
+        )
+        return dict(rows.tuples().all())
+
+    async def _find_knowledge_entry_slug_collisions(
+        self, manifest: ContentPackManifest
+    ) -> list[str]:
+        """Return manifest entry slugs that custom entries already use."""
+        slugs = [entry.slug for entry in manifest.knowledge]
+        if not slugs:
+            return []
+        rows = await self.session.scalars(
+            select(KnowledgeEntry.slug).where(
+                KnowledgeEntry.workspace_id == self.workspace_id,
+                KnowledgeEntry.source != KnowledgeSource.BUILTIN.value,
+                KnowledgeEntry.slug.in_(slugs),
+            )
+        )
+        return list(rows.all())
+
+    async def _apply_knowledge(
+        self, workspace_id: uuid.UUID, manifest: ContentPackManifest
+    ) -> None:
+        """Upsert the pack's knowledge entries and archive any it dropped.
+
+        Entries are owned through ``source=builtin`` and their slug rather than
+        a ``managed_resource`` row. Built-in entries are read-only, so an
+        upgrade rewrites every content field from the pack. An entry dropped
+        from the manifest stays built-in and read-only, and is archived so no
+        agent is shown it; putting it back in the pack makes it active again.
+        """
+        rows = [
+            {
+                "workspace_id": workspace_id,
+                "slug": spec.slug,
+                "title": spec.title,
+                "body": spec.body,
+                "kind": spec.kind.value,
+                "signal": spec.signal.value,
+                "entities": [
+                    entity.model_dump(mode="json") for entity in spec.entities
+                ],
+                "alternatives": spec.alternatives,
+                "classification": spec.classification.model_dump(mode="json"),
+                "log_source": spec.log_source,
+                "level": spec.level.value if spec.level else None,
+                "valid_until": spec.valid_until,
+                "source": KnowledgeSource.BUILTIN.value,
+                "status": KnowledgeStatus.ACTIVE.value,
+                "reference": spec.reference,
+                "icon": spec.icon,
+                "icon_color": spec.icon_color,
+            }
+            for spec in (
+                load_knowledge_entry_spec(entry) for entry in manifest.knowledge
+            )
+        ]
+        if rows:
+            stmt = insert(KnowledgeEntry).values(rows)
+            content_fields = [
+                name
+                for name in rows[0]
+                if name not in ("workspace_id", "slug", "source")
+            ]
+            await self.session.execute(
+                stmt.on_conflict_do_update(
+                    constraint="uq_knowledge_entry_slug",
+                    set_={
+                        **{name: stmt.excluded[name] for name in content_fields},
+                        "updated_at": func.now(),
+                    },
+                    where=KnowledgeEntry.source == KnowledgeSource.BUILTIN.value,
+                )
+            )
+        await self.session.execute(
+            update(KnowledgeEntry)
+            .where(
+                KnowledgeEntry.workspace_id == workspace_id,
+                KnowledgeEntry.source == KnowledgeSource.BUILTIN.value,
+                KnowledgeEntry.status == KnowledgeStatus.ACTIVE.value,
+                KnowledgeEntry.slug.not_in([row["slug"] for row in rows]),
+            )
+            .values(status=KnowledgeStatus.ARCHIVED.value)
+        )
+        await self.session.flush()
 
     async def _sync_content_pack_mappings(
         self,

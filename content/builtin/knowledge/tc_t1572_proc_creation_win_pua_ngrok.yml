@@ -1,0 +1,22 @@
+slug: tc_t1572_proc_creation_win_pua_ngrok
+title: PUA - Ngrok Execution
+body: |
+  ## Description
+
+  Detects the use of Ngrok, a utility used for port forwarding and tunneling, often used by threat actors to make local protected services publicly available. Involved domains are bin.equinox.io for download and *.ngrok.io for connections.
+
+  ## Guidance
+
+  Look for: selection1 (CommandLine|contains:  tcp 139,  tcp 445,  tcp 3389,  tcp 5985,  tcp 5986); selection2 (CommandLine|contains|all:  start , --all, --config, .yml); selection3 (Image|endswith: ngrok.exe; CommandLine|contains:  tcp ,  http ,  authtoken ); selection4 (CommandLine|contains: .exe authtoken , .exe start --all). Condition: 1 of selection*
+kind: pattern
+signal: concerning
+alternatives:
+- Another tool that uses the command line switches of Ngrok
+- Ngrok http 3978 (https://learn.microsoft.com/en-us/azure/bot-service/bot-service-debug-channel-ngrok?view=azure-bot-service-4.0)
+classification:
+  attack:
+  - T1572
+log_source: windows / process_creation
+level: high
+reference: https://github.com/SigmaHQ/sigma/blob/r2026-07-01/rules/windows/process_creation/proc_creation_win_pua_ngrok.yml
+icon: lucide:monitor

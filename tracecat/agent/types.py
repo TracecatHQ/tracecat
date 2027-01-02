@@ -162,6 +162,20 @@ class AgentConfig:
     """
     resource_bindings: list[ResourceBinding] | None = None
     """Tables and cases the agent may use through generated, pinned tools."""
+    refuse_tool_calls: str | None = None
+    """When set, every tool call of the turn is refused with this reason.
+    The tools stay listed, so the turn's prompt prefix is unchanged."""
+    builtin_tool_recorder: str | None = None
+    """Internal tool every built-in tool call is reported to after it runs.
+    Its reply is shown to the agent with the call's result."""
+    subagent_internal_tools: list[str] | None = None
+    """Internal tools granted to this agent's session that its subagents get
+    too. Every other granted internal tool stays the root's alone."""
+    subagent_actions: list[str] | None = None
+    """Registry actions every subagent gets on top of its own."""
+    subagent_denied_actions: list[str] | None = None
+    """Registry actions no subagent may call, whatever its own config allows.
+    A pinned resource tool that runs one of them is withheld too."""
 
     @model_validator(mode="before")
     @classmethod

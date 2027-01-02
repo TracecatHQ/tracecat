@@ -46,6 +46,14 @@ jest.mock("@/hooks/use-is-at-least-width", () => ({
   useIsAtLeastWidth: () => false,
 }))
 
+jest.mock("@/components/cases/case-triage-confidence", () => ({
+  CaseTriageConfidence: () => null,
+}))
+
+jest.mock("@/components/cases/case-triage-sidebar-group", () => ({
+  CaseTriageSidebarGroup: () => null,
+}))
+
 jest.mock("@/hooks/use-case-durations", () => ({
   useCaseDurations: jest.fn(),
 }))
