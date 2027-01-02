@@ -48,7 +48,6 @@ KNOWN_HEAVY_FILE_WEIGHTS: Final[Mapping[str, float]] = {
     "test_agent_preset_service.py": 102.0,
     "test_workspace_sync_acceptance_contract.py": 78.0,
     "test_mcp_integrations.py": 52.0,
-    "test_managed_resources_rollout.py": 45.0,
     "test_tables_service.py": 42.0,
     "test_skill_service.py": 39.0,
     "test_managed_resources_locks.py": 35.0,

@@ -2,7 +2,7 @@
 
 The importer adopts an existing resource whose name matches an incoming one:
 a workflow by alias, a preset or skill by slug, a variable or secret by
-``(environment, name)``, everything else by name. Rollouts and detach must
+``(environment, name)``, everything else by name. Content pack installs and detach must
 know every such name, including unpublished workflows and skills that
 workspace sync projections leave out, so they query the tables directly.
 

@@ -321,9 +321,9 @@ async def _guard_write(
     params: WebhookUpdate,
 ) -> None:
     # Customers may toggle a managed workflow's webhook on and off; its other
-    # settings come from the package. A toggle still takes the ownership lock,
-    # so it cannot land while a rollout carries the old status forward. Wait
-    # mode counts as a setting: turning it off lets the package's webhook URL
+    # settings come from the content pack. A toggle still takes the ownership lock,
+    # so it cannot land while an upgrade carries the old status forward. Wait
+    # mode counts as a setting: turning it off lets the pack's webhook URL
     # start other targets, so a managed workflow's webhook keeps it on.
     if params.model_fields_set - {"status"}:
         await ensure_unmanaged(
@@ -533,7 +533,7 @@ async def create_trigger_webhook(
         raise TracecatAuthorizationError("Webhook update requires a workspace")
     workflow_uuid = WorkflowUUID.new(workflow_id)
     # Ownership lock first, so the row compared below is the one written:
-    # no rollout can change it between the managed check and the write.
+    # no upgrade can change it between the managed check and the write.
     await hold_for_customer_write(session, role.workspace_id)
     title, webhook = await lock_webhook(session, role.workspace_id, workflow_uuid)
     if title is None or webhook is None:
@@ -584,7 +584,7 @@ async def update_trigger_webhook(
         session, role.workspace_id, trigger_id
     )
     # Ownership lock first, so the row compared below is the one written:
-    # no rollout can change it between the managed check and the write.
+    # no upgrade can change it between the managed check and the write.
     await hold_for_customer_write(session, role.workspace_id)
     locked = await _lock_trigger_webhook(
         session, role.workspace_id, workflow_id, trigger_id

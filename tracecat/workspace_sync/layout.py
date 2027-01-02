@@ -22,8 +22,6 @@ import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from pydantic import BaseModel
-
 from tracecat.workspace_sync.adapters import WORKSPACE_RESOURCE_ADAPTERS
 from tracecat.workspace_sync.adapters.base import ResourceAdapter, path_segment
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
@@ -71,9 +69,9 @@ def plan_resource_paths(
 
     - Paths are compared case-insensitively, so two folders never differ only
       by case. That would collide on macOS and Windows clones.
-    - No resource takes another resource's legacy id path. Package include
-      patterns select resources by id path, so ``tables/Assets/**`` must only
-      ever mean the table whose source id is ``Assets``.
+    - No resource takes another resource's legacy id path, so
+      ``tables/Assets`` only ever means the table whose source id is
+      ``Assets``.
 
     Args:
         spec: Resources to place.
@@ -226,32 +224,11 @@ def _fold(path: str) -> str:
     return path.casefold()
 
 
-def per_resource_paths(
-    adapter: ResourceAdapter, specs: Mapping[str, BaseModel]
-) -> dict[str, str]:
-    """Plan one readable file per resource, as before a type was bundled.
-
-    Uses the same collision rules as :func:`plan_resource_paths`, without
-    previous paths. Package includes use it to keep matching patterns that
-    named a bundled resource's old file.
-
-    Without previous paths, two resources whose names map to one file name
-    are told apart by source id, not by which was pushed first. A
-    hand-written readable pattern written for the later one can then name
-    the other. Id patterns, which the package picker writes, are unaffected.
-    """
-    planner = _TypePlanner(adapter, id_paths=_id_paths(adapter, specs), reserved=set())
-    for source_id in sorted(specs):
-        planner.claim_readable(source_id, adapter.path_key(source_id, specs[source_id]))
-    return planner.paths
-
-
 def plan_push_paths(
     spec: WorkspaceSpec,
     *,
     mapped: PathsByType,
     owns_repository: bool,
-    fixed: PathsByType | None = None,
 ) -> ResourcePathMap:
     """Plan the paths a push writes, from local state alone.
 
@@ -262,10 +239,8 @@ def plan_push_paths(
         spec: Resources the push writes.
         mapped: Last known path of every mapped resource, from sync mappings.
         owns_repository: Whether the push deletes every other resource file,
-            as full and package pushes do. Otherwise other resources' files
+            as full pushes do. Otherwise other resources' files
             stay, so their last known paths are off limits.
-        fixed: Paths to keep as they are, such as the full projection's paths
-            when a package push writes a selection of it.
     """
     # Mapped resources this push does not write.
     others: ResourcePathMap = {}
@@ -278,7 +253,6 @@ def plan_push_paths(
         }
     return plan_resource_paths(
         spec,
-        fixed=fixed,
         previous=mapped,
         reserved=(
             None
@@ -304,7 +278,7 @@ def partial_push_delete_roots(
     planned location moved, so that location is stale. This heals duplicates
     too: every extra copy is stale.
 
-    Full and package pushes delete every other resource file anyway, so only
+    Full pushes delete every other resource file anyway, so only
     partial pushes need this. A bundle file is never a conflict: the push
     keeps the other entries in it (see ``merge_base_bundles``).
 

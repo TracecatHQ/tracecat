@@ -12,8 +12,6 @@ import yaml
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.enums import PlatformAction
 from tracecat.dsl.schemas import ActionStatement
-from tracecat.workspace_sync.enums import SyncResourceType
-from tracecat.workspace_sync.package import file_names_by_resource
 from tracecat.workspace_sync.resources import (
     parse_workspace_spec_files,
     serialize_workspace_spec_files,
@@ -22,7 +20,6 @@ from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
     WorkflowResourceSpec,
     WorkspaceManifest,
-    WorkspaceProjection,
     WorkspaceSpec,
 )
 from tracecat.workspace_sync.serialization import canonical_json_text
@@ -177,24 +174,3 @@ def test_python_action_without_a_script_pulls_cleanly() -> None:
 
     assert SCORE_PATH not in files
     assert _parse(files) == spec
-
-
-def test_package_selection_includes_script_files() -> None:
-    spec = _spec()
-    files = _serialize(spec)
-    projection = WorkspaceProjection(
-        manifest=WorkspaceManifest(),
-        spec=spec,
-        files=files,
-        paths={SyncResourceType.WORKFLOW: {"wf_4f2a": DEFINITION}},
-    )
-
-    names = file_names_by_resource(projection)
-
-    workflow_files = {
-        name[0]
-        for key, entries in names.items()
-        if key.resource_type is SyncResourceType.WORKFLOW
-        for name in entries
-    }
-    assert {DEFINITION, ENRICH_PATH, SCORE_PATH} <= workflow_files

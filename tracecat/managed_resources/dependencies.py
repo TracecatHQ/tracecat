@@ -32,7 +32,7 @@ async def refuse_managed_workflow_writes(
     if request.method in _READ_METHODS:
         return
     # Leave callers who cannot edit workflows to the route's own scope check,
-    # so they get the usual permission error, not one naming the package.
+    # so they get the usual permission error, not one about managed resources.
     if role.scopes is not None and not has_scope(role.scopes, "workflow:update"):
         return
     await ensure_unmanaged(

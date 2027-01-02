@@ -164,9 +164,8 @@ class SecretReferencesService(SecretsService):
         the store to one provider, for the deprecated provider routes.
         """
         workspace_id = self._require_workspace_id()
-        # Before the store lock, as rollouts order it: a rollout adopts a
-        # secret by (environment, name), so this create must not land between
-        # its conflict check and its import.
+        # Before the store lock, as content pack installs order it: this create
+        # must not land between an install's name check and its import.
         await hold_for_customer_write(self.session, workspace_id)
         store = await self._get_authorized_store(params.store_id)
         _require_provider(store, provider)

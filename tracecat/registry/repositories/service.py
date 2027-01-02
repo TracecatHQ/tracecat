@@ -12,7 +12,6 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope, require_scope
 from tracecat.db.models import RegistryRepository, RegistryVersion
 from tracecat.exceptions import RegistryError, RegistryNotFound
-from tracecat.managed_resources.guard import ensure_registry_repository_unmanaged
 from tracecat.parse import safe_url
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.repositories.schemas import (
@@ -100,7 +99,6 @@ class RegistryReposService(BaseOrgService):
         self, repository: RegistryRepository, params: RegistryRepositoryUpdate
     ) -> RegistryRepository:
         """Update a registry repository."""
-        await ensure_registry_repository_unmanaged(self.session, repository.id)
         return await self._apply_update(repository, params)
 
     async def _apply_update(
@@ -147,9 +145,6 @@ class RegistryReposService(BaseOrgService):
         # the same as "not found" so this check cannot enable probing.
         if repository.organization_id != self.organization_id:
             raise RegistryNotFound("Registry repository not found")
-        # After the org check, so another org's managed repository is still
-        # reported as not found.
-        await ensure_registry_repository_unmanaged(self.session, repository.id)
 
         if repository.origin != DEFAULT_REGISTRY_ORIGIN:
             await check_entitlement(
@@ -256,7 +251,6 @@ class RegistryReposService(BaseOrgService):
 
     async def delete_repository(self, repository: RegistryRepository) -> None:
         """Delete a registry repository."""
-        await ensure_registry_repository_unmanaged(self.session, repository.id)
         if repository.current_version_id is not None:
             repository.current_version_id = None
             await self.session.flush()
@@ -284,7 +278,6 @@ class RegistryReposService(BaseOrgService):
         Raises:
             RegistryError: If version not found, doesn't belong to repo, or missing artifact
         """
-        await ensure_registry_repository_unmanaged(self.session, repository.id)
         # Fetch the version and verify it belongs to this repository
         statement = select(RegistryVersion).where(
             RegistryVersion.id == version_id,

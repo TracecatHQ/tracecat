@@ -171,7 +171,6 @@ function setup({
         options.isCreatingBranch ? null : options.push?.branch,
         options.push?.resources,
         options.push?.include_schedules,
-        options.push?.package_include,
         options.compareRef,
         options.provider,
       ])

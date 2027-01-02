@@ -47,7 +47,6 @@ beforeEach(() => {
     installed: false,
     installed_version: null,
     available_version: "1.2.0",
-    has_managed_target: false,
     agent_ids: {},
     skill_ids: {},
     workflow_ids: {},
@@ -74,32 +73,6 @@ test("shows Install and invokes the content-pack installation", async () => {
       variant: "success",
     })
   })
-})
-
-test("hides the action for a managed rollout workspace", () => {
-  mockPack = contentPack({
-    installed: false,
-    installed_version: null,
-    available_version: "1.2.0",
-    has_managed_target: true,
-    agent_ids: {},
-    skill_ids: {},
-    workflow_ids: {},
-    response_action_ids: {},
-    table_ids: {},
-  })
-  mockUseContentPack.mockReturnValue({
-    contentPack: mockPack,
-    contentPackLoading: false,
-    contentPackError: null,
-  })
-
-  render(<WorkspaceContentPackSettings workspaceId="workspace-test" />)
-
-  expect(screen.getByText("Managed by Tracecat rollouts")).toBeInTheDocument()
-  expect(
-    screen.queryByRole("button", { name: "Install" })
-  ).not.toBeInTheDocument()
 })
 
 test("hides the section when any installation scope is missing", () => {

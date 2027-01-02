@@ -238,7 +238,6 @@ export function useWorkspaceSyncExportPreview(
         targetBranch: isCreatingBranch ? null : push.branch,
         resources: push.resources,
         include_schedules: push.include_schedules,
-        package_include: push.package_include,
       }
     : undefined
   const key = JSON.stringify([workspaceId, previewScope, compareRef, provider])

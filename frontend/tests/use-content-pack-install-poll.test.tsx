@@ -24,9 +24,9 @@ jest.mock("@/client", () => ({
 const mockGet = contentPackGetContentPack as jest.Mock
 const mockInstall = contentPackInstallContentPack as jest.Mock
 
-function pack(installed: boolean, hasManagedTarget = false): ContentPackRead {
+function pack(installed: boolean): ContentPackRead {
   return {
-    install: { installed, has_managed_target: hasManagedTarget },
+    install: { installed },
   } as unknown as ContentPackRead
 }
 
@@ -92,16 +92,6 @@ describe("useContentPack install polling", () => {
 
     await advance(120_000)
     expect(mockGet).toHaveBeenCalledTimes(30)
-  })
-
-  it("does not poll a workspace owned by managed rollouts", async () => {
-    mockGet.mockResolvedValue(pack(false, true))
-
-    const { result } = renderContentPack()
-    await waitFor(() => expect(result.current.contentPack).toBeDefined())
-
-    await advance(10_000)
-    expect(mockGet).toHaveBeenCalledTimes(1)
   })
 
   it("does not poll an uninstalled workspace on multi-tenant deployments", async () => {

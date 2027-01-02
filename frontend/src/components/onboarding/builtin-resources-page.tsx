@@ -156,7 +156,6 @@ function ResourcesView({
   const [detachedOpen, setDetachedOpen] = useState(false)
   const [detachTarget, setDetachTarget] = useState<DetachTarget | null>(null)
   const counts = contentPackCounts(bundle)
-  const hasManagedTarget = bundle.install.has_managed_target === true
   const installErrorDetail = installError
     ? (getApiErrorDetail(installError) ?? installError.message)
     : null
@@ -398,29 +397,26 @@ function ResourcesView({
           />
         </fieldset>
       </PageFilterBar>
-      {ossSetupEnabled &&
-        !hasManagedTarget &&
-        !bundle.install.installed &&
-        canInstallResources && (
-          <div className="flex items-center gap-3 border-b py-2 pl-3 pr-4">
-            <p className="flex-1 text-xs">
-              Built-in resources aren&apos;t installed in this workspace yet.
-              {installErrorDetail && (
-                <span className="block text-destructive">
-                  {installErrorDetail}
-                </span>
-              )}
-            </p>
-            <Button
-              size="sm"
-              className="h-7 text-xs"
-              disabled={installPending}
-              onClick={() => void installContentPack()}
-            >
-              {installPending ? "Installing..." : "Install built-in resources"}
-            </Button>
-          </div>
-        )}
+      {ossSetupEnabled && !bundle.install.installed && canInstallResources && (
+        <div className="flex items-center gap-3 border-b py-2 pl-3 pr-4">
+          <p className="flex-1 text-xs">
+            Built-in resources aren&apos;t installed in this workspace yet.
+            {installErrorDetail && (
+              <span className="block text-destructive">
+                {installErrorDetail}
+              </span>
+            )}
+          </p>
+          <Button
+            size="sm"
+            className="h-7 text-xs"
+            disabled={installPending}
+            onClick={() => void installContentPack()}
+          >
+            {installPending ? "Installing..." : "Install built-in resources"}
+          </Button>
+        </div>
+      )}
       <div role="table" className="flex-1 overflow-y-auto">
         <ResourceTableHeader />
         {showAgents &&

@@ -33,9 +33,6 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.managed_resources.rollout import (
-    _without_customer_owned_resources,
-)
 from tracecat.query.filters import Condition, FilterOp
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseOrgService
@@ -1257,23 +1254,6 @@ async def test_pull_without_the_entitlement_is_refused(
         await service._require_spec_entitlements(spec)
     projection = await service.project_workspace(create_missing_mappings=False)
     assert projection.spec.triggers == {}
-
-
-def test_managed_rollouts_carry_no_triggers() -> None:
-    trigger = _trigger_spec(table="alerts", bindings=[])
-    path = f"{TRIGGER_ROOT}/new-alerts.yml"
-    snapshot = WorkspaceRemoteSnapshot(
-        commit_sha="a" * 40,
-        files={path: "x", MANIFEST_FILENAME: "{}"},
-        spec=WorkspaceSpec(triggers={trigger.id: trigger}),
-        paths={SyncResourceType.TRIGGER: {trigger.id: path}},
-    )
-
-    stripped = _without_customer_owned_resources(snapshot)
-
-    assert stripped.spec.triggers == {}
-    assert stripped.files == {MANIFEST_FILENAME: "{}"}
-    assert SyncResourceType.TRIGGER not in stripped.paths
 
 
 # ----- Trigger service: writes inside a caller's transaction -----

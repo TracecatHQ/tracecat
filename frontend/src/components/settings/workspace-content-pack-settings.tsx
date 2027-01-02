@@ -72,7 +72,6 @@ export function WorkspaceContentPackSettings({
   }
 
   const install = contentPack?.install
-  const hasManagedTarget = install?.has_managed_target === true
   const installedVersion = install?.installed_version
   const availableVersion = install?.available_version ?? contentPack?.version
   const upgradeAvailable =
@@ -89,8 +88,6 @@ export function WorkspaceContentPackSettings({
     description = "Checking built-in content status."
   } else if (contentPackError && !contentPack) {
     description = "Built-in content status is unavailable."
-  } else if (hasManagedTarget) {
-    description = "Managed by Tracecat rollouts"
   } else if (upgradeAvailable && availableVersion) {
     description = `Version ${availableVersion} available`
   } else if (install?.installed) {
@@ -134,7 +131,7 @@ export function WorkspaceContentPackSettings({
     <SettingsSection title="Built-in content">
       <SettingsCard>
         <SettingsRow label="Built-in content pack" description={description}>
-          {actionLabel && !hasManagedTarget ? (
+          {actionLabel ? (
             <Button
               size="sm"
               variant="outline"

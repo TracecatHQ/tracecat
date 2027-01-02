@@ -21,7 +21,6 @@ import {
   SyncOperationStatus,
   useSyncOperationHistory,
 } from "@/components/workspace-sync/sync-operation-status"
-import { WORKSPACE_SYNC_PACKAGE_QUERY_KEY } from "@/components/workspace-sync/use-workspace-package"
 import {
   useRepositoryBranches,
   useRepositoryCommits,
@@ -37,7 +36,6 @@ const SYNC_QUERY_KEYS = [
   "repository_commits",
   "workspace-sync-export-preview",
   "workspace-sync-pull-preview",
-  WORKSPACE_SYNC_PACKAGE_QUERY_KEY,
 ]
 
 interface GitSyncViewProps {
@@ -276,10 +274,6 @@ function GitSyncConnectedView({
               isActive={direction === "pull" && !showConnection}
               onPulled={() => {
                 setLocalPullRevision((count) => count + 1)
-                // A pull can add or remove resources the package picker lists.
-                void queryClient.invalidateQueries({
-                  queryKey: [WORKSPACE_SYNC_PACKAGE_QUERY_KEY, workspaceId],
-                })
               }}
             />
           </TabsContent>

@@ -12,12 +12,6 @@ import yaml
 
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionStatement
-from tracecat.managed_resources.include import (
-    PACKAGE_INCLUDE_FILENAME,
-    PackageResourceKey,
-    matched_resources,
-    parse_package_include,
-)
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.exceptions import PushPathConflictError
 from tracecat.workspace_sync.layout import (
@@ -26,10 +20,6 @@ from tracecat.workspace_sync.layout import (
     plan_push_paths,
     plan_resource_paths,
     without_resources,
-)
-from tracecat.workspace_sync.package import (
-    file_names_by_resource,
-    include_pattern_for,
 )
 from tracecat.workspace_sync.resources import (
     is_primary_resource_path,
@@ -44,7 +34,6 @@ from tracecat.workspace_sync.schemas import (
     VariableResourceSpec,
     WorkflowResourceSpec,
     WorkspaceManifest,
-    WorkspaceProjection,
     WorkspaceSpec,
     manifest_resource_roots,
     workspace_manifest_from_json,
@@ -56,7 +45,7 @@ from tracecat.workspace_sync.workflow import serialize_workflow_spec
 WORKFLOW = SyncResourceType.WORKFLOW
 
 
-def test_legacy_case_type_root_and_files_are_ignored() -> None:
+def test_legacy_case_types_and_package_metadata_are_ignored() -> None:
     manifest = workspace_manifest_from_json(
         '{"version": 2, "resources": {"case_types": "legacy-case-types"}, '
         '"package": {"explicit": [{"resource_type": "case_type", "source_id": "old"}]}}'
@@ -67,8 +56,7 @@ def test_legacy_case_type_root_and_files_are_ignored() -> None:
 
     assert not parsed.diagnostics
     assert "legacy-case-types" not in manifest_resource_roots(manifest)
-    assert manifest.package is not None
-    assert not manifest.package.explicit
+    assert manifest == WorkspaceManifest()
 
 
 def _workflow(source_id: str, title: str) -> WorkflowResourceSpec:
@@ -338,8 +326,8 @@ def test_push_base_reads_only_primary_files() -> None:
 
 def test_readable_name_never_takes_another_resources_id_path() -> None:
     # Table "Assets" was renamed "Hosts" but keeps source id "Assets". A new
-    # table named "Assets" must not land on tables/Assets/, or the include
-    # pattern tables/Assets/** would select both tables.
+    # table named "Assets" must not land on tables/Assets/, which older
+    # repositories may still hold the first table under.
     spec = WorkspaceSpec(
         tables={
             "Assets": TableResourceSpec(id="Assets", name="Hosts"),
@@ -347,33 +335,11 @@ def test_readable_name_never_takes_another_resources_id_path() -> None:
         }
     )
     paths = plan_resource_paths(spec)
-    projection = WorkspaceProjection(
-        manifest=WorkspaceManifest(), spec=spec, files=_serialize(spec), paths=paths
-    )
 
     assert paths[SyncResourceType.TABLE] == {
         "Assets": "tables/Hosts/table.yml",
         "Assets-2": "tables/Assets-Assets-2/table.yml",
     }
-    matched = matched_resources(
-        parse_package_include("tables/Assets/**"), file_names_by_resource(projection)
-    )
-    assert matched == {PackageResourceKey(SyncResourceType.TABLE, "Assets")}
-
-
-def test_package_selection_keeps_its_collision_suffixed_path() -> None:
-    # The full projection placed wf_b at Triage-wf_b, and the include pattern
-    # matched that path. Planned without wf_a, wf_b would move to Triage/ and
-    # stop matching; fixing it to the full projection's paths keeps it put.
-    a, b = _workflow("wf_a", "Triage"), _workflow("wf_b", "Triage")
-    full = plan_resource_paths(_workflows(a, b))
-    assert full[WORKFLOW]["wf_b"] == "workflows/Triage-wf_b/definition.yml"
-
-    selection = plan_push_paths(
-        _workflows(b), mapped={}, owns_repository=True, fixed=full
-    )
-
-    assert selection[WORKFLOW] == {"wf_b": "workflows/Triage-wf_b/definition.yml"}
 
 
 def test_fixed_paths_of_absent_resources_stay_reserved() -> None:
@@ -526,41 +492,12 @@ def test_path_index_labels_old_locations_with_the_real_source_id() -> None:
     assert index.owner("README.md") is None
 
 
-@pytest.mark.parametrize(
-    "pattern",
-    [
-        # What the picker writes: survives renames.
-        "workflows/wf_4f2a/**",
-        # Hand-written readable patterns also work.
-        "workflows/Triage-incidents/**",
-    ],
-)
-def test_include_patterns_match_readable_and_id_paths(pattern: str) -> None:
-    spec = _workflows(_workflow("wf_4f2a", "Triage incidents"))
-    paths = plan_resource_paths(spec)
-    projection = WorkspaceProjection(
-        manifest=WorkspaceManifest(),
-        spec=spec,
-        files=_serialize(spec),
-        paths=paths,
-    )
-    key = PackageResourceKey(WORKFLOW, "wf_4f2a")
-
-    matched = matched_resources(
-        parse_package_include(pattern), file_names_by_resource(projection)
-    )
-
-    assert matched == {key}
-    assert include_pattern_for(key) == "workflows/wf_4f2a/**"
-
-
 @pytest.mark.anyio
 async def test_filtered_snapshot_read_lists_everything_but_reads_primary_files() -> (
     None
 ):
     blob_paths = [
         MANIFEST_FILENAME,
-        PACKAGE_INCLUDE_FILENAME,
         "README.md",
         "workflows/Triage/definition.yml",
         "skills/enrich/skill.yml",
@@ -581,7 +518,6 @@ async def test_filtered_snapshot_read_lists_everything_but_reads_primary_files()
     assert sorted(files) == sorted(
         [
             MANIFEST_FILENAME,
-            PACKAGE_INCLUDE_FILENAME,
             "skills/enrich/skill.yml",
             "workflows/Triage/definition.yml",
         ]

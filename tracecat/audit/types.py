@@ -120,10 +120,6 @@ AuditResourceType = Literal[
     "tier",
     # Managed resources
     "managed_resource",
-    "managed_target",
-    "managed_rollout",
-    "managed_reference_match",
-    "managed_package_release",
     "content_pack",
 ]
 

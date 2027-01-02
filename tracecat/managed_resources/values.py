@@ -1,4 +1,4 @@
-"""Managed variables and secrets: the package owns the shape, the customer the values.
+"""Managed variables and secrets: the content pack owns the shape, the customer the values.
 
 Git carries only a variable's key names and a secret's metadata, never values.
 So on a managed variable or secret the customer may set and rotate values for

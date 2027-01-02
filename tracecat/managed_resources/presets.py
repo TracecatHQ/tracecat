@@ -2,11 +2,11 @@
 
 A managed preset is locked like every managed resource, with one exception:
 the customer may attach their own skills to it and detach them again. The
-package's own bindings are recorded in ``managed_preset_skill_binding``;
+content pack's own bindings are recorded in ``managed_preset_skill_binding``;
 every other binding on a managed preset belongs to the customer.
 
-Example: the package binds skills A and B, and the customer adds C. A
-rollout of a tag that binds A and D leaves A, D and C. The customer can
+Example: the content pack binds skills A and B, and the customer adds C. An
+upgrade that binds A and D leaves A, D and C. The customer can
 never remove A.
 """
 
@@ -37,7 +37,7 @@ _customer_bindings: ContextVar[
 async def managed_skill_ids(
     session: AsyncSession, *, workspace_id: uuid.UUID, preset_id: uuid.UUID
 ) -> set[uuid.UUID]:
-    """Return the skills the package binds to a managed preset."""
+    """Return the skills the content pack binds to a managed preset."""
     return set(
         await session.scalars(
             select(ManagedPresetSkillBinding.skill_id).where(
@@ -64,7 +64,7 @@ async def ensure_preset_update_allowed(
 
     Raises:
         ManagedResourceLockedError: The preset is managed and the update
-            touches another field or removes a package skill.
+            touches another field or removes a content pack skill.
     """
     if workspace_id is None or bypass_active():
         return
@@ -90,11 +90,11 @@ async def ensure_preset_update_allowed(
 def preserve_customer_skill_bindings(
     bindings: Mapping[uuid.UUID, Sequence[SkillBindingSpec]],
 ) -> Iterator[None]:
-    """Keep customer skill bindings while a rollout reconciles presets.
+    """Keep customer skill bindings while an upgrade reconciles presets.
 
     ``bindings`` maps a preset id to the customer's bindings on it. Inside
     the block, :func:`with_customer_skill_bindings` adds them to whatever
-    bindings the package declares.
+    bindings the content pack declares.
     """
     token = _customer_bindings.set(bindings)
     try:

@@ -20,14 +20,9 @@ import type {
   ActionsUpdateActionResponse,
   AdminAgentListPlatformCatalogData,
   AdminAgentListPlatformCatalogResponse,
-  AdminApplyRolloutsData,
-  AdminApplyRolloutsResponse,
-  AdminAssignTargetData,
-  AdminAssignTargetResponse,
   AdminBuildGetBuildInfoResponse,
   AdminCheckIpAllowlistData,
   AdminCheckIpAllowlistResponse,
-  AdminClearSourceResponse,
   AdminCreateOrganizationData,
   AdminCreateOrganizationDomainData,
   AdminCreateOrganizationDomainResponse,
@@ -38,8 +33,6 @@ import type {
   AdminCreateTierResponse,
   AdminCreateUserData,
   AdminCreateUserResponse,
-  AdminCutReleaseData,
-  AdminCutReleaseResponse,
   AdminDeleteOrganizationData,
   AdminDeleteOrganizationDomainData,
   AdminDeleteOrganizationDomainResponse,
@@ -59,11 +52,7 @@ import type {
   AdminGetOrgTierData,
   AdminGetOrgTierResponse,
   AdminGetRegistrySettingsResponse,
-  AdminGetReleaseCandidateResponse,
-  AdminGetRolloutData,
-  AdminGetRolloutResponse,
   AdminGetSecuritySettingsResponse,
-  AdminGetSourceResponse,
   AdminGetTierData,
   AdminGetTierResponse,
   AdminGetUserData,
@@ -79,24 +68,12 @@ import type {
   AdminListOrgRepositoryVersionsResponse,
   AdminListOrgTiersData,
   AdminListOrgTiersResponse,
-  AdminListReferenceMatchesData,
-  AdminListReferenceMatchesResponse,
-  AdminListRolloutsData,
-  AdminListRolloutsResponse,
-  AdminListSourceTagsData,
-  AdminListSourceTagsResponse,
-  AdminListTargetCandidatesData,
-  AdminListTargetCandidatesResponse,
-  AdminListTargetsData,
-  AdminListTargetsResponse,
   AdminListTiersData,
   AdminListTiersResponse,
   AdminListUsersResponse,
   AdminMaintenanceGetCaseAgentSessionInteractionBackfillData,
   AdminMaintenanceGetCaseAgentSessionInteractionBackfillResponse,
   AdminMaintenanceStartCaseAgentSessionInteractionBackfillResponse,
-  AdminPreviewRolloutsData,
-  AdminPreviewRolloutsResponse,
   AdminPromoteOrgRepositoryVersionData,
   AdminPromoteOrgRepositoryVersionResponse,
   AdminPromoteToSuperuserData,
@@ -124,10 +101,6 @@ import type {
   AdminRevealAuditCustomPayloadResponse,
   AdminRevokeOrganizationInvitationData,
   AdminRevokeOrganizationInvitationResponse,
-  AdminSaveReferenceMatchesData,
-  AdminSaveReferenceMatchesResponse,
-  AdminSetSourceData,
-  AdminSetSourceResponse,
   AdminSlackAppDeleteSlackAppResponse,
   AdminSlackAppGetSlackAppResponse,
   AdminSlackAppMarkSlackAppSetupStepsData,
@@ -138,8 +111,6 @@ import type {
   AdminSyncOrgRepositoryResponse,
   AdminTestAuditWebhookData,
   AdminTestAuditWebhookResponse,
-  AdminUnassignTargetData,
-  AdminUnassignTargetResponse,
   AdminUpdateAuditSettingsData,
   AdminUpdateAuditSettingsResponse,
   AdminUpdateMfaSettingsData,
@@ -154,8 +125,6 @@ import type {
   AdminUpdateRegistrySettingsResponse,
   AdminUpdateSecuritySettingsData,
   AdminUpdateSecuritySettingsResponse,
-  AdminUpdateTargetData,
-  AdminUpdateTargetResponse,
   AdminUpdateTierData,
   AdminUpdateTierResponse,
   AgentChannelBotsAddBotRouteData,
@@ -1491,8 +1460,6 @@ import type {
   WorkflowsGetWorkflowDraftData,
   WorkflowsGetWorkflowDraftResponse,
   WorkflowsGetWorkflowResponse,
-  WorkflowsGetWorkspaceSyncPackageData,
-  WorkflowsGetWorkspaceSyncPackageResponse,
   WorkflowsListSyncDiffsData,
   WorkflowsListSyncDiffsResponse,
   WorkflowsListSyncOperationsData,
@@ -1750,388 +1717,6 @@ export const actionsDeleteAction = (
     },
     query: {
       workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Source
- * Get the workspace managed resources are published from.
- * @returns ManagedSourceSettingRead Successful Response
- * @throws ApiError
- */
-export const adminGetSource = (): CancelablePromise<AdminGetSourceResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/managed-resources/source",
-  })
-}
-
-/**
- * Set Source
- * Set the managed resources source and pin its Git binding.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns ManagedSourceRead Successful Response
- * @throws ApiError
- */
-export const adminSetSource = (
-  data: AdminSetSourceData
-): CancelablePromise<AdminSetSourceResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/admin/managed-resources/source",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Clear Source
- * Remove the managed resources source setting.
- * @returns void Successful Response
- * @throws ApiError
- */
-export const adminClearSource =
-  (): CancelablePromise<AdminClearSourceResponse> => {
-    return __request(OpenAPI, {
-      method: "DELETE",
-      url: "/admin/managed-resources/source",
-    })
-  }
-
-/**
- * List Source Tags
- * List tags in the managed resources source repository, newest first.
- * @param data The data for the request.
- * @param data.limit
- * @param data.cursor
- * @returns Page_GitTagInfo_ Successful Response
- * @throws ApiError
- */
-export const adminListSourceTags = (
-  data: AdminListSourceTagsData = {}
-): CancelablePromise<AdminListSourceTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/managed-resources/source/tags",
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Release Candidate
- * Describe the commit a new release would tag and the package in it.
- * @returns ManagedReleaseCandidateRead Successful Response
- * @throws ApiError
- */
-export const adminGetReleaseCandidate =
-  (): CancelablePromise<AdminGetReleaseCandidateResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/admin/managed-resources/source/release-candidate",
-    })
-  }
-
-/**
- * Cut Release
- * Tag the source repository's base branch HEAD as a new release.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns GitTagInfo Successful Response
- * @throws ApiError
- */
-export const adminCutRelease = (
-  data: AdminCutReleaseData
-): CancelablePromise<AdminCutReleaseResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/admin/managed-resources/source/releases",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Target Candidates
- * List workspaces in every organization, marking targets and the source.
- * @param data The data for the request.
- * @param data.organizationId
- * @param data.limit
- * @param data.cursor
- * @returns Page_ManagedWorkspaceRead_ Successful Response
- * @throws ApiError
- */
-export const adminListTargetCandidates = (
-  data: AdminListTargetCandidatesData = {}
-): CancelablePromise<AdminListTargetCandidatesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/managed-resources/workspaces",
-    query: {
-      organization_id: data.organizationId,
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Targets
- * List target workspaces with their pinned tag and last rollout.
- * @param data The data for the request.
- * @param data.limit
- * @param data.cursor
- * @returns Page_ManagedTargetRead_ Successful Response
- * @throws ApiError
- */
-export const adminListTargets = (
-  data: AdminListTargetsData = {}
-): CancelablePromise<AdminListTargetsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/managed-resources/targets",
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Assign Target
- * Assign a workspace as a target pinned to a tag; a rollout applies it.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns ManagedTargetRead Successful Response
- * @throws ApiError
- */
-export const adminAssignTarget = (
-  data: AdminAssignTargetData
-): CancelablePromise<AdminAssignTargetResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/admin/managed-resources/targets",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Target
- * Move a target's pinned tag.
- * @param data The data for the request.
- * @param data.targetId
- * @param data.requestBody
- * @returns ManagedTargetRead Successful Response
- * @throws ApiError
- */
-export const adminUpdateTarget = (
-  data: AdminUpdateTargetData
-): CancelablePromise<AdminUpdateTargetResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/admin/managed-resources/targets/{target_id}",
-    path: {
-      target_id: data.targetId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Unassign Target
- * Preview unassigning a target; applying it deletes its managed resources.
- * @param data The data for the request.
- * @param data.targetId
- * @returns ManagedRolloutRead Successful Response
- * @throws ApiError
- */
-export const adminUnassignTarget = (
-  data: AdminUnassignTargetData
-): CancelablePromise<AdminUnassignTargetResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/admin/managed-resources/targets/{target_id}/unassign",
-    path: {
-      target_id: data.targetId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Reference Matches
- * List a target's saved model, MCP integration and secret store matches.
- * @param data The data for the request.
- * @param data.targetId
- * @param data.limit
- * @param data.cursor
- * @returns Page_ManagedReferenceMatchItem_ Successful Response
- * @throws ApiError
- */
-export const adminListReferenceMatches = (
-  data: AdminListReferenceMatchesData
-): CancelablePromise<AdminListReferenceMatchesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/managed-resources/targets/{target_id}/references",
-    path: {
-      target_id: data.targetId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Save Reference Matches
- * Save reference matches; later version bumps reuse them.
- * @param data The data for the request.
- * @param data.targetId
- * @param data.requestBody
- * @returns ManagedReferenceMatchItem Successful Response
- * @throws ApiError
- */
-export const adminSaveReferenceMatches = (
-  data: AdminSaveReferenceMatchesData
-): CancelablePromise<AdminSaveReferenceMatchesResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/admin/managed-resources/targets/{target_id}/references",
-    path: {
-      target_id: data.targetId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Preview Rollouts
- * Start a preview of a tag for each target; poll the rollouts for results.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns ManagedRolloutRead Successful Response
- * @throws ApiError
- */
-export const adminPreviewRollouts = (
-  data: AdminPreviewRolloutsData
-): CancelablePromise<AdminPreviewRolloutsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/admin/managed-resources/rollouts/preview",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Apply Rollouts
- * Apply the ready rollouts among those given; the rest are left as they are.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns ManagedRolloutRead Successful Response
- * @throws ApiError
- */
-export const adminApplyRollouts = (
-  data: AdminApplyRolloutsData
-): CancelablePromise<AdminApplyRolloutsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/admin/managed-resources/rollouts/apply",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Rollouts
- * List rollout records, newest first.
- * @param data The data for the request.
- * @param data.targetId
- * @param data.limit
- * @param data.cursor
- * @returns Page_ManagedRolloutRead_ Successful Response
- * @throws ApiError
- */
-export const adminListRollouts = (
-  data: AdminListRolloutsData = {}
-): CancelablePromise<AdminListRolloutsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/managed-resources/rollouts",
-    query: {
-      target_id: data.targetId,
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Rollout
- * Get one rollout record with its preview.
- * @param data The data for the request.
- * @param data.rolloutId
- * @returns ManagedRolloutRead Successful Response
- * @throws ApiError
- */
-export const adminGetRollout = (
-  data: AdminGetRolloutData
-): CancelablePromise<AdminGetRolloutResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/admin/managed-resources/rollouts/{rollout_id}",
-    path: {
-      rollout_id: data.rolloutId,
     },
     errors: {
       422: "Validation Error",
@@ -22092,34 +21677,6 @@ export const workflowsExportWorkspaceSync = (
     },
     body: data.requestBody,
     mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace Sync Package
- * Read the managed resources package selection of the source workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.ref
- * @returns WorkspacePackageRead Successful Response
- * @throws ApiError
- */
-export const workflowsGetWorkspaceSyncPackage = (
-  data: WorkflowsGetWorkspaceSyncPackageData
-): CancelablePromise<WorkflowsGetWorkspaceSyncPackageResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/package",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      ref: data.ref,
-    },
     errors: {
       400: "Bad Request",
       422: "Validation Error",

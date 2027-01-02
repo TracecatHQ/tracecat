@@ -1,10 +1,10 @@
-"""The managed write guard: refuse changes to resources a rollout owns.
+"""The managed write guard: refuse changes to resources the content pack owns.
 
-A managed resource is locked for every role in the target organization,
-admins included. Each resource service calls :func:`ensure_unmanaged` before
+A managed resource is locked for every role in the organization, admins
+included. Each resource service calls :func:`ensure_unmanaged` before
 it updates or deletes, so the API, the SDK and internal callers all hit the
-same check. The rollout engine and detach are the only writers allowed
-through, and they say so explicitly with :func:`managed_write_bypass`, never
+same check. The content pack installer is the only writer allowed
+through, and it says so explicitly with :func:`managed_write_bypass`, never
 with a role flag.
 
 Example: an org owner PATCHes a managed workflow's title. The service calls
@@ -26,7 +26,6 @@ from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.db.models import ManagedResource
-from tracecat.db.tenant_rls import RLS_BYPASS_ON, RLS_BYPASS_VAR
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.workspace_sync.enums import SyncResourceType
 
@@ -65,9 +64,9 @@ class ManagedResourceLockedError(TracecatAuthorizationError):
 
 @contextmanager
 def managed_write_bypass() -> Iterator[None]:
-    """Let the rollout engine, detach, or content pack write managed resources.
+    """Let the content pack installer write managed resources.
 
-    Only those three internal paths may enter this context. It is a context
+    Only that internal path may enter this context. It is a context
     variable, so it covers exactly the code awaited inside the block.
     """
     token = _bypass.set(True)
@@ -94,9 +93,9 @@ async def hold_ownership_lock(
     """Hold the workspace's ownership lock until the transaction ends.
 
     Guard checks take it shared, so a check and the write after it finish
-    before a rollout can record new ownership. A rollout takes it exclusive
-    while it imports and records managed rows, so no customer write can pass
-    the check and land after the rollout claims the resource.
+    before a content pack install can record new ownership. An install takes it
+    exclusive while it imports and records managed rows, so no customer write can pass
+    the check and land after the install claims the resource.
     """
     function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
     await session.execute(
@@ -109,9 +108,9 @@ async def hold_for_customer_write(
 ) -> None:
     """Take the shared ownership lock for a customer write with no guard check.
 
-    Creating a resource checks no ownership, but a rollout adopts an existing
-    resource by name. Holding the lock keeps a create from landing between a
-    rollout's conflict check and its import. Skipped inside a rollout, which
+    Creating a resource checks no ownership, but a content pack install refuses
+    names that are already taken. Holding the lock keeps a create from landing
+    between that check and the import. Skipped inside an install, which
     holds the lock exclusively.
     """
     if workspace_id is None or bypass_active():
@@ -125,8 +124,8 @@ async def refresh_for_customer_write(
     """Take the shared ownership lock, then re-read ``obj``.
 
     An update compares the request with the resource's current state. The
-    caller may have loaded it before a rollout changed it, so read it again
-    once no rollout can be writing.
+    caller may have loaded it before an upgrade changed it, so read it
+    again once no upgrade can be writing.
     """
     if workspace_id is None or bypass_active():
         return
@@ -225,45 +224,3 @@ async def ensure_none_managed(
     )
     if managed:
         raise ManagedResourceLockedError(resource_type, min(managed))
-
-
-REGISTRY_REPOSITORY_RESOURCE_TYPE = "registry_repository"
-"""``managed_resource.resource_type`` of a registry repository a package installed."""
-
-
-async def ensure_registry_repository_unmanaged(
-    session: AsyncSession, repository_id: uuid.UUID
-) -> None:
-    """Refuse a change to a registry repository a managed package installed.
-
-    Registry repositories belong to an organization, but managed rows are
-    readable only inside one workspace. So this one existence check runs in a
-    savepoint with the RLS bypass on, and the savepoint is rolled back:
-    Postgres undoes ``set_config`` with the savepoint, so the bypass never
-    outlives the check.
-
-    Raises:
-        ManagedResourceLockedError: A package installed the repository.
-    """
-    if bypass_active():
-        return
-    savepoint = await session.begin_nested()
-    try:
-        await session.execute(
-            text("SELECT set_config(:name, :value, true)"),
-            {"name": RLS_BYPASS_VAR, "value": RLS_BYPASS_ON},
-        )
-        installed = await session.scalar(
-            select(
-                exists().where(
-                    ManagedResource.resource_type == REGISTRY_REPOSITORY_RESOURCE_TYPE,
-                    ManagedResource.local_id == repository_id,
-                )
-            )
-        )
-    finally:
-        await savepoint.rollback()
-    if installed:
-        raise ManagedResourceLockedError(
-            REGISTRY_REPOSITORY_RESOURCE_TYPE, repository_id
-        )

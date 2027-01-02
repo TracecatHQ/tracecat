@@ -239,7 +239,7 @@ async def test_creating_an_online_webhook_gives_it_a_trigger(
 async def test_importing_an_online_webhook_gives_it_a_trigger(
     session: AsyncSession, svc_role: Role, workflow: SimpleNamespace
 ) -> None:
-    """Git sync and managed rollouts write webhooks through the import."""
+    """Git sync and content pack installs write webhooks through the import."""
     loaded = await session.scalar(select(Workflow).where(Workflow.id == workflow.id))
     assert loaded is not None
     await session.refresh(loaded, ["webhook"])

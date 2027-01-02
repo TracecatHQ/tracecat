@@ -109,7 +109,7 @@ class TriggerAdapter(FlatManifestAdapter):
 
     A trigger's Git identity is a UUID, minted from its own row id on first
     push, because trigger names are not unique. Its file is named after its
-    name. Managed rollouts carry no triggers.
+    name. The content pack carries no triggers.
     """
 
     resource_type = SyncResourceType.TRIGGER

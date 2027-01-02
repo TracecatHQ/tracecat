@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections import Counter, deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from difflib import unified_diff
 from typing import Any, Literal, Self, cast
@@ -41,11 +41,6 @@ from tracecat.git.types import GitUrl
 from tracecat.git.utils import parse_git_url
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.guard import hold_for_customer_write
-from tracecat.managed_resources.include import (
-    PACKAGE_INCLUDE_FILENAME,
-    render_package_include,
-)
-from tracecat.managed_resources.source_setting import is_managed_source
 from tracecat.registry.repositories.schemas import (
     GitBranchInfo,
     GitCommitInfo,
@@ -128,11 +123,6 @@ from tracecat.workspace_sync.layout import (
     plan_resource_paths,
     without_resources,
 )
-from tracecat.workspace_sync.package import (
-    include_reader,
-    package_push_projection,
-    read_package,
-)
 from tracecat.workspace_sync.projector import (
     ProjectedResource,
     WorkspaceResourceProjection,
@@ -160,7 +150,6 @@ from tracecat.workspace_sync.schemas import (
     WorkflowResourceSpec,
     WorkspaceManifest,
     WorkspaceManifestResources,
-    WorkspacePackageRead,
     WorkspaceProjection,
     WorkspaceRemoteSnapshot,
     WorkspaceSpec,
@@ -295,9 +284,9 @@ class WorkspaceSyncService(SyncMappingService):
         url = await self._workspace_git_url()
         transport = self._transport_for_provider()
         # Only a partial push looks at the resource files already on the
-        # branch. A full or package push deletes every one it does not write.
+        # branch. A full push deletes every one it does not write.
         # An empty selection exports everything, as ``project_push`` does.
-        partial = bool(params.resources) and not await self.is_package_source()
+        partial = bool(params.resources)
         base = await self._read_push_base(
             transport,
             url=url,
@@ -308,10 +297,6 @@ class WorkspaceSyncService(SyncMappingService):
         push = await self.project_push(
             resources=params.resources,
             include_schedules=params.include_schedules,
-            package_include=params.package_include,
-            remote_include=include_reader(
-                base.tree.files.get(PACKAGE_INCLUDE_FILENAME) if base else None
-            ),
             create_missing_mappings=True,
             base=base.tree if base else None,
         )
@@ -320,7 +305,6 @@ class WorkspaceSyncService(SyncMappingService):
         self.logger.info(
             "Projected workspace sync export",
             operation="export",
-            package_export=push.package_include is not None,
             projected_file_count=len(projection.files),
             projected_resource_counts=projection.spec.resource_count_map(),
         )
@@ -357,130 +341,44 @@ class WorkspaceSyncService(SyncMappingService):
         self._validate_projected_workspace_dependencies(projection.spec)
         return projection
 
-    async def is_package_source(self) -> bool:
-        """Return whether this workspace is the managed resources source.
-
-        Raises:
-            TracecatValidationError: It is the source, but its Git binding
-                changed since a platform admin pinned it.
-        """
-        if self.workspace_id is None:
-            return False
-        return await is_managed_source(self.session, self.workspace_id)
-
     async def project_push(
         self,
         *,
         resources: list[ResourceRef] | None,
         include_schedules: bool,
-        package_include: list[str] | None,
-        remote_include: Callable[[], Awaitable[str | None]],
         create_missing_mappings: bool,
         base: VcsTreeSnapshot | None = None,
     ) -> PushProjection:
         """Project what a push writes and which stale paths it may delete.
 
-        Ordinary workspaces export ``resources`` (or everything). The managed
-        resources source workspace always exports in package mode: the
-        include file selects the resources, and every other resource file is
-        deleted. ``package_include`` replaces the include file;
-        ``remote_include`` reads the one already in the repository and is
-        only awaited when ``package_include`` is ``None``. ``base`` is the
-        tree the push writes onto; when given, the push also deletes the old
-        files of resources that moved and refuses to overwrite another one.
-
-        Raises:
-            TracecatValidationError: ``package_include`` was sent for a
-                workspace that is not the package source, or the include
-                file is invalid.
+        Exports ``resources``, or everything. ``base`` is the tree the push
+        writes onto; when given, the push also deletes the old files of
+        resources that moved and refuses to overwrite another one.
         """
         self._require_push_scope()
-        if not await self.is_package_source():
-            if package_include is not None:
-                raise TracecatValidationError(
-                    "Package include patterns are only accepted for the managed "
-                    "resources source workspace"
-                )
-            resource_ids = await self._local_ids_from_resource_refs(resources)
-            full_workspace_export = resource_ids is None
-            projection = await self.project_workspace(
-                resource_ids=resource_ids,
-                include_schedules=include_schedules,
-                create_missing_mappings=create_missing_mappings,
-                validate_export=True,
-                owns_repository=full_workspace_export,
-            )
-            self._require_projected_export_scopes(projection.spec)
-            self._validate_projected_workspace_dependencies(projection.spec)
-            projection = await self._without_managed(projection)
-            delete_roots = await self._export_delete_roots(
-                projection,
-                full_workspace_export=full_workspace_export,
-                resource_ids=resource_ids,
-                base=base,
-            )
-            return PushProjection(
-                projection=_with_base_bundles(projection, base, delete_roots),
-                local_projection=projection,
-                delete_roots=delete_roots,
-            )
-
-        include_text = (
-            render_package_include(package_include)
-            if package_include is not None
-            else (await remote_include() or "")
-        )
-        package = await package_push_projection(
-            self,
-            include_text=include_text,
+        resource_ids = await self._local_ids_from_resource_refs(resources)
+        full_workspace_export = resource_ids is None
+        projection = await self.project_workspace(
+            resource_ids=resource_ids,
+            include_schedules=include_schedules,
             create_missing_mappings=create_missing_mappings,
+            validate_export=True,
+            owns_repository=full_workspace_export,
         )
-        self._require_projected_export_scopes(package.projection.spec)
-        self._validate_projected_workspace_dependencies(package.projection.spec)
-        self._enforce_required_scopes(
-            sorted(
-                _export_read_scopes_for_projection(
-                    package.projection, package.delete_roots
-                )
-            )
+        self._require_projected_export_scopes(projection.spec)
+        self._validate_projected_workspace_dependencies(projection.spec)
+        projection = await self._without_managed(projection)
+        delete_roots = await self._export_delete_roots(
+            projection,
+            full_workspace_export=full_workspace_export,
+            resource_ids=resource_ids,
+            base=base,
         )
         return PushProjection(
-            projection=package.projection,
-            local_projection=package.projection,
-            delete_roots=package.delete_roots,
-            package_include=package.include_text,
+            projection=_with_base_bundles(projection, base, delete_roots),
+            local_projection=projection,
+            delete_roots=delete_roots,
         )
-
-    async def read_package(self, *, ref: str | None) -> WorkspacePackageRead:
-        """Return the package selection and every resource's package status.
-
-        Reads the include file at ``ref``, or at the repository's default
-        branch. A workspace that is not the package source gets
-        ``is_source=False`` and nothing else.
-        """
-        self._require_sync_operation_scope()
-        if not await self.is_package_source():
-            return WorkspacePackageRead(is_source=False)
-        url = await self._workspace_git_url()
-        transport = self._transport_for_provider()
-        ref = ref or url.ref or await self._default_branch(transport, url=url)
-        include_text = await self._branch_include(transport, url=url, ref=ref)
-        return await read_package(self, include_text=include_text or "", ref=ref)
-
-    async def _default_branch_include(self) -> str | None:
-        """Read the package include file on the binding's or default branch."""
-        url = await self._workspace_git_url()
-        transport = self._transport_for_provider()
-        ref = url.ref or await self._default_branch(transport, url=url)
-        return await self._branch_include(transport, url=url, ref=ref)
-
-    async def _branch_include(
-        self, transport: VcsSyncTransport, *, url: GitUrl, ref: str | None
-    ) -> str | None:
-        if not ref or not await transport.branch_exists(url=url, branch=ref):
-            return None
-        tree = await transport.read_files(url=url, ref=ref, ref_kind="branch")
-        return tree.files.get(PACKAGE_INCLUDE_FILENAME)
 
     async def _default_branch(
         self, transport: VcsSyncTransport, *, url: GitUrl
@@ -494,8 +392,6 @@ class WorkspaceSyncService(SyncMappingService):
             await self.session.execute(
                 select(ManagedResource.resource_type, ManagedResource.local_id).where(
                     ManagedResource.workspace_id == self.workspace_id,
-                    # Registry repositories a package installed are recorded
-                    # here too, but they are not workspace sync resources.
                     ManagedResource.resource_type.in_(
                         [resource_type.value for resource_type in SyncResourceType]
                     ),
@@ -585,11 +481,10 @@ class WorkspaceSyncService(SyncMappingService):
         Returns:
             The filtered snapshot and the repository paths that were skipped.
         """
-        # A managed writer owns every managed row in its workspace: rollouts
-        # and the content pack never share one (spec 13a).
+        # The content pack owns every managed row in its workspace.
         if self.is_managed_writer:
             return snapshot, []
-        # Held until the caller's transaction ends, so no rollout can claim a
+        # Held until the caller's transaction ends, so the content pack cannot claim a
         # resource between this check and the import that follows it.
         await hold_for_customer_write(self.session, self.workspace_id)
         managed = await self._managed_ids_by_type()
@@ -736,7 +631,7 @@ class WorkspaceSyncService(SyncMappingService):
         """Read the tree a push writes onto: ``branch``, or its base if new.
 
         ``resource_filter`` picks the resource files whose contents are read;
-        the manifest and package include file are always read. Returns
+        the manifest is always read. Returns
         ``None`` for a repository with no branch to start from.
         """
         ref: str | None = branch
@@ -753,16 +648,6 @@ class WorkspaceSyncService(SyncMappingService):
             resource_filter=resource_filter,
         )
         return PushBase(ref=ref, tree=tree)
-
-    async def empty_projection(self) -> WorkspaceProjection:
-        """Return a projection with no resources, only the manifest."""
-        manifest = WorkspaceManifest()
-        spec = WorkspaceSpec()
-        return WorkspaceProjection(
-            manifest=manifest,
-            spec=spec,
-            files=self._files_from_spec(manifest=manifest, spec=spec),
-        )
 
     def files_from_spec(
         self,
@@ -805,18 +690,9 @@ class WorkspaceSyncService(SyncMappingService):
             transport = self._transport_for_provider()
             remote_tree = await transport.read_files(url=url, ref=params.compare_ref)
 
-        async def remote_include() -> str | None:
-            if remote_tree is not None:
-                return remote_tree.files.get(PACKAGE_INCLUDE_FILENAME)
-            # No branch to compare with: preview the include file the push
-            # would read, the one on the default branch.
-            return await self._default_branch_include()
-
         push = await self.project_push(
             resources=params.resources,
             include_schedules=params.include_schedules,
-            package_include=params.package_include,
-            remote_include=remote_include,
             create_missing_mappings=False,
             base=remote_tree,
         )
@@ -824,7 +700,6 @@ class WorkspaceSyncService(SyncMappingService):
         self.logger.info(
             "Projected workspace sync export",
             operation="preview",
-            package_export=push.package_include is not None,
             projected_file_count=len(projection.files),
             projected_resource_counts=projection.spec.resource_count_map(),
         )
@@ -859,11 +734,6 @@ class WorkspaceSyncService(SyncMappingService):
         """
         self._require_workflow_export_scope()
         self._validate_export_params(params)
-        if await self.is_package_source():
-            raise TracecatValidationError(
-                "This workspace publishes the managed resources package. Push "
-                "the package from Git sync instead of a single workflow."
-            )
         url = await self._workspace_git_url()
         transport = self._transport_for_provider()
         projection = await self.project_workspace(
@@ -1074,7 +944,6 @@ class WorkspaceSyncService(SyncMappingService):
         validate_export: bool = False,
         skip_unpublished: bool = False,
         owns_repository: bool = False,
-        fixed_paths: PathsByType | None = None,
     ) -> WorkspaceProjection:
         """Project the workspace into a manifest, spec, and serialized files.
 
@@ -1085,9 +954,8 @@ class WorkspaceSyncService(SyncMappingService):
         newly projected resource and refreshed with the path this projection
         writes; pass ``False`` for read-only previews. A ``None`` selection
         exports the whole workspace. ``owns_repository`` says whether a push
-        of this projection deletes every other resource file, as full and
-        package pushes do; otherwise other resources' paths stay reserved.
-        Resources in ``fixed_paths`` keep those paths as they are.
+        of this projection deletes every other resource file, as full
+        pushes do; otherwise other resources' paths stay reserved.
         """
         # Normalize the two selection inputs into one per-type map (None = all).
         selection = _selection_from_workflow_ids(
@@ -1267,7 +1135,6 @@ class WorkspaceSyncService(SyncMappingService):
             spec,
             mapped=await self._mapped_source_paths(),
             owns_repository=owns_repository,
-            fixed=fixed_paths,
         )
         if validate_export:
             await self._validate_workflow_export_dependencies(
@@ -2284,8 +2151,8 @@ class WorkspaceSyncService(SyncMappingService):
             resource_ids=_resource_type_selection_from_spec(target_spec),
             include_schedules=sync_schedules,
             create_missing_mappings=False,
-            # A managed target's own unpublished workflows are not part of
-            # the package and must not block its preview.
+            # The workspace's own unpublished workflows are not part of
+            # the content pack and must not block its preview.
             skip_unpublished=self.is_managed_writer,
         )
         current_spec = current_projection.spec
@@ -2559,7 +2426,7 @@ class WorkspaceSyncService(SyncMappingService):
         """Resolve the workflows to project, expanding child-workflow references.
 
         ``skip_unpublished`` leaves out workflows with no exportable definition
-        instead of failing; managed rollouts read customer workspaces this way.
+        instead of failing; the content pack reads workspaces this way.
 
         A ``None`` selection projects every workflow. Otherwise the selected
         workflows are expanded transitively over their ``execute`` references
@@ -3658,7 +3525,7 @@ def _snapshot_paths(snapshot: WorkspaceRemoteSnapshot) -> ResourcePathMap:
     """Return where each snapshot resource was read, planning any it lacks.
 
     A snapshot parsed from a commit records every path. One built from a spec,
-    such as a managed rollout's, gets the paths a push would write.
+    such as the content pack's, gets the paths a push would write.
     """
     return plan_resource_paths(snapshot.spec, fixed=snapshot.paths)
 

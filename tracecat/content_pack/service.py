@@ -63,7 +63,6 @@ from tracecat.db.models import (
     AgentPresetSkill,
     ManagedPresetSkillBinding,
     ManagedResource,
-    ManagedTarget,
     ResponseAction,
     Schedule,
     Skill,
@@ -85,7 +84,7 @@ from tracecat.exceptions import (
 )
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.logger import logger
-from tracecat.managed_resources.audit import audit_managed_event
+from tracecat.managed_resources.audit import audit_content_pack_event
 from tracecat.managed_resources.guard import (
     hold_ownership_lock,
     managed_write_bypass,
@@ -382,7 +381,6 @@ class ContentPackService(BaseWorkspaceService):
             installed=installed,
             installed_version=_min_deployed_version(managed_rows),
             available_version=manifest.version,
-            has_managed_target=await self._has_managed_rollout_owner(),
             agent_ids=agent_ids,
             skill_ids=skill_ids,
             workflow_ids=workflow_ids,
@@ -476,25 +474,6 @@ class ContentPackService(BaseWorkspaceService):
             )
         )
 
-    async def _has_managed_rollout_owner(self) -> bool:
-        """Return True when Cloud/managed rollouts own this workspace (spec 13a)."""
-        target = await self.session.scalar(
-            select(ManagedTarget.id)
-            .where(ManagedTarget.workspace_id == self.workspace_id)
-            .limit(1)
-        )
-        if target is not None:
-            return True
-        rollout_row = await self.session.scalar(
-            select(ManagedResource.id)
-            .where(
-                ManagedResource.workspace_id == self.workspace_id,
-                ~_IS_PACK_ROW,
-            )
-            .limit(1)
-        )
-        return rollout_row is not None
-
     async def _has_any_workspace_resources(self) -> bool:
         """Return True if any resource exists in the workspace.
 
@@ -547,11 +526,9 @@ class ContentPackService(BaseWorkspaceService):
     async def auto_apply(self) -> bool:
         """Startup path: install into an untouched workspace or upgrade the pack.
 
-        Skips workspaces owned by managed rollouts and workspaces that hold
-        customer resources but no pack rows; the Install button covers those.
+        Skips workspaces that hold customer resources but no pack rows; the
+        Install button covers those.
         """
-        if await self._has_managed_rollout_owner():
-            return False
         if (
             not await self._content_pack_managed_rows()
             and await self._has_any_workspace_resources()
@@ -576,8 +553,8 @@ class ContentPackService(BaseWorkspaceService):
 
         Raises:
             ContentPackDisabledError: When the pack is unavailable on this deployment.
-            TracecatConflictError: When managed rollouts own the workspace
-                (spec 13a) or non-pack resources use the pack's reserved names.
+            TracecatConflictError: When non-pack resources use the pack's
+                reserved names.
             TracecatValidationError: When the pack's import fails.
         """
         if not content_pack_enabled():
@@ -590,12 +567,6 @@ class ContentPackService(BaseWorkspaceService):
         workspace = await self._load_workspace()
         if workspace is None:
             raise TracecatNotFoundError("Workspace not found")
-        if await self._has_managed_rollout_owner():
-            raise TracecatConflictError(
-                "This workspace is managed by Tracecat rollouts and cannot "
-                "install the built-in content pack.",
-                detail={"code": ContentPackErrorCode.MANAGED_WORKSPACE_CONFLICT.value},
-            )
         manifest = self.manifest
         managed_rows = await self._content_pack_managed_rows()
         if _has_newer_deployed_version(managed_rows, manifest.version):
@@ -708,9 +679,8 @@ class ContentPackService(BaseWorkspaceService):
             )
             await self.session.commit()
 
-        await audit_managed_event(
+        await audit_content_pack_event(
             self.session,
-            actor=None,
             resource_type="content_pack",
             action="apply",
             data={
@@ -828,7 +798,6 @@ class ContentPackService(BaseWorkspaceService):
                 "deployed_tag": version,
                 "deployed_commit_sha": content_sha,
                 "deployed_at": func.now(),
-                "rollout_id": None,
             }
             for mapping in mappings
             if (mapping.resource_type, mapping.source_id) in incoming_keys
@@ -854,7 +823,6 @@ class ContentPackService(BaseWorkspaceService):
                         "deployed_tag": stmt.excluded.deployed_tag,
                         "deployed_commit_sha": stmt.excluded.deployed_commit_sha,
                         "deployed_at": stmt.excluded.deployed_at,
-                        "rollout_id": None,
                     },
                     where=_IS_PACK_ROW,
                 )

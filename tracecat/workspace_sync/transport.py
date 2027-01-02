@@ -37,7 +37,6 @@ from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.feature_flags import FeatureFlag, is_feature_enabled
 from tracecat.git.plumbing import GitPlumbing, GitRefConflictError, validate_path
 from tracecat.git.types import GitUrl
-from tracecat.managed_resources.include import PACKAGE_INCLUDE_FILENAME
 from tracecat.registry.repositories.schemas import (
     GitBranchInfo,
     GitCommitInfo,
@@ -144,8 +143,8 @@ class VcsSyncTransport(Protocol):
         """Read workspace sync files at a ref.
 
         ``resource_filter`` limits which resource files have their contents
-        fetched; ``blob_paths`` still lists every file. The manifest and the
-        package include file are always read.
+        fetched; ``blob_paths`` still lists every file. The manifest is
+        always read.
         """
         ...
 
@@ -622,19 +621,12 @@ class BaseWorkspaceSyncTransport(BaseWorkspaceService):
                 except Exception:
                     pass
 
-        # The package include file is the only other root-level file read; it
-        # only exists in a managed resources source repository.
         resource_paths = [
             path
             for path in sorted(paths)
             if path != MANIFEST_FILENAME
-            and (
-                path == PACKAGE_INCLUDE_FILENAME
-                or (
-                    any(path.startswith(f"{root}/") for root in resource_roots)
-                    and (resource_filter is None or resource_filter(path))
-                )
-            )
+            and any(path.startswith(f"{root}/") for root in resource_roots)
+            and (resource_filter is None or resource_filter(path))
         ]
         for path, content in await asyncio.gather(
             *(fetch_path(path) for path in resource_paths)

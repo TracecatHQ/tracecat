@@ -92,7 +92,7 @@ async def test_table_schema_changes_record_events(
         (c for c in table.columns if c.name in {"ip", "score"}), key=lambda c: c.name
     )
     await tables.update_column(ip, TableColumnUpdate(is_index=False))
-    # Workspace sync and managed rollouts index columns directly.
+    # Workspace sync and content pack installs index columns directly.
     table = await tables.get_table(table_id)
     await tables.create_unique_index(table, "comment")
     await session.commit()

@@ -127,7 +127,6 @@ function baseBundle(
       installed: true,
       installed_version: "0.1.0",
       available_version: "0.1.0",
-      has_managed_target: false,
       agent_ids: { "tc-endpoint-triage-agent": "agent-1" },
       skill_ids: { "tc-edr-crowdstrike": "skill-1" },
       table_ids: { tc_devices: "table-1" },
@@ -382,23 +381,6 @@ describe("BuiltinResourcesPage", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Not ready · Needs a model"
     )
-  })
-
-  it("hides install CTA on managed rollout workspaces", () => {
-    mockUseContentPack.mockReturnValue({
-      contentPack: baseBundle({
-        installed: false,
-        has_managed_target: true,
-      }),
-      contentPackLoading: false,
-      contentPackError: null,
-    })
-
-    render(<BuiltinResourcesPage workspaceId="ws-1" />)
-
-    expect(
-      screen.queryByRole("button", { name: "Install built-in resources" })
-    ).not.toBeInTheDocument()
   })
 
   it("opens Detached copies dialog listing workspace detached copies", () => {

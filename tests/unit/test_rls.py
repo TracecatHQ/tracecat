@@ -510,8 +510,7 @@ async def test_set_rls_context_reapplies_after_savepoint_rollback(db: Any) -> No
             str(user_id),
         )
 
-        # Direction 3: raw savepoint-scoped bypass (managed_sns / managed_resources
-        # pattern) clears the applied marker on savepoint exit so subsequent
+        # Direction 3: raw savepoint-scoped bypass (managed_sns pattern) clears the applied marker on savepoint exit so subsequent
         # set_rls_context calls execute cleanly.
         savepoint = await session.begin_nested()
         try:

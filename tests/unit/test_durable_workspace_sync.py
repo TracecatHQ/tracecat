@@ -53,6 +53,7 @@ from tracecat.workspace_sync.operations.workflows import WorkspaceSyncWorkflow
 from tracecat.workspace_sync.schemas import (
     VariableResourceSpec,
     WorkflowResourceSpec,
+    WorkspaceManifest,
     WorkspaceRemoteSnapshot,
     WorkspaceSpec,
     WorkspaceSyncExportPreview,
@@ -182,8 +183,7 @@ async def test_load_prepared_strips_legacy_case_type_paths(monkeypatch):
     assert [target.source_id for target in loaded.projection.mapping_targets] == [
         "kept"
     ]
-    assert loaded.projection.manifest.package is not None
-    assert not loaded.projection.manifest.package.explicit
+    assert loaded.projection.manifest == WorkspaceManifest()
 
 
 @pytest.mark.anyio

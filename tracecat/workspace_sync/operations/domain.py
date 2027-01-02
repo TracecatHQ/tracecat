@@ -22,7 +22,6 @@ from tracecat.db.models import (
 )
 from tracecat.dsl.enums import PlatformAction
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
-from tracecat.managed_resources.include import PACKAGE_INCLUDE_FILENAME
 from tracecat.secrets.enums import is_external_source
 from tracecat.sync import (
     PullDiagnostic,
@@ -46,7 +45,6 @@ from tracecat.workspace_sync.operations.types import (
     SyncPreviewSummary,
     lock_key,
 )
-from tracecat.workspace_sync.package import include_reader
 from tracecat.workspace_sync.schemas import (
     WorkspaceProjection,
     WorkspaceRemoteSnapshot,
@@ -264,19 +262,12 @@ class DurableSyncService(WorkspaceSyncService):
         inputs: SyncOperationCreate,
         *,
         projection: WorkspaceProjection | None = None,
-        package_include: str | None = None,
     ) -> str:
-        """Hash the local state a reviewed operation depends on.
-
-        ``package_include`` is the include file a package-mode push was
-        prepared with, so the recomputed projection selects the same package.
-        """
+        """Hash the local state a reviewed operation depends on."""
         if projection is None and inputs.push:
             push = await self.project_push(
                 resources=inputs.push.resources,
                 include_schedules=inputs.push.include_schedules,
-                package_include=inputs.push.package_include,
-                remote_include=include_reader(package_include),
                 create_missing_mappings=False,
             )
             projection = push.projection
@@ -441,10 +432,6 @@ class DurableSyncService(WorkspaceSyncService):
             push = await self.project_push(
                 resources=params.resources,
                 include_schedules=params.include_schedules,
-                package_include=params.package_include,
-                remote_include=include_reader(
-                    remote.files.get(PACKAGE_INCLUDE_FILENAME)
-                ),
                 create_missing_mappings=False,
                 base=remote,
             )
@@ -473,7 +460,6 @@ class DurableSyncService(WorkspaceSyncService):
                 compare_sha=remote.commit_sha,
                 target_exists=fetched.target_exists,
                 delete_roots=roots,
-                package_include=push.package_include,
             )
         params = inputs.pull
         if params is None:
@@ -637,9 +623,7 @@ class DurableSyncService(WorkspaceSyncService):
                 # verified operation-marked commit already contains the reviewed
                 # bytes; recovery only needs to finish its PR and receipt.
                 if (
-                    await self.local_fingerprint(
-                        inputs, package_include=prepared.package_include
-                    )
+                    await self.local_fingerprint(inputs)
                     != prepared.workspace_fingerprint
                 ):
                     raise StaleSyncPreviewError("Workspace changed; preview again")
@@ -679,7 +663,7 @@ class DurableSyncService(WorkspaceSyncService):
                 raise StaleSyncPreviewError("Missing prepared snapshot")
             # The preview filtered out managed resources in another
             # transaction. Check again under the ownership lock, held until
-            # this import commits, so a rollout cannot claim one in between.
+            # this import commits, so the content pack cannot claim one in between.
             if (await self._skip_managed_incoming(snapshot))[1]:
                 raise StaleSyncPreviewError("Managed resources changed; preview again")
             # The preview left out event sources this workspace couldn't

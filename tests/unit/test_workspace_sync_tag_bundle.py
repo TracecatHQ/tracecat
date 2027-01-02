@@ -11,11 +11,6 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from tracecat.managed_resources.include import (
-    PackageResourceKey,
-    matched_resources,
-    parse_package_include,
-)
 from tracecat.workspace_sync.adapters import CASE_TAG_RESOURCE_ADAPTER
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.exceptions import (
@@ -28,7 +23,6 @@ from tracecat.workspace_sync.layout import (
     plan_push_paths,
     plan_resource_paths,
 )
-from tracecat.workspace_sync.package import file_names_by_resource
 from tracecat.workspace_sync.resources import (
     is_primary_resource_path,
     locate_resources,
@@ -40,7 +34,6 @@ from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
     CaseTagResourceSpec,
     WorkspaceManifest,
-    WorkspaceProjection,
     WorkspaceSpec,
 )
 from tracecat.workspace_sync.serialization import (
@@ -359,79 +352,3 @@ def test_bundle_path_has_no_single_owner() -> None:
     paths = plan_resource_paths(_tags(_tag("a", "A"), _tag("b", "B")))
 
     assert ResourcePathIndex(paths).owner(BUNDLE) is None
-
-
-def test_readable_alias_never_takes_another_tags_id_path() -> None:
-    # "Critical" was mapped as "urgent" before a rename; a new tag named
-    # "urgent" got the id "urgent-2". The picker's pattern for "Critical"
-    # must not also select the new tag.
-    spec = _tags(_tag("urgent", "Critical"), _tag("urgent-2", "urgent"))
-    projection = WorkspaceProjection(
-        manifest=WorkspaceManifest(),
-        spec=spec,
-        files=_serialize(spec),
-        paths=plan_resource_paths(spec),
-    )
-
-    matched = matched_resources(
-        parse_package_include("case_tags/urgent.yml"),
-        file_names_by_resource(projection),
-    )
-
-    assert matched == {PackageResourceKey(CASE_TAG, "urgent")}
-
-
-@pytest.mark.parametrize(
-    ("pattern", "selected"),
-    [
-        # Both names map to "Alert-High"; the per-tag planner gave it to "a"
-        # and suffixed "b", so each old path still names one tag.
-        ("case_tags/Alert-High.yml", {"a"}),
-        ("case_tags/Alert-High-b.yml", {"b"}),
-    ],
-)
-def test_readable_aliases_follow_the_per_tag_collision_rules(
-    pattern: str, selected: set[str]
-) -> None:
-    spec = _tags(_tag("a", "Alert/High"), _tag("b", "Alert High"))
-    projection = WorkspaceProjection(
-        manifest=WorkspaceManifest(),
-        spec=spec,
-        files=_serialize(spec),
-        paths=plan_resource_paths(spec),
-    )
-
-    matched = matched_resources(
-        parse_package_include(pattern), file_names_by_resource(projection)
-    )
-
-    assert matched == {PackageResourceKey(CASE_TAG, tag) for tag in selected}
-
-
-@pytest.mark.parametrize(
-    ("pattern", "selected"),
-    [
-        # What the picker writes for one tag.
-        ("case_tags/urgent.yml", {"urgent"}),
-        # Hand-written before bundling, by readable name.
-        ("case_tags/Urgent.yml", {"urgent"}),
-        ("case_tags/**", {"urgent", "phishing"}),
-        ("case_tags/**\n!case_tags/Urgent.yml", {"phishing"}),
-    ],
-)
-def test_include_patterns_still_select_bundled_tags(
-    pattern: str, selected: set[str]
-) -> None:
-    spec = _tags(_tag("urgent", "Urgent"), _tag("phishing", "Phishing"))
-    projection = WorkspaceProjection(
-        manifest=WorkspaceManifest(),
-        spec=spec,
-        files=_serialize(spec),
-        paths=plan_resource_paths(spec),
-    )
-
-    matched = matched_resources(
-        parse_package_include(pattern), file_names_by_resource(projection)
-    )
-
-    assert matched == {PackageResourceKey(CASE_TAG, tag) for tag in selected}

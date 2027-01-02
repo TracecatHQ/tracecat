@@ -1,1 +1,0 @@
-"""Admin managed resources module."""

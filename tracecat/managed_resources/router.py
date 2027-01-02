@@ -58,8 +58,6 @@ async def list_managed_resources(
     """
     stmt = select(ManagedResource).where(
         ManagedResource.workspace_id == role.workspace_id,
-        # Registry repository ownership rows are org-level bookkeeping, not
-        # workspace resources the UI badges, so they are never listed.
         ManagedResource.resource_type.in_(_readable_types(role)),
     )
     if resource_type is not None:
@@ -188,7 +186,7 @@ def _readable_types(role: Role) -> list[str]:
 async def _package_skill_ids(
     session: AsyncDBSession, role: Role, preset_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, list[uuid.UUID]]:
-    """Map each managed preset to the skills its package binds."""
+    """Map each managed preset to the skills the content pack binds."""
     if not preset_ids:
         return {}
     rows = (

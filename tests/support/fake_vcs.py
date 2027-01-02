@@ -8,7 +8,6 @@ from typing import Any, Literal
 
 from tracecat.exceptions import TracecatValidationError
 from tracecat.git.types import GitUrl
-from tracecat.managed_resources.include import PACKAGE_INCLUDE_FILENAME
 from tracecat.registry.repositories.schemas import (
     GitBranchInfo,
     GitCommitInfo,
@@ -112,7 +111,7 @@ class FakeVcsTransport:
                 path: content
                 for path, content in commit.files.items()
                 if resource_filter is None
-                or path in (MANIFEST_FILENAME, PACKAGE_INCLUDE_FILENAME)
+                or path == MANIFEST_FILENAME
                 or resource_filter(path)
             },
             blob_paths=frozenset(commit.files),

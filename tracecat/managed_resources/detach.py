@@ -1,6 +1,6 @@
 """Detach: turn a managed resource into an editable, customer-owned copy.
 
-The managed original stays locked and keeps receiving rollouts. The copy is
+The managed original stays locked and keeps receiving upgrades. The copy is
 an ordinary resource with a new name, built from the original's exported
 spec, so detach works the same way for every resource type:
 
@@ -137,7 +137,7 @@ class ManagedDetachService(BaseWorkspaceService):
         await self._ensure_name_free(resource_type, original, new_name)
 
         # Suffixed so the copy never takes the source id of a resource the
-        # package might ship later under the same name.
+        # content pack might ship later under the same name.
         copy_source_id = f"{path_segment(new_name)}-{uuid.uuid4().hex[:8]}"
         copy = _renamed(resource_type, original, new_name, copy_source_id)
         snapshot = WorkspaceRemoteSnapshot(

@@ -194,7 +194,6 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
       !ossSetupEnabled ||
       !canAutoOpenSetup ||
       !bundle ||
-      bundle.install.has_managed_target ||
       !bundle.install.installed ||
       step ||
       isWorkspaceIndexRoute
