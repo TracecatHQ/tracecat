@@ -25,6 +25,8 @@ The `env.sh` script (next step) generates these automatically. If you need to ge
 
 <GenerateSecrets />
 
+`env.sh` also generates `MINIO_ROOT_PASSWORD` for the bundled MinIO. If you write `.env` by hand, set it with `openssl rand -hex 32`. MinIO does not start while it is empty.
+
 ## Download configuration files
 
 ```bash
@@ -279,8 +281,10 @@ Caddy is the single entry point for all external traffic. It forwards requests b
 | `/api*` | `api:8000` | REST API |
 | `/mcp*` | `mcp:8099` | MCP server |
 | `/.well-known/oauth-*`, `/authorize*`, `/token`, `/register`, `/consent*`, `/auth/callback*` | `mcp:8099` | MCP OAuth flow |
-| `/s3/*` | `minio:9000` | Presigned URL proxy |
+| `/s3/*` | `minio:9000` | Presigned object downloads (`GET`), uploads (`PUT`) and their CORS preflight (`OPTIONS`) |
 | `/*` | `ui:3000` | Frontend (default) |
+
+Caddy forwards only presigned object requests outside the registry bucket. Every other `/s3/*` request returns `404`. To manage MinIO, connect to `minio:9000` from inside the `core` network.
 
 ### Docker networks
 

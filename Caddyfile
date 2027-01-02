@@ -12,10 +12,21 @@
 	# Presigned URLs are signed against the internal MinIO endpoint, so forward
 	# that host upstream or SigV4 signatures fail.
 	handle_path /s3/* {
-		reverse_proxy http://minio:9000 {
-			header_up Host {upstream_hostport}
-			header_up -Server
+		# Presigned object GET and PUT, plus their CORS preflight, never the registry bucket.
+		@storage_presigned {
+			method GET PUT OPTIONS
+			path_regexp ^/[^/]+/[^/]
+			not path /{$TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY:tracecat-registry}/*
+			query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Signature=*
+			not header Authorization *
 		}
+		handle @storage_presigned {
+			reverse_proxy http://minio:9000 {
+				header_up Host {upstream_hostport}
+				header_up -Server
+			}
+		}
+		respond 404
 	}
 
 	handle_path /api* {

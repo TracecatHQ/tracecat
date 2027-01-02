@@ -70,6 +70,19 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         key=${BASH_REMATCH[1]}
         # Look for the key in the old .env file
         old_value=$(grep "^${key}=" "$OLD_ENV" | sed "s/^${key}=//")
+        # The template ships no MinIO password and MinIO won't start without one.
+        if [[ "$key" == "MINIO_ROOT_PASSWORD" ]]; then
+            if [[ -z "$old_value" ]]; then
+                old_value=$(openssl rand -hex 32)
+                if [[ -n "$old_value" ]]; then
+                    echo "Generated a new MINIO_ROOT_PASSWORD."
+                else
+                    echo "Could not run openssl. Set MINIO_ROOT_PASSWORD in .env with \`openssl rand -hex 32\`."
+                fi
+            elif [[ "$old_value" == "password" ]]; then
+                echo "Kept MINIO_ROOT_PASSWORD. To change it (optional): https://docs.tracecat.com/self-hosting/updating#change-the-minio-password"
+            fi
+        fi
         if [[ -n "$old_value" ]]; then
             # Key exists in old .env, use its value
             echo "${key}=${old_value}" >> "$TEMP_FILE"

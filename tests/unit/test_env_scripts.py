@@ -1,0 +1,72 @@
+"""Run the Compose env scripts against throwaway copies of the env files."""
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from dotenv import dotenv_values, set_key, unset_key
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ENV_SH_ANSWERS = "y\nlocalhost\nn\nadmin@example.com\n"
+MIGRATION_ANSWERS = "n\ny\n"
+GENERATED_PASSWORD = re.compile(r"[0-9a-f]{64}")
+
+
+def run_script(cwd: Path, script: str, answers: str) -> None:
+    subprocess.run(
+        ["bash", str(REPO_ROOT / script)],
+        cwd=cwd,
+        input=answers,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+
+@pytest.fixture
+def install_dir(tmp_path: Path) -> Path:
+    shutil.copy(REPO_ROOT / ".env.example", tmp_path / ".env.example")
+    return tmp_path
+
+
+def test_env_example_ships_no_minio_root_password() -> None:
+    assert dotenv_values(REPO_ROOT / ".env.example")["MINIO_ROOT_PASSWORD"] == ""
+
+
+def test_env_sh_generates_a_unique_minio_root_password(install_dir: Path) -> None:
+    run_script(install_dir, "env.sh", ENV_SH_ANSWERS)
+    first = dotenv_values(install_dir / ".env")["MINIO_ROOT_PASSWORD"]
+    # The overwrite prompt reads one character, so its answer has no newline.
+    run_script(install_dir, "env.sh", "y" + ENV_SH_ANSWERS)
+    second = dotenv_values(install_dir / ".env")["MINIO_ROOT_PASSWORD"]
+
+    assert first and GENERATED_PASSWORD.fullmatch(first)
+    assert first != second
+
+
+@pytest.mark.parametrize(
+    "old_value",
+    ["password", "custom-password", "", None],
+    ids=["previous-default", "custom", "empty", "missing"],
+)
+def test_env_migration_keeps_an_existing_minio_root_password(
+    install_dir: Path, old_value: str | None
+) -> None:
+    run_script(install_dir, "env.sh", ENV_SH_ANSWERS)
+    env_file = install_dir / ".env"
+    if old_value is None:
+        unset_key(env_file, "MINIO_ROOT_PASSWORD")
+    else:
+        set_key(env_file, "MINIO_ROOT_PASSWORD", old_value, quote_mode="never")
+    before = dotenv_values(env_file)
+
+    run_script(install_dir, "env-migration.sh", MIGRATION_ANSWERS)
+    after = dotenv_values(env_file)
+
+    # Every value that was set, including the MinIO password, survives as is.
+    assert {k: v for k, v in before.items() if v}.items() <= after.items()
+    if not old_value:
+        assert GENERATED_PASSWORD.fullmatch(after.get("MINIO_ROOT_PASSWORD") or "")

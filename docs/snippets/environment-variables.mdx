@@ -161,7 +161,7 @@ These settings pick where tunnel traffic goes: the [tunnel gateways](/self-hosti
 | Variable | Default | Description |
 | :------- | :------ | :---------- |
 | `MINIO_ROOT_USER` | `minio` | MinIO root username. Only used with the bundled MinIO instance. |
-| `MINIO_ROOT_PASSWORD` | `password` | MinIO root password. Change this in production. |
+| `MINIO_ROOT_PASSWORD` | | MinIO root password, required. `env.sh` generates one with `openssl rand -hex 32`. See [Change the MinIO password](/self-hosting/updating#change-the-minio-password). |
 
 ### Redis
 

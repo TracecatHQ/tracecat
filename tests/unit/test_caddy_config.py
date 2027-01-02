@@ -1,5 +1,8 @@
 from pathlib import Path
 
+import pytest
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -84,3 +87,38 @@ def test_api_internal_routes_are_not_exposed_through_caddy() -> None:
         )[0]
         assert block in api_block, path
         assert "respond @internal 404" in api_block, path
+
+
+def test_storage_route_forwards_only_presigned_object_requests() -> None:
+    """The public storage route forwards presigned object requests only."""
+    caddyfile = (REPO_ROOT / "Caddyfile").read_text()
+    route = caddyfile.split("handle_path /s3/* {", maxsplit=1)[1].split(
+        "handle_path /api* {", maxsplit=1
+    )[0]
+    matcher = route.split("@storage_presigned {", maxsplit=1)[1].split(
+        "\n\t\t}", maxsplit=1
+    )[0]
+
+    assert "method GET PUT OPTIONS" in matcher
+    assert "query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Signature=*" in matcher
+    assert "not header Authorization *" in matcher
+    assert "path_regexp ^/[^/]+/[^/]" in matcher
+    assert (
+        "not path /{$TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY:tracecat-registry}/*"
+        in matcher
+    )
+    assert "handle @storage_presigned {" in route
+    # The fallback 404 sits after the presigned handle, not inside it.
+    assert "\t\t}\n\t\trespond 404\n\t}" in route
+
+
+@pytest.mark.parametrize(
+    "compose_file",
+    ["docker-compose.yml", "docker-compose.dev.yml", "docker-compose.local.yml"],
+)
+def test_compose_caddy_knows_the_registry_bucket_name(compose_file: str) -> None:
+    compose = yaml.safe_load((REPO_ROOT / compose_file).read_text())
+    assert (
+        "TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY="
+        "${TRACECAT__BLOB_STORAGE_BUCKET_REGISTRY:-tracecat-registry}"
+    ) in compose["services"]["caddy"]["environment"]

@@ -65,6 +65,7 @@ service_key=$(openssl rand -hex 32)
 signing_secret=$(openssl rand -hex 32)
 user_auth_secret=$(openssl rand -hex 32)
 tunnel_server_key=$(openssl rand -hex 32)
+minio_root_password=$(openssl rand -hex 32)
 
 echo -e "${YELLOW}Generating a Fernet encryption key for the database...${NC}"
 
@@ -80,6 +81,7 @@ dotenv_replace "TRACECAT__SIGNING_SECRET" "$signing_secret" "$env_file"
 dotenv_replace "TRACECAT__DB_ENCRYPTION_KEY" "$db_fernet_key" "$env_file"
 dotenv_replace "USER_AUTH_SECRET" "$user_auth_secret" "$env_file"
 dotenv_replace "TRACECAT__TUNNEL_SERVER_KEY" "$tunnel_server_key" "$env_file"
+dotenv_replace "MINIO_ROOT_PASSWORD" "$minio_root_password" "$env_file"
 
 # Prompt user for environment mode
 while true; do

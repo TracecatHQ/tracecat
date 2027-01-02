@@ -34,6 +34,7 @@ Updates and data migrations can be tricky business. We'd love to help on [Discor
 
     The script keeps only keys that exist in the new template.
     If you set `TRACECAT__IMAGE_TAG` in `.env`, add it back after the migration.
+    The script keeps your `MINIO_ROOT_PASSWORD` and generates one only when it is empty.
   </Step>
   <Step title="Update Docker Compose Configuration">
     <Warning>
@@ -78,6 +79,41 @@ Updates and data migrations can be tricky business. We'd love to help on [Discor
 
     With nsjail, run both commands as `TRACECAT__EXECUTOR_BACKEND=nsjail docker compose -f docker-compose.yml -f docker-compose.sandbox.yml …`, the same as the start command. Without the inline variable, Compose reads `TRACECAT__EXECUTOR_BACKEND=direct` from `.env`, which overrides the overlay's `nsjail` default, so the executor runs the `direct` backend inside the privileged overlay.
     To update to a specific version, download the files above from `https://github.com/TracecatHQ/tracecat/releases/download/<version>/<file>` instead, where the env template is `env.example`.
+  </Step>
+</Steps>
+
+## Change the MinIO password
+
+Docker Compose installs created before `env.sh` generated this value use `MINIO_ROOT_PASSWORD=password`. They keep working, and updating never changes the password. Replacing it with a generated value is recommended and optional. Stored files stay readable because MinIO reads the root password from the environment at startup.
+
+<Warning>
+  Do not rerun `env.sh` to get a new password. It rewrites the whole `.env`, including `TRACECAT__DB_ENCRYPTION_KEY`, and a new key makes your stored secrets unreadable.
+</Warning>
+
+<Steps>
+  <Step title="Back up your env file">
+    ```bash
+    cp .env .env.backup
+    ```
+  </Step>
+  <Step title="Set a new password">
+    Replace only the `MINIO_ROOT_PASSWORD` line in `.env` with a generated value:
+
+    ```bash
+    MINIO_ROOT_PASSWORD=<openssl rand -hex 32>
+    ```
+  </Step>
+  <Step title="Restart Tracecat">
+    Compose recreates MinIO and every service that reads the password.
+
+    ```bash
+    docker compose up -d
+    ```
+
+    With nsjail, use the same `-f` flags and `TRACECAT__EXECUTOR_BACKEND=nsjail` prefix as your start command.
+  </Step>
+  <Step title="Confirm files still open">
+    Open an existing case attachment in the UI and check that it downloads.
   </Step>
 </Steps>
 
