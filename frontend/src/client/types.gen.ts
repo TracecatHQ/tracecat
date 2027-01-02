@@ -2230,6 +2230,47 @@ export type AgentTagRead = {
 }
 
 /**
+ * Usage totals attributed to one model.
+ */
+export type AgentUsageModelBreakdown = {
+  model_provider: string
+  model_name: string
+  catalog_id?: string | null
+  totals: AgentUsageTotals
+}
+
+/**
+ * Window a usage counter total covers.
+ */
+export type AgentUsagePeriod = "monthly" | "cumulative"
+
+/**
+ * Usage totals attributed to one workspace, provider key, or preset.
+ */
+export type AgentUsageScopeBreakdown = {
+  scope_id: string
+  name?: string | null
+  totals: AgentUsageTotals
+}
+
+/**
+ * Aggregated token counts, priced spend, and call counts.
+ */
+export type AgentUsageTotals = {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_tokens?: number
+  cache_write_tokens?: number
+  cost_usd?: string
+  call_count?: number
+  unpriced_call_count?: number
+  /**
+   * Input, output, cache read, and cache write tokens combined.
+   */
+  readonly total_tokens: number
+}
+
+/**
  * Take back pending user messages the model has not read yet.
  */
 export type AgentWithdrawControl = {
@@ -11829,6 +11870,24 @@ export type OrgUpdate = {
 }
 
 /**
+ * Organization LLM usage summary and breakdowns.
+ */
+export type OrganizationAgentUsageRead = {
+  organization_id: string
+  period: AgentUsagePeriod
+  period_start?: string | null
+  observed_at: string
+  totals: AgentUsageTotals
+  by_workspace?: Array<AgentUsageScopeBreakdown>
+  by_credential?: Array<AgentUsageScopeBreakdown>
+  by_preset?: Array<AgentUsageScopeBreakdown>
+  /**
+   * Per-model breakdown aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.
+   */
+  by_model?: Array<AgentUsageModelBreakdown>
+}
+
+/**
  * Concurrency limits and observed usage for the current organization.
  */
 export type OrganizationLimitsRead = {
@@ -15433,6 +15492,28 @@ export type ServiceAccountUpdate = {
   name?: string | null
   description?: string | null
   scope_ids?: Array<string> | null
+}
+
+/**
+ * Session LLM usage totals including spawned subagents.
+ */
+export type SessionAgentUsageRead = {
+  session_id: string
+  workspace_id: string
+  observed_at: string
+  totals: AgentUsageTotals
+  /**
+   * The session's own calls. Subagents that run inside the session are split out from retained ledger partitions only; once pruned, their usage counts here.
+   */
+  own_totals: AgentUsageTotals
+  /**
+   * Spawned child sessions plus subagents that ran inside the session, the latter from retained ledger partitions only.
+   */
+  subagent_totals: AgentUsageTotals
+  /**
+   * Per-model breakdown aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.
+   */
+  by_model?: Array<AgentUsageModelBreakdown>
 }
 
 /**
@@ -20538,6 +20619,27 @@ export type WorkspaceAgentModelRead = {
   readonly match_state: CatalogMatchState
 }
 
+/**
+ * Workspace LLM usage summary and breakdowns.
+ */
+export type WorkspaceAgentUsageRead = {
+  organization_id: string
+  workspace_id: string
+  period: AgentUsagePeriod
+  period_start?: string | null
+  observed_at: string
+  totals: AgentUsageTotals
+  /**
+   * Per-credential breakdown within this workspace aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.
+   */
+  by_credential?: Array<AgentUsageScopeBreakdown>
+  by_preset?: Array<AgentUsageScopeBreakdown>
+  /**
+   * Per-model breakdown aggregated from retained usage ledger partitions; cumulative queries exclude pruned partitions while totals retain lifetime counts.
+   */
+  by_model?: Array<AgentUsageModelBreakdown>
+}
+
 export type WorkspaceAssignee = {
   user_id: string
   first_name: string | null
@@ -22982,6 +23084,28 @@ export type AgentTagsDeleteAgentTagData = {
 }
 
 export type AgentTagsDeleteAgentTagResponse = void
+
+export type GetOrganizationAgentUsageData = {
+  month?: string | null
+  period?: AgentUsagePeriod
+}
+
+export type GetOrganizationAgentUsageResponse = OrganizationAgentUsageRead
+
+export type GetWorkspaceAgentUsageData = {
+  month?: string | null
+  period?: AgentUsagePeriod
+  workspaceId: string
+}
+
+export type GetWorkspaceAgentUsageResponse = WorkspaceAgentUsageRead
+
+export type GetSessionAgentUsageData = {
+  sessionId: string
+  workspaceId: string
+}
+
+export type GetSessionAgentUsageResponse = SessionAgentUsageRead
 
 export type ApprovalsSubmitApprovalsData = {
   requestBody: ApprovalSubmission
@@ -31198,6 +31322,51 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-usage": {
+    get: {
+      req: GetOrganizationAgentUsageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OrganizationAgentUsageRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-usage": {
+    get: {
+      req: GetWorkspaceAgentUsageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceAgentUsageRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/usage": {
+    get: {
+      req: GetSessionAgentUsageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SessionAgentUsageRead
         /**
          * Validation Error
          */

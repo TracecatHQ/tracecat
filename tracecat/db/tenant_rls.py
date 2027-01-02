@@ -166,6 +166,7 @@ POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "workspace_secret_store_authorization",
     "agent_usage_event",
     "agent_provider_key_binding",
+    "agent_usage_counter",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(
@@ -212,6 +213,9 @@ SPECIAL_ORG_POLICY_TABLES = (
     frozenset({"workspace", "scope", "agent_catalog", "group_member"})
     | SEARCH_POLICY_TABLES
 )
+# Internal queues: tenant sessions can neither read nor write rows; only
+# RLS-bypass sessions and SECURITY DEFINER triggers touch them.
+RLS_BYPASS_ONLY_TABLES = frozenset({"agent_usage_pending"})
 
 _CURRENT_WORKSPACE_ID = (
     "NULLIF(current_setting('app.current_workspace_id', true), '')::uuid"
@@ -324,6 +328,7 @@ ALL_TENANT_RLS_TABLES = (
     | SPECIAL_ORG_POLICY_TABLES
     | SPECIAL_TENANT_POLICY_TABLES
     | PARENT_SCOPED_TABLES
+    | RLS_BYPASS_ONLY_TABLES
 )
 
 
@@ -488,6 +493,21 @@ def enable_org_optional_workspace_table_rls(table: str) -> str:
 
 
 def disable_org_optional_workspace_table_rls(table: str) -> str:
+    return disable_org_table_rls(table)
+
+
+def enable_rls_bypass_only_table_rls(table: str) -> str:
+    return f"""
+        ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY;
+
+        CREATE POLICY {policy_name(table)} ON "{table}"
+            FOR ALL
+            USING (current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}')
+            WITH CHECK (current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}');
+    """
+
+
+def disable_rls_bypass_only_table_rls(table: str) -> str:
     return disable_org_table_rls(table)
 
 

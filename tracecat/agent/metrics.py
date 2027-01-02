@@ -7,13 +7,21 @@ run, or workspace identifiers.
 
 from __future__ import annotations
 
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Final, Literal
 
 from opentelemetry import metrics
-from opentelemetry.metrics import Counter, Histogram, Meter
+from opentelemetry.metrics import (
+    CallbackOptions,
+    Counter,
+    Histogram,
+    Meter,
+    Observation,
+)
 
 from tracecat.agent.common.stream_types import StreamEventType
 from tracecat.agent.llm_routing import KNOWN_MODEL_PROVIDERS
@@ -128,6 +136,9 @@ class _Instruments:
     turn_tokens: Counter
     usage_record_failures: Counter
     usage_attribution_fallbacks: Counter
+    usage_rollup_rows: Counter
+    usage_rollup_failures: Counter
+    usage_rollup_lag_seconds: Histogram
 
     @classmethod
     def create(cls, meter: Meter) -> _Instruments:
@@ -171,6 +182,21 @@ class _Instruments:
                 description=(
                     "Direct LLM calls whose usage fell back to the root session, by reason."
                 ),
+            ),
+            usage_rollup_rows=meter.create_counter(
+                "agent.usage.rollup.rows",
+                unit="{row}",
+                description="Queued ledger rows added to agent usage counters.",
+            ),
+            usage_rollup_failures=meter.create_counter(
+                "agent.usage.rollup.failures",
+                unit="{tick}",
+                description="Agent usage rollup ticks that failed.",
+            ),
+            usage_rollup_lag_seconds=meter.create_histogram(
+                "agent.usage.rollup.lag_seconds",
+                unit="s",
+                description="Age of the oldest queued row in agent_usage_pending after a rollup tick.",
             ),
         )
 
@@ -264,3 +290,59 @@ def record_usage_attribution_fallback(
 ) -> None:
     """Count one direct LLM call that fell back to root usage attribution."""
     _instruments.usage_attribution_fallbacks.add(1, {"reason": reason})
+
+
+@dataclass(slots=True)
+class _UsageRollupHealth:
+    """When this process's usage rollup loop started and last succeeded."""
+
+    started_monotonic: float | None = None
+    last_success_monotonic: float | None = None
+
+    def seconds_since_success(self) -> float | None:
+        """Seconds since the last success, or since start before one; None with no loop."""
+        since = self.last_success_monotonic or self.started_monotonic
+        return None if since is None else time.monotonic() - since
+
+    def observe(self, _options: CallbackOptions) -> Iterable[Observation]:
+        # Read on the exporter thread, so a dead loop still reports a growing age.
+        if (seconds := self.seconds_since_success()) is None:
+            return []
+        return [Observation(seconds)]
+
+
+_usage_rollup_health = _UsageRollupHealth()
+
+metrics.get_meter("tracecat.agent").create_observable_gauge(
+    "agent.usage.rollup.seconds_since_success",
+    callbacks=[_usage_rollup_health.observe],
+    unit="s",
+    description="Seconds since this worker's agent usage rollup last succeeded.",
+)
+
+
+def mark_usage_rollup_started() -> None:
+    """Start the staleness clock for this process's rollup loop."""
+    _usage_rollup_health.started_monotonic = time.monotonic()
+
+
+def usage_rollup_seconds_since_success() -> float | None:
+    """Seconds since this worker's rollup last succeeded, or None with no loop."""
+    return _usage_rollup_health.seconds_since_success()
+
+
+def record_usage_rollup_batch(rows: int) -> None:
+    """Record one committed rollup batch and the rows it added."""
+    _usage_rollup_health.last_success_monotonic = time.monotonic()
+    if rows > 0:
+        _instruments.usage_rollup_rows.add(rows)
+
+
+def record_usage_rollup_lag(lag_seconds: float) -> None:
+    """Record the oldest queued row's age after a rollup tick."""
+    _instruments.usage_rollup_lag_seconds.record(lag_seconds)
+
+
+def record_usage_rollup_failure() -> None:
+    """Count one failed rollup tick."""
+    _instruments.usage_rollup_failures.add(1)

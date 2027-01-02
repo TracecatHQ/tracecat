@@ -278,6 +278,8 @@ async def _record_call(
             model_provider="bedrock", model_name="model-test", catalog_id=catalog_id
         ),
         usage=usage,
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
 
 

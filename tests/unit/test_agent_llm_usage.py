@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -39,6 +40,7 @@ from tracecat.agent.provider.types import (
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
+    LLMUsageRecorder,
     prepare_metered_request,
 )
 from tracecat.agent.session.auto_title import AUTO_TITLE_SERVICE_ID
@@ -286,6 +288,8 @@ async def test_call_is_priced_at_its_catalog_rows_list_rates(
             catalog_id=catalog.id,
         ),
         usage=LLMUsage(input_tokens=1000),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
 
     [row] = await _ledger(session, mock_agent_session.id)
@@ -319,6 +323,8 @@ async def test_call_without_a_visible_catalog_row_is_unpriced(
             model_provider="openai", model_name="gone", catalog_id=catalog_id
         ),
         usage=LLMUsage(input_tokens=1000),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
 
     [row] = await _ledger(session, mock_agent_session.id)
@@ -693,6 +699,7 @@ async def test_record_llm_usage_swallows_failures(
         ),
     )
     monkeypatch.setattr(usage_service, "_RECORD_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(usage_service, "_RECORD_RETRY_BASE_SECONDS", 0.001)
     inject_failure(monkeypatch)
     await record_llm_usage(
         LLMUsageAttribution(
@@ -703,6 +710,8 @@ async def test_record_llm_usage_swallows_failures(
         service_id="tracecat-agent-executor",
         target=LLMCallTarget(model_provider="openai", model_name="gpt-test"),
         usage=LLMUsage(input_tokens=1),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
 
     metrics_data = reader.get_metrics_data()
@@ -717,6 +726,52 @@ async def test_record_llm_usage_swallows_failures(
     ]
     assert isinstance(point, NumberDataPoint) and point.value == 1
     assert dict(point.attributes or {}) == {"service_id": "tracecat-agent-executor"}
+
+
+@pytest.mark.anyio
+async def test_usage_recorder_drain_is_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stuck usage write cannot hold executor cleanup past the drain bound."""
+    release = asyncio.Event()
+
+    async def stuck_record(*_args: object, **_kwargs: object) -> None:
+        await release.wait()
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", stuck_record
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter._USAGE_RECORD_DRAIN_SECONDS", 0.01
+    )
+    recorder = LLMUsageRecorder(
+        LLMUsageAttribution(
+            session_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        subagent_presets={},
+    )
+
+    async def body() -> AsyncIterator[bytes]:
+        yield orjson.dumps({"usage": {"input_tokens": 10}})
+
+    async for _ in recorder.metered(
+        body(),
+        httpx.Response(200, headers={"content-type": "application/json"}),
+        method="POST",
+        route_path="/v1/messages",
+        headers={},
+        request_model=None,
+        target=LLMCallTarget(model_provider="anthropic", model_name="claude-test"),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
+    ):
+        pass
+    await asyncio.wait_for(recorder.drain(), timeout=1)
+    assert len(recorder._tasks) == 1
+    release.set()
+    await asyncio.gather(*recorder._tasks)
 
 
 def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
@@ -818,6 +873,8 @@ async def test_record_llm_usage_skips_calls_without_usage(
         service_id="tracecat-llm-gateway",
         target=LLMCallTarget(model_provider="openai", model_name="gpt-test"),
         usage=LLMUsage(),
+        call_id=uuid.uuid4(),
+        created_at=datetime.now(UTC),
     )
     assert opened == []
 
@@ -1290,9 +1347,10 @@ async def test_managed_completion_token_names_role_user_and_catalog_model(
     svc_workspace: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     user_id = uuid.uuid4()
+    session_id = uuid.uuid4()
 
     request_model, token = await _managed_completion(
-        svc_workspace, monkeypatch, user_id=user_id, agent_session_id=uuid.uuid4()
+        svc_workspace, monkeypatch, user_id=user_id, agent_session_id=session_id
     )
 
     claims = verify_llm_token(token)
@@ -1397,6 +1455,8 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
                 attribution=attribution,
                 target=target,
                 usage=usage,
+                call_id=uuid.uuid4(),
+                created_at=datetime.now(UTC),
             )
 
     user = CatalogMatchSource.USER
@@ -1415,3 +1475,204 @@ async def test_custom_model_match_pricing_lifecycle_and_provider_rates(
         None,
     ]
     assert costs[1] != costs[3] and costs[2] != costs[4]
+
+
+_REASONING_RATES = {
+    "input_cost_per_token": 1e-6,
+    "output_cost_per_token": 2e-6,
+    "output_cost_per_reasoning_token": 5e-6,
+}
+# 100 input, 20 ordinary output, 30 reasoning output.
+_REASONING_COST = Decimal("0.00029")
+
+
+@pytest.mark.parametrize(
+    ("usage", "count_total_gap", "expected"),
+    [
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150,
+             "completion_tokens_details": {"reasoning_tokens": 30}},
+            True, (50, 30), id="reasoning-inside-completion",
+        ),
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 150},
+            True, (50, 30), id="gemini-compat-thinking-only-in-total",
+        ),
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 150,
+             "completion_tokens_details": {"reasoning_tokens": 30}},
+            True, (50, 30), id="gemini-compat-reasoning-reported-outside-completion",
+        ),
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 160},
+            False, (50, 0), id="managed-total-gap-ignored",
+        ),
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 50},
+            True, (50, 0), id="no-total",
+        ),
+    ],
+)  # fmt: skip
+def test_chat_completions_reasoning_is_counted_once_inside_output(
+    usage: dict[str, Any], count_total_gap: bool, expected: tuple[int, int]
+) -> None:
+    parsed = usage_from_chat_completions(usage, count_total_gap=count_total_gap)
+    assert (parsed.output_tokens, parsed.reasoning_tokens) == expected
+    # Token totals add reasoning once, as part of output.
+    assert parsed.input_tokens + parsed.output_tokens == 100 + expected[0]
+    if expected == (50, 30):
+        cost = cost_at_catalog_rates(parsed, _REASONING_RATES)
+        assert cost is not None and float(cost) == pytest.approx(0.00029)
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 160,
+             "prompt_tokens_details": {"cached_tokens": 40}},
+            (20, 0), id="gap-equals-cache-read",
+        ),
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 175,
+             "prompt_tokens_details": {"cached_tokens": 40, "cache_creation_tokens": 15}},
+            (20, 0), id="gap-equals-cache-read-and-write",
+        ),
+        pytest.param(
+            {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 150,
+             "prompt_tokens_details": {"cached_tokens": 40}},
+            (50, 30), id="cache-inside-prompt-thinking-in-gap",
+        ),
+    ],
+)  # fmt: skip
+def test_chat_completions_total_gap_explained_by_cache_is_not_reasoning(
+    usage: dict[str, Any], expected: tuple[int, int]
+) -> None:
+    parsed = usage_from_chat_completions(usage, count_total_gap=True)
+    assert (parsed.output_tokens, parsed.reasoning_tokens) == expected
+
+
+def test_messages_and_responses_reasoning_stays_inside_output() -> None:
+    # Anthropic bills thinking inside output_tokens at the output rate.
+    messages = usage_from_messages({"input_tokens": 100, "output_tokens": 50})
+    assert (messages.output_tokens, messages.reasoning_tokens) == (50, 0)
+    responses = usage_from_responses(
+        {
+            "input_tokens": 100,
+            "output_tokens": 50,
+            "output_tokens_details": {"reasoning_tokens": 30},
+        }
+    )
+    assert (responses.output_tokens, responses.reasoning_tokens) == (50, 30)
+    cost = cost_at_catalog_rates(responses, _REASONING_RATES)
+    assert cost is not None and float(cost) == pytest.approx(0.00029)
+
+
+def _assert_reasoning_row(row: AgentUsageEvent) -> None:
+    assert (row.input_tokens, row.output_tokens, row.reasoning_tokens) == (100, 50, 30)
+    assert row.cost_usd == _REASONING_COST
+
+
+@pytest.mark.anyio
+async def test_gateway_records_reasoning_once(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = await _catalog(session, _REASONING_RATES)
+    await _gateway_call(
+        monkeypatch,
+        workspace=svc_workspace,
+        session_id=mock_agent_session.id,
+        provider="openai",
+        catalog_id=catalog.id,
+        usage_object={
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "total_tokens": 150,
+            "completion_tokens_details": {"reasoning_tokens": 30},
+        },
+    )
+    [row] = await _ledger(session, mock_agent_session.id)
+    _assert_reasoning_row(row)
+
+
+@pytest.mark.anyio
+async def test_proxy_records_direct_gemini_compat_reasoning_once(
+    tmp_path: Path,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    catalog = await _catalog(session, _REASONING_RATES)
+    body = orjson.dumps(
+        {
+            "id": "chatcmpl-1",
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "total_tokens": 150,
+            },
+        }
+    )
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": "application/json"}, content=body
+        ),
+        _request({"model": "direct-model"}, path="/v1/chat/completions"),
+        routing_plan=_metered_plan(catalog.id),
+        usage_attribution=_attribution(svc_workspace, mock_agent_session.id),
+    )
+    [row] = await _ledger(session, mock_agent_session.id)
+    _assert_reasoning_row(row)
+
+
+@pytest.mark.anyio
+async def test_one_shot_direct_completion_records_gemini_compat_reasoning_once(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = await _catalog(session, _REASONING_RATES)
+
+    def provider(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "title"}}],
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 20,
+                    "total_tokens": 150,
+                },
+            },
+        )
+
+    def outbound_client(**kwargs: Any) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(provider), timeout=kwargs["timeout"]
+        )
+
+    monkeypatch.setattr(llm_module, "create_outbound_http_client", outbound_client)
+    await llm_module.complete_with_target(
+        target=llm_module.ResolvedCompletionTarget(
+            model_name="direct-model",
+            model_provider="openai",
+            catalog_id=catalog.id,
+            passthrough=True,
+            base_url="https://provider.example/v1",
+        ),
+        prompt="hi",
+        system_prompt="title it",
+        role=_auto_title_role(svc_workspace, uuid.uuid4()),
+        agent_session_id=mock_agent_session.id,
+    )
+    [row] = await _ledger(session, mock_agent_session.id)
+    _assert_reasoning_row(row)

@@ -1371,3 +1371,7 @@
 
   Every call returns a different code and invalidates any unused earlier one, so do not repeat it once a code has been handed out. The running agent keeps working until a site enrolls with the new code, which revokes the earlier agent's certificate. The code and install commands (null under the same conditions as in `create_native_tunnel`) are shown only here. Requires `tunnel:update` and the tunnels entitlement.
 </ResponseField>
+
+<ResponseField name="get_agent_usage" type="tool">
+  Read LLM usage totals and per-workspace, key, preset, and model breakdowns. Organization needs `org:settings:read`; workspace needs `agent:read` or `org:settings:read`; session needs `agent:read`.
+</ResponseField>

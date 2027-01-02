@@ -761,3 +761,13 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
+
+## Agent usage tools
+
+- `get_agent_usage(scope, workspace_id=None, session_id=None, period="monthly", month=None, org_id=None)`
+
+`get_agent_usage` reads organization, workspace, or session LLM usage: totals
+and one `breakdown` row per workspace, key, preset, or model (sessions add
+`own` and `subagents` rows). Organization usage needs `org:settings:read`;
+workspace usage needs `agent:read` or `org:settings:read`; session usage needs
+`agent:read`.

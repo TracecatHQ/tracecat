@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
 from dataclasses import replace
+from datetime import datetime
+from functools import partial
 from typing import Any
 
 import httpx
@@ -39,8 +42,9 @@ _STREAM_USAGE_ON_REQUEST = frozenset({CHAT_COMPLETIONS_PATH, COMPLETIONS_PATH})
 _USAGE_PARSERS: dict[str, Callable[[Mapping[str, Any]], LLMUsage]] = {
     MESSAGES_PATH: usage_from_messages,
     RESPONSES_PATH: usage_from_responses,
-    CHAT_COMPLETIONS_PATH: usage_from_chat_completions,
-    COMPLETIONS_PATH: usage_from_chat_completions,
+    # Direct routes only: Gemini's OpenAI API leaves thinking out of completion_tokens.
+    CHAT_COMPLETIONS_PATH: partial(usage_from_chat_completions, count_total_gap=True),
+    COMPLETIONS_PATH: partial(usage_from_chat_completions, count_total_gap=True),
 }
 # Frames worth parsing: those carrying a usage object, or the Messages stop.
 _METERED_FRAME = re.compile(rb'"usage"\s*:\s*\{|"message_stop"')
@@ -285,6 +289,8 @@ class LLMUsageRecorder:
         headers: Mapping[str, str],
         request_model: object,
         target: LLMCallTarget,
+        call_id: uuid.UUID,
+        created_at: datetime,
     ) -> AsyncIterable[bytes]:
         """Relay a direct response's body, metering it when it is inference."""
         meter = LLMUsageMeter.for_response(
@@ -301,6 +307,8 @@ class LLMUsageRecorder:
             meter,
             target=replace(target, subagent_preset=subagent_preset),
             attribution=attribution,
+            call_id=call_id,
+            created_at=created_at,
         )
 
     async def _relay(
@@ -310,6 +318,8 @@ class LLMUsageRecorder:
         *,
         target: LLMCallTarget,
         attribution: LLMUsageAttribution,
+        call_id: uuid.UUID,
+        created_at: datetime,
     ) -> AsyncIterator[bytes]:
         async for chunk in chunks:
             meter.observe(chunk)
@@ -322,6 +332,8 @@ class LLMUsageRecorder:
                 service_id="tracecat-agent-executor",
                 target=target,
                 usage=usage,
+                call_id=call_id,
+                created_at=created_at,
             )
         )
         self._tasks.add(task)

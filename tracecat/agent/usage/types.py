@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.identifiers import OrganizationID, WorkspaceID
@@ -60,6 +60,8 @@ class LLMUsageAttribution:
     agent_preset_version_id: uuid.UUID | None = None
     entity_type: str | None = None
     entity_id: uuid.UUID | None = None
+    root_session_id: uuid.UUID | None = None
+    root_preset_id: uuid.UUID | None = None
 
 
 class LLMUsageClaim(BaseModel):
@@ -70,12 +72,14 @@ class LLMUsageClaim(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    run_id: uuid.UUID | None = None
-    user_id: uuid.UUID | None = None
-    agent_preset_id: uuid.UUID | None = None
-    agent_preset_version_id: uuid.UUID | None = None
-    entity_type: str | None = None
-    entity_id: uuid.UUID | None = None
+    run_id: uuid.UUID | None = Field(default=None)
+    user_id: uuid.UUID | None = Field(default=None)
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    agent_preset_version_id: uuid.UUID | None = Field(default=None)
+    entity_type: str | None = Field(default=None)
+    entity_id: uuid.UUID | None = Field(default=None)
+    root_session_id: uuid.UUID | None = Field(default=None)
+    root_preset_id: uuid.UUID | None = Field(default=None)
 
     def attribution(
         self,
@@ -95,6 +99,8 @@ class LLMUsageClaim(BaseModel):
             agent_preset_version_id=self.agent_preset_version_id,
             entity_type=self.entity_type,
             entity_id=self.entity_id,
+            root_session_id=self.root_session_id,
+            root_preset_id=self.root_preset_id,
         )
 
 
@@ -110,6 +116,7 @@ class LLMCallTarget:
     model_name: str
     catalog_id: uuid.UUID | None = None
     subagent_preset: AgentPresetVersionRef | None = None
+    credential_id: uuid.UUID | None = None
 
 
 class LLMUsageRoute(TypedDict):
@@ -120,3 +127,6 @@ class LLMUsageRoute(TypedDict):
     model_name: str
     # A subagent route's AgentPresetVersionRef in JSON form.
     agent_preset: dict[str, Any] | None
+    credential_id: str | None
+    call_id: str
+    created_at: str

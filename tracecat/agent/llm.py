@@ -11,6 +11,7 @@ import asyncio
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -55,6 +56,7 @@ class ResolvedCompletionTarget:
     passthrough: bool
     base_url: str | None = None
     api_key: str | None = field(default=None, repr=False)
+    credential_id: uuid.UUID | None = None
 
 
 async def resolve_default_model_target(
@@ -107,12 +109,14 @@ async def resolve_default_model_target(
             passthrough=True,
             base_url=gateway_runtime.base_url,
             api_key=gateway_runtime.api_key,
+            credential_id=resolved.key_id,
         )
     return ResolvedCompletionTarget(
         model_name=model_selection.model_name,
         model_provider=model_selection.model_provider,
         catalog_id=model_selection.catalog_id,
         passthrough=False,
+        credential_id=resolved.key_id,
     )
 
 
@@ -146,6 +150,9 @@ async def complete_with_target(
         {"role": "user", "content": prompt},
     ]
     usage_claim = LLMUsageClaim(user_id=role.user_id)
+    # Stamp idempotency key and partition timestamp before the provider call.
+    call_id = uuid.uuid4()
+    call_created_at = datetime.now(UTC)
     try:
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:
@@ -206,8 +213,11 @@ async def complete_with_target(
                 model_provider=target.model_provider,
                 model_name=target.model_name,
                 catalog_id=target.catalog_id,
+                credential_id=target.credential_id,
             ),
             usage=usage,
+            call_id=call_id,
+            created_at=call_created_at,
         )
     return resp
 
@@ -302,7 +312,7 @@ async def _call_passthrough(
     content, usage = _read_chat_completion(resp)
     if usage is None:
         return content, None
-    return content, usage_from_chat_completions(usage)
+    return content, usage_from_chat_completions(usage, count_total_gap=True)
 
 
 def _read_chat_completion(

@@ -50,11 +50,20 @@ def usage_from_responses(usage: Mapping[str, Any]) -> LLMUsage:
     )
 
 
-def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
+def usage_from_chat_completions(
+    usage: Mapping[str, Any], *, count_total_gap: bool = False
+) -> LLMUsage:
     """Chat Completions usage; ``prompt_tokens`` includes cache reads and writes.
 
     LiteLLM also normalizes Gemini/Vertex ``thoughtsTokenCount`` into
     ``completion_tokens_details.reasoning_tokens``.
+
+    Args:
+        usage: The response's ``usage`` object.
+        count_total_gap: Count ``total_tokens`` beyond prompt plus completion
+            as reasoning output, unless the reported cache tokens account for
+            it. Set for direct routes, where Gemini's OpenAI-compatible API
+            leaves thinking out of ``completion_tokens``.
     """
     details = _details(usage, "prompt_tokens_details")
     cache_read = _count(details.get("cached_tokens")) or _count(
@@ -67,12 +76,19 @@ def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
         or _count(details.get("cache_write_tokens"))
     )
     prompt = _count(usage.get("prompt_tokens"))
+    completion = _count(usage.get("completion_tokens"))
+    reasoning = _count(
+        _details(usage, "completion_tokens_details").get("reasoning_tokens")
+    )
+    gap = _count(usage.get("total_tokens")) - prompt - completion
+    # A gap equal to the reported cache tokens is cache left out of prompt_tokens.
+    if count_total_gap and gap > 0 and gap != cache_read + cache_write:
+        completion += gap
+        reasoning = max(reasoning, gap)
     return LLMUsage(
         input_tokens=max(prompt - cache_read - cache_write, 0),
-        output_tokens=_count(usage.get("completion_tokens")),
+        output_tokens=completion,
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,
-        reasoning_tokens=_count(
-            _details(usage, "completion_tokens_details").get("reasoning_tokens")
-        ),
+        reasoning_tokens=reasoning,
     )

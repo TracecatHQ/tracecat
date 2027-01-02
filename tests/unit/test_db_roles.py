@@ -272,6 +272,91 @@ def test_only_app_may_run_partition_maintenance(
         _run(conn, f"SELECT public.{function}(3, 400)")
 
 
+def test_app_queues_usage_rows_it_can_neither_read_nor_change(
+    topology: Topology,
+) -> None:
+    """The ledger trigger queues the app's rows under enforced RLS, across partition moves."""
+    roles = topology.roles
+    org_id = uuid.uuid4()
+    insert_call = (
+        "INSERT INTO agent_usage_event (organization_id, workspace_id, session_id,"
+        " model_provider, model_name, service_id, input_tokens, output_tokens,"
+        " cache_read_tokens, cache_write_tokens, created_at)"
+        " VALUES (%s, %s, %s, 'openai', 'm', 'tracecat-llm-gateway', 1, 1, 0, 0, %s)"
+        " RETURNING seq, created_at, tableoid::regclass::text"
+    )
+    with psycopg.connect(
+        _url("postgres", "postgres", topology.database), autocommit=True
+    ) as superuser:
+        superuser.execute(
+            "INSERT INTO organization (id, name, slug, is_active) VALUES (%s, 'o', %s, true)",
+            (org_id, f"o-{org_id.hex[:8]}"),
+        )
+        far_month = superuser.execute(
+            "SELECT date_trunc('month', now()) + interval '20 months'"
+        ).fetchone()
+        assert far_month is not None
+
+        with psycopg.connect(topology.url(roles.app)) as app:
+            app.execute(
+                "SELECT set_config('app.current_org_id', %s, false)", (str(org_id),)
+            )
+            current = app.execute(
+                insert_call, (org_id, uuid.uuid4(), uuid.uuid4(), "now()")
+            ).fetchone()
+            # A month with no partition yet lands in the default partition.
+            parked = app.execute(
+                insert_call, (org_id, uuid.uuid4(), uuid.uuid4(), far_month[0])
+            ).fetchone()
+            app.commit()
+            assert current is not None and parked is not None
+            assert parked[2] == "agent_usage_event_default"
+
+            # Tenants can't see, delete, or forge queue rows.
+            assert app.execute(
+                "SELECT count(*) FROM agent_usage_pending"
+            ).fetchone() == (0,)
+            assert app.execute("DELETE FROM agent_usage_pending").rowcount == 0
+            app.commit()
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                app.execute(
+                    "INSERT INTO agent_usage_pending (seq, created_at) VALUES (-1, now())"
+                )
+            app.rollback()
+
+            # Moving the parked row into its new partition queues nothing twice.
+            app.execute("SELECT public.maintain_agent_usage_event_partitions(24, 400)")
+            app.commit()
+            app.execute(
+                "SELECT set_config('app.current_org_id', %s, false)", (str(org_id),)
+            )
+            moved = app.execute(
+                "SELECT tableoid::regclass::text FROM agent_usage_event"
+                " WHERE seq = %s AND created_at = %s",
+                (parked[0], parked[1]),
+            ).fetchone()
+            assert moved is not None and moved[0] != "agent_usage_event_default"
+            # The new partition got the parent's trigger.
+            later = app.execute(
+                insert_call, (org_id, uuid.uuid4(), uuid.uuid4(), far_month[0])
+            ).fetchone()
+            app.commit()
+            assert later is not None and later[2] == moved[0]
+
+        queued = superuser.execute(
+            "SELECT p.seq, p.created_at FROM agent_usage_pending p"
+            " JOIN agent_usage_event e ON e.seq = p.seq AND e.created_at = p.created_at"
+            " WHERE e.organization_id = %s ORDER BY p.seq",
+            (org_id,),
+        ).fetchall()
+        assert queued == [
+            (current[0], current[1]),
+            (parked[0], parked[1]),
+            (later[0], later[1]),
+        ]
+        superuser.execute("DELETE FROM organization WHERE id = %s", (org_id,))
+
+
 def test_readonly_keyring_can_only_select(topology: Topology) -> None:
     roles = topology.roles
     with psycopg.connect(topology.url(topology.admin)) as conn:
@@ -932,15 +1017,21 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_channel_bot", "token_refresh_due_at"),  # a timestamp
     ("agent_custom_provider", "api_key_header"),  # a header name
     ("agent_custom_provider", "last_refreshed_at"),
-    # LLM token counts.
+    # LLM token counts and non-secret identifiers on usage tables.
     ("agent_session_usage", "cache_read_tokens"),
     ("agent_session_usage", "cache_write_tokens"),
     ("agent_session_usage", "input_tokens"),
     ("agent_session_usage", "output_tokens"),
+    ("agent_usage_counter", "cache_read_tokens"),
+    ("agent_usage_counter", "cache_write_tokens"),
+    ("agent_usage_counter", "input_tokens"),
+    ("agent_usage_counter", "output_tokens"),
     ("agent_usage_event", "cache_read_tokens"),
     ("agent_usage_event", "cache_write_tokens"),
+    ("agent_usage_event", "credential_id"),
     ("agent_usage_event", "input_tokens"),
     ("agent_usage_event", "output_tokens"),
+    ("agent_usage_event", "reasoning_tokens"),
     ("agent_session_command", "payload_hash"),
     # Identifies which MCP token or OAuth client connected; never the secret.
     ("mcp_client_connection", "credential_id"),
