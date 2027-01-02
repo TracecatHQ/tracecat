@@ -10,7 +10,6 @@ from typing import Final
 import boto3
 import orjson
 from httpx_oauth.clients.openid import OpenID
-from httpx_oauth.oauth2 import BaseOAuth2
 
 from tracecat import config
 from tracecat.auth.enums import AuthType
@@ -108,7 +107,7 @@ def get_platform_oidc_config() -> OIDCProviderConfig:
     )
 
 
-def create_platform_oauth_client() -> BaseOAuth2:
+def create_platform_oauth_client() -> OpenID:
     """Create the platform OAuth client used for login/callback routes."""
     oidc_config = get_platform_oidc_config()
     scopes = list(oidc_config.scopes)

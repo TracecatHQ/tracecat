@@ -20,6 +20,33 @@ Set the following variables for your provider:
 - `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, or `OIDC_CREDENTIALS__ARN` to read both from one AWS Secrets Manager JSON secret (`{"clientId": "...", "clientSecret": "..."}`)
 - `OIDC_SCOPES` (optional, defaults to `openid profile email`)
 
+## Verified email addresses
+
+Tracecat reads the standard `email_verified` claim from your provider's UserInfo
+response.
+
+Identities that have signed in to Tracecat before keep signing in as usual. For an
+identity signing in for the first time, the claim decides what happens:
+
+- `true`: Tracecat links the identity to the account with the same email address,
+  or creates a verified account.
+- `false`: Tracecat creates a new account that is not marked verified. It refuses
+  the sign-in if an account with that email address already exists, or if the
+  address is `TRACECAT__AUTH_SUPERADMIN_EMAIL`. The user sees the sign-in error
+  page, and the callback returns `OAUTH_EMAIL_NOT_VERIFIED`.
+- Not sent: Tracecat treats the address as verified. Some providers, such as
+  Microsoft Entra ID, never send the claim. Only use a provider that confirms email
+  addresses before it reports them.
+
+authentik 2025.10 and later report `email_verified` as `false` with the default
+`email` scope mapping. Users who already have a Tracecat account, such as a password
+account, can't link it with their first OIDC sign-in until the provider reports the
+address as verified. The superadmin's first sign-in is refused too, so on a new
+install, set this up before anyone signs in. To fix this, create a custom `email`
+scope mapping in authentik that reports verified addresses, as described in
+authentik's [verify email addresses](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/)
+guide.
+
 ## Instructions
 
 <Steps>
