@@ -14,8 +14,6 @@ from fastmcp.exceptions import ToolError
 from tests.unit.test_mcp_server import _AsyncContext, _tool
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import VIEWER_SCOPES
-from tracecat.cases import internal_router as internal_cases_router
-from tracecat.cases import router as cases_router
 from tracecat.cases.enums import CaseSeverity, CaseVerdict
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
@@ -34,7 +32,6 @@ from tracecat.triage.enums import (
     TriageStatus,
     TriageTrigger,
 )
-from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.schemas import (
     CaseTriageRead,
     CaseTriageSettingsRead,
@@ -153,7 +150,7 @@ def _params(role: Role) -> dict[str, str]:
         (
             "PATCH",
             "/case-triage/settings",
-            {"require_payload": True},
+            {"search_past_cases": False},
             {"workspace:read", "case:update"},
         ),
         ("GET", "/case-triage/funnel", None, {"workspace:read"}),
@@ -209,7 +206,7 @@ async def test_settings_routes(
     client: TestClient,
     test_admin_role: Role,
 ) -> None:
-    read = CaseTriageSettingsRead(require_payload=True)
+    read = CaseTriageSettingsRead(search_past_cases=False)
     with patch.object(triage_router, "CaseTriageSettingsService") as service_cls:
         service = AsyncMock()
         service.get_settings.return_value = read
@@ -220,7 +217,7 @@ async def test_settings_routes(
         patched = client.patch(
             "/case-triage/settings",
             params=_params(test_admin_role),
-            json={"require_payload": True},
+            json={"search_past_cases": False},
         )
         service.update_settings.side_effect = TracecatValidationError(
             "Agent preset not found in this workspace"
@@ -241,13 +238,12 @@ async def test_settings_routes(
         )
 
     assert got.status_code == status.HTTP_200_OK
-    assert got.json()["require_payload"] is True
+    assert got.json()["search_past_cases"] is False
     assert set(got.json()) == {
         "malicious_min_confidence_bps",
         "benign_min_confidence_bps",
         "needs_review_verdicts",
         "agent_preset_id",
-        "require_payload",
         "retriage_on_payload_change",
         "search_past_cases",
         "search_knowledge_enabled",
@@ -258,7 +254,7 @@ async def test_settings_routes(
     }
     assert patched.status_code == status.HTTP_200_OK
     update = service.update_settings.await_args_list[0].args[0]
-    assert update.model_dump(exclude_unset=True) == {"require_payload": True}
+    assert update.model_dump(exclude_unset=True) == {"search_past_cases": False}
     assert rejected.status_code == status.HTTP_400_BAD_REQUEST
     assert out_of_range.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
@@ -544,83 +540,6 @@ async def test_funnel_and_eval_routes(
     assert bad_limit.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
-# === Require payload: each surface reports the service's rejection ===
-
-
-async def test_rest_create_case_reports_the_missing_payload(
-    client: TestClient,
-    test_admin_role: Role,
-) -> None:
-    with patch.object(cases_router, "CasesService") as service_cls:
-        service = AsyncMock()
-        service.create_case.side_effect = TracecatValidationError(
-            PAYLOAD_REQUIRED_MESSAGE
-        )
-        service_cls.return_value = service
-        response = client.post("/cases", params=_params(test_admin_role), json=NEW_CASE)
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["detail"] == PAYLOAD_REQUIRED_MESSAGE
-    assert service.create_case.await_args.args[0].payload is None
-
-
-@pytest.mark.parametrize("path", ["/internal/cases", "/internal/cases/simple"])
-async def test_internal_create_case_reports_the_missing_payload(
-    action_gateway_client: TestClient,
-    test_admin_role: Role,
-    path: str,
-) -> None:
-    with patch.object(internal_cases_router, "CasesService") as service_cls:
-        service = AsyncMock()
-        service.create_case.side_effect = TracecatValidationError(
-            PAYLOAD_REQUIRED_MESSAGE
-        )
-        service_cls.return_value = service
-        response = action_gateway_client.post(
-            path, params=_params(test_admin_role), json=NEW_CASE
-        )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert response.json()["detail"] == PAYLOAD_REQUIRED_MESSAGE
-
-
-async def test_mcp_create_case_reports_the_missing_payload(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    role = Role(
-        type="service",
-        service_id="tracecat-mcp",
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-        scopes=frozenset({"case:create"}),
-    )
-
-    async def _resolve(workspace_id: str) -> tuple[uuid.UUID, Role]:
-        assert role.workspace_id is not None
-        return role.workspace_id, role
-
-    async def _create_case(params: Any, **kwargs: Any) -> None:
-        assert not params.payload
-        raise TracecatValidationError(PAYLOAD_REQUIRED_MESSAGE)
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(
-        mcp_server,
-        "CasesService",
-        SimpleNamespace(
-            with_session=lambda role: _AsyncContext(
-                SimpleNamespace(create_case=_create_case)
-            )
-        ),
-    )
-
-    with pytest.raises(ToolError) as exc_info:
-        await _tool(mcp_server.create_case)(
-            workspace_id=str(role.workspace_id), **NEW_CASE
-        )
-    assert str(exc_info.value) == PAYLOAD_REQUIRED_MESSAGE
-
-
 # === MCP tools: the same scopes as the routes ===
 
 
@@ -643,7 +562,7 @@ async def test_mcp_create_case_reports_the_missing_payload(
         ("get_case_triage_settings", {}, "workspace:read", frozenset()),
         (
             "update_case_triage_settings",
-            {"settings": {"require_payload": True}},
+            {"settings": {"search_past_cases": False}},
             "workspace:update",
             VIEWER_SCOPES,
         ),
@@ -713,8 +632,10 @@ async def test_mcp_triage_tools_call_the_services(
     service.create_hypothesis.return_value = HypothesisCreateRead(
         **_hypothesis_read().model_dump(), triage_queued=True
     )
-    service.get_settings.return_value = CaseTriageSettingsRead(require_payload=True)
-    service.update_settings.return_value = CaseTriageSettingsRead(require_payload=True)
+    service.get_settings.return_value = CaseTriageSettingsRead(search_past_cases=False)
+    service.update_settings.return_value = CaseTriageSettingsRead(
+        search_past_cases=False
+    )
 
     async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Any]:
         return workspace_id, role
@@ -738,7 +659,7 @@ async def test_mcp_triage_tools_call_the_services(
     assert added.triage_queued is True
     await _tool(mcp_server.get_case_triage_settings)(workspace_id=ws)
     await _tool(mcp_server.update_case_triage_settings)(
-        workspace_id=ws, settings=CaseTriageSettingsUpdate(require_payload=True)
+        workspace_id=ws, settings=CaseTriageSettingsUpdate(search_past_cases=False)
     )
 
     service.get_triage.assert_awaited_once_with(CASE_ID)
@@ -749,4 +670,4 @@ async def test_mcp_triage_tools_call_the_services(
     # The caller is the token's user, and cannot be chosen.
     assert created.kwargs == {"created_by": role.user_id}
     update = service.update_settings.await_args.args[0]
-    assert update.model_dump(exclude_unset=True) == {"require_payload": True}
+    assert update.model_dump(exclude_unset=True) == {"search_past_cases": False}

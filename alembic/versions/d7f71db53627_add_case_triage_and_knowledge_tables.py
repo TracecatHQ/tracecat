@@ -156,12 +156,6 @@ def upgrade() -> None:
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("agent_preset_id", sa.UUID(), nullable=True),
         sa.Column(
-            "require_payload",
-            sa.Boolean(),
-            server_default=sa.text("false"),
-            nullable=False,
-        ),
-        sa.Column(
             "retriage_on_payload_change",
             sa.Boolean(),
             server_default=sa.text("true"),

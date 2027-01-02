@@ -180,19 +180,6 @@ export function TriageSettingsView() {
             </Select>
           </SettingsRow>
           <SettingsRow
-            label="Require payload"
-            description="Only triage cases that were created with a payload."
-          >
-            <Switch
-              aria-label="Require payload"
-              checked={triageSettings.require_payload ?? false}
-              disabled={isUpdating}
-              onCheckedChange={(checked) =>
-                saveQuietly({ require_payload: checked })
-              }
-            />
-          </SettingsRow>
-          <SettingsRow
             label="Re-triage on payload change"
             description="Run triage again when a case's payload changes."
           >

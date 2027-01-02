@@ -71,7 +71,6 @@ from tracecat.managed_resources.guard import (
 )
 from tracecat.service import BaseWorkspaceService
 from tracecat.storage import blob
-from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE, payload_required
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat_ee.cases.transfer import tables as t
 from tracecat_ee.cases.transfer.bundle import BundleReader
@@ -462,10 +461,7 @@ class CaseImporter(BaseWorkspaceService):
                 .values(last_case_number=highest)
             )
         parents: list[dict[str, uuid.UUID]] = []
-        requires_payload = await payload_required(self.session, self.workspace_id)
         for batch in self._reader.read(t.CASES.name):
-            if requires_payload and any(not row["payload"] for row in batch):
-                raise BundleError(PAYLOAD_REQUIRED_MESSAGE)
             self._bundle_cases.update(row["id"] for row in batch)
             new_ids = [self._new_id(row["id"]) for row in batch]
             existing = set(

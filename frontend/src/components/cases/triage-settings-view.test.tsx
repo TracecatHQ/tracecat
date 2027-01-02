@@ -27,7 +27,6 @@ function setSettings(overrides: Record<string, unknown> = {}) {
   mockSettings.mockReturnValue({
     triageSettings: {
       agent_preset_id: null,
-      require_payload: false,
       retriage_on_payload_change: true,
       search_past_cases: true,
       search_knowledge_enabled: true,
@@ -54,9 +53,11 @@ describe("TriageSettingsView", () => {
     setSettings()
     render(<TriageSettingsView />)
     await userEvent.click(
-      screen.getByRole("switch", { name: "Require payload" })
+      screen.getByRole("switch", { name: "Re-triage on payload change" })
     )
-    expect(updateTriageSettings).toHaveBeenCalledWith({ require_payload: true })
+    expect(updateTriageSettings).toHaveBeenCalledWith({
+      retriage_on_payload_change: false,
+    })
   })
 
   it("turns past case search off", async () => {

@@ -4562,9 +4562,6 @@ class CaseTriageSettings(WorkspaceModel):
         UUID, ForeignKey("agent_preset.id", ondelete="SET NULL"), nullable=True
     )
     """Preset that triages new cases. Triage is off while this is null."""
-    require_payload: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
-    )
     retriage_on_payload_change: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )

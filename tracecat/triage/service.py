@@ -123,7 +123,6 @@ def _settings_read(row: CaseTriageSettings | None) -> CaseTriageSettingsRead:
         return CaseTriageSettingsRead()
     return CaseTriageSettingsRead(
         agent_preset_id=row.agent_preset_id,
-        require_payload=row.require_payload,
         retriage_on_payload_change=row.retriage_on_payload_change,
         search_past_cases=row.search_past_cases,
         search_knowledge_enabled=row.search_knowledge_enabled,

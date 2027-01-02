@@ -224,7 +224,7 @@ from tracecat.tables.service import (
 )
 from tracecat.tiers.enums import Entitlement
 from tracecat.triage.enums import TriageTrigger
-from tracecat.triage.hooks import enqueue_triage, ensure_payload_allowed
+from tracecat.triage.hooks import enqueue_triage
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspaces.schemas import WorkspaceSettings
 
@@ -784,9 +784,6 @@ class CasesService(BaseWorkspaceService):
                 false. No case is created.
         """
         try:
-            await ensure_payload_allowed(
-                self.session, self.workspace_id, params.payload
-            )
             assignee_id = params.assignee_id
             if assignee_id is not None:
                 try:

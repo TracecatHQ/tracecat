@@ -3,17 +3,12 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_ee.cases.transfer.bundle import BundleReader
-from tracecat_ee.cases.transfer.importer import CaseImporter
-from tracecat_ee.cases.transfer.schemas import CaseImportJobCreate, CaseImportReport
-from tracecat_ee.cases.transfer.types import BundleError
 
 from tracecat import config
 from tracecat.agent.usage.service import AgentUsageService
@@ -70,7 +65,6 @@ from tracecat.triage.enums import (
     TriageStatus,
     TriageTrigger,
 )
-from tracecat.triage.hooks import PAYLOAD_REQUIRED_MESSAGE
 from tracecat.triage.metrics import TriageMetricsService, ratio_bps
 from tracecat.triage.prompt_template import DEFAULT_PROMPT_TEMPLATE, PromptExpression
 from tracecat.triage.schemas import (
@@ -324,7 +318,6 @@ async def test_settings_default_when_nothing_is_saved(
     read = await settings.get_settings()
 
     assert read.agent_preset_id is None
-    assert read.require_payload is False
     assert read.retriage_on_payload_change is True
     assert read.auto_close_rules == []
 
@@ -338,7 +331,7 @@ async def test_settings_update_upserts(
     await settings.update_settings(CaseTriageSettingsUpdate(agent_preset_id=preset.id))
     read = await settings.update_settings(
         CaseTriageSettingsUpdate(
-            require_payload=True,
+            search_past_cases=False,
             auto_close_rules=[
                 AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9500)
             ],
@@ -346,7 +339,7 @@ async def test_settings_update_upserts(
     )
 
     assert read.agent_preset_id == preset.id
-    assert read.require_payload is True
+    assert read.search_past_cases is False
     assert read.auto_close_rules == [
         AutoCloseRule(verdict=CaseVerdict.BENIGN, min_confidence_bps=9500)
     ]
@@ -356,7 +349,7 @@ async def test_settings_update_upserts(
         CaseTriageSettingsUpdate(agent_preset_id=None)
     )
     assert cleared.agent_preset_id is None
-    assert cleared.require_payload is True
+    assert cleared.search_past_cases is False
 
 
 async def test_settings_prompt_template_saves_validates_and_resets(
@@ -375,7 +368,7 @@ async def test_settings_prompt_template_saves_validates_and_resets(
     assert saved.prompt_template == template
     # Another field's update leaves the template alone.
     kept = await settings.update_settings(
-        CaseTriageSettingsUpdate(require_payload=True)
+        CaseTriageSettingsUpdate(search_past_cases=False)
     )
     assert kept.prompt_template == template
 
@@ -388,7 +381,7 @@ async def test_settings_prompt_template_saves_validates_and_resets(
         CaseTriageSettingsUpdate(prompt_template=None)
     )
     assert reset.prompt_template is None
-    assert reset.require_payload is True
+    assert reset.search_past_cases is False
 
 
 async def test_settings_reject_a_preset_from_another_workspace(
@@ -415,100 +408,9 @@ async def test_settings_update_needs_workspace_update_scope(
     reader = svc_role.model_copy(update={"scopes": frozenset({"workspace:read"})})
     service = CaseTriageSettingsService(session=session, role=reader)
 
-    assert (await service.get_settings()).require_payload is False
+    assert (await service.get_settings()).search_past_cases is True
     with pytest.raises(ScopeDeniedError):
-        await service.update_settings(CaseTriageSettingsUpdate(require_payload=True))
-
-
-# === Require payload ===
-
-
-async def test_require_payload_is_off_by_default(cases: CasesService) -> None:
-    case = await _case(cases)
-    assert case.payload is None
-
-
-@pytest.mark.parametrize("payload", [None, {}])
-async def test_require_payload_rejects_a_case_without_one(
-    session: AsyncSession,
-    svc_role: Role,
-    cases: CasesService,
-    settings: CaseTriageSettingsService,
-    payload: dict[str, Any] | None,
-) -> None:
-    await settings.update_settings(CaseTriageSettingsUpdate(require_payload=True))
-
-    with pytest.raises(TracecatValidationError, match="requires a payload"):
-        await _case(cases, payload=payload)
-
-    count = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(Case)
-        .where(Case.workspace_id == svc_role.workspace_id)
-    )
-    assert count == 0
-
-
-async def test_require_payload_applies_to_sub_cases(
-    cases: CasesService, settings: CaseTriageSettingsService
-) -> None:
-    parent = await _case(cases, payload={"alert": 1})
-    parent_id = parent.id
-    await settings.update_settings(CaseTriageSettingsUpdate(require_payload=True))
-
-    with pytest.raises(TracecatValidationError, match="requires a payload"):
-        await _case(cases, parent_id=parent_id)
-
-    sub_case = await _case(cases, parent_id=parent_id, payload={"alert": 2})
-    assert sub_case.parent_id == parent_id
-
-
-def _importer(
-    session: AsyncSession, role: Role, rows: list[dict[str, Any]], *, dry_run: bool
-) -> CaseImporter:
-    async def progress(stage: str, cases: int) -> None:
-        return None
-
-    reader = SimpleNamespace(
-        manifest=SimpleNamespace(source_workspace_id=uuid.uuid4()),
-        read=lambda name, batch_size=0: iter([rows]),
-    )
-    return CaseImporter(
-        session,
-        role,
-        reader=cast(BundleReader, reader),
-        job_id=uuid.uuid4(),
-        params=CaseImportJobCreate.model_validate(
-            {"upload_id": uuid.uuid4(), "dry_run": dry_run}
-        ),
-        progress=progress,
-    )
-
-
-@pytest.mark.parametrize("dry_run", [True, False])
-async def test_require_payload_applies_to_case_import(
-    session: AsyncSession,
-    svc_role: Role,
-    settings: CaseTriageSettingsService,
-    dry_run: bool,
-) -> None:
-    await settings.update_settings(CaseTriageSettingsUpdate(require_payload=True))
-    report = CaseImportReport.model_validate(
-        {
-            "dry_run": dry_run,
-            "source_workspace_id": uuid.uuid4(),
-            "source_exported_at": datetime.now(UTC),
-            "cases_in_bundle": 1,
-            "rows": {},
-        }
-    )
-    importer = _importer(
-        session, svc_role, [{"id": uuid.uuid4(), "payload": None}], dry_run=dry_run
-    )
-
-    with pytest.raises(BundleError) as exc_info:
-        await importer._import_cases(report)
-    assert str(exc_info.value) == PAYLOAD_REQUIRED_MESSAGE
+        await service.update_settings(CaseTriageSettingsUpdate(search_past_cases=False))
 
 
 # === Enqueue ===

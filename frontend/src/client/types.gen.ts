@@ -5305,7 +5305,6 @@ export type CaseTriageRead = {
 
 export type CaseTriageSettingsRead = {
   agent_preset_id?: string | null
-  require_payload?: boolean
   retriage_on_payload_change?: boolean
   /**
    * Whether the agent may search past triaged cases for leads.
@@ -5326,7 +5325,6 @@ export type CaseTriageSettingsRead = {
 
 export type CaseTriageSettingsUpdate = {
   agent_preset_id?: string | null
-  require_payload?: boolean | null
   retriage_on_payload_change?: boolean | null
   search_past_cases?: boolean | null
   search_knowledge_enabled?: boolean | null

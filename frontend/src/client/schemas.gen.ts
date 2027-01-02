@@ -18207,11 +18207,6 @@ export const $CaseTriageSettingsRead = {
       ],
       title: "Agent Preset Id",
     },
-    require_payload: {
-      type: "boolean",
-      title: "Require Payload",
-      default: false,
-    },
     retriage_on_payload_change: {
       type: "boolean",
       title: "Retriage On Payload Change",
@@ -18292,17 +18287,6 @@ export const $CaseTriageSettingsUpdate = {
         },
       ],
       title: "Agent Preset Id",
-    },
-    require_payload: {
-      anyOf: [
-        {
-          type: "boolean",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Require Payload",
     },
     retriage_on_payload_change: {
       anyOf: [

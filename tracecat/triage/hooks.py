@@ -7,7 +7,6 @@ import this module without a cycle.
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -16,13 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.auth.types import Role
 from tracecat.db.models import CaseTriage, CaseTriageSettings
 from tracecat.db.session_events import AfterCommitQueue
-from tracecat.exceptions import TracecatValidationError
 from tracecat.triage import dispatch
 from tracecat.triage.enums import TriageStatus, TriageTrigger
-
-PAYLOAD_REQUIRED_MESSAGE = (
-    "This workspace requires a payload on every new case. Provide a non-empty payload."
-)
 
 
 async def get_settings_row(
@@ -34,30 +28,6 @@ async def get_settings_row(
             CaseTriageSettings.workspace_id == workspace_id
         )
     )
-
-
-async def payload_required(session: AsyncSession, workspace_id: uuid.UUID) -> bool:
-    """Whether new cases in the workspace must carry a payload."""
-    required = await session.scalar(
-        sa.select(CaseTriageSettings.require_payload).where(
-            CaseTriageSettings.workspace_id == workspace_id
-        )
-    )
-    return bool(required)
-
-
-async def ensure_payload_allowed(
-    session: AsyncSession, workspace_id: uuid.UUID, payload: dict[str, Any] | None
-) -> None:
-    """Reject a new case without a payload when the workspace requires one.
-
-    Raises:
-        TracecatValidationError: The setting is on and the payload is empty.
-    """
-    if payload:
-        return
-    if await payload_required(session, workspace_id):
-        raise TracecatValidationError(PAYLOAD_REQUIRED_MESSAGE)
 
 
 async def enqueue_triage(

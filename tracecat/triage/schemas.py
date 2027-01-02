@@ -131,7 +131,6 @@ def prompt_expressions() -> list[PromptExpressionRead]:
 
 class CaseTriageSettingsRead(Schema):
     agent_preset_id: uuid.UUID | None = Field(default=None)
-    require_payload: bool = Field(default=False)
     retriage_on_payload_change: bool = Field(default=True)
     search_past_cases: bool = Field(
         default=True,
@@ -163,7 +162,6 @@ class CaseTriageSettingsRead(Schema):
 
 class CaseTriageSettingsUpdate(Schema):
     agent_preset_id: uuid.UUID | None = Field(default=None)
-    require_payload: bool | None = Field(default=None)
     retriage_on_payload_change: bool | None = Field(default=None)
     search_past_cases: bool | None = Field(default=None)
     search_knowledge_enabled: bool | None = Field(default=None)
