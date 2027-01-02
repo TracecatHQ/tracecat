@@ -975,12 +975,18 @@ class AgentPresetService(BaseWorkspaceService):
         if managed:
             # The agent builder sends the whole form back on save, so only
             # fields whose value changed count against a managed preset.
+            compared_separately = {"skills", "agents", "resource_bindings"}
             fields_set = changed_fields(
-                params.model_dump(exclude_unset=True, exclude={"skills", "agents"}),
+                params.model_dump(exclude_unset=True, exclude=compared_separately),
                 await self._effective_values(
-                    preset, params.model_fields_set - {"skills", "agents"}
+                    preset, params.model_fields_set - compared_separately
                 ),
             ) | ({"skills"} & params.model_fields_set)
+            # Resource bindings live on the version, not in a preset column.
+            if "resource_bindings" in params.model_fields_set and set(
+                params.resource_bindings or []
+            ) != set(await self.resources.for_version(preset.current_version_id)):
+                fields_set.add("resource_bindings")
             # Stored subagents carry derived version details the form omits.
             if "agents" in params.model_fields_set and (
                 self._subagent_declarations(params.agents)
