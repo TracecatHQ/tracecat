@@ -528,20 +528,23 @@ class CaseTriageService(BaseWorkspaceService):
             calls = list(result.all())
         titles = await self._registry_titles([call.tool_name for call in calls])
         by_id = {call.id: call for call in calls}
+        # A hypothesis names its knowledge entry only to a caller who may read
+        # knowledge.
+        knowledge_visible = has_scope(self.role.scopes or frozenset(), "knowledge:read")
         knowledge_entry_ids = {
             hypothesis.knowledge_entry_id
             for hypothesis in hypotheses
-            if hypothesis.knowledge_entry_id is not None
+            if knowledge_visible and hypothesis.knowledge_entry_id is not None
         }
         knowledge_entry_titles: dict[uuid.UUID, str] = {}
         if knowledge_entry_ids:
-            card_rows = await self.session.execute(
+            entry_rows = await self.session.execute(
                 sa.select(KnowledgeEntry.id, KnowledgeEntry.title).where(
                     KnowledgeEntry.workspace_id == self.workspace_id,
                     KnowledgeEntry.id.in_(knowledge_entry_ids),
                 )
             )
-            knowledge_entry_titles = dict(card_rows.tuples().all())
+            knowledge_entry_titles = dict(entry_rows.tuples().all())
         usage = (
             await self._run_usage(triage.agent_session_id)
             if triage.agent_session_id is not None
@@ -611,6 +614,7 @@ class CaseTriageService(BaseWorkspaceService):
                     cited=cited_ids,
                     titles=titles,
                     knowledge_entry_titles=knowledge_entry_titles,
+                    knowledge_visible=knowledge_visible,
                 )
                 for hypothesis in hypotheses
             ],
@@ -1000,8 +1004,9 @@ class CaseTriageService(BaseWorkspaceService):
             and not needs_review
             and not signals
             # Closing a parent closes its sub-cases: never the ones this run
-            # put there itself.
+            # put there itself, nor one that needs review.
             and not await self._grouped_sub_cases(agent_session_id)
+            and not await self._sub_cases_need_review(case.id)
             and case.status not in _DONE_STATUSES
             and _auto_closes(rules, verdict, answer.confidence_bps)
         ):
@@ -1097,6 +1102,23 @@ class CaseTriageService(BaseWorkspaceService):
                         CaseTriageToolCall.workspace_id == self.workspace_id,
                         CaseTriageToolCall.agent_session_id == agent_session_id,
                         CaseTriageToolCall.tool_name == ADD_SUB_CASES_ACTION,
+                    )
+                )
+            )
+        )
+
+    async def _sub_cases_need_review(self, case_id: uuid.UUID) -> bool:
+        """Whether an open sub-case of the case is waiting for an analyst."""
+        return bool(
+            await self.session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        Case.workspace_id == self.workspace_id,
+                        Case.parent_id == case_id,
+                        Case.status.notin_(_DONE_STATUSES),
+                        CaseTriage.case_id == Case.id,
+                        CaseTriage.workspace_id == self.workspace_id,
+                        CaseTriage.needs_review.is_(True),
                     )
                 )
             )
@@ -1513,6 +1535,7 @@ def _hypothesis_read(
     cited: Sequence[uuid.UUID] | set[uuid.UUID],
     titles: RegistryTitles | None = None,
     knowledge_entry_titles: Mapping[uuid.UUID, str] | None = None,
+    knowledge_visible: bool = True,
 ) -> HypothesisRead:
     citations = hypothesis.tool_calls if cited else []
     knowledge_entry_title = (
@@ -1534,7 +1557,9 @@ def _hypothesis_read(
         source=hypothesis.source,
         mitre_tactic=hypothesis.mitre_tactic,
         mitre_technique=hypothesis.mitre_technique,
-        knowledge_entry_id=hypothesis.knowledge_entry_id,
+        knowledge_entry_id=(
+            hypothesis.knowledge_entry_id if knowledge_visible else None
+        ),
         knowledge_entry_title=knowledge_entry_title,
         created_by=hypothesis.created_by,
         created_at=hypothesis.created_at,

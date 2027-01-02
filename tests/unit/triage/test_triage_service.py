@@ -37,10 +37,12 @@ from tracecat.db.models import (
     AgentUsageEvent,
     Case,
     CaseEventChange,
+    CaseHypothesis,
     CaseTriage,
     CaseTriageSettings,
     CaseTriageToolCall,
     ChangeSet,
+    KnowledgeEntry,
     Workspace,
 )
 from tracecat.exceptions import (
@@ -1786,3 +1788,72 @@ async def test_an_override_is_a_final_verdict_of_the_other_class(
     assert totals.agent_verdict_override_rate_bps == ratio_bps(
         expected, len(outcomes) + 1
     )
+
+
+async def test_knowledge_entry_is_named_only_to_callers_who_may_read_knowledge(
+    session: AsyncSession,
+    svc_role: Role,
+    cases: CasesService,
+    triage: CaseTriageService,
+) -> None:
+    assert svc_role.workspace_id is not None
+    case = await _case(cases)
+    await _answer(session, triage, case, _raw_answer("malicious", 90))
+    entry = KnowledgeEntry(
+        workspace_id=svc_role.workspace_id,
+        slug="nightly-scanner",
+        title="Nightly scanner",
+        body="",
+        kind="fact",
+        signal="expected",
+        source="custom",
+    )
+    session.add(entry)
+    await session.flush()
+    entry_id = entry.id
+    await session.execute(
+        sa.update(CaseHypothesis)
+        .where(CaseHypothesis.case_id == case.id)
+        .values(knowledge_entry_id=entry_id)
+    )
+    await session.commit()
+
+    def named(read: Any) -> set[tuple[uuid.UUID | None, str | None]]:
+        assert read is not None and read.hypotheses
+        return {
+            (hypothesis.knowledge_entry_id, hypothesis.knowledge_entry_title)
+            for hypothesis in read.hypotheses
+        }
+
+    for scopes, expected in (
+        ({"case:read", "knowledge:read"}, {(entry_id, "Nightly scanner")}),
+        ({"case:read"}, {(None, None)}),
+    ):
+        role = svc_role.model_copy(update={"scopes": frozenset(scopes)})
+        service = CaseTriageService(session=session, role=role)
+        assert named(await service.get_triage(case.id)) == expected
+
+
+async def test_a_parent_is_not_auto_closed_over_a_sub_case_that_needs_review(
+    session: AsyncSession,
+    cases: CasesService,
+    settings: CaseTriageSettingsService,
+    triage: CaseTriageService,
+) -> None:
+    await _close_benign_at_90(settings)
+    held = await _case(cases)
+    free = await _case(cases)
+    flagged = await _case(cases, parent_id=held.id)
+    cleared = await _case(cases, parent_id=free.id)
+    # Benign at low confidence: the sub-case stays open and needs review.
+    await _answer(session, triage, flagged, _raw_answer("benign", 30))
+    await _answer(session, triage, cleared, _raw_answer("malicious", 95))
+
+    await _answer(session, triage, held, _raw_answer("benign", 4))
+    await _answer(session, triage, free, _raw_answer("benign", 4))
+
+    for parent, sub_case, closed in ((held, flagged, False), (free, cleared, True)):
+        await session.refresh(parent)
+        await session.refresh(sub_case)
+        assert (parent.status == CaseStatus.CLOSED) is closed
+        assert (sub_case.status == CaseStatus.CLOSED) is closed

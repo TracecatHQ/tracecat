@@ -39,6 +39,7 @@ from tracecat.triage.agent.case_guard import (
     record_case_writes,
 )
 from tracecat.triage.agent.sanitize import (
+    InjectionSignal,
     UntrustedTag,
     detect_injection,
     detect_injection_in_wrapped,
@@ -88,6 +89,9 @@ class ToolCallCapture:
     show: bool = False
     """Show the agent the stored result, rendered like any other tool's,
     instead of the text the tool returned."""
+    shown_untrusted: str = ""
+    """Wrapped untrusted text the agent was shown that the stored result
+    leaves out. It is checked for injection with the stored result."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,16 +206,21 @@ ctx_tool_call_capture: ContextVar[ToolCallCapture | None] = ContextVar(
 )
 
 
-def store_result(result: object, *, show: bool = False) -> None:
+def store_result(
+    result: object, *, show: bool = False, shown_untrusted: str = ""
+) -> None:
     """Store ``result`` for the tool call in flight instead of its returned text.
 
     Args:
         result: What to store.
         show: Also show the agent this result in place of the returned text.
+        shown_untrusted: Wrapped untrusted text the agent is shown that
+            ``result`` leaves out, checked for injection with it.
     """
     if (capture := ctx_tool_call_capture.get()) is not None:
         capture.result = result
         capture.show = show
+        capture.shown_untrusted = shown_untrusted
 
 
 def is_triage_session(claims: MCPTokenClaims) -> bool:
@@ -508,13 +517,20 @@ async def record_tool_call(
             output=stored,
             error=error,
             duration_ms=int((time.monotonic() - started) * 1000),
-            signals=[
-                signal.value
-                for signal in (
-                    detect_injection_in_wrapped if wrapped else detect_injection
-                )(to_text(error or stored or ""))
-            ],
+            signals=_call_signals(
+                to_text(error or stored or ""),
+                wrapped=wrapped,
+                shown_untrusted=capture.shown_untrusted,
+            ),
         )
+
+
+def _call_signals(text: str, *, wrapped: bool, shown_untrusted: str) -> list[str]:
+    """Injection patterns in a call's stored text and in what else it showed."""
+    found = set((detect_injection_in_wrapped if wrapped else detect_injection)(text))
+    if shown_untrusted:
+        found |= set(detect_injection_in_wrapped(shown_untrusted))
+    return [signal.value for signal in InjectionSignal if signal in found]
 
 
 async def record_builtin_call(

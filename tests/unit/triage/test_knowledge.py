@@ -981,7 +981,11 @@ async def test_search_knowledge_tool_shows_leads_and_records_what_was_shown(
             "_triage_run",
             return_value=_AsyncContext(_run(session, svc_admin_role, case_id=case_id)),
         ),
-        patch.object(triage_tools, "store_result", side_effect=stored.append),
+        patch.object(
+            triage_tools,
+            "store_result",
+            side_effect=lambda result, **_: stored.append(result),
+        ),
     ):
         result = await search_knowledge(
             {"entities": ["192.0.2.9"]}, _claims(svc_workspace)
@@ -1039,7 +1043,11 @@ async def test_search_knowledge_tool_records_only_entries_that_fit(
             "_triage_run",
             return_value=_AsyncContext(_run(session, svc_admin_role, case_id=case_id)),
         ),
-        patch.object(triage_tools, "store_result", side_effect=stored.append),
+        patch.object(
+            triage_tools,
+            "store_result",
+            side_effect=lambda result, **_: stored.append(result),
+        ),
     ):
         result = await search_knowledge(
             {"entities": ["192.0.2.9"]}, _claims(svc_workspace)

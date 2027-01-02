@@ -702,7 +702,10 @@ async def search_knowledge(
             UntrustedTag.KNOWLEDGE, summaries, max_chars=MAX_KNOWLEDGE_CHARS
         )
         # Stored whole and small, so the record of what was shown is never cut.
-        store_result({"count": len(shown), KNOWLEDGE_SHOWN_KEY: shown})
+        store_result(
+            {"count": len(shown), KNOWLEDGE_SHOWN_KEY: shown},
+            shown_untrusted=rendered.xml,
+        )
         return {
             "count": len(shown),
             "note": (
