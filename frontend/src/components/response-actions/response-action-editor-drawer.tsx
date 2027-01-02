@@ -9,6 +9,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react"
 import type { ResponseActionCallRead, ResponseActionRead } from "@/client"
 import { getIcon } from "@/components/icons"
+import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { ResponseActionAgentDialog } from "@/components/response-actions/response-action-agent-dialog"
 import {
   ResponseActionCallDialog,
@@ -241,6 +242,12 @@ export function ResponseActionEditorDrawer({
                     {responseAction.ref}
                   </SheetDescription>
                 </div>
+                <ManagedResourceStatus
+                  resourceType="response_action"
+                  id={responseAction.id}
+                  name={responseAction.title}
+                  className="ml-auto shrink-0"
+                />
               </SheetHeader>
               <ScrollArea className="min-h-0 flex-1 [&>[data-radix-scroll-area-viewport]>div]:!block">
                 <div className="flex flex-col gap-6 p-4">
@@ -307,7 +314,7 @@ export function ResponseActionEditorDrawer({
           ) : null}
         </SheetContent>
       </Sheet>
-      {responseAction ? (
+      {responseAction && canManage ? (
         <EditorDialog
           key={`${responseAction.id}:${editing}`}
           responseAction={responseAction}

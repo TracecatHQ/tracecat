@@ -6,6 +6,7 @@ import { ArrowDownIcon, ArrowUpIcon, WorkflowIcon } from "lucide-react"
 import Link from "next/link"
 import type { ResponseActionRead, ResponseActionSortBy } from "@/client"
 import type { ListSortValue } from "@/components/list-sort-select"
+import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
 import { PAGE_LIST_SCROLL_ROW_GUTTER_CLASS } from "@/components/page-toolbar"
 import {
   DefendTacticBadges,
@@ -67,7 +68,8 @@ const statusBadgeClassName = "h-5 shrink-0 px-2 text-[10px] font-normal"
 export interface ResponseActionsTableProps {
   responseActions: ResponseActionRead[]
   workspaceId: string
-  canManage: boolean
+  /** Whether the viewer may edit or remove a response action. */
+  canEdit: (responseAction: ResponseActionRead) => boolean
   sort: ListSortValue<ResponseActionSortBy>
   onSortChange: (value: ListSortValue<ResponseActionSortBy>) => void
   onDelete: (responseAction: ResponseActionRead) => void
@@ -86,7 +88,7 @@ export interface ResponseActionsTableProps {
 export function ResponseActionsTable({
   responseActions,
   workspaceId,
-  canManage,
+  canEdit,
   sort,
   onSortChange,
   onDelete,
@@ -152,7 +154,7 @@ export function ResponseActionsTable({
               key={responseAction.id}
               responseAction={responseAction}
               workspaceId={workspaceId}
-              canManage={canManage}
+              canManage={canEdit(responseAction)}
               onDelete={onDelete}
               onEdit={onEdit}
             />
@@ -273,6 +275,12 @@ function ResponseActionTableRow({
           >
             {responseAction.title}
           </span>
+          <ManagedResourceStatus
+            resourceType="response_action"
+            id={responseAction.id}
+            name={responseAction.title}
+            compact
+          />
         </div>
         <div
           role="gridcell"

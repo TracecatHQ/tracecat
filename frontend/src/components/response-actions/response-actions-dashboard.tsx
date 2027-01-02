@@ -61,6 +61,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { ClearFiltersButton } from "@/components/views/saved-view-switcher"
 import { useDebounce } from "@/hooks/use-debounce"
+import { useManagedResources } from "@/hooks/use-managed-resources"
 import {
   RESPONSE_ACTION_EDIT_PARAM,
   useAllResponseActions,
@@ -133,6 +134,7 @@ const RESPONSE_ACTION_SORT_OPTIONS: Array<
 export function ResponseActionsDashboard() {
   const workspaceId = useWorkspaceId()
   const canManage = useScopeCheck("workflow:update") === true
+  const { isManaged, isLoading: managedLoading } = useManagedResources()
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch] = useDebounce(searchQuery, 300)
   const [kindFilter, setKindFilter] = useState<KindFilter>("all")
@@ -154,6 +156,15 @@ export function ResponseActionsDashboard() {
     useAllResponseActions(workspaceId)
   const editing =
     allResponseActions.find((item) => item.id === editingId) ?? null
+
+  /** Built-in response actions are read-only, as is every one until known. */
+  function canEdit(responseAction: ResponseActionRead): boolean {
+    return (
+      canManage &&
+      !managedLoading &&
+      !isManaged("response_action", responseAction.id)
+    )
+  }
 
   function setEditingId(id: string | null) {
     const params = new URLSearchParams(searchParams?.toString())
@@ -283,7 +294,7 @@ export function ResponseActionsDashboard() {
       <ResponseActionsTable
         responseActions={responseActions}
         workspaceId={workspaceId}
-        canManage={canManage}
+        canEdit={canEdit}
         sort={sort}
         onSortChange={setSort}
         onDelete={setPendingDelete}
@@ -368,7 +379,7 @@ export function ResponseActionsDashboard() {
 
       <ResponseActionEditorDrawer
         responseAction={editing}
-        canManage={canManage}
+        canManage={editing !== null && canEdit(editing)}
         onClose={() => setEditingId(null)}
       />
 
