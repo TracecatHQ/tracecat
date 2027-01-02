@@ -264,7 +264,7 @@ class TableAdapter(DirectoryManifestAdapter):
             folder_id = folder.id if folder is not None else None
             if table.folder_id != folder_id:
                 # A pull can adopt a managed table by name; its folder is
-                # part of the managed spec, so only a rollout may move it.
+                # part of the managed spec, so only the content pack may move it.
                 await ensure_unmanaged(
                     workspace_service.session,
                     workspace_id=workspace_service.workspace_id,

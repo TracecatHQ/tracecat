@@ -462,8 +462,8 @@ class SecretsService(BaseOrgService):
 
         A managed secret only accepts new values for its existing keys.
         """
-        # Compare against the secret as it is once no rollout can be changing
-        # it, not as the caller loaded it.
+        # Compare against the secret as it is once no content pack upgrade
+        # can be changing it, not as the caller loaded it.
         await refresh_for_customer_write(self.session, self.role.workspace_id, secret)
         await ensure_values_only_update(
             self.session,

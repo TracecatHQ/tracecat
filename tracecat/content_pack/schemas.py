@@ -203,8 +203,6 @@ class InstallStatusRead(BaseModel):
     """Lowest deployed content-pack version across installed pack rows, or None."""
     available_version: str | None = Field(default=None)
     """Content-pack version shipped in this image."""
-    has_managed_target: bool = Field(default=False)
-    """True when this workspace is owned by Cloud/managed rollouts (spec 13a)."""
     agent_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     skill_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     workflow_ids: dict[str, uuid.UUID] = Field(default_factory=dict)

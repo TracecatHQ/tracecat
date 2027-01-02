@@ -266,7 +266,7 @@ async def set_rls_context(
     Invariant for deduplication: all top-level transaction mutations of
     ``app.rls_*`` / ``app.current_*`` GUCs on request sessions must go through
     ``set_rls_context``. Any raw ``SELECT set_config('app.rls_*', ..., true)``
-    escape hatch (such as ``managed_sns`` / ``managed_resources`` guards) must
+    escape hatch (such as the ``managed_sns`` guard) must
     remain scoped inside a savepoint (``session.begin_nested()``) so
     ``after_soft_rollback`` / ``after_transaction_end`` clears the applied
     context marker before the outer transaction continues.

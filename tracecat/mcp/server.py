@@ -2233,8 +2233,8 @@ async def _ensure_workflow_unmanaged(
     """Refuse an MCP edit of a managed workflow with a readable tool error.
 
     Call it in the edit's own transaction: the check holds the ownership lock
-    until that transaction ends, so no rollout can take the workflow over
-    between the check and the write.
+    until that transaction ends, so no content pack install can take the workflow
+    over between the check and the write.
     """
     try:
         await ensure_unmanaged(
@@ -15238,10 +15238,9 @@ async def get_content_pack_status(workspace_id: uuid.UUID) -> MCPContentPackStat
 
     Shows default-environment connection readiness (`status` differs from
     advisory `last_test`), ready agents/workflows/response actions, installed
-    IDs (`install.*_ids`, keyed by slug, alias, or name), lowest deployed
-    version (`install.installed_version`), and managed-rollout status
-    (`has_managed_target`). Available when the built-in content pack ships with
-    this deployment. Requires `agent:read`.
+    IDs (`install.*_ids`, keyed by slug, alias, or name), and lowest deployed
+    version (`install.installed_version`). Available when the built-in content
+    pack ships with this deployment. Requires `agent:read`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -15272,8 +15271,7 @@ async def install_content_pack(
     the workspace or organization default model at run time. Single-tenant
     deployments apply the pack on API startup to untouched workspaces;
     multi-tenant deployments only upgrade workspaces that already have pack
-    resources. Refuses workspaces owned by managed rollouts. Call
-    `get_content_pack_status` afterwards for what is ready.
+    resources. Call `get_content_pack_status` afterwards for what is ready.
     Requires `agent:create`, `agent:update`, `table:create`,
     `table:update`, `workflow:create`, `workflow:update`, `schedule:create`
     and `schedule:update`.

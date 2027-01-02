@@ -413,7 +413,7 @@ class FormsService(BaseWorkspaceService):
         editor can show them. It cannot go online until they are fixed.
         """
         workflow_id = WorkflowUUID.new(params.workflow_id)
-        # A managed workflow's form, or its absence, comes from the package.
+        # A managed workflow's form, or its absence, comes from the content pack.
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
@@ -460,8 +460,8 @@ class FormsService(BaseWorkspaceService):
             FormError: ``form_changed`` for a stale ``base_config_version``, or
                 the reason the config or status cannot be saved.
         """
-        # Before the row lock: rollouts take the ownership lock first and then
-        # lock form rows, so the opposite order could deadlock.
+        # Before the row lock: content pack upgrades take the ownership lock first and
+        # then lock form rows, so the opposite order could deadlock.
         await self._ensure_config_editable(form.workflow_id, params)
         if params.base_config_version is not None:
             # Locked, so two saves from the same config cannot both pass.
@@ -524,12 +524,12 @@ class FormsService(BaseWorkspaceService):
         """Refuse a config change on a managed workflow's form.
 
         Customers may switch a managed workflow's form on and off; its config
-        comes from the package. Checked on the config itself, not on the
+        comes from the content pack. Checked on the config itself, not on the
         fields sent, since a client may send ``config: null`` with a status.
         """
         if params.config is None:
             # A status toggle is allowed, but still takes the ownership lock
-            # so it cannot land while a rollout carries the old status forward.
+            # so it cannot land while an upgrade carries the old status forward.
             await hold_for_customer_write(self.session, self.workspace_id)
             return
         await ensure_unmanaged(

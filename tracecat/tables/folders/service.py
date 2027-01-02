@@ -134,7 +134,7 @@ class TableFolderService(BaseWorkspaceService):
 
         A managed table's folder path is part of its spec, so renaming, moving
         or deleting any folder above it edits the table. The ownership lock is
-        taken before reading the subtree so a rollout can't move a managed
+        taken before reading the subtree so an upgrade can't move a managed
         table into it between the read and the check.
         """
         await hold_for_customer_write(self.session, self.workspace_id)
@@ -513,7 +513,7 @@ class TableFolderService(BaseWorkspaceService):
         self, folder_id: uuid.UUID, recursive: bool = False
     ) -> None:
         """Delete a folder."""
-        # Hold the ownership lock through the emptiness check so a rollout
+        # Hold the ownership lock through the emptiness check so an upgrade
         # can't move a managed table in before the delete clears it.
         await hold_for_customer_write(self.session, self.workspace_id)
         folder = await self.session.scalar(

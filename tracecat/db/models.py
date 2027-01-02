@@ -103,12 +103,6 @@ from tracecat.identifiers import (
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.integrations.enums import IntegrationStatus, MCPAuthType, OAuthGrantType
 from tracecat.invitations.enums import InvitationStatus
-from tracecat.managed_resources.enums import (
-    ManagedReferenceKind,
-    ManagedRolloutKind,
-    ManagedRolloutStatus,
-    ManagedTargetStatus,
-)
 from tracecat.notifications.enums import (
     NotificationResourceType,
     SubscriptionReason,
@@ -162,40 +156,6 @@ SCIM_CONNECTION_STATUS_ENUM = Enum(
     native_enum=False,
     length=32,
     values_callable=lambda enum: [status.value for status in enum],
-    validate_strings=True,
-)
-# Managed resource enums store lowercase VARCHAR values, so new members need no
-# migration.
-MANAGED_TARGET_STATUS_ENUM = Enum(
-    ManagedTargetStatus,
-    name="managedtargetstatus",
-    native_enum=False,
-    length=32,
-    values_callable=lambda enum: [member.value for member in enum],
-    validate_strings=True,
-)
-MANAGED_ROLLOUT_KIND_ENUM = Enum(
-    ManagedRolloutKind,
-    name="managedrolloutkind",
-    native_enum=False,
-    length=32,
-    values_callable=lambda enum: [member.value for member in enum],
-    validate_strings=True,
-)
-MANAGED_ROLLOUT_STATUS_ENUM = Enum(
-    ManagedRolloutStatus,
-    name="managedrolloutstatus",
-    native_enum=False,
-    length=32,
-    values_callable=lambda enum: [member.value for member in enum],
-    validate_strings=True,
-)
-MANAGED_REFERENCE_KIND_ENUM = Enum(
-    ManagedReferenceKind,
-    name="managedreferencekind",
-    native_enum=False,
-    length=32,
-    values_callable=lambda enum: [member.value for member in enum],
     validate_strings=True,
 )
 CASE_VIEW_VISIBILITY_ENUM = Enum(
@@ -758,11 +718,11 @@ class WorkspaceSyncResourceMapping(WorkspaceModel):
 
 
 class ManagedResource(WorkspaceModel):
-    """A resource in a target workspace that a managed rollout owns.
+    """A workspace resource that the built-in content pack owns.
 
     This does not reuse ``workspace_sync_resource_mapping``. That table is keyed
     per workspace and provider and is shared with the customer's own Git sync.
-    Managed rollouts keep their own rows so neither flow adopts the other's.
+    The content pack keeps its own rows so neither flow adopts the other's.
     """
 
     __tablename__ = "managed_resource"
@@ -793,115 +753,13 @@ class ManagedResource(WorkspaceModel):
     deployed_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
-    rollout_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("managed_rollout.id", ondelete="SET NULL"),
-        nullable=True,
-        doc="The rollout that last wrote this resource.",
-    )
-
-
-class ManagedTarget(WorkspaceModel):
-    """A customer workspace assigned to receive the managed resource package."""
-
-    __tablename__ = "managed_target"
-    __table_args__ = (
-        UniqueConstraint("workspace_id", name="uq_managed_target_workspace_id"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    pinned_tag: Mapped[str] = mapped_column(String(255), nullable=False)
-    assigned_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
-    )
-    assigned_by: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
-    )
-    last_rollout_status: Mapped[ManagedTargetStatus] = mapped_column(
-        MANAGED_TARGET_STATUS_ENUM,
-        default=ManagedTargetStatus.PENDING,
-        server_default=text("'pending'"),
-        nullable=False,
-    )
-    last_applied_tag: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    last_rollout_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP(timezone=True), nullable=True
-    )
-
-
-class ManagedReferenceMatch(WorkspaceModel):
-    """Maps a source-side reference to its resolution in a target workspace."""
-
-    __tablename__ = "managed_reference_match"
-    __table_args__ = (
-        UniqueConstraint(
-            "workspace_id",
-            "reference_kind",
-            "source_key",
-            name="uq_managed_reference_match_source",
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    reference_kind: Mapped[ManagedReferenceKind] = mapped_column(
-        MANAGED_REFERENCE_KIND_ENUM, nullable=False
-    )
-    # Source model catalog entry UUID or MCP integration UUID as text, or a
-    # source secret store name.
-    source_key: Mapped[str] = mapped_column(String, nullable=False)
-    # Target workspace's model catalog entry, MCP integration or secret store id.
-    # No FK because the referenced table depends on reference_kind. NULL leaves
-    # the reference unlinked.
-    resolved_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
-
-
-class ManagedRollout(WorkspaceModel):
-    """One preview-then-apply of a tag, or an unassign, for one target.
-
-    The preview is stored so apply can check it still describes the target:
-    ``state_fingerprint`` hashes the target's managed rows and conflicting
-    names at preview time.
-    """
-
-    __tablename__ = "managed_rollout"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
-    )
-    target_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("managed_target.id", ondelete="SET NULL"), nullable=True
-    )
-    kind: Mapped[ManagedRolloutKind] = mapped_column(
-        MANAGED_ROLLOUT_KIND_ENUM, nullable=False
-    )
-    status: Mapped[ManagedRolloutStatus] = mapped_column(
-        MANAGED_ROLLOUT_STATUS_ENUM,
-        default=ManagedRolloutStatus.PREVIEWING,
-        nullable=False,
-    )
-    tag: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    preview: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    state_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    error: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_by: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("user.id", ondelete="SET NULL"), nullable=True
-    )
-    applied_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP(timezone=True), nullable=True
-    )
 
 
 class ManagedPresetSkillBinding(WorkspaceModel):
-    """A skill binding on a managed preset that the package owns.
+    """A skill binding on a managed preset that the content pack owns.
 
     Bindings on a managed preset without a row here were added by the
-    customer. Rollouts replace only the package's bindings.
+    customer. Upgrades replace only the content pack's bindings.
     """
 
     __tablename__ = "managed_preset_skill_binding"

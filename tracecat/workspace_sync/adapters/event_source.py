@@ -115,7 +115,7 @@ class EventSourceAdapter(FlatManifestAdapter):
 
     A source's Git identity is a UUID, minted from its own row id on first
     push, because source names are not unique. Its file is named after its
-    name. Managed rollouts carry no event sources.
+    name. The content pack carries no event sources.
     """
 
     resource_type = SyncResourceType.EVENT_SOURCE

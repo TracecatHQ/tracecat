@@ -18795,48 +18795,6 @@ async def test_install_content_pack_disabled_in_multi_tenant(
 
 
 @pytest.mark.anyio
-async def test_install_content_pack_refuses_managed_rollout_workspace(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tracecat.exceptions import TracecatConflictError
-
-    role = _content_pack_role(
-        {
-            "agent:create",
-            "agent:update",
-            "table:create",
-            "table:update",
-            "workflow:create",
-            "workflow:update",
-            "schedule:create",
-            "schedule:update",
-        }
-    )
-
-    class _ManagedConflictService:
-        async def install(self) -> Any:
-            raise TracecatConflictError(
-                "This workspace is managed by Tracecat rollouts and cannot install the built-in content pack.",
-                detail={"code": "content_pack_managed_workspace_conflict"},
-            )
-
-    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
-        return cast(uuid.UUID, role.workspace_id), role
-
-    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
-    monkeypatch.setattr(
-        mcp_server.ContentPackService,
-        "with_session",
-        lambda role: _AsyncContext(_ManagedConflictService()),
-    )
-
-    with pytest.raises(ToolError, match="managed by Tracecat rollouts"):
-        await _tool(mcp_server.install_content_pack)(
-            workspace_id=str(role.workspace_id)
-        )
-
-
-@pytest.mark.anyio
 async def test_install_content_pack_requires_workflow_create_and_surfaces_conflicts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

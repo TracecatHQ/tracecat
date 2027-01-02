@@ -14,17 +14,9 @@ import pytest
 import yaml
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_ee.admin.managed_resources.schemas import (
-    ManagedTargetCreate,
-)
-from tracecat_ee.admin.managed_resources.service import AdminManagedResourcesService
 
-from tests.support.fake_vcs import FakeVcsServer
 from tests.support.managed_resources import (
-    GIT_URL,
-    REPO_URL,
     no_registry_lock,
-    seed_workspace,
 )
 from tracecat import config
 from tracecat.agent.preset.schemas import AgentPresetSkillBindingBase, AgentPresetUpdate
@@ -32,7 +24,7 @@ from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.schemas import SkillCreate
 from tracecat.agent.skill.service import SkillService
-from tracecat.auth.types import PlatformRole, Role
+from tracecat.auth.types import Role
 from tracecat.content_pack import manifest as pack_manifest_module
 from tracecat.content_pack import service as pack_service_module
 from tracecat.content_pack.manifest import load_manifest, read_skill_markdown
@@ -47,7 +39,6 @@ from tracecat.db.models import (
     AgentPresetSkill,
     ManagedResource,
     Organization,
-    PlatformSetting,
     ResponseAction,
     Skill,
     SkillBlob,
@@ -55,7 +46,6 @@ from tracecat.db.models import (
     SkillVersionFile,
     Table,
     Tier,
-    User,
     Workflow,
     Workspace,
     WorkspaceSyncResourceMapping,
@@ -65,10 +55,6 @@ from tracecat.managed_resources.guard import (
     ManagedResourceLockedError,
     managed_write_bypass,
 )
-from tracecat.managed_resources.source_setting import (
-    MANAGED_RESOURCES_SOURCE_KEY,
-    ManagedSourceSetting,
-)
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableUpdate
 from tracecat.tables.service import TablesService
@@ -76,8 +62,7 @@ from tracecat.tiers import defaults as tier_defaults
 from tracecat.workflow.management import management as workflow_management_module
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
-from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
-from tracecat.workspace_sync.schemas import WorkspaceSyncExportRequest
+from tracecat.workspace_sync.enums import SyncResourceType
 
 pytestmark = [
     pytest.mark.anyio,
@@ -159,7 +144,7 @@ async def test_startup_apply_installs_only_untouched_workspaces(
     async def _capture_audit(_session: AsyncSession, **kwargs: Any) -> None:
         audited.append(kwargs)
 
-    monkeypatch.setattr(pack_service_module, "audit_managed_event", _capture_audit)
+    monkeypatch.setattr(pack_service_module, "audit_content_pack_event", _capture_audit)
 
     # A workspace with a customer resource is never auto-installed.
     dirty_ws = await _new_workspace(session, svc_organization, name="has-custom-table")
@@ -212,7 +197,6 @@ async def test_startup_apply_installs_only_untouched_workspaces(
         )
 
     assert len(audited) == 1
-    assert audited[0]["actor"] is None
     assert audited[0]["action"] == "apply"
     assert audited[0]["target_workspace_id"] == fresh_ws.id
 
@@ -787,75 +771,6 @@ async def test_response_action_ref_collision_install_and_retirement(
         )
         is None
     )
-
-
-async def test_spec_13a_mutual_exclusion_in_both_directions(
-    session: AsyncSession,
-    svc_organization: Organization,
-    svc_role: Role,
-) -> None:
-    """Spec 13a: Cloud managed rollouts and content pack never share a workspace."""
-    fake_vcs = FakeVcsServer()
-    source = await seed_workspace(session, svc_role, fake_vcs=fake_vcs)
-    assert svc_role.workspace_id is not None
-    session.add(
-        PlatformSetting(
-            key=MANAGED_RESOURCES_SOURCE_KEY,
-            value=ManagedSourceSetting(
-                workspace_id=svc_role.workspace_id,
-                git_provider=VcsProvider.GITHUB,
-                git_repo_url=REPO_URL,
-            )
-            .model_dump_json()
-            .encode(),
-            value_type="json",
-            is_encrypted=False,
-        )
-    )
-    await session.commit()
-    await source.export_workspace(
-        WorkspaceSyncExportRequest(
-            message="Package v1.0.0",
-            branch="main",
-            package_include=["tables/qa_indicators/**"],
-        )
-    )
-    fake_vcs.create_tag(GIT_URL, tag="v1.0.0", ref="main")
-
-    admin_user = User(
-        id=uuid.uuid4(),
-        email=f"admin-{uuid.uuid4().hex[:8]}@example.com",
-        hashed_password="test",
-    )
-    session.add(admin_user)
-    await session.commit()
-    admin = AdminManagedResourcesService(
-        session,
-        PlatformRole(type="user", user_id=admin_user.id, service_id="tracecat-api"),
-        transport_factory=fake_vcs.transport_factory,
-    )
-
-    # Direction 1: workspace with ManagedTarget refuses content-pack install.
-    rollout_ws = await _new_workspace(
-        session, svc_organization, name="cloud-managed-ws"
-    )
-    await admin.assign_target(
-        ManagedTargetCreate(workspace_id=rollout_ws.id, pinned_tag="v1.0.0")
-    )
-    pack_svc_on_rollout = ContentPackService(session, role=_oss_role(rollout_ws))
-    with pytest.raises(TracecatConflictError) as exc_info:
-        await pack_svc_on_rollout.install()
-    assert exc_info.value.detail is not None
-    assert exc_info.value.detail["code"] == "content_pack_managed_workspace_conflict"
-    assert (await pack_svc_on_rollout.get_status()).install.has_managed_target is True
-
-    # Direction 2: workspace with content_pack rows refuses assign_target.
-    pack_ws = await _new_workspace(session, svc_organization, name="oss-pack-ws")
-    await ContentPackService(session, role=_oss_role(pack_ws)).install()
-    with pytest.raises(TracecatConflictError, match="built-in content pack"):
-        await admin.assign_target(
-            ManagedTargetCreate(workspace_id=pack_ws.id, pinned_tag="v1.0.0")
-        )
 
 
 async def test_retired_pack_item_converges_in_one_reconcile_without_deleting_resource(

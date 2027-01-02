@@ -58,7 +58,6 @@ from tracecat.db.models import (
     Table,
     Workflow,
     Workspace,
-    WorkspaceSyncResourceMapping,
     WorkspaceVariable,
 )
 from tracecat.forms.schemas import FormCreate
@@ -74,10 +73,8 @@ from tracecat.managed_resources.presets import (
     preserve_customer_skill_bindings,
     with_customer_skill_bindings,
 )
-from tracecat.managed_resources.rollout import ManagedRolloutEngine
 from tracecat.managed_resources.router import list_managed_resources
-from tracecat.secrets.enums import SecretMappingMode, SecretSource
-from tracecat.secrets.schemas import SecretKeyMapping, SecretKeyValue, SecretUpdate
+from tracecat.secrets.schemas import SecretKeyValue, SecretUpdate
 from tracecat.secrets.service import SecretsService
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableRowInsert
@@ -89,13 +86,7 @@ from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookUpdate
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.management.schemas import WorkflowUpdate
-from tracecat.workspace_sync.adapters.base import MANAGED_MAPPING_NAMESPACE
 from tracecat.workspace_sync.enums import SyncResourceType
-from tracecat.workspace_sync.schemas import (
-    SecretMetadataResourceSpec,
-    WorkspaceRemoteSnapshot,
-    WorkspaceSpec,
-)
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -168,7 +159,7 @@ async def test_unmanaged_workflow_updates_as_before(
 
 
 @pytest.mark.anyio
-async def test_bypass_lets_the_rollout_write(
+async def test_bypass_lets_the_content_pack_write(
     session: AsyncSession, seeded: Role
 ) -> None:
     workflow_id = await _managed_workflow(session, seeded)
@@ -393,85 +384,6 @@ async def test_managed_preset_save_may_resend_its_subagents_with_skills(
 
 
 @pytest.mark.anyio
-async def test_rollout_keeps_the_customer_aws_secret_reference(
-    session: AsyncSession, seeded: Role
-) -> None:
-    assert seeded.workspace_id is not None
-    secret = await session.scalar(
-        select(Secret).where(
-            Secret.workspace_id == seeded.workspace_id,
-            Secret.name == "qa_threatintel",
-        )
-    )
-    assert secret is not None
-    secret.remote_reference = "customer/threatintel"
-    session.add(
-        WorkspaceSyncResourceMapping(
-            workspace_id=seeded.workspace_id,
-            provider=MANAGED_MAPPING_NAMESPACE,
-            resource_type=SyncResourceType.SECRET_METADATA.value,
-            source_id="threatintel",
-            local_id=secret.id,
-        )
-    )
-    await session.flush()
-
-    def aws_spec(
-        source_id: str, name: str, reference: str
-    ) -> SecretMetadataResourceSpec:
-        return SecretMetadataResourceSpec(
-            id=source_id,
-            name=name,
-            environment="default",
-            keys=["API_KEY"],
-            source=SecretSource.AWS_SECRETS_MANAGER,
-            store="org-store",
-            remote_reference=reference,
-            key_mapping=SecretKeyMapping(
-                mode=SecretMappingMode.WHOLE_STRING, keys=["API_KEY"]
-            ),
-        )
-
-    package_spec = aws_spec("threatintel", "qa_threatintel", "package/intel")
-    new_spec = aws_spec("new", "new_secret", "package/new")
-    snapshot = WorkspaceRemoteSnapshot(
-        commit_sha="",
-        files={},
-        spec=WorkspaceSpec(
-            secret_metadata={"threatintel": package_spec, "new": new_spec}
-        ),
-    )
-
-    kept = await ManagedRolloutEngine(session)._with_customer_secret_references(
-        seeded.workspace_id, snapshot
-    )
-
-    assert kept.spec.secret_metadata["threatintel"].remote_reference == (
-        "customer/threatintel"
-    )
-    # A secret the rollout creates takes the package's reference.
-    assert kept.spec.secret_metadata["new"].remote_reference == "package/new"
-
-    # A new source id for the same secret is matched by name, as the importer
-    # adopts it.
-    renamed = await ManagedRolloutEngine(session)._with_customer_secret_references(
-        seeded.workspace_id,
-        WorkspaceRemoteSnapshot(
-            commit_sha="",
-            files={},
-            spec=WorkspaceSpec(
-                secret_metadata={
-                    "renamed": aws_spec("renamed", "qa_threatintel", "package/intel")
-                }
-            ),
-        ),
-    )
-    assert renamed.spec.secret_metadata["renamed"].remote_reference == (
-        "customer/threatintel"
-    )
-
-
-@pytest.mark.anyio
 async def test_managed_skill_cannot_be_published_or_archived(
     session: AsyncSession, seeded: Role
 ) -> None:
@@ -678,7 +590,7 @@ async def test_managed_variable_update_checks_keys_against_the_current_row(
 
 
 @pytest.mark.anyio
-async def test_a_customer_create_waits_for_a_rollout_holding_the_lock(
+async def test_a_customer_create_waits_for_an_install_holding_the_lock(
     svc_role: Role,
 ) -> None:
     # A rollout adopts an existing resource by name, so a create must not land

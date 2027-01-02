@@ -26,8 +26,8 @@ NEW_TABLES = (
 )
 # Written only by the rollout engine; tenants may read them.
 READ_ONLY_TABLES = ("managed_rollout", "managed_preset_skill_binding")
-# managed_resource gains rollout_id, so the model comparison includes it too.
-COMPARED_TABLES = (*NEW_TABLES, "managed_resource")
+# The models no longer map managed_rollout or managed_resource.rollout_id.
+COMPARED_TABLES = ("managed_preset_skill_binding", "managed_detached_copy")
 # Operation names alembic_postgresql_enum puts first in its diff tuples.
 _POSTGRESQL_ENUM_DIFFS = frozenset({"create_enum", "drop_enum", "change_enum_variants"})
 

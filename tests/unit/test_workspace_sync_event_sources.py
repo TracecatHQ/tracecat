@@ -24,9 +24,6 @@ from tracecat.db.models import (
 )
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.git.types import GitUrl
-from tracecat.managed_resources.rollout import (
-    _without_customer_owned_resources,
-)
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseOrgService
 from tracecat.sync import PullDiagnostic, PullOptions, PullResult
@@ -74,7 +71,6 @@ from tracecat.workspace_sync.schemas import (
     TriggerResourceSpec,
     WorkspaceManifest,
     WorkspaceProjection,
-    WorkspaceRemoteSnapshot,
     WorkspaceSpec,
 )
 from tracecat.workspace_sync.serialization import canonical_json_text
@@ -312,14 +308,9 @@ async def _push_onto(
     A full push, unless ``resources`` selects what it exports.
     """
 
-    async def no_include() -> str | None:
-        return None
-
     return await WorkspaceSyncService(session, role).project_push(
         resources=resources,
         include_schedules=False,
-        package_include=None,
-        remote_include=no_include,
         create_missing_mappings=False,
         base=base,
     )
@@ -1048,23 +1039,6 @@ async def test_step_one_commit_imports_as_before(
     assert result.warnings == []
     assert [t.kind for t in await _triggers(session, svc_role)] == ["table"]
     assert await _sources(session, svc_role) == []
-
-
-def test_managed_rollouts_carry_no_event_sources() -> None:
-    source = _source_spec()
-    path = f"{EVENT_SOURCE_ROOT}/uploads.yml"
-    snapshot = WorkspaceRemoteSnapshot(
-        commit_sha="a" * 40,
-        files={path: "x", MANIFEST_FILENAME: "{}"},
-        spec=WorkspaceSpec(event_sources={source.id: source}),
-        paths={SyncResourceType.EVENT_SOURCE: {source.id: path}},
-    )
-
-    stripped = _without_customer_owned_resources(snapshot)
-
-    assert stripped.spec.event_sources == {}
-    assert stripped.files == {MANIFEST_FILENAME: "{}"}
-    assert SyncResourceType.EVENT_SOURCE not in stripped.paths
 
 
 async def test_durable_preview_lists_setup_steps_only_for_sources_it_writes(

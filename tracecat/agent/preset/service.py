@@ -953,7 +953,7 @@ class AgentPresetService(BaseWorkspaceService):
         On a managed preset only ``skills`` may change, and only by adding or
         removing the customer's own skills.
         """
-        # Takes the shared ownership lock, as rollouts take it exclusively.
+        # Takes the shared ownership lock, as content pack installs take it exclusively.
         managed = (
             self.workspace_id is not None
             and not bypass_active()
@@ -966,7 +966,7 @@ class AgentPresetService(BaseWorkspaceService):
         )
         if managed:
             # Compare against the preset as it is now, not as the caller
-            # loaded it. The shared ownership lock is held, so no rollout is
+            # loaded it. The shared ownership lock is held, so no upgrade is
             # writing it; a plain re-read is enough, and taking no row lock
             # here keeps the service's skill-then-preset lock order.
             await self.session.refresh(preset)
@@ -1197,7 +1197,7 @@ class AgentPresetService(BaseWorkspaceService):
                 if kept != preset.tool_tunnels:
                     set_fields["tool_tunnels"] = kept
 
-        # A managed preset's rules belong to its package.
+        # A managed preset's rules belong to the content pack.
         if locked_values is None:
             approvals = set_fields.get("tool_approvals", preset.tool_approvals) or {}
             pruned = await self.resources.without_stale_rules(
@@ -1226,7 +1226,7 @@ class AgentPresetService(BaseWorkspaceService):
             for field in _MANAGED_DERIVED_FIELDS
         ):
             # A customer skill can force these on, but they belong to the
-            # package; a later rollout would silently undo them.
+            # content pack; a later upgrade would silently undo them.
             raise TracecatValidationError(
                 "These skills would change the managed preset's internet access "
                 "or tool tunnels. Detach the preset to use them."
@@ -3394,7 +3394,7 @@ class AgentPresetService(BaseWorkspaceService):
         binding projection and returns that version.
         """
 
-        # A managed rollout keeps the customer's own skills on the preset.
+        # A content pack upgrade keeps the customer's own skills on the preset.
         binding_specs = with_customer_skill_bindings(preset.id, binding_specs)
         await self._replace_head_skill_bindings(
             preset.id,

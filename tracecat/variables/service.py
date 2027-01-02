@@ -241,8 +241,8 @@ class VariablesService(BaseWorkspaceService):
     async def update_variable(
         self, variable: WorkspaceVariable, params: VariableUpdate
     ) -> WorkspaceVariable:
-        # Compare against the variable as it is once no rollout can be
-        # changing it, not as the caller loaded it.
+        # Compare against the variable as it is once no content pack
+        # upgrade can be changing it, not as the caller loaded it.
         await refresh_for_customer_write(self.session, self.workspace_id, variable)
         await ensure_values_only_update(
             self.session,

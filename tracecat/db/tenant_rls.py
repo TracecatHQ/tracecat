@@ -188,14 +188,11 @@ SEARCH_POLICY_TABLES = frozenset(
         "search_chunk",
     }
 )
-# Managed rollout state: tenant sessions may only read their workspace's rows;
-# writes require the RLS-bypass session that platform rollouts use.
+# Content pack ownership: tenant sessions may only read their workspace's rows;
+# writes require the RLS bypass that content pack installs use.
 READ_ONLY_WORKSPACE_POLICY_TABLES = frozenset(
     {
         "managed_resource",
-        "managed_target",
-        "managed_reference_match",
-        "managed_rollout",
         "managed_preset_skill_binding",
     }
 )

@@ -30,11 +30,6 @@ from tracecat.cases.triggers.dispatcher import (
 from tracecat.db.engine import verify_rls_enforceable_login
 from tracecat.dsl.client import get_temporal_client
 from tracecat.logger import logger
-from tracecat.managed_resources.workflows import (
-    ManagedRolloutWorkflow,
-    managed_rollout_fail,
-    managed_rollout_run,
-)
 from tracecat.notifications.dispatcher import (
     NotificationDispatcher,
     dispatch_notification_outbox_batch,
@@ -100,7 +95,6 @@ from tracecat.workspace_sync.operations.workflows import WorkspaceSyncWorkflow
 BACKGROUND_WORKFLOWS: tuple[type, ...] = (
     WorkspaceSyncWorkflow,
     WorkspaceSyncLifecycleWorkflow,
-    ManagedRolloutWorkflow,
     SearchIndexDispatcher,
     CaseTriggerDispatcher,
     TriggerEventDispatcher,
@@ -143,8 +137,6 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     workspace_sync_committed_lifecycle,
                     workspace_sync_finish_lifecycle,
                     workspace_sync_project,
-                    managed_rollout_run,
-                    managed_rollout_fail,
                     discover_search_collections,
                     index_search_collection,
                     wait_for_case_trigger_outbox,

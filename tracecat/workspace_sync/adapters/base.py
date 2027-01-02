@@ -40,18 +40,11 @@ from tracecat.workspace_sync.schemas import (
 from tracecat.workspace_sync.serialization import serialize_yaml_model
 from tracecat.workspace_sync.types import PathsByType
 
-MANAGED_MAPPING_NAMESPACE = "managed"
-"""Sync mapping namespace of managed rollouts in a target workspace.
-
-It is not a VCS provider value, so a rollout's source-to-local identities can
-never be read or adopted by the workspace's own Git sync.
-"""
-
 CONTENT_PACK_MAPPING_NAMESPACE = "content-pack"
 """Sync mapping namespace of the built-in content pack.
 
-Kept distinct from both customer VCS providers and :data:`MANAGED_MAPPING_NAMESPACE`
-so content-pack upgrades update only their own rows.
+It is not a VCS provider value, so the pack's source-to-local identities can
+never be read or adopted by the workspace's own Git sync.
 """
 
 # Attribute on ``WorkspaceSpec`` and ``WorkspaceManifestResources`` that holds a
@@ -287,7 +280,7 @@ class SyncMappingService(BaseWorkspaceService):
         """Initialize with the provider namespace for sync resource mappings.
 
         ``mapping_namespace`` replaces the provider as the mapping namespace.
-        Managed rollouts pass :data:`MANAGED_MAPPING_NAMESPACE` so their
+        The content pack passes :data:`CONTENT_PACK_MAPPING_NAMESPACE` so its
         identities never mix with the workspace's own Git sync mappings.
 
         ``commit_spec`` is the whole commit a pull applies, when the spec an
@@ -306,16 +299,8 @@ class SyncMappingService(BaseWorkspaceService):
 
     @property
     def is_managed_writer(self) -> bool:
-        """Whether this service writes a Tracecat-managed package rather than Git sync."""
-        return self._mapping_namespace in (
-            MANAGED_MAPPING_NAMESPACE,
-            CONTENT_PACK_MAPPING_NAMESPACE,
-        )
-
-    @property
-    def is_managed_rollout(self) -> bool:
-        """Whether this service applies a managed rollout, not a Git sync."""
-        return self._mapping_namespace == MANAGED_MAPPING_NAMESPACE
+        """Whether this service writes the content pack rather than Git sync."""
+        return self._mapping_namespace == CONTENT_PACK_MAPPING_NAMESPACE
 
 
 def find_duplicates(values: Iterable[str]) -> list[str]:
@@ -520,8 +505,7 @@ class ResourceAdapter(ABC):
         """Return where repositories written before readable paths kept it.
 
         Those repositories named each folder or file after the source id, e.g.
-        ``workflows/wf_abc/definition.yml``. The path never changes, so it also
-        serves as a rename-proof alias for package include patterns.
+        ``workflows/wf_abc/definition.yml``. The path never changes.
         """
         return self.path_for_key(source_id)
 
