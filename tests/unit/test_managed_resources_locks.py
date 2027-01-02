@@ -27,7 +27,9 @@ from tests.support.managed_resources import (
 from tracecat.agent.preset.schemas import AgentPresetSkillBindingBase, AgentPresetUpdate
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.types import SkillBindingSpec
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.names import resource_id_hash
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.schemas import SkillCreate
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.subagents import (
@@ -316,6 +318,41 @@ async def test_managed_preset_save_may_resend_unchanged_fields_with_skills(
         )
     )
     assert customer_skill in bound
+
+
+@pytest.mark.anyio
+async def test_managed_preset_save_may_resend_its_resource_bindings_with_skills(
+    session: AsyncSession, seeded: Role
+) -> None:
+    # The agent builder always sends the preset's resource bindings back.
+    preset, package_skills = await _managed_preset(session, seeded)
+    customer_skill = await _customer_skill(session, seeded)
+    skills = [
+        AgentPresetSkillBindingBase(skill_id=skill_id)
+        for skill_id in [*package_skills, customer_skill]
+    ]
+    service = AgentPresetService(session, role=seeded)
+    current = await service.resources.for_version(preset.current_version_id)
+
+    await service.update_preset(
+        preset, AgentPresetUpdate(resource_bindings=current, skills=skills)
+    )
+
+    bound = set(
+        await session.scalars(
+            select(AgentPresetSkill.skill_id).where(
+                AgentPresetSkill.preset_id == preset.id
+            )
+        )
+    )
+    assert customer_skill in bound
+    added = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=uuid.uuid4(), access=ResourceAccess.READ
+    )
+    with pytest.raises(ManagedResourceLockedError):
+        await service.update_preset(
+            preset, AgentPresetUpdate(resource_bindings=[*current, added])
+        )
 
 
 @pytest.mark.anyio
