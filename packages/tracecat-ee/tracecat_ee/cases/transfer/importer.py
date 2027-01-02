@@ -29,10 +29,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
+from tracecat.cases.attachment_storage import (
+    attachment_storage_key,
+    blob_import_lock_key,
+)
 from tracecat.cases.enums import CaseAgentSessionInteractionOperation
 from tracecat.cases.schemas import CaseFieldCreate
 from tracecat.cases.service import CaseFieldsService
 from tracecat.change_sets.enums import ChangeActorType
+from tracecat.db.locks import pg_advisory_xact_lock_shared
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
@@ -73,7 +78,7 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.storage import blob
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat_ee.cases.transfer import tables as t
-from tracecat_ee.cases.transfer.bundle import BundleReader
+from tracecat_ee.cases.transfer.bundle import _SHA256_NAME, BundleReader
 from tracecat_ee.cases.transfer.schemas import (
     CaseImportIssue,
     CaseImportJobCreate,
@@ -988,9 +993,18 @@ class CaseImporter(BaseWorkspaceService):
 
     async def _store_attachment(self, row: Row, directory: Path) -> bool:
         """Make sure the bytes of an attachment are in this instance's storage."""
-        sha256: str = row["sha256"]
+        sha256 = row["sha256"]
+        if not isinstance(sha256, str) or _SHA256_NAME.fullmatch(sha256) is None:
+            return False
         bucket = config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS
-        key = f"attachments/{sha256}"
+        # Imported files are stored at the hash path; the row is not created yet.
+        key = attachment_storage_key(
+            File(
+                workspace_id=self.workspace_id, sha256=sha256, uses_workspace_path=False
+            )
+        )
+        # Held until the import commits, so no delete removes the object first.
+        await pg_advisory_xact_lock_shared(self.session, blob_import_lock_key(sha256))
         if not self._reader.has_attachment(sha256):
             # Storage is shared by content hash across workspaces, so a hash
             # alone proves nothing: this workspace must already hold the file.
@@ -999,6 +1013,7 @@ class CaseImporter(BaseWorkspaceService):
                 .where(
                     File.workspace_id == self.workspace_id,
                     File.sha256 == sha256,
+                    File.uses_workspace_path.is_(False),
                     File.deleted_at.is_(None),
                 )
                 .limit(1)

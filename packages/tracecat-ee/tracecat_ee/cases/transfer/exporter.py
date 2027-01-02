@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
+from tracecat.cases.attachment_storage import attachment_storage_key
 from tracecat.cases.enums import MentionTargetType
 from tracecat.cases.rows.hydration import CaseRowHydrator
 from tracecat.cases.service import CaseFieldsService
@@ -405,16 +406,32 @@ class CaseExporter(BaseWorkspaceService):
         state: ExportState,
     ) -> None:
         """Copy attachment bytes once per content hash, verifying each copy."""
+        file_ids = list(
+            {row["file_id"] for row in attachments if row["file_deleted_at"] is None}
+        )
+        keys: dict[uuid.UUID, str] = {}
+        for start in range(0, len(file_ids), _ID_CHUNK):
+            files = await self.session.scalars(
+                select(File).where(
+                    File.id.in_(file_ids[start : start + _ID_CHUNK]),
+                    File.deleted_at.is_(None),
+                )
+            )
+            keys.update((file.id, attachment_storage_key(file)) for file in files)
         for row in attachments:
             sha256 = row["sha256"]
             if not isinstance(sha256, str) or row["file_deleted_at"] is not None:
                 continue
             if writer.has_attachment(sha256):
                 continue
+            if (key := keys.get(row["file_id"])) is None:
+                # Deleted after the rows were read.
+                state.missing_attachments += 1
+                continue
             path = writer.attachment_path(sha256)
             try:
                 await blob.download_file_to_path(
-                    key=f"attachments/{sha256}",
+                    key=key,
                     bucket=self._bucket,
                     output_path=path,
                     expected_sha256=sha256,

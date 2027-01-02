@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import os
 import uuid
 from datetime import UTC, datetime
@@ -7,24 +8,37 @@ from io import BytesIO
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from botocore.exceptions import ClientError
 from dotenv import dotenv_values
-from sqlalchemy import delete
+from sqlalchemy import delete, event, select, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_fixed
 
+from tests.database import TEST_DB_CONFIG
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases.attachment_storage import (
+    attachment_storage_key,
+    blob_import_lock_key,
+    blob_lock_key,
+)
 from tracecat.cases.attachments.schemas import CaseAttachmentCreate
 from tracecat.cases.attachments.service import CaseAttachmentService
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate
 from tracecat.cases.service import CaseEventsService, CasesService
 from tracecat.db.engine import get_async_session_context_manager
-from tracecat.db.models import Case, CaseAttachment, CaseEvent, File
+from tracecat.db.locks import pg_advisory_xact_lock_shared
+from tracecat.db.models import Case, CaseAttachment, CaseEvent, File, Workspace
+from tracecat.db.rls import set_rls_context_from_role
+from tracecat.db.tenant_rls import enable_workspace_table_rls
 from tracecat.exceptions import TracecatAuthorizationError, TracecatException
-from tracecat.storage.blob import ensure_bucket_exists
+from tracecat.storage import blob
+from tracecat.storage.blob import ensure_bucket_exists, file_exists
 from tracecat.storage.exceptions import (
     FileExtensionError,
     FileNameError,
@@ -590,3 +604,431 @@ async def test_concurrent_uploads_cannot_exceed_attachment_limit(
                         delete(File).where(File.workspace_id == svc_role.workspace_id)
                     )
                     await cleanup_session.commit()
+
+
+async def _other_workspace(
+    session: AsyncSession, svc_role: Role
+) -> tuple[Case, CaseAttachmentService]:
+    workspace = Workspace(name="other", organization_id=svc_role.organization_id)
+    session.add(workspace)
+    await session.flush()
+    role = svc_role.model_copy(update={"workspace_id": workspace.id})
+    case = await CasesService(session=session, role=role).create_case(
+        CaseCreate(
+            summary="Other workspace case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    return case, CaseAttachmentService(session=session, role=role)
+
+
+async def _enforce_file_rls(session: AsyncSession) -> str:
+    """Enforce workspace RLS on files and return a role it applies to."""
+    await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+    for statement in filter(str.strip, enable_workspace_table_rls("file").split(";")):
+        await session.execute(text(statement))
+    db_role = f"rls_attachments_{uuid.uuid4().hex[:12]}"
+    await session.execute(text(f'CREATE ROLE "{db_role}" NOSUPERUSER NOBYPASSRLS'))
+    await session.execute(text(f'GRANT USAGE ON SCHEMA public TO "{db_role}"'))
+    await session.execute(
+        text(f'GRANT ALL ON ALL TABLES IN SCHEMA public TO "{db_role}"')
+    )
+    await session.execute(
+        text(f'GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "{db_role}"')
+    )
+    await session.flush()
+    return db_role
+
+
+@pytest.mark.anyio
+async def test_delete_keeps_object_another_workspace_uses(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    session: AsyncSession,
+    svc_role: Role,
+    minio_bucket: str,
+):
+    case, _ = test_case
+    other_case, other_service = await _other_workspace(session, svc_role)
+    theirs = await other_service.create_attachment(other_case, attachment_params)
+    mine = await attachments_service.create_attachment(case, attachment_params)
+    assert mine.storage_path == theirs.storage_path
+
+    # Under RLS the delete cannot see the other workspace's file by default.
+    db_role = await _enforce_file_rls(session)
+    await session.execute(text(f'SET ROLE "{db_role}"'))
+    try:
+        await set_rls_context_from_role(session, svc_role)
+        await attachments_service.delete_attachment(case, mine.id)
+    finally:
+        await session.execute(text("RESET ROLE"))
+
+    content, _, _ = await other_service.download_attachment(other_case, theirs.id)
+    assert content == attachment_params.content
+
+    # The last user's delete removes the object.
+    await other_service.delete_attachment(other_case, theirs.id)
+    assert not await file_exists(theirs.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_delete_keeps_object_while_import_of_same_bytes_in_flight(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+
+    # Another transaction holds the lock an import of the same bytes takes.
+    engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as import_session:
+            await pg_advisory_xact_lock_shared(
+                import_session, blob_import_lock_key(created.file.sha256)
+            )
+            await attachments_service.delete_attachment(case, created.id)
+            await import_session.rollback()
+    finally:
+        await engine.dispose()
+
+    assert await file_exists(created.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_delete_waits_for_upload_of_same_bytes(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+
+    # Another transaction holds the lock an upload of the same bytes takes.
+    engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as upload_session:
+            await pg_advisory_xact_lock_shared(
+                upload_session, blob_lock_key(created.file.sha256)
+            )
+            delete = asyncio.create_task(
+                attachments_service.delete_attachment(case, created.id)
+            )
+            await asyncio.sleep(0.5)
+            assert not delete.done()
+            await upload_session.rollback()
+            await delete
+    finally:
+        await engine.dispose()
+
+    assert not await file_exists(created.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_upload_restores_missing_object_of_existing_file(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+    minio_client,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+    minio_client.remove_object(minio_bucket, created.storage_path)
+
+    again = await attachments_service.create_attachment(case, attachment_params)
+
+    assert again.id == created.id
+    content, _, _ = await attachments_service.download_attachment(case, again.id)
+    assert content == attachment_params.content
+
+
+@pytest.mark.anyio
+async def test_upload_stores_bytes_when_existence_check_fails(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+    minio_client,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+    minio_client.remove_object(minio_bucket, created.storage_path)
+
+    async def fail(*_args, **_kwargs) -> bool:
+        raise ClientError({"Error": {"Code": "403"}}, "HeadObject")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(blob, "file_exists", fail)
+        await attachments_service.create_attachment(case, attachment_params)
+
+    assert await file_exists(created.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_delete_from_one_case_keeps_the_file_on_another_case(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+):
+    case_a, cases_service = test_case
+    case_b = await cases_service.create_case(
+        CaseCreate(
+            summary="Second case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    on_a = await attachments_service.create_attachment(case_a, attachment_params)
+    on_b = await attachments_service.create_attachment(case_b, attachment_params)
+
+    await attachments_service.delete_attachment(case_a, on_a.id)
+
+    assert await attachments_service.list_attachments(case_a) == []
+    assert [a.id for a in await attachments_service.list_attachments(case_b)] == [
+        on_b.id
+    ]
+    content, _, _ = await attachments_service.download_attachment(case_b, on_b.id)
+    assert content == attachment_params.content
+    assert await attachments_service.get_total_storage_used(case_a) == 0
+
+    # The last case's delete removes the stored file.
+    await attachments_service.delete_attachment(case_b, on_b.id)
+    assert await attachments_service.list_attachments(case_b) == []
+    assert not await file_exists(on_b.storage_path, minio_bucket)
+
+
+async def _own_path_attachment(
+    session: AsyncSession, case: Case, content: bytes, bucket: str, creator: Role
+) -> CaseAttachment:
+    """Store a file the way a later release does: under its workspace's own path."""
+    file = File(
+        workspace_id=case.workspace_id,
+        sha256=hashlib.sha256(content).hexdigest(),
+        name="hello.txt",
+        content_type="text/plain",
+        size=len(content),
+        creator_id=creator.user_id,
+        uses_workspace_path=True,
+    )
+    session.add(file)
+    await session.flush()
+    attachment = CaseAttachment(case_id=case.id, file_id=file.id)
+    attachment.file = file
+    session.add(attachment)
+    await session.flush()
+    await blob.upload_file(
+        content=content,
+        key=attachment_storage_key(file),
+        bucket=bucket,
+        content_type="text/plain",
+    )
+    return attachment
+
+
+@pytest.mark.anyio
+async def test_own_path_file_downloads_deletes_and_restores(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    session: AsyncSession,
+    minio_bucket: str,
+):
+    case, _ = test_case
+    own = await _own_path_attachment(
+        session, case, attachment_params.content, minio_bucket, attachments_service.role
+    )
+    key = own.storage_path
+    assert key == f"attachments/{case.workspace_id}/{own.file_id}"
+
+    content, _, _ = await attachments_service.download_attachment(case, own.id)
+    assert content == attachment_params.content
+
+    await attachments_service.delete_attachment(case, own.id)
+    assert not await file_exists(key, minio_bucket)
+
+    restored = await attachments_service.create_attachment(case, attachment_params)
+    assert restored.id == own.id
+    assert await file_exists(key, minio_bucket)
+    content, _, _ = await attachments_service.download_attachment(case, restored.id)
+    assert content == attachment_params.content
+
+
+@pytest.mark.anyio
+async def test_file_inserted_without_the_path_column_uses_the_hash_path(
+    test_case: tuple,
+    session: AsyncSession,
+):
+    case, _ = test_case
+    sha256 = "b" * 64
+    # Older servers insert rows without the column during a deploy.
+    file_id = await session.scalar(
+        text(
+            "INSERT INTO file (id, workspace_id, sha256, name, content_type, size)"
+            " VALUES (gen_random_uuid(), :workspace_id, :sha256, 'a.txt',"
+            " 'text/plain', 1) RETURNING id"
+        ),
+        {"workspace_id": case.workspace_id, "sha256": sha256},
+    )
+    file = (await session.scalars(select(File).where(File.id == file_id))).one()
+
+    assert file.uses_workspace_path is False
+    assert attachment_storage_key(file) == f"attachments/{sha256}"
+
+
+@pytest.mark.anyio
+async def test_hash_path_delete_ignores_own_path_files_with_the_same_bytes(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    session: AsyncSession,
+    svc_role: Role,
+    minio_bucket: str,
+):
+    case, _ = test_case
+    other_case, other_service = await _other_workspace(session, svc_role)
+    own = await _own_path_attachment(
+        session, other_case, attachment_params.content, minio_bucket, svc_role
+    )
+    shared = await attachments_service.create_attachment(case, attachment_params)
+    assert shared.storage_path == f"attachments/{shared.file.sha256}"
+
+    await attachments_service.delete_attachment(case, shared.id)
+
+    assert not await file_exists(shared.storage_path, minio_bucket)
+    content, _, _ = await other_service.download_attachment(other_case, own.id)
+    assert content == attachment_params.content
+
+
+@pytest.mark.anyio
+async def test_own_path_delete_keeps_hash_path_object_with_the_same_bytes(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    session: AsyncSession,
+    svc_role: Role,
+    minio_bucket: str,
+):
+    case, _ = test_case
+    other_case, other_service = await _other_workspace(session, svc_role)
+    own = await _own_path_attachment(
+        session, other_case, attachment_params.content, minio_bucket, svc_role
+    )
+    shared = await attachments_service.create_attachment(case, attachment_params)
+    own_key = own.storage_path
+
+    await other_service.delete_attachment(other_case, own.id)
+
+    assert not await file_exists(own_key, minio_bucket)
+    content, _, _ = await attachments_service.download_attachment(case, shared.id)
+    assert content == attachment_params.content
+
+
+@pytest.mark.anyio
+async def test_failed_delete_commit_keeps_the_stored_file(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    minio_bucket: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+
+    async def fail() -> None:
+        raise DBAPIError("COMMIT", None, Exception("commit failed"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(attachments_service.session, "commit", fail)
+        with pytest.raises(DBAPIError):
+            await attachments_service.delete_attachment(case, created.id)
+
+    assert await file_exists(created.storage_path, minio_bucket)
+
+
+@pytest.mark.anyio
+async def test_delete_locks_the_case_before_removing_its_link(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+):
+    case_a, cases_service = test_case
+    case_b = await cases_service.create_case(
+        CaseCreate(
+            summary="Second case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    on_a = await attachments_service.create_attachment(case_a, attachment_params)
+    await attachments_service.create_attachment(case_b, attachment_params)
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        statements.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        await attachments_service.delete_attachment(case_a, on_a.id)
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+
+    # A case deletion locks the case row, then the link; take them in that order.
+    case_lock = next(
+        (
+            i
+            for i, sql in enumerate(statements)
+            if 'FROM "case"' in sql and sql.endswith("FOR KEY SHARE")
+        ),
+        len(statements),
+    )
+    link_delete = next(
+        i
+        for i, sql in enumerate(statements)
+        if sql.startswith("DELETE FROM case_attachment")
+    )
+    assert case_lock < link_delete
+
+
+@pytest.mark.anyio
+async def test_delete_succeeds_when_removing_the_stored_file_fails(
+    configure_minio_for_attachments,
+    test_case: tuple,
+    attachments_service: CaseAttachmentService,
+    attachment_params: CaseAttachmentCreate,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    case, _ = test_case
+    created = await attachments_service.create_attachment(case, attachment_params)
+
+    async def fail(**_: object) -> None:
+        raise ClientError({"Error": {"Code": "500"}}, "DeleteObject")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(blob, "delete_file", fail)
+        await attachments_service.delete_attachment(case, created.id)
+
+    assert await attachments_service.list_attachments(case) == []

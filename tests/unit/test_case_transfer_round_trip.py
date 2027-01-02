@@ -1,5 +1,6 @@
 """Export cases from one workspace and import them into another."""
 
+import hashlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -42,6 +43,7 @@ from tracecat import config
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases.attachment_storage import attachment_storage_key
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownOptionCreate,
@@ -68,6 +70,7 @@ from tracecat.db.models import (
     Base,
     Case,
     CaseAgentSessionInteraction,
+    CaseAttachment,
     CaseComment,
     CaseCommentMention,
     CaseDropdownDefinition,
@@ -79,6 +82,7 @@ from tracecat.db.models import (
     CaseTask,
     CaseVersion,
     ChangeSet,
+    File,
     ManagedResource,
     OrganizationMembership,
     User,
@@ -1023,3 +1027,76 @@ async def test_bundle_cannot_set_the_columns_of_a_field_row(
     [case] = await _cases(session, target_role)
     fields = CaseFieldsService(session, target_role)
     assert (await fields.batch_get_all_fields([case.id]))[case.id]["asset"] == "host-1"
+
+
+@pytest.mark.parametrize("sha256", ["", None], ids=["empty", "null"])
+async def test_attachment_row_without_a_hash_is_reported_as_missing(
+    sha256: str | None,
+    session: AsyncSession,
+    svc_role: Role,
+    target_role: Role,
+    source_case: Case,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    file = File(
+        workspace_id=svc_role.workspace_id,
+        sha256="a" * 64,
+        name="notes.txt",
+        content_type="text/plain",
+        size=5,
+    )
+    session.add(file)
+    await session.flush()
+    session.add(CaseAttachment(case_id=source_case.id, file_id=file.id))
+    await session.flush()
+    bundle = await _export(session, svc_role, tmp_path)
+    work = tmp_path / "import"
+    work.mkdir()
+    with BundleReader(bundle, work, max_bytes=MAX_BYTES) as reader:
+        read = reader.read
+
+        def hostile(table: str, *, batch_size: int = 500) -> Iterator[list[Row]]:
+            for batch in read(table, batch_size=batch_size):
+                if table == t.CASE_ATTACHMENTS.name:
+                    for row in batch:
+                        row["sha256"] = sha256
+                yield batch
+
+        monkeypatch.setattr(reader, "read", hostile)
+        report = await _import(session, target_role, reader, uuid.uuid4())
+
+    codes = [issue.code for issue in report.issues]
+    assert "attachment_bytes_missing" in codes
+
+
+async def test_export_reads_attachment_bytes_from_the_files_storage_path(
+    session: AsyncSession, svc_role: Role, tmp_path: Path
+) -> None:
+    content = b"stored under the workspace path"
+    sha256 = hashlib.sha256(content).hexdigest()
+    file = File(
+        workspace_id=svc_role.workspace_id,
+        sha256=sha256,
+        name="notes.txt",
+        content_type="text/plain",
+        size=len(content),
+        uses_workspace_path=True,
+    )
+    session.add(file)
+    await session.flush()
+    await blob.upload_file(
+        content=content,
+        key=attachment_storage_key(file),
+        bucket=config.TRACECAT__BLOB_STORAGE_BUCKET_ATTACHMENTS,
+        content_type="text/plain",
+    )
+    writer = BundleWriter(tmp_path / "export", format="parquet", tables=t.TABLES)
+    state = ExportState()
+
+    await CaseExporter(session, svc_role)._copy_attachments(
+        writer, [{"file_id": file.id, "sha256": sha256, "file_deleted_at": None}], state
+    )
+
+    assert writer.has_attachment(sha256)
+    assert state.missing_attachments == 0
