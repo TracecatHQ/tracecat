@@ -57,4 +57,24 @@ describe("CasePanelDescription", () => {
       })
     )
   })
+
+  it("drops a draft when switching to another case", async () => {
+    const updateCase = jest.fn().mockResolvedValue(undefined)
+    const { rerender } = render(
+      <CasePanelDescription caseData={caseRead()} updateCase={updateCase} />
+    )
+    const editor = screen.getByLabelText("Description")
+    fireEvent.change(editor, { target: { value: "Draft description" } })
+
+    rerender(
+      <CasePanelDescription
+        caseData={caseRead({ id: "other-case" })}
+        updateCase={updateCase}
+      />
+    )
+    fireEvent.blur(editor)
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(updateCase).not.toHaveBeenCalled()
+  })
 })
