@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect, useRef } from "react"
 import {
   type CaseRead,
   type CaseSeverity,
@@ -27,6 +28,7 @@ import {
   type TriageFunnelRead,
   type TriageStatus,
 } from "@/client"
+import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
 import type { TracecatApiError } from "@/lib/errors"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 import { isTriageActive } from "@/lib/triage"
@@ -118,6 +120,17 @@ export function useCaseTriage({
         : false,
     meta: { suppressErrorToast: true },
   })
+  // A finished run may have written the case's verdict, tags or fields.
+  const queryClient = useQueryClient()
+  const status = caseTriage?.status
+  const previousStatus = useRef(status)
+  useEffect(() => {
+    const wasActive = isTriageActive(previousStatus.current)
+    previousStatus.current = status
+    if (wasActive && status !== undefined && !isTriageActive(status)) {
+      void invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
+    }
+  }, [status, caseId, workspaceId, queryClient])
   return { caseTriage, caseTriageIsLoading, caseTriageError }
 }
 
