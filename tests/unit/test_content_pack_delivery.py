@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import yaml
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.admin.managed_resources.schemas import (
@@ -45,6 +46,7 @@ from tracecat.content_pack.types import (
 from tracecat.db.models import (
     AgentPreset,
     AgentPresetSkill,
+    KnowledgeEntry,
     ManagedResource,
     Organization,
     PlatformSetting,
@@ -61,6 +63,7 @@ from tracecat.db.models import (
     WorkspaceSyncResourceMapping,
 )
 from tracecat.exceptions import TracecatConflictError
+from tracecat.knowledge.enums import KnowledgeSource
 from tracecat.managed_resources.guard import (
     ManagedResourceLockedError,
     managed_write_bypass,
@@ -146,6 +149,42 @@ async def _new_workspace(
     session.add(ws)
     await session.commit()
     return ws
+
+
+async def test_startup_apply_loads_missing_builtin_knowledge(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workspace with the current pack but no built-in Knowledge gets it."""
+    monkeypatch.setattr(pack_service_module, "audit_managed_event", AsyncMock())
+    ws = await _new_workspace(session, svc_organization, name="pack-no-knowledge")
+    svc = ContentPackService(session, role=_oss_role(ws))
+    assert await svc.auto_apply() is True
+
+    async def builtin_count() -> int:
+        count = await session.scalar(
+            select(func.count()).where(
+                KnowledgeEntry.workspace_id == ws.id,
+                KnowledgeEntry.source == KnowledgeSource.BUILTIN.value,
+            )
+        )
+        return count or 0
+
+    expected = len(load_manifest().knowledge)
+    assert expected > 0
+    assert await builtin_count() == expected
+
+    # Simulates a workspace that installed the pack before it shipped Knowledge.
+    await session.execute(
+        sa_delete(KnowledgeEntry).where(KnowledgeEntry.workspace_id == ws.id)
+    )
+    await session.commit()
+    assert await builtin_count() == 0
+
+    assert await svc.auto_apply() is True
+    assert await builtin_count() == expected
+    assert await svc.auto_apply() is False
 
 
 async def test_startup_apply_installs_only_untouched_workspaces(
