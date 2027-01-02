@@ -21867,6 +21867,10 @@ async def test_provider_key_tools_round_trip_without_values(
         await _tool(mcp_server.create_agent_provider_key_binding)(
             key_id=created.id, workspace_id=workspace_id
         )
+    spare = await _create_provider_key(session, provider_key_tools, "SOC spare")
+    swapped = await _tool(mcp_server.replace_agent_provider_key_binding_key)(
+        binding_id=preset_binding.id, key_id=spare.id
+    )
     deleted = await _tool(mcp_server.delete_agent_provider_key_binding)(
         binding_id=binding.id
     )
@@ -21884,6 +21888,11 @@ async def test_provider_key_tools_round_trip_without_values(
         workspace_id,
     )
     assert {b.id for b in bindings.items} == {binding.id, preset_binding.id}
+    assert (swapped.id, swapped.key_id, swapped.preset_id) == (
+        preset_binding.id,
+        spare.id,
+        preset_id,
+    )
     assert deleted.message == f"Provider key binding {binding.id} deleted"
     assert remaining.items == []
 
@@ -22041,6 +22050,10 @@ async def test_rename_tool_succeeds_on_an_undecryptable_key(
                 "preset_id": uuid.uuid4(),
             },
         ),
+        (
+            "replace_agent_provider_key_binding_key",
+            {"binding_id": uuid.uuid4(), "key_id": uuid.uuid4()},
+        ),
         ("delete_agent_provider_key_binding", {"binding_id": uuid.uuid4()}),
         ("rename_agent_provider_key", {"key_id": uuid.uuid4(), "name": "denied"}),
         (
@@ -22069,6 +22082,7 @@ async def test_rename_tool_succeeds_on_an_undecryptable_key(
     ids=[
         "bind-workspace",
         "bind-preset",
+        "replace",
         "unbind",
         "rename",
         "create-workload-identity",
@@ -22134,7 +22148,8 @@ async def test_provider_key_write_tools_commit(
     from tracecat.db.models import AgentProviderKey, AgentProviderKeyBinding
 
     key = await _create_provider_key(session, provider_key_tools, "SOC budget")
-    key_id, workspace_id = key.id, svc_workspace.id
+    spare = await _create_provider_key(session, provider_key_tools, "SOC spare")
+    key_id, spare_id, workspace_id = key.id, spare.id, svc_workspace.id
     monkeypatch.setattr(
         mcp_server,
         "get_async_session_context_manager",
@@ -22153,18 +22168,21 @@ async def test_provider_key_write_tools_commit(
         key_id=key_id, workspace_id=workspace_id
     )
     await _tool(mcp_server.delete_agent_provider_key_binding)(binding_id=blocked.id)
+    await _tool(mcp_server.replace_agent_provider_key_binding_key)(
+        binding_id=kept.id, key_id=spare_id
+    )
 
     session.expire_all()
     renamed = await session.get(AgentProviderKey, key_id)
     bindings = (
-        await session.scalars(
-            select(AgentProviderKeyBinding.id).where(
+        await session.execute(
+            select(AgentProviderKeyBinding.id, AgentProviderKeyBinding.key_id).where(
                 AgentProviderKeyBinding.workspace_id == workspace_id
             )
         )
     ).all()
     assert renamed is not None and renamed.name == "SOC"
-    assert bindings == [kept.id]
+    assert [tuple(row) for row in bindings] == [(kept.id, spare_id)]
 
 
 def _schema_property_names(schema: Any) -> set[str]:
@@ -22192,6 +22210,7 @@ async def test_provider_key_tools_never_accept_key_values() -> None:
         "update_workload_identity_agent_provider_key",
         "list_agent_provider_key_bindings",
         "create_agent_provider_key_binding",
+        "replace_agent_provider_key_binding_key",
         "delete_agent_provider_key_binding",
     }
     for tool in tools:

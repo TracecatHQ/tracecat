@@ -123,6 +123,7 @@ from tracecat.agent.provider_key.enums import ProviderKeyAuthMethod
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
     AgentProviderKeyBindingRead,
+    AgentProviderKeyBindingUpdate,
     AgentProviderKeyCreate,
     AgentProviderKeyRead,
     AgentProviderKeyUpdate,
@@ -4402,6 +4403,39 @@ async def create_agent_provider_key_binding(
                 workspace_id=workspace_id,
                 preset_id=preset_id,
             )
+        ),
+    )
+
+
+@mcp.tool(annotations=_IDEMPOTENT)
+async def replace_agent_provider_key_binding_key(
+    binding_id: Annotated[
+        uuid.UUID,
+        Field(description="A binding `id` from list_agent_provider_key_bindings."),
+    ],
+    key_id: Annotated[
+        uuid.UUID | None,
+        Field(
+            description=(
+                "A key `id` from list_agent_provider_keys, for the binding's "
+                "provider. Null blocks the organization's default credentials."
+            )
+        ),
+    ],
+    org_id: _ProviderKeyOrgId = None,
+) -> AgentProviderKeyBindingRead:
+    """Swap the key a workspace or agent preset uses for one provider.
+
+    The binding keeps its ID, workspace and preset; only its key changes. The
+    new key must be for the binding's provider. A null key turns the binding
+    into a block on the organization's default credentials. Requires the
+    organization-level `agent:update` scope.
+    """
+    return await _call_provider_key_service(
+        org_id,
+        "replace provider key binding key",
+        lambda service: service.replace_binding_key(
+            binding_id, AgentProviderKeyBindingUpdate(key_id=key_id)
         ),
     )
 
