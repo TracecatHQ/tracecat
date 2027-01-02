@@ -539,6 +539,8 @@ async def _incoming_webhook(
                     if defn.registry_lock
                     else None,
                     trigger_id=_webhook_trigger_id(request),
+                    # A 503 here makes the sender repeat the earlier batches too.
+                    retry_unanswered_start=True,
                 )
         # Currently just return the last response's wf_exec_id
         response = WorkflowExecutionCreateResponse(
