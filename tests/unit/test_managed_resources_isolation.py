@@ -22,6 +22,7 @@ from tests.support.managed_resources import (
 from tests.unit.test_workspace_sync_acceptance_contract import _workflow_spec, _yaml
 from tracecat.auth.types import Role
 from tracecat.db.models import (
+    Action,
     AgentPreset,
     CaseDropdownDefinition,
     ManagedDetachedCopy,
@@ -40,7 +41,7 @@ from tracecat.managed_resources.guard import (
 )
 from tracecat.sync import PullOptions
 from tracecat.workflow.management.management import WorkflowsManagementService
-from tracecat.workflow.management.schemas import WorkflowUpdate
+from tracecat.workflow.management.schemas import WorkflowCreate, WorkflowUpdate
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
@@ -399,3 +400,41 @@ async def test_response_actions_cannot_be_detached(
             local_id=uuid.uuid4(),
             new_name="customer-action",
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("draft", ["empty", "invalid"])
+async def test_detach_ignores_other_workflows_that_cannot_be_exported(
+    session: AsyncSession,
+    svc_role: Role,
+    target: tuple[WorkspaceSyncService, FakeVcsServer],
+    draft: str,
+) -> None:
+    # A Git push refuses a draft with no actions, or one that does not validate.
+    other = await WorkflowsManagementService(session, role=svc_role).create_workflow(
+        WorkflowCreate(title="Unfinished draft")
+    )
+    if draft == "invalid":
+        session.add(
+            Action(
+                workspace_id=svc_role.workspace_id,
+                workflow_id=other.id,
+                title="Broken",
+                description="",
+                type="core.transform.reshape",
+                inputs="- not a mapping",
+            )
+        )
+        await session.flush()
+    child = WorkflowUUID.new(
+        await local_id_of(session, Workflow, svc_role, alias="qa-child")
+    )
+    admin = svc_role.model_copy(update={"user_id": None})
+
+    copy = await ManagedDetachService(session, role=admin).detach(
+        resource_type=SyncResourceType.WORKFLOW,
+        local_id=child,
+        new_name="qa-child-copy",
+    )
+
+    assert copy.local_id != child

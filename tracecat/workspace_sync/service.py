@@ -2284,9 +2284,10 @@ class WorkspaceSyncService(SyncMappingService):
             resource_ids=_resource_type_selection_from_spec(target_spec),
             include_schedules=sync_schedules,
             create_missing_mappings=False,
-            # A managed target's own unpublished workflows are not part of
-            # the package and must not block its preview.
-            skip_unpublished=self.is_managed_writer,
+            # The diff only describes incoming resources. A local workflow
+            # with nothing to export, such as an empty draft, has no current
+            # state to compare and must not block the preview.
+            skip_unpublished=True,
         )
         current_spec = current_projection.spec
         legacy_requirements = not target_spec.case_closure_requirements
