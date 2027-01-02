@@ -328,8 +328,11 @@ def _pool_name_from_connect_args(connect_args: object) -> str:
     if not isinstance(server_settings, Mapping):
         return "main"
     application_name = server_settings.get("application_name")
-    if isinstance(application_name, str) and application_name.endswith("-auth"):
-        return "auth"
+    if isinstance(application_name, str):
+        if application_name.endswith("-auth"):
+            return "auth"
+        if application_name.endswith("-audit"):
+            return "audit"
     return "main"
 
 

@@ -157,6 +157,7 @@ KNOWN_APPLICATION_NAMES: Final = frozenset(
         "load-test-probe",
         *_TRACECAT_APPLICATION_NAMES,
         *(f"{name}-auth" for name in _TRACECAT_APPLICATION_NAMES),
+        *(f"{name}-audit" for name in _TRACECAT_APPLICATION_NAMES),
     }
 )
 # A real ``docker stats --no-stream`` snapshot routinely takes just over two

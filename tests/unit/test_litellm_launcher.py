@@ -231,6 +231,7 @@ assert "module_level_client" not in litellm.__dict__
 assert "module_level_aclient" not in litellm.__dict__
 assert db_engine._async_engine is None
 assert db_engine._async_auth_engine is None
+assert db_engine._async_audit_engine is None
 assert db_engine._async_cancel_engine is None
 assert gateway.callback_handler._outbound_http_handler is None
 

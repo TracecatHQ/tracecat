@@ -47,6 +47,50 @@ def test_instrumented_engine_preserves_pool_settings_and_detects_auth_pool() -> 
     asyncio.run(exercise())
 
 
+def test_instrumented_engines_keep_main_auth_and_audit_recorders_distinct() -> None:
+    from tracecat_benchmark.collector import KNOWN_APPLICATION_NAMES
+
+    assert "api-audit" in KNOWN_APPLICATION_NAMES
+    assert "worker-audit" in KNOWN_APPLICATION_NAMES
+
+    async def exercise() -> None:
+        main_engine = _create_instrumented_async_engine(
+            "postgresql+asyncpg://postgres:postgres@localhost/postgres",
+            pool_size=5,
+            max_overflow=1,
+            connect_args={"server_settings": {"application_name": "tracecat-api"}},
+        )
+        auth_engine = _create_instrumented_async_engine(
+            "postgresql+asyncpg://postgres:postgres@localhost/postgres",
+            pool_size=3,
+            max_overflow=2,
+            connect_args={"server_settings": {"application_name": "tracecat-api-auth"}},
+        )
+        audit_engine = _create_instrumented_async_engine(
+            "postgresql+asyncpg://postgres:postgres@localhost/postgres",
+            pool_size=2,
+            max_overflow=0,
+            connect_args={
+                "server_settings": {"application_name": "tracecat-api-audit"}
+            },
+        )
+        try:
+            by_name = {pool["pool"]: pool for pool in pool_metrics_document()["pools"]}
+            assert {"main", "auth", "audit"} <= by_name.keys()
+            assert by_name["main"]["configured_size"] == 5
+            assert by_name["main"]["configured_max_overflow"] == 1
+            assert by_name["auth"]["configured_size"] == 3
+            assert by_name["auth"]["configured_max_overflow"] == 2
+            assert by_name["audit"]["configured_size"] == 2
+            assert by_name["audit"]["configured_max_overflow"] == 0
+        finally:
+            await audit_engine.dispose()
+            await auth_engine.dispose()
+            await main_engine.dispose()
+
+    asyncio.run(exercise())
+
+
 def test_physical_reconnect_is_recorded_on_the_checkout_that_opens_it() -> None:
     class FakeConnection:
         def rollback(self) -> None:

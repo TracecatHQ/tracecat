@@ -15,7 +15,6 @@ import httpx
 import orjson
 import pytest
 import respx
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import wait_none
@@ -36,6 +35,7 @@ from tracecat.audit.types import (
     AuditAction,
     AuditEvent,
     AuditMetadata,
+    AuditSettingsSnapshot,
     AuditWebhookConfig,
 )
 from tracecat.auth.types import PlatformRole, Role
@@ -161,7 +161,23 @@ async def test_audit_log_lifecycle(
 
         yield Capture()
 
+    def without_session(
+        cls: type[AuditService],
+        _role: Role | None = None,
+        *,
+        audit_sink: object | None = None,
+    ) -> object:
+        del cls, audit_sink
+        audit_sessions.append(None)
+
+        class Capture:
+            async def create_event(self, **kwargs: object) -> None:
+                events.append(kwargs)
+
+        return Capture()
+
     monkeypatch.setattr(AuditService, "with_session", classmethod(with_session))
+    monkeypatch.setattr(AuditService, "without_session", classmethod(without_session))
     if scenario == "service_attributed":
         audit_role = role.model_copy(update={"type": "service"})
     elif scenario == "service_unattributed":
@@ -257,54 +273,16 @@ async def test_audit_log_result_derivation_failure_is_non_fatal(
 
 
 @pytest.mark.anyio
-async def test_audit_log_failure_uses_fresh_session_after_abort(
-    monkeypatch: pytest.MonkeyPatch,
-    role: Role,
-    session: AsyncSession,
-) -> None:
-    delivered: list[tuple[AsyncSession, AuditEventStatus]] = []
-
-    async def get_webhook_url(_self: AuditService) -> str:
-        return "https://example.com/audit"
-
-    async def get_actor_label(_self: AuditService) -> str:
-        return "user@example.com"
-
-    async def post_event(
-        self: AuditService, *, webhook_url: str, payload: AuditEvent
-    ) -> None:
-        assert webhook_url == "https://example.com/audit"
-        delivered.append((self.session, payload.status))
-
-    class FailingService(_AuditedService):
-        @audit_log(
-            resource_type="workflow",
-            action="update",
-        )
-        async def fail_after_aborting_session(self, workflow_id: uuid.UUID) -> None:
-            await self.session.execute(text("SELECT 1 / 0"))
-
-    monkeypatch.setattr(AuditService, "_get_webhook_url", get_webhook_url)
-    monkeypatch.setattr(AuditService, "_get_actor_label", get_actor_label)
-    monkeypatch.setattr(AuditService, "_post_event", post_event)
-
-    service = FailingService(session, role)
-    with pytest.raises(SQLAlchemyError):
-        await service.fail_after_aborting_session(uuid.uuid4())
-
-    assert [status for _, status in delivered] == [
-        AuditEventStatus.ATTEMPT,
-        AuditEventStatus.FAILURE,
-    ]
-    assert delivered[0][0] is session
-    assert delivered[1][0] is not session
-
-
-@pytest.mark.anyio
 async def test_create_event_skips_without_webhook(
     monkeypatch: pytest.MonkeyPatch, audit_service: AuditService
 ) -> None:
-    monkeypatch.setattr(audit_service, "_get_webhook_url", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=AuditSettingsSnapshot(sink="organization", url_value=None)
+        ),
+    )
     post_mock = AsyncMock()
     monkeypatch.setattr(audit_service, "_post_event", post_mock)
 
@@ -324,7 +302,13 @@ async def test_create_event_streams_exact_payload_contract(
     client_ip = "192.0.2.10"
     user_agent = "TracecatAuditTest/1.0"
     monkeypatch.setattr(
-        audit_service, "_get_webhook_url", AsyncMock(return_value=webhook_url)
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=AuditSettingsSnapshot(
+                sink="organization", url_value=webhook_url
+            )
+        ),
     )
     monkeypatch.setattr(
         audit_service,
@@ -418,7 +402,13 @@ async def test_create_event_enforces_audit_metadata_policy(
         "after": "secret-bearing new value",
     }
     monkeypatch.setattr(
-        audit_service, "_get_webhook_url", AsyncMock(return_value=webhook_url)
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=AuditSettingsSnapshot(
+                sink="organization", url_value=webhook_url
+            )
+        ),
     )
     monkeypatch.setattr(
         audit_service, "_get_actor_label", AsyncMock(return_value="user@example.com")
@@ -461,7 +451,11 @@ async def test_create_event_can_emit_sanitized_platform_org_auth_event(
     post_mock = AsyncMock()
     actor_label_mock = AsyncMock()
     monkeypatch.setattr(
-        audit_service, "_get_webhook_url", AsyncMock(return_value=webhook_url)
+        audit_service,
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=AuditSettingsSnapshot(sink="platform", url_value=webhook_url)
+        ),
     )
     monkeypatch.setattr(audit_service, "_get_actor_label", actor_label_mock)
     monkeypatch.setattr(audit_service, "_post_event", post_mock)
@@ -794,14 +788,36 @@ async def test_platform_role_defaults_to_platform_audit_sink(
         service_id="tracecat-api",
     )
     audit_service = AuditService(AsyncMock(), role=role)
-    fetch_platform_setting = AsyncMock(return_value="https://example.com/audit")
+    executed_stmts: list[str] = []
+
+    @asynccontextmanager
+    async def fake_audit_session():
+        fake_session = AsyncMock()
+
+        async def execute(stmt: Any) -> Any:
+            executed_stmts.append(str(stmt))
+            result = MagicMock()
+            result.tuples.return_value.all.return_value = [
+                ("audit_webhook_url", orjson.dumps("https://example.com/audit"), False)
+            ]
+            return result
+
+        fake_session.execute = execute
+        yield fake_session
+
     monkeypatch.setattr(
-        audit_service_module, "_fetch_platform_setting", fetch_platform_setting
+        audit_service_module,
+        "get_async_session_audit_context_manager",
+        fake_audit_session,
     )
 
     assert audit_service.audit_sink == "platform"
-    assert await audit_service._get_webhook_url() == "https://example.com/audit"
-    fetch_platform_setting.assert_awaited_once_with("audit_webhook_url")
+    assert (
+        await audit_service._get_audit_snapshot()
+    ).url_value == "https://example.com/audit"
+    assert len(executed_stmts) == 1
+    assert "platform_settings" in executed_stmts[0]
+    assert "organization_settings" not in executed_stmts[0]
 
 
 @pytest.mark.anyio
@@ -828,37 +844,61 @@ async def test_audit_setting_cache_separates_sinks_and_orgs(
         )
 
     platform_service = AuditService(AsyncMock(), role=platform_role)
-    monkeypatch.setattr(
-        audit_service_module,
-        "_fetch_platform_setting",
-        AsyncMock(return_value="https://platform.example.com/audit"),
-    )
-
     org_values = {
         org_a: "https://org-a.example.com/audit",
         org_b: "https://org-b.example.com/audit",
     }
+    query_count = 0
 
-    async def fake_get_setting(
-        key: str, *, role: Role | None = None, session: Any = None, default: Any = None
-    ) -> Any:
-        assert role is not None and role.organization_id is not None
-        return org_values[role.organization_id]
+    @asynccontextmanager
+    async def fake_audit_session():
+        fake_session = AsyncMock()
 
-    monkeypatch.setattr("tracecat.settings.service.get_setting", fake_get_setting)
+        async def execute(stmt: Any) -> Any:
+            nonlocal query_count
+            query_count += 1
+            compiled = stmt.compile()
+            if "platform_settings" in str(compiled):
+                url = "https://platform.example.com/audit"
+            else:
+                org_id = next(
+                    v for v in compiled.params.values() if isinstance(v, uuid.UUID)
+                )
+                url = org_values[org_id]
+            result = MagicMock()
+            result.tuples.return_value.all.return_value = [
+                ("audit_webhook_url", orjson.dumps(url), False)
+            ]
+            return result
 
-    assert (
-        await platform_service._get_webhook_url()
-        == "https://platform.example.com/audit"
+        fake_session.execute = execute
+        yield fake_session
+
+    monkeypatch.setattr(
+        audit_service_module,
+        "get_async_session_audit_context_manager",
+        fake_audit_session,
     )
-    assert (
-        await make_org_service(org_a)._get_webhook_url()
-        == "https://org-a.example.com/audit"
-    )
-    assert (
-        await make_org_service(org_b)._get_webhook_url()
-        == "https://org-b.example.com/audit"
-    )
+
+    # Even with ctx_role bound to org_a, org_b must still read org_b's settings.
+    token = ctx_role.set(make_org_service(org_a).role)  # ty: ignore[invalid-argument-type] -- make_org_service binds a Role
+    try:
+        assert (
+            await platform_service._get_audit_snapshot()
+        ).url_value == "https://platform.example.com/audit"
+        assert (
+            await make_org_service(org_b)._get_audit_snapshot()
+        ).url_value == "https://org-b.example.com/audit"
+        assert (
+            await make_org_service(org_a)._get_audit_snapshot()
+        ).url_value == "https://org-a.example.com/audit"
+        # Second reads hit the cache (no additional DB queries).
+        assert (
+            await make_org_service(org_a)._get_audit_snapshot()
+        ).url_value == "https://org-a.example.com/audit"
+    finally:
+        ctx_role.reset(token)
+    assert query_count == 3
 
 
 @pytest.mark.anyio
@@ -908,7 +948,11 @@ async def test_post_event_uses_custom_payload_headers_and_verify_ssl(
         "tracecat.audit.service.httpx.AsyncClient",
         return_value=async_client_context_mock,
     ) as async_client_ctor:
-        await audit_service._post_event(webhook_url=webhook_url, payload=event)
+        await audit_service._post_event(
+            webhook_url=webhook_url,
+            payload=event,
+            snapshot=AuditSettingsSnapshot(sink="organization", url_value=webhook_url),
+        )
         await flush_audit_deliveries()
 
     async_client_ctor.assert_called_once_with(
@@ -981,7 +1025,11 @@ async def test_post_event_wraps_payload_when_attribute_configured(
         "tracecat.audit.service.httpx.AsyncClient",
         return_value=async_client_context_mock,
     ) as async_client_ctor:
-        await audit_service._post_event(webhook_url=webhook_url, payload=event)
+        await audit_service._post_event(
+            webhook_url=webhook_url,
+            payload=event,
+            snapshot=AuditSettingsSnapshot(sink="organization", url_value=webhook_url),
+        )
         await flush_audit_deliveries()
 
     async_client_ctor.assert_called_once_with(
@@ -1037,7 +1085,11 @@ async def test_post_event_failure_does_not_log_webhook_url(
         ),
         patch("tracecat.audit.service.logger.warning", side_effect=capture_warning),
     ):
-        await audit_service._post_event(webhook_url=webhook_url, payload=event)
+        await audit_service._post_event(
+            webhook_url=webhook_url,
+            payload=event,
+            snapshot=AuditSettingsSnapshot(sink="organization", url_value=webhook_url),
+        )
         await flush_audit_deliveries()
 
     # ConnectError is retryable; all attempts exhaust before the warning.
@@ -1070,8 +1122,13 @@ async def test_create_event_settings_failure_does_not_raise(
     """
     monkeypatch.setattr(
         audit_service,
-        "_get_webhook_url",
-        AsyncMock(return_value="https://secret-host.example.com/audit-hook"),
+        "_get_audit_snapshot",
+        AsyncMock(
+            return_value=AuditSettingsSnapshot(
+                sink="organization",
+                url_value="https://secret-host.example.com/audit-hook",
+            )
+        ),
     )
     monkeypatch.setattr(
         audit_service,
@@ -1355,8 +1412,8 @@ async def test_decorator_delivers_attempt_and_terminal(
     webhook_url = "https://example.com/audit"
     received: list[str] = []
 
-    async def get_webhook_url(_self: AuditService) -> str:
-        return webhook_url
+    async def get_audit_snapshot(_self: AuditService) -> AuditSettingsSnapshot:
+        return AuditSettingsSnapshot(sink="organization", url_value=webhook_url)
 
     async def get_actor_label(_self: AuditService) -> str | None:
         return None
@@ -1364,7 +1421,7 @@ async def test_decorator_delivers_attempt_and_terminal(
     async def deliver(delivery: _AuditDelivery) -> None:
         received.append(delivery.request_payload["status"])
 
-    monkeypatch.setattr(AuditService, "_get_webhook_url", get_webhook_url)
+    monkeypatch.setattr(AuditService, "_get_audit_snapshot", get_audit_snapshot)
     monkeypatch.setattr(AuditService, "_get_actor_label", get_actor_label)
     monkeypatch.setattr(
         AuditService,
@@ -1394,21 +1451,25 @@ async def test_settings_resolution_failure_is_non_fatal_and_leaks_no_url(
     webhook_url = "https://secret-host.example.com/audit-hook"
     delivered: list[_AuditDelivery] = []
 
-    async def get_webhook_url(_self: AuditService) -> str:
-        return webhook_url
+    async def get_audit_snapshot(_self: AuditService) -> AuditSettingsSnapshot:
+        return AuditSettingsSnapshot(sink="organization", url_value=webhook_url)
 
     async def get_actor_label(_self: AuditService) -> str | None:
         return None
 
     async def broken_resolve_config(
-        _self: AuditService, *, webhook_url: str
+        _self: AuditService,
+        *,
+        webhook_url: str,
+        snapshot: AuditSettingsSnapshot,
     ) -> AuditWebhookConfig:
+        del snapshot
         raise RuntimeError("settings backend down")
 
     async def deliver(delivery: _AuditDelivery) -> None:
         delivered.append(delivery)
 
-    monkeypatch.setattr(AuditService, "_get_webhook_url", get_webhook_url)
+    monkeypatch.setattr(AuditService, "_get_audit_snapshot", get_audit_snapshot)
     monkeypatch.setattr(AuditService, "_get_actor_label", get_actor_label)
     monkeypatch.setattr(AuditService, "_resolve_config", broken_resolve_config)
 

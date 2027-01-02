@@ -16,7 +16,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
-from tracecat.audit.types import AuditEvent
+from tracecat.audit.types import AuditEvent, AuditSettingsSnapshot
 from tracecat.auth.types import Role
 from tracecat.contexts import RequestAuditContext, ctx_request_audit, ctx_role
 from tracecat.db.models import WebhookApiKey
@@ -148,13 +148,20 @@ def _capture_events(
     wire_events: list[dict[str, object]] | None = None,
 ) -> None:
     class CaptureAuditService(AuditService):
-        async def _get_webhook_url(self) -> str:
-            return _WEBHOOK_URL
+        async def _get_audit_snapshot(self) -> AuditSettingsSnapshot:
+            return AuditSettingsSnapshot(sink=self.audit_sink, url_value=_WEBHOOK_URL)
 
         async def _get_actor_label(self) -> str:
             return _ACTOR_LABEL
 
-        async def _post_event(self, *, webhook_url: str, payload: AuditEvent) -> None:
+        async def _post_event(
+            self,
+            *,
+            webhook_url: str,
+            payload: AuditEvent,
+            snapshot: AuditSettingsSnapshot,
+        ) -> None:
+            del snapshot
             assert webhook_url == _WEBHOOK_URL
             calls.append(
                 _event(
@@ -183,7 +190,21 @@ def _capture_events(
             audit_sink=cast(Any, audit_sink),
         )
 
+    def without_session(
+        cls: type[AuditService],
+        role: Role | None = None,
+        *,
+        audit_sink: object | None = None,
+    ) -> AuditService:
+        del cls
+        return CaptureAuditService(
+            cast(Any, _session()),
+            role=role,
+            audit_sink=cast(Any, audit_sink),
+        )
+
     monkeypatch.setattr(AuditService, "with_session", classmethod(with_session))
+    monkeypatch.setattr(AuditService, "without_session", classmethod(without_session))
 
 
 def _expected_wire_event(role: Role, event: AuditCall) -> dict[str, object]:

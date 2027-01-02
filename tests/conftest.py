@@ -56,6 +56,7 @@ from tracecat.authz.scopes import (
     SERVICE_PRINCIPAL_SCOPES,
 )
 from tracecat.contexts import ctx_role
+from tracecat.db import engine as db_engine_module
 from tracecat.db.engine import (
     get_async_auth_engine,
     get_async_engine,
@@ -615,7 +616,10 @@ async def test_db_engine():
     try:
         yield engine
     finally:
-        for eng in (engine, auth_engine):
+        engines = [engine, auth_engine]
+        if db_engine_module._async_audit_engine is not None:
+            engines.append(db_engine_module._async_audit_engine)
+        for eng in engines:
             try:
                 await eng.dispose()
             except Exception as e:

@@ -94,9 +94,10 @@ def audit_log[**P, R](
     The wrapper emits an ``ATTEMPT`` event before calling the function, followed
     by a ``SUCCESS`` or ``FAILURE`` event. A returned object with
     ``success=False`` or ``ok=False`` is treated as a failure even when the call
-    does not raise. If the call raises, the failure event uses a fresh database
-    session so it is not lost with the operation's aborted transaction, and the
-    original exception is re-raised.
+    does not raise. If the call raises, the failure event reuses the actor label
+    resolved during the attempt (or omits it if the attempt failed) without
+    opening a main-pool session, reads webhook settings on the dedicated audit
+    pool, and re-raises the original exception.
 
     The actor role is resolved from the service instance or a bound ``role``
     argument, then from the role context. Auditing is skipped when there is no
@@ -229,6 +230,7 @@ def audit_log[**P, R](
             if not should_emit:
                 return await func(*args, **kwargs)
 
+            attempt_actor_label: str | None = None
             async with AuditService.with_session(role, session=session) as svc:
                 # Log attempt
                 try:
@@ -239,6 +241,8 @@ def audit_log[**P, R](
                         status=AuditEventStatus.ATTEMPT,
                         data=dict(event_data) if event_data is not None else None,
                     )
+                    if isinstance(svc, AuditService):
+                        attempt_actor_label = svc._last_actor_label
                 except Exception as exc:
                     logger.warning(
                         "Audit attempt log failed",
@@ -308,16 +312,18 @@ def audit_log[**P, R](
                     )
                 return result
             except Exception:
-                # Log failure
+                # Log failure without opening a main-pool session: reuse the
+                # actor label from ATTEMPT (or omit it if ATTEMPT failed).
                 try:
-                    async with AuditService.with_session(role, session=None) as svc:
-                        await svc.create_event(
-                            resource_type=resource_type,
-                            action=event_action,
-                            resource_id=resource_id,
-                            status=AuditEventStatus.FAILURE,
-                            data=dict(event_data) if event_data is not None else None,
-                        )
+                    await AuditService.without_session(role).create_event(
+                        resource_type=resource_type,
+                        action=event_action,
+                        resource_id=resource_id,
+                        status=AuditEventStatus.FAILURE,
+                        data=dict(event_data) if event_data is not None else None,
+                        include_actor_label=False,
+                        actor_label=attempt_actor_label,
+                    )
                 except Exception as exc:
                     logger.warning(
                         "Audit failure log failed",

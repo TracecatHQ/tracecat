@@ -178,11 +178,11 @@ def test_pgdog_matrix_holds_load_constant_across_db_and_pool_calibrations() -> N
         small_db["TRACECAT__LOADTEST_POSTGRES_DB_CPUS"],
         small_db["TRACECAT__LOADTEST_POSTGRES_DB_MEMORY"],
         small_db["TRACECAT__LOADTEST_POSTGRES_MAX_CONNECTIONS"],
-    ) == ("1", "1g", "50")
+    ) == ("1", "1g", "64")
     assert all(
         environment["TRACECAT__LOADTEST_POSTGRES_DB_CPUS"] == "1"
         and environment["TRACECAT__LOADTEST_POSTGRES_DB_MEMORY"] == "1g"
-        and environment["TRACECAT__LOADTEST_POSTGRES_MAX_CONNECTIONS"] == "50"
+        and environment["TRACECAT__LOADTEST_POSTGRES_MAX_CONNECTIONS"] == "64"
         for environment in (pool8, pool12, doubled)
     )
     assert doubled["TRACECAT__LOADTEST_EXECUTOR_REPLICAS"] == "6"
@@ -254,7 +254,7 @@ def test_scatter_burst_matrix_defines_independent_action_profile() -> None:
             1_024,
             "1",
             "1g",
-            "50",
+            "64",
             "128MB",
             "5",
             "0",
@@ -269,7 +269,7 @@ def test_scatter_burst_matrix_defines_independent_action_profile() -> None:
             2_048,
             "1",
             "1g",
-            "50",
+            "64",
             "128MB",
             "5",
             "0",

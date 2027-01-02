@@ -46,11 +46,17 @@ _async_engine: AsyncEngine | None = None
 # separate database role is a distinct follow-up and is required for a true
 # privilege boundary.
 #
-# INVARIANT: the dependency between pools is one-directional. Main-pool code may
-# acquire an auth-pool connection, but auth-pool code must never wait on the main
-# pool or acquire a second auth connection. Without a cycle there is no
-# hold-and-wait deadlock.
+# INVARIANT: the dependency between pools is one-directional (acyclic).
+# Main-pool code may acquire an auth-pool or audit-pool connection; auth-pool
+# code may wait for the audit pool, but must never wait on the main pool or
+# acquire a second auth connection; code that holds an audit connection never
+# acquires any other connection. Without a cycle there is no hold-and-wait
+# deadlock.
 _async_auth_engine: AsyncEngine | None = None
+# Small dedicated pool for audit settings lookups (cached with 30s TTL).
+_AUDIT_DB_POOL_SIZE = 2
+_AUDIT_DB_MAX_OVERFLOW = 0
+_async_audit_engine: AsyncEngine | None = None
 # Unpooled engine for pg_cancel_backend. A request abandoned under load must be
 # able to stop its statement even when the main pool has no free connection.
 _async_cancel_engine: AsyncEngine | None = None
@@ -376,6 +382,21 @@ def _create_async_auth_db_engine() -> AsyncEngine:
     )
 
 
+def _create_async_audit_db_engine() -> AsyncEngine:
+    """Create the small dedicated pool for audit settings lookups."""
+    uri = _get_db_uri(driver="asyncpg")
+    return create_async_engine(
+        uri,
+        max_overflow=_AUDIT_DB_MAX_OVERFLOW,
+        pool_recycle=config.TRACECAT__DB_POOL_RECYCLE,
+        pool_size=_AUDIT_DB_POOL_SIZE,
+        pool_timeout=config.TRACECAT__DB_POOL_TIMEOUT,
+        pool_pre_ping=True,
+        pool_use_lifo=True,
+        connect_args=_connect_args(f"{config.TRACECAT__SERVICE_NAME}-audit"),
+    )
+
+
 async def verify_rls_enforceable_login() -> None:
     """Fail startup when RLS is enforced but the app's login would bypass it.
 
@@ -424,6 +445,14 @@ def get_async_auth_engine() -> AsyncEngine:
     return _async_auth_engine
 
 
+def get_async_audit_engine() -> AsyncEngine:
+    """Get the dedicated async connection pool for audit settings lookups."""
+    global _async_audit_engine
+    if _async_audit_engine is None:
+        _async_audit_engine = _create_async_audit_db_engine()
+    return _async_audit_engine
+
+
 def get_async_cancel_engine() -> AsyncEngine:
     """Get the unpooled engine used to cancel another backend's statement.
 
@@ -445,9 +474,10 @@ def reset_async_engine() -> None:
 
     This should only be used in tests to ensure clean state between tests.
     """
-    global _async_engine, _async_auth_engine, _async_cancel_engine
+    global _async_engine, _async_auth_engine, _async_audit_engine, _async_cancel_engine
     _async_engine = None
     _async_auth_engine = None
+    _async_audit_engine = None
     _async_cancel_engine = None
 
 
@@ -666,6 +696,18 @@ def get_async_session_bypass_rls_context_manager() -> (
     Use this for system operations that need unrestricted database access.
     """
     return contextlib.asynccontextmanager(get_async_session_bypass_rls)()
+
+
+@contextlib.asynccontextmanager
+async def get_async_session_audit_context_manager() -> AsyncGenerator[
+    AsyncSession, None
+]:
+    """Get a short-lived RLS-bypass session from the audit settings pool."""
+    async with AsyncSession(
+        get_async_audit_engine(), expire_on_commit=False
+    ) as session:
+        await set_rls_context(session, None, None, bypass=True)
+        yield session
 
 
 def get_async_session_auth_context_manager() -> contextlib.AbstractAsyncContextManager[
